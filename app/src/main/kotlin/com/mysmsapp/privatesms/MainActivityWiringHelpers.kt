@@ -190,16 +190,12 @@ internal suspend fun cleanupOrphanedVaultedThreadRules(
 ): Int {
     val vaultedRules = vaultTrashDao.getAllVaultedThreads()
     if (vaultedRules.isEmpty()) return 0
-    val remainingVaultMessages = vaultTrashDao.getMessagesByState(MessageStorageState.VAULT_OWNED)
-    val activeVaultThreadIds = remainingVaultMessages.mapTo(mutableSetOf()) { it.threadId }
-    val activeVaultAddresses =
-        remainingVaultMessages
-            .mapNotNull { message ->
-                val trimmed = message.address.trim()
-                trimmed.takeIf { it.isNotEmpty() }?.let(SenderAddressNormalizer.DEFAULT::normalize)
-            }.toSet()
+    var activeVaultAddresses: Set<String>? = null
     var cleanedCount = 0
     for (rule in vaultedRules) {
+        if (vaultTrashDao.existsMessageInThreadWithState(rule.threadId, MessageStorageState.VAULT_OWNED)) {
+            continue
+        }
         val ruleKey = rule.normalizedAddressKey.trim()
         val normalizedRuleKey =
             if (ruleKey.isNotEmpty()) {
@@ -207,10 +203,22 @@ internal suspend fun cleanupOrphanedVaultedThreadRules(
             } else {
                 ""
             }
-        val stillHasVaultedMessages =
-            rule.threadId in activeVaultThreadIds ||
-                (normalizedRuleKey.isNotEmpty() && normalizedRuleKey in activeVaultAddresses)
-        if (!stillHasVaultedMessages) {
+        val stillHasVaultedAddress =
+            if (normalizedRuleKey.isNotEmpty()) {
+                val addresses =
+                    activeVaultAddresses
+                        ?: vaultTrashDao
+                            .getDistinctVaultedAddresses()
+                            .mapNotNull { address ->
+                                val trimmed = address.trim()
+                                trimmed.takeIf { it.isNotEmpty() }?.let(SenderAddressNormalizer.DEFAULT::normalize)
+                            }.toSet()
+                            .also { activeVaultAddresses = it }
+                normalizedRuleKey in addresses
+            } else {
+                false
+            }
+        if (!stillHasVaultedAddress) {
             cleanedCount +=
                 inboxMessagesRepository.cleanupVaultedThreadRulesForUnvaultedThread(
                     originalThreadId = rule.threadId,

@@ -1,8 +1,10 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.res.Resources
 import android.net.Uri
 import android.provider.DocumentsContract
 import com.mysmsapp.privatesms.core.model.RestoreSummary
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
@@ -10,16 +12,31 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import java.text.ChoiceFormat
+import java.util.Locale
+
+private val RESTORED_ATTACHMENTS_FALLBACK_FORMAT =
+    ChoiceFormat("0#%d media attachments|1#%d media attachment|1<%d media attachments")
 
 internal fun formatRestoreCompletedStatus(
     summary: RestoreSummary,
     organizationCounts: RestoredOrganizationCounts = RestoredOrganizationCounts(),
+    resources: Resources? = null,
 ): String {
     val parts = mutableListOf("Restored ${summary.messagesInserted} messages (${summary.duplicatesSkipped} duplicates skipped)")
     if (summary.mmsMessagesInserted > 0) parts.add("${summary.mmsMessagesInserted} MMS")
     if (summary.attachmentsRestored > 0) {
-        val label = if (summary.attachmentsRestored == 1) "media attachment" else "media attachments"
-        parts.add("${summary.attachmentsRestored} $label")
+        val label =
+            resources?.getQuantityString(
+                R.plurals.backup_restore_summary_media_attachments,
+                summary.attachmentsRestored,
+                summary.attachmentsRestored,
+            ) ?: String.format(
+                Locale.ROOT,
+                RESTORED_ATTACHMENTS_FALLBACK_FORMAT.format(summary.attachmentsRestored.toDouble()),
+                summary.attachmentsRestored,
+            )
+        parts.add(label)
     }
     if (summary.vaultItemsRestored > 0) parts.add("${summary.vaultItemsRestored} Vault")
     if (summary.trashItemsRestored > 0) parts.add("${summary.trashItemsRestored} Trash")
@@ -140,6 +157,7 @@ internal fun BackupSettingsUiState.withSelectedArchiveUri(
                 blobTreeUri = blobTreeUri,
             ),
         statusMessage = null,
+        statusKind = BackupStatusKind.INFO,
     )
 
 internal fun BackupSettingsUiState.withSelectedArchiveBytes(
@@ -157,6 +175,7 @@ internal fun BackupSettingsUiState.withSelectedArchiveBytes(
                 errorMessage = null,
             ),
         statusMessage = null,
+        statusKind = BackupStatusKind.INFO,
     )
 
 internal fun BackupSettingsUiState.withSelectedDriveArchive(archive: DriveRemoteArchive): BackupSettingsUiState =
@@ -174,4 +193,5 @@ internal fun BackupSettingsUiState.withSelectedDriveArchive(archive: DriveRemote
                 errorMessage = null,
             ),
         statusMessage = null,
+        statusKind = BackupStatusKind.INFO,
     )

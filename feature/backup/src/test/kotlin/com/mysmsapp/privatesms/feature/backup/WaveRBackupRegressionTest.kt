@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
+import com.mysmsapp.privatesms.feature.backup.ui.BackupStatusKind
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreUnlock
 import com.mysmsapp.privatesms.feature.backup.ui.formatDriveArchiveMetadata
 import org.junit.Assert.assertEquals
@@ -55,6 +56,7 @@ class WaveRBackupRegressionTest {
                                     hasPersistedReadWritePermission = true,
                                 ),
                             statusMessage = "Backup failed: insufficient storage",
+                            statusKind = BackupStatusKind.ERROR,
                         ),
                     onBackUpNow = { retryClicks++ },
                     onDismissStatusMessage = { dismissClicks++ },

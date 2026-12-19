@@ -237,7 +237,12 @@ class WaveCrossCuttingAppFixesTest {
                 ingestor.ingestBatch(messages)
 
                 assertEquals("Must not execute N+1 per-thread getByThreadKey queries", 0, countingDao.getByThreadKeyCalls.get())
-                assertEquals("Should fetch existing triage state in a single batched getAll() call", 1, countingDao.getAllCalls.get())
+                assertEquals("Must not scan the full thread_triage_state table via getAll()", 0, countingDao.getAllCalls.get())
+                assertEquals(
+                    "Should fetch existing triage state in a single scoped getByThreadKeysMap() call",
+                    1,
+                    countingDao.getByThreadKeysMapCalls.get(),
+                )
                 assertEquals("Should batch unarchive writes via upsertAll()", 1, countingDao.upsertAllCalls.get())
 
                 val updated = db.threadTriageStateDao().getAll().associateBy { it.threadKey }
@@ -409,6 +414,7 @@ class WaveCrossCuttingAppFixesTest {
     ) : ThreadTriageStateDao by delegate {
         val getAllCalls = AtomicInteger(0)
         val getByThreadKeyCalls = AtomicInteger(0)
+        val getByThreadKeysMapCalls = AtomicInteger(0)
         val upsertAllCalls = AtomicInteger(0)
 
         override suspend fun getAll(): List<ThreadTriageStateEntity> {
@@ -419,6 +425,11 @@ class WaveCrossCuttingAppFixesTest {
         override suspend fun getByThreadKey(threadKey: String): ThreadTriageStateEntity? {
             getByThreadKeyCalls.incrementAndGet()
             return delegate.getByThreadKey(threadKey)
+        }
+
+        override suspend fun getByThreadKeysMap(threadKeys: List<String>): Map<String, ThreadTriageStateEntity> {
+            getByThreadKeysMapCalls.incrementAndGet()
+            return delegate.getByThreadKeysMap(threadKeys)
         }
 
         override suspend fun upsertAll(entities: List<ThreadTriageStateEntity>) {

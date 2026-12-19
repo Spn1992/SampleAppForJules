@@ -23,13 +23,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoDelete
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -73,6 +77,11 @@ fun VaultAndRecycleBinScreen(
     onCheckDefaultSmsStatusClick: () -> Unit,
     modifier: Modifier = Modifier,
     isLoading: Boolean = inventory == null,
+    statusSeverity: AccessibleStatusBannerSeverity = AccessibleStatusBannerSeverity.Info,
+    onDismissStatusMessage: (() -> Unit)? = null,
+    authFeedbackMessage: String? = null,
+    onDismissAuthFeedback: (() -> Unit)? = null,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val effectiveLoading = isLoading || inventory == null
@@ -83,6 +92,11 @@ fun VaultAndRecycleBinScreen(
                 .fillMaxSize()
                 .testTag("vault_recycle_bin_screen"),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(hostState = snackbarHostState)
+            }
+        },
         topBar = {
             VaultTopBar(
                 title = stringResource(R.string.vault_bin_screen_title),
@@ -107,8 +121,34 @@ fun VaultAndRecycleBinScreen(
                 if (!statusMessage.isNullOrBlank()) {
                     AccessibleStatusBanner(
                         message = statusMessage,
-                        severity = AccessibleStatusBannerSeverity.Info,
+                        severity = statusSeverity,
+                        trailingContent =
+                            onDismissStatusMessage?.let { onDismiss ->
+                                {
+                                    BannerDismissButton(
+                                        onDismiss = onDismiss,
+                                        testTag = "vault_status_banner_dismiss",
+                                    )
+                                }
+                            },
                         modifier = Modifier.testTag("vault_status_banner"),
+                    )
+                }
+
+                if (!authFeedbackMessage.isNullOrBlank()) {
+                    AccessibleStatusBanner(
+                        message = authFeedbackMessage,
+                        severity = AccessibleStatusBannerSeverity.Error,
+                        trailingContent =
+                            onDismissAuthFeedback?.let { onDismiss ->
+                                {
+                                    BannerDismissButton(
+                                        onDismiss = onDismiss,
+                                        testTag = "vault_hub_auth_feedback_dismiss",
+                                    )
+                                }
+                            },
+                        modifier = Modifier.testTag("vault_hub_auth_feedback_banner"),
                     )
                 }
 
@@ -579,6 +619,22 @@ private fun StatusPillBadge(
             style = MaterialTheme.typography.labelMedium,
             color = contentColor,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@Composable
+private fun BannerDismissButton(
+    onDismiss: () -> Unit,
+    testTag: String,
+) {
+    IconButton(
+        onClick = onDismiss,
+        modifier = Modifier.testTag(testTag),
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Close,
+            contentDescription = stringResource(R.string.vault_banner_dismiss_cd),
         )
     }
 }

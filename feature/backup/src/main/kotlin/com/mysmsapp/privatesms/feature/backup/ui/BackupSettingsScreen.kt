@@ -86,6 +86,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -124,6 +125,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.core.model.DriveTokenHealthState
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
@@ -891,8 +893,8 @@ fun BackupSettingsScreen(
     onRetryFailedOperation: (() -> Unit)? = null,
 ) {
     val scrollState = rememberScrollState()
-    LaunchedEffect(state.statusMessage, state.failedOperation, recoveryAuthError) {
-        if (shouldAutoScrollBackupStatusToTop(state.statusMessage, recoveryAuthError, state)) {
+    LaunchedEffect(state.statusMessage, state.statusKind, state.failedOperation, recoveryAuthError) {
+        if (shouldAutoScrollBackupStatusToTop(recoveryAuthError, state)) {
             scrollState.animateScrollTo(0)
         }
     }
@@ -930,7 +932,7 @@ fun BackupSettingsScreen(
                 }
 
                 if (state.statusMessage != null) {
-                    val isErrorStatus = isBackupStatusErrorMessage(state.statusMessage, state)
+                    val isErrorStatus = isBackupStatusError(state)
                     val canRetryOperation = isErrorStatus && canRetryFailedBackupOperation(state)
                     AccessibleStatusBanner(
                         message = state.statusMessage,
@@ -1864,8 +1866,18 @@ private fun OptionalDriveSyncCard(
 
             val alert = state.driveBannerAlert
             if (alert != null) {
+                val alertMessage =
+                    if (alert.healthState == DriveTokenHealthState.EXPIRING_SOON && alert.remainingDays != null) {
+                        pluralStringResource(
+                            R.plurals.backup_drive_token_expiring_soon,
+                            alert.remainingDays,
+                            alert.remainingDays,
+                        )
+                    } else {
+                        alert.message
+                    }
                 AccessibleStatusBanner(
-                    message = alert.message,
+                    message = alertMessage,
                     severity = AccessibleStatusBannerSeverity.Warning,
                     leadingIcon = Icons.Filled.Warning,
                     modifier = Modifier.testTag("drive_oauth_warning_banner"),
@@ -2844,57 +2856,25 @@ private fun UnlockModeSegmentButton(
     }
 }
 
-private val BACKUP_STATUS_ERROR_TOKENS =
-    listOf(
-        "failed",
-        "error",
-        "unable",
-        "could not",
-        "not set up",
-        "mismatch",
-        "expired",
-        "revoked",
-        "no encrypted backups",
-        "no web browser",
-        "cancelled",
-        "rejected",
-        "invalid",
-        "denied",
-        "corrupt",
-        "missing",
-        "unavailable",
-        "verify your identity",
-        "permission is required",
-        "wrong",
-        "incorrect",
-        "timeout",
-    )
-
-internal fun isBackupStatusErrorMessage(
-    message: String,
-    state: BackupSettingsUiState,
-): Boolean {
-    if (message.isBlank()) return false
+internal fun isBackupStatusError(state: BackupSettingsUiState): Boolean {
+    val message = state.statusMessage
+    if (message.isNullOrBlank()) return false
+    if (state.statusKind == BackupStatusKind.ERROR) return true
     if (state.failedOperation != null) return true
-    val matchesKnownErrorField =
-        message == state.passphraseError ||
-            message == state.driveArchivePickerError ||
-            message == state.pendingRestoreUnlock?.errorMessage ||
-            message == state.driveBannerAlert?.message
-    if (matchesKnownErrorField) return true
-    val lower = message.lowercase(Locale.ROOT)
-    return BACKUP_STATUS_ERROR_TOKENS.any { token -> lower.contains(token) }
+    return message == state.passphraseError ||
+        message == state.driveArchivePickerError ||
+        message == state.pendingRestoreUnlock?.errorMessage ||
+        message == state.driveBannerAlert?.message
 }
 
 internal fun shouldAutoScrollBackupStatusToTop(
-    statusMessage: String?,
     recoveryAuthError: String?,
     state: BackupSettingsUiState,
 ): Boolean {
     if (!recoveryAuthError.isNullOrBlank()) return true
-    if (statusMessage.isNullOrBlank()) return false
-    if (isBackupStatusErrorMessage(statusMessage, state)) return true
-    return !statusMessage.startsWith("Backup content updated:")
+    if (state.statusMessage.isNullOrBlank()) return false
+    if (isBackupStatusError(state)) return true
+    return state.statusKind != BackupStatusKind.CONTENT_UPDATED
 }
 
 @Composable

@@ -183,4 +183,23 @@
     <string name="passbook_accounts_status_hidden">Hidden</string>
     <string name="passbook_accounts_status_visible">Visible</string>
     <string name="passbook_accounts_done">Done</string>
+    <string name="passbook_accounts_rename_action">Rename</string>
+    <string name="passbook_accounts_nickname_label">Account nickname</string>
+    <string name="passbook_accounts_nickname_placeholder">e.g. Salary Account, Family Card</string>
+    <string name="passbook_accounts_nickname_save">Save</string>
+    <string name="passbook_accounts_nickname_clear">Reset</string>
+    <string name="passbook_accounts_original_label">Original: %1$s</string>
+    <string name="passbook_detail_unsaved_title">Unsaved changes</string>
+    <string name="passbook_detail_unsaved_body">You have unsaved edits for this transaction. Save them before leaving or discard them?</string>
+    <string name="passbook_detail_unsaved_save">Save changes</string>
+    <string name="passbook_detail_unsaved_discard">Discard</string>
+    <string name="passbook_insights_recurring_title">Recurring Monthly Bills</string>
+    <string name="passbook_insights_recurring_empty">No recurring bills, AutoPay mandates, or subscriptions detected for this period.</string>
+    <string name="passbook_insights_recurring_total_summary">%1$s / mo · %2$d recurring</string>
+    <string name="passbook_insights_recurring_counts_breakdown">%1$d upcoming · %2$d paid</string>
+    <string name="passbook_insights_recurring_status_upcoming">Upcoming</string>
+    <string name="passbook_insights_recurring_status_paid">Paid</string>
+    <string name="passbook_insights_recurring_due_detail">Due %1$s · ··%2$s</string>
+    <string name="passbook_insights_recurring_paid_detail">Paid %1$s · %2$s</string>
+    <string name="passbook_insights_recurring_row_cd">%1$s, %2$s, %3$s, %4$s</string>
 </resources>

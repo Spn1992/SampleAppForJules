@@ -369,7 +369,8 @@ class WaveG16AppInboxPolishTest {
                     ),
                 )
                 assertEquals(0, countingDao.getByThreadKeyCalls.get())
-                assertEquals(1, countingDao.getAllCalls.get())
+                assertEquals(0, countingDao.getAllCalls.get())
+                assertEquals(1, countingDao.getByThreadKeysMapCalls.get())
                 assertEquals(1, countingDao.upsertAllCalls.get())
             } finally {
                 db.close()
@@ -461,6 +462,7 @@ class WaveG16AppInboxPolishTest {
     ) : ThreadTriageStateDao by delegate {
         val getByThreadKeyCalls = AtomicInteger(0)
         val getAllCalls = AtomicInteger(0)
+        val getByThreadKeysMapCalls = AtomicInteger(0)
         val upsertAllCalls = AtomicInteger(0)
 
         override suspend fun getByThreadKey(threadKey: String): ThreadTriageStateEntity? {
@@ -471,6 +473,11 @@ class WaveG16AppInboxPolishTest {
         override suspend fun getAll(): List<ThreadTriageStateEntity> {
             getAllCalls.incrementAndGet()
             return delegate.getAll()
+        }
+
+        override suspend fun getByThreadKeysMap(threadKeys: List<String>): Map<String, ThreadTriageStateEntity> {
+            getByThreadKeysMapCalls.incrementAndGet()
+            return delegate.getByThreadKeysMap(threadKeys)
         }
 
         override suspend fun upsertAll(entities: List<ThreadTriageStateEntity>) {

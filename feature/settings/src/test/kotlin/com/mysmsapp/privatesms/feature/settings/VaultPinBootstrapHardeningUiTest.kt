@@ -20,6 +20,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
@@ -76,6 +77,8 @@ class VaultPinBootstrapHardeningUiTest {
                     Room
                         .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
                         .allowMainThreadQueries()
+                        .setQueryExecutor(Runnable::run)
+                        .setTransactionExecutor(Runnable::run)
                         .build()
             }
 
@@ -114,7 +117,7 @@ class VaultPinBootstrapHardeningUiTest {
                         roleController = DefaultSmsRoleController(context),
                         biometricAuthenticator = fakeBiometric,
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }
@@ -264,7 +267,7 @@ class VaultPinBootstrapHardeningUiTest {
                         roleController = DefaultSmsRoleController(context),
                         biometricAuthenticator = fakeBiometric,
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }
@@ -279,5 +282,7 @@ class VaultPinBootstrapHardeningUiTest {
         override fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>> = emptyFlow()
 
         override fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>> = emptyFlow()
+
+        override fun observeVaultTrashInventoryMetrics(): Flow<VaultTrashInventoryMetrics> = emptyFlow()
     }
 }

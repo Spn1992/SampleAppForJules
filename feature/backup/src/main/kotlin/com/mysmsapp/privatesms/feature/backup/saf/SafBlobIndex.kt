@@ -59,9 +59,7 @@ internal class AndroidSafBlobIndex(
         val sha = normalizeSha(sha256Hex)
         val indexedUri =
             synchronized(indexLock) { blobsBySha[sha] }
-                ?: throw FileNotFoundException(
-                    "Sidecar blob not found in SAF blobs/: ${SidecarBlobCipher.blobFileName(sha)}",
-                )
+                ?: throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
         return openStreamWithSingleRefresh(sha, indexedUri)
     }
 
@@ -70,7 +68,7 @@ internal class AndroidSafBlobIndex(
         writer: (OutputStream) -> Unit,
     ): Long {
         if (!checkWritePermission()) {
-            throw SecurityException("Missing persisted read/write SAF permission for selected folder")
+            throw SecurityException(SafStorageErrorMessages.FOLDER_ACCESS_EXPIRED)
         }
         val sha = normalizeSha(sha256Hex)
         val fileName = SidecarBlobCipher.blobFileName(sha)
@@ -81,7 +79,7 @@ internal class AndroidSafBlobIndex(
         val createdUri = createBlobDocumentWithRetry(dirUri, fileName)
         val rawOut =
             context.contentResolver.openOutputStream(createdUri, "wt")
-                ?: throw IOException("Failed to open SAF blob output stream")
+                ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_WRITE_ATTACHMENT)
         val countingOut = CountingOutputStream(rawOut)
         var succeeded = false
         try {
@@ -140,12 +138,11 @@ internal class AndroidSafBlobIndex(
             return initialStream
         }
         refreshIndex()
-        val fileName = SidecarBlobCipher.blobFileName(sha)
         val refreshedUri =
             synchronized(indexLock) { blobsBySha[sha] }
-                ?: throw FileNotFoundException("Sidecar blob not found in SAF blobs/: $fileName")
+                ?: throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
         return context.contentResolver.openInputStream(refreshedUri)
-            ?: throw IOException("Failed to open SAF blob input stream for $fileName")
+            ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_READ_ATTACHMENT)
     }
 
     private fun retryDeleteAfterRefresh(sha: String): Boolean {
@@ -190,7 +187,7 @@ internal class AndroidSafBlobIndex(
                     fileName,
                 )
             }
-        return created ?: throw IOException("DocumentsProvider refused to create blob $fileName")
+        return created ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_CREATE_ATTACHMENT)
     }
 
     private fun ensureBlobsDirUri(): Uri =
@@ -198,7 +195,7 @@ internal class AndroidSafBlobIndex(
             blobsDirUri?.let { return it }
             val rootDocId =
                 runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
-                    ?: throw IOException("Unable to resolve SAF tree root")
+                    ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_OPEN_FOLDER)
             val rootDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootDocId)
             val createdDir =
                 DocumentsContract.createDocument(
@@ -206,7 +203,7 @@ internal class AndroidSafBlobIndex(
                     rootDocUri,
                     DocumentsContract.Document.MIME_TYPE_DIR,
                     SidecarBlobCipher.BLOBS_SUBFOLDER_NAME,
-                ) ?: throw IOException("Unable to resolve or create SAF blobs/ directory")
+                ) ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_ACCESS_ATTACHMENTS_FOLDER)
             blobsDirUri = createdDir
             createdDir
         }
@@ -304,14 +301,14 @@ internal class DirectorySafBlobIndex(
         val sha = normalizeSha(sha256Hex)
         val file =
             synchronized(indexLock) { blobsBySha[sha] }
-                ?: throw FileNotFoundException("Sidecar blob does not exist: ${SidecarBlobCipher.blobFileName(sha)}")
+                ?: throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
         return try {
             FileInputStream(file)
         } catch (_: FileNotFoundException) {
             refreshIndex()
             val refreshed =
                 synchronized(indexLock) { blobsBySha[sha] }
-                    ?: throw FileNotFoundException("Sidecar blob does not exist: ${SidecarBlobCipher.blobFileName(sha)}")
+                    ?: throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
             FileInputStream(refreshed)
         }
     }
@@ -321,7 +318,7 @@ internal class DirectorySafBlobIndex(
         writer: (OutputStream) -> Unit,
     ): Long {
         if (!checkWritePermission()) {
-            throw SecurityException("Missing persisted SAF write permission")
+            throw SecurityException(SafStorageErrorMessages.FOLDER_ACCESS_EXPIRED)
         }
         val sha = normalizeSha(sha256Hex)
         blobsDir.mkdirs()

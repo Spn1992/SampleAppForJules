@@ -76,7 +76,11 @@ class DriveOAuthHardeningTest {
                 assertFalse(fixture.viewModel.uiState.value.isAuthorizingDrive)
                 assertNull(fixture.viewModel.uiState.value.pendingDriveOAuthUrl)
                 assertNull(fixture.repo.getPendingDriveOAuthRequest())
-                assertTrue(
+                assertEquals(
+                    "Google Drive sign-in could not be started",
+                    fixture.viewModel.uiState.value.statusMessage,
+                )
+                assertFalse(
                     fixture.viewModel.uiState.value.statusMessage
                         .orEmpty()
                         .contains("DRIVE_OAUTH_CLIENT_ID"),

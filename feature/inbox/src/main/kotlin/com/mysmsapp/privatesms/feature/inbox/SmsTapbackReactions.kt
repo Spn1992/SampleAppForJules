@@ -284,6 +284,9 @@ private object TapbackTimelineFolder {
         senderDisplayNamesByAddress: Map<String, String>,
     ): FoldedTapbackTimeline {
         val visibleMessages = ArrayList<EvaluatedSmsMessage>(messages.size)
+        val visibleNormalizedBodies = ArrayList<String>(messages.size)
+        val latestByNormalizedBody = HashMap<String, EvaluatedSmsMessage>()
+        var latestAttachmentMessage: EvaluatedSmsMessage? = null
         val activeReactionsByTarget =
             LinkedHashMap<String, LinkedHashMap<Pair<String, String>, SmsReactionRecord>>()
 
@@ -292,13 +295,23 @@ private object TapbackTimelineFolder {
             val targetMessage =
                 parsed?.let {
                     findTargetMessage(
-                        candidates = visibleMessages,
+                        visibleMessages = visibleMessages,
+                        visibleNormalizedBodies = visibleNormalizedBodies,
+                        latestByNormalizedBody = latestByNormalizedBody,
+                        latestAttachmentMessage = latestAttachmentMessage,
                         target = it.target,
-                        mmsMetaByMessageId = mmsMetaByMessageId,
                     )
                 }
             if (parsed == null || targetMessage == null) {
+                val normalizedBody = normalizeQuoteForMatching(message.sms.body)
                 visibleMessages += message
+                visibleNormalizedBodies += normalizedBody
+                if (normalizedBody.isNotEmpty()) {
+                    latestByNormalizedBody[normalizedBody] = message
+                }
+                if (isAttachmentCandidate(message, mmsMetaByMessageId[message.sms.messageId])) {
+                    latestAttachmentMessage = message
+                }
                 continue
             }
             applyTapback(
@@ -404,41 +417,56 @@ private object TapbackTimelineFolder {
     }
 
     private fun findTargetMessage(
-        candidates: List<EvaluatedSmsMessage>,
+        visibleMessages: List<EvaluatedSmsMessage>,
+        visibleNormalizedBodies: List<String>,
+        latestByNormalizedBody: Map<String, EvaluatedSmsMessage>,
+        latestAttachmentMessage: EvaluatedSmsMessage?,
         target: TapbackTarget,
-        mmsMetaByMessageId: Map<String, MmsMessageMeta>,
     ): EvaluatedSmsMessage? {
-        if (candidates.isEmpty()) return null
+        if (visibleMessages.isEmpty()) return null
         return when (target) {
-            is TapbackTarget.AttachmentFallback -> {
-                candidates.lastOrNull { candidate ->
-                    isAttachmentCandidate(candidate, mmsMetaByMessageId[candidate.sms.messageId])
-                }
-            }
+            is TapbackTarget.AttachmentFallback -> latestAttachmentMessage
             is TapbackTarget.QuotedText -> {
                 val normalizedTarget = normalizeQuoteForMatching(target.text)
-                if (normalizedTarget.isEmpty()) return null
-                if (!target.isTruncated) {
-                    candidates.lastOrNull { candidate ->
-                        normalizeQuoteForMatching(candidate.sms.body) == normalizedTarget
-                    }
+                if (normalizedTarget.isEmpty()) {
+                    null
+                } else if (!target.isTruncated) {
+                    latestByNormalizedBody[normalizedTarget]
                 } else {
-                    val matching =
-                        candidates.filter { candidate ->
-                            val normalizedBody = normalizeQuoteForMatching(candidate.sms.body)
-                            normalizedBody.isNotEmpty() &&
-                                normalizedBody.startsWith(normalizedTarget, ignoreCase = false)
-                        }
-                    if (matching.isEmpty()) return null
-                    if (normalizedTarget.length < MIN_TRUNCATED_PREFIX_FOR_MULTI_MATCH &&
-                        matching.map { normalizeQuoteForMatching(it.sms.body) }.distinct().size > 1
-                    ) {
-                        return null
-                    }
-                    matching.last()
+                    findTruncatedQuotedTarget(
+                        visibleMessages = visibleMessages,
+                        visibleNormalizedBodies = visibleNormalizedBodies,
+                        normalizedTarget = normalizedTarget,
+                    )
                 }
             }
         }
+    }
+
+    private fun findTruncatedQuotedTarget(
+        visibleMessages: List<EvaluatedSmsMessage>,
+        visibleNormalizedBodies: List<String>,
+        normalizedTarget: String,
+    ): EvaluatedSmsMessage? {
+        val requireSingleDistinctBody = normalizedTarget.length < MIN_TRUNCATED_PREFIX_FOR_MULTI_MATCH
+        var latestMatch: EvaluatedSmsMessage? = null
+        var matchedBody: String? = null
+        for (index in visibleNormalizedBodies.lastIndex downTo 0) {
+            val candidateBody = visibleNormalizedBodies[index]
+            if (candidateBody.isEmpty() || !candidateBody.startsWith(normalizedTarget, ignoreCase = false)) {
+                continue
+            }
+            if (!requireSingleDistinctBody) {
+                return visibleMessages[index]
+            }
+            if (latestMatch == null) {
+                latestMatch = visibleMessages[index]
+                matchedBody = candidateBody
+            } else if (candidateBody != matchedBody) {
+                return null
+            }
+        }
+        return latestMatch
     }
 }
 

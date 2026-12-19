@@ -62,6 +62,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 internal fun LazyListScope.settledActivityItems(
     combined: List<FinancialTransaction>,
     selectedAccount: FinancialAccountRef?,
+    selectedAccountDisplayName: String? = selectedAccount?.displayName,
     hideBalances: Boolean,
     topPadding: Dp,
     searchQuery: String = "",
@@ -81,7 +82,7 @@ internal fun LazyListScope.settledActivityItems(
 ) {
     item(key = "settled_activity_header") {
         SettledActivityHeaderRow(
-            selectedAccount = selectedAccount,
+            selectedAccountLabel = selectedAccountDisplayName,
             topPadding = topPadding,
             onClearAccountFilter = onClearAccountFilter,
             onAddManualCashClick = onAddManualCashClick,
@@ -103,7 +104,7 @@ internal fun LazyListScope.settledActivityItems(
     if (combined.isEmpty()) {
         item(key = "settled_activity_empty") {
             SettledActivityEmptyCard(
-                selectedAccount = selectedAccount,
+                selectedAccountLabel = selectedAccountDisplayName,
                 hasActiveFilters = hasActiveFilters,
                 onClearAllFilters = onClearAllFilters,
             )
@@ -199,7 +200,7 @@ private fun PassbookActivityFiltersBar(
 
 @Composable
 private fun SettledActivityHeaderRow(
-    selectedAccount: FinancialAccountRef?,
+    selectedAccountLabel: String?,
     topPadding: Dp,
     onClearAccountFilter: () -> Unit,
     onAddManualCashClick: (() -> Unit)? = null,
@@ -264,8 +265,8 @@ private fun SettledActivityHeaderRow(
                     )
                 }
             }
-            if (selectedAccount != null) {
-                val clearFilterCd = stringResource(R.string.passbook_clear_account_filter_cd, selectedAccount.displayName)
+            if (selectedAccountLabel != null) {
+                val clearFilterCd = stringResource(R.string.passbook_clear_account_filter_cd, selectedAccountLabel)
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -284,7 +285,7 @@ private fun SettledActivityHeaderRow(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
-                            text = selectedAccount.displayName,
+                            text = selectedAccountLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
@@ -303,7 +304,7 @@ private fun SettledActivityHeaderRow(
 
 @Composable
 private fun SettledActivityEmptyCard(
-    selectedAccount: FinancialAccountRef?,
+    selectedAccountLabel: String?,
     hasActiveFilters: Boolean,
     onClearAllFilters: () -> Unit,
 ) {
@@ -325,7 +326,7 @@ private fun SettledActivityEmptyCard(
                 text =
                     when {
                         hasActiveFilters -> stringResource(R.string.passbook_empty_filters)
-                        selectedAccount != null -> stringResource(R.string.passbook_empty_account, selectedAccount.displayName)
+                        selectedAccountLabel != null -> stringResource(R.string.passbook_empty_account, selectedAccountLabel)
                         else -> stringResource(R.string.passbook_empty_default)
                     },
                 style = MaterialTheme.typography.bodySmall,

@@ -104,7 +104,10 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
                         roleController = roleController,
                         biometricAuthenticator = fakeBiometric,
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = { pickerLaunched = true },
+                        onLaunchSystemDefaultSmsPicker = {
+                            pickerLaunched = true
+                            true
+                        },
                         onRequestEncryptedSafBackup = {},
                     )
                 }
@@ -168,7 +171,7 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
                         roleController = roleController,
                         biometricAuthenticator = fakeBiometric,
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }

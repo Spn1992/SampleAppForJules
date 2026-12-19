@@ -21,8 +21,9 @@ import javax.inject.Singleton
  * Enforces `SPEC.md` Sections 4.12, 4.15 & 5.3:
  * `VAULT_OWNED` and `TRASH_OWNED` messages (and any conversation locked in `vaulted_thread_rule`),
  * muted threads (`thread_triage_state.is_muted = 1`), and senders/messages matching saved
- * `block_rules` (`SENDER`, `HEADER`, `PREFIX`, `KEYWORD`) are strictly excluded from inbox
- * notifications and lock-screen previews.
+ * `block_rules` (`SENDER`, `HEADER`, `PREFIX`, `KEYWORD`, `WILDCARD`, `NON_NUMERIC`,
+ * `INTERNATIONAL_PREFIX`) are strictly excluded from inbox notifications and lock-screen previews
+ * unless allowlisted in `trusted_senders`.
  */
 @Singleton
 @Suppress("LongParameterList")

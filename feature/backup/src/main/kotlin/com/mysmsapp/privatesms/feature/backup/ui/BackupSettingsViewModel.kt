@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.Context
+import android.content.res.Resources
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
@@ -28,6 +30,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -76,10 +79,12 @@ class BackupSettingsViewModel
         private val safStorage: SafBackupStorage? = null,
         private val driveSyncClient: DriveSyncClient = NoOpDriveSyncClient,
         internal val financeAuthSessionManager: FinanceAuthSessionManager? = null,
+        private val resources: Resources? = null,
     ) : ViewModel() {
         @Inject
         @Suppress("LongParameterList")
         constructor(
+            @ApplicationContext context: Context,
             configRepository: BackupConfigRepository,
             orchestrator: BackupOrchestrator,
             restoreManager: BackupRestoreManager,
@@ -106,6 +111,7 @@ class BackupSettingsViewModel
             safStorage = safStorage,
             driveSyncClient = driveSyncClient,
             financeAuthSessionManager = financeAuthSessionManager,
+            resources = context.resources,
         )
 
         private val onScheduleUpdated get() = options.onScheduleUpdated
@@ -142,6 +148,7 @@ class BackupSettingsViewModel
                                 configRepository = configRepository,
                                 nowEpochMs = clockEpochMs(),
                                 driveSupported = isDriveSupportedOverride ?: BuildConfig.ENABLE_DRIVE_SYNC,
+                                resources = resources,
                             )
                         }
                     _uiState.update { current -> mergeHydratedBackupSettingsUiState(current, hydrated) }
@@ -160,6 +167,7 @@ class BackupSettingsViewModel
                                     e.message,
                                     "Local backup credentials could not be loaded",
                                 ),
+                            statusKind = BackupStatusKind.ERROR,
                         )
                     }
                 }
@@ -181,7 +189,7 @@ class BackupSettingsViewModel
         }
 
         fun onDismissStatusMessage() {
-            _uiState.update { it.copy(statusMessage = null, failedOperation = null) }
+            _uiState.update { it.copy(statusMessage = null, statusKind = BackupStatusKind.INFO, failedOperation = null) }
         }
 
         fun refreshState() {
@@ -197,6 +205,7 @@ class BackupSettingsViewModel
                         configRepository = configRepository,
                         nowEpochMs = now,
                         driveSupported = driveSupported,
+                        resources = resources,
                     )
                 }
             _uiState.update { current -> mergeHydratedBackupSettingsUiState(current, hydrated) }
@@ -214,14 +223,22 @@ class BackupSettingsViewModel
 
         fun onTriggerBackupNow() {
             if (_uiState.value.isBackingUp) return
-            _uiState.update { it.copy(isBackingUp = true, statusMessage = null, failedOperation = null) }
+            _uiState.update {
+                it.copy(
+                    isBackingUp = true,
+                    statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
+                    failedOperation = null,
+                )
+            }
             viewModelScope.launch {
-                val outcome = runBackupNowAndFormatOutcome(orchestrator, clockEpochMs())
+                val outcome = runBackupNowAndFormatOutcome(orchestrator, clockEpochMs(), resources)
                 refreshStateSuspend()
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
                         statusMessage = outcome.message,
+                        statusKind = outcome.statusKind,
                         failedOperation = outcome.failedOperation,
                     )
                 }
@@ -261,6 +278,7 @@ class BackupSettingsViewModel
                             isAuthorizingDrive = false,
                             pendingDriveOAuthUrl = null,
                             statusMessage = "Google Drive sync enabled",
+                            statusKind = BackupStatusKind.SUCCESS,
                             failedOperation = null,
                         )
                     }
@@ -320,6 +338,7 @@ class BackupSettingsViewModel
                     isAuthorizingDrive = true,
                     pendingDriveOAuthUrl = null,
                     statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
                     failedOperation = null,
                 )
             }
@@ -333,7 +352,12 @@ class BackupSettingsViewModel
                             it.copy(
                                 isAuthorizingDrive = false,
                                 pendingDriveOAuthUrl = null,
-                                statusMessage = e.message ?: "Google Drive sign-in could not be started",
+                                statusMessage =
+                                    sanitizeBackupErrorMessage(
+                                        e.message,
+                                        "Google Drive sign-in could not be started",
+                                    ),
+                                statusKind = BackupStatusKind.ERROR,
                                 failedOperation = BackupRetryOperation.DriveSync,
                             )
                         }
@@ -346,6 +370,7 @@ class BackupSettingsViewModel
                         isAuthorizingDrive = true,
                         pendingDriveOAuthUrl = request.authorizationUrl,
                         statusMessage = null,
+                        statusKind = BackupStatusKind.INFO,
                     )
                 }
             }
@@ -362,6 +387,7 @@ class BackupSettingsViewModel
                     isAuthorizingDrive = false,
                     pendingDriveOAuthUrl = null,
                     statusMessage = message,
+                    statusKind = BackupStatusKind.ERROR,
                     failedOperation = BackupRetryOperation.DriveSync,
                 )
             }
@@ -379,7 +405,7 @@ class BackupSettingsViewModel
                 val persistedPending = withContext(effectiveIoDispatcher) { configRepository.getPendingDriveOAuthRequest() }
                 if (_uiState.value.isAuthorizingDrive || persistedPending != null) {
                     withContext(effectiveIoDispatcher) { configRepository.setPendingDriveOAuthRequest(null) }
-                    finishDriveOAuthFlow("Google Drive sign-in cancelled")
+                    finishDriveOAuthFlow(DriveOAuthFlowOutcome.Cancelled("Google Drive sign-in cancelled"))
                 }
             }
         }
@@ -394,7 +420,7 @@ class BackupSettingsViewModel
             redirectUriString: String,
             preloadedPending: PendingDriveOAuthRequest? = null,
         ): Boolean {
-            val statusMessage =
+            val outcome =
                 processPendingDriveOAuthRedirect(
                     context =
                         DriveOAuthRedirectContext(
@@ -407,18 +433,19 @@ class BackupSettingsViewModel
                     redirectUriString = redirectUriString,
                     preloadedPending = preloadedPending,
                 ) ?: return false
-            finishDriveOAuthFlow(statusMessage)
+            finishDriveOAuthFlow(outcome)
             return true
         }
 
-        private fun finishDriveOAuthFlow(statusMessage: String) {
+        internal fun finishDriveOAuthFlow(outcome: DriveOAuthFlowOutcome) {
             refreshState()
-            val isSuccess = statusMessage == "Google Drive connected"
+            val isSuccess = outcome is DriveOAuthFlowOutcome.Connected
             _uiState.update {
                 it.copy(
                     isAuthorizingDrive = false,
                     pendingDriveOAuthUrl = null,
-                    statusMessage = statusMessage,
+                    statusMessage = outcome.message,
+                    statusKind = if (isSuccess) BackupStatusKind.SUCCESS else BackupStatusKind.ERROR,
                     failedOperation = if (isSuccess) null else BackupRetryOperation.DriveSync,
                 )
             }
@@ -495,6 +522,7 @@ class BackupSettingsViewModel
                 it.copy(
                     contentSelection = selection,
                     statusMessage = "Backup content updated: ${selection.summaryLabel()}",
+                    statusKind = BackupStatusKind.CONTENT_UPDATED,
                     failedOperation = null,
                 )
             }
@@ -522,6 +550,7 @@ class BackupSettingsViewModel
                     it.copy(
                         driveArchivePickerError = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
                         statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        statusKind = BackupStatusKind.ERROR,
                         failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
                     )
                 }
@@ -538,6 +567,7 @@ class BackupSettingsViewModel
                     it.copy(
                         driveArchivePickerError = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
                         statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        statusKind = BackupStatusKind.ERROR,
                         failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
                     )
                 }
@@ -548,6 +578,7 @@ class BackupSettingsViewModel
                     isDeletingDriveBackups = true,
                     isLoadingDriveArchives = true,
                     statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
                     failedOperation = null,
                 )
             }
@@ -585,6 +616,7 @@ class BackupSettingsViewModel
                             isLoadingDriveArchives = false,
                             driveRemoteArchives = result.remainingArchives,
                             statusMessage = "Deleted ${result.deletedArchive.name} from Google Drive$pruneSuffix",
+                            statusKind = BackupStatusKind.SUCCESS,
                             failedOperation = null,
                         )
                     }
@@ -597,6 +629,7 @@ class BackupSettingsViewModel
                             isLoadingDriveArchives = false,
                             driveArchivePickerError = result.message,
                             statusMessage = result.message,
+                            statusKind = BackupStatusKind.ERROR,
                             failedOperation = BackupRetryOperation.DriveDeleteArchive(archive),
                         )
                     }
@@ -624,6 +657,7 @@ class BackupSettingsViewModel
                     it.copy(
                         showDeleteAllDriveDialog = false,
                         statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        statusKind = BackupStatusKind.ERROR,
                         failedOperation = BackupRetryOperation.DriveDeleteAll,
                     )
                 }
@@ -640,6 +674,7 @@ class BackupSettingsViewModel
                     it.copy(
                         showDeleteAllDriveDialog = false,
                         statusMessage = AUTH_REQUIRED_DRIVE_DELETE_ERROR,
+                        statusKind = BackupStatusKind.ERROR,
                         failedOperation = BackupRetryOperation.DriveDeleteAll,
                     )
                 }
@@ -650,6 +685,7 @@ class BackupSettingsViewModel
                     showDeleteAllDriveDialog = false,
                     isDeletingDriveBackups = true,
                     statusMessage = "Deleting all cloud backups…",
+                    statusKind = BackupStatusKind.INFO,
                     failedOperation = null,
                 )
             }
@@ -672,6 +708,7 @@ class BackupSettingsViewModel
                                 statusMessage =
                                     "Deleted ${result.deletedArchiveCount} cloud backup(s) and " +
                                         "${result.deletedBlobCount} media attachment(s) from Google Drive.",
+                                statusKind = BackupStatusKind.SUCCESS,
                                 failedOperation = null,
                             )
                         }
@@ -682,6 +719,7 @@ class BackupSettingsViewModel
                             it.copy(
                                 isDeletingDriveBackups = false,
                                 statusMessage = result.message,
+                                statusKind = BackupStatusKind.ERROR,
                                 failedOperation = BackupRetryOperation.DriveDeleteAll,
                             )
                         }
@@ -700,31 +738,13 @@ class BackupSettingsViewModel
                     isImportingXml = true,
                     xmlImportProgressLabel = "Reading XML backup…",
                     statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
                     failedOperation = null,
                 )
             }
             viewModelScope.launch {
                 try {
-                    val report =
-                        withContext(effectiveIoDispatcher) {
-                            val stream = openInputStream() ?: throw IOException("Could not open selected XML file")
-                            stream.use { input ->
-                                restoreManager.importSmsBackupRestoreXml(
-                                    inputStream = input,
-                                    overwriteExisting = overwriteExisting,
-                                    onProgress = { progress ->
-                                        _uiState.update {
-                                            it.copy(
-                                                xmlImportProgressLabel =
-                                                    "Processed ${progress.processedElements} · " +
-                                                        "Imported ${progress.importedSms} SMS, ${progress.importedMms} MMS · " +
-                                                        "Skipped ${progress.skippedDuplicates} duplicates",
-                                            )
-                                        }
-                                    },
-                                )
-                            }
-                        }
+                    val report = runXmlImport(openInputStream, overwriteExisting)
                     val summary =
                         "XML import complete: ${report.importedSms} SMS and ${report.importedMms} MMS imported, " +
                             "${report.skippedDuplicates} duplicate(s) skipped."
@@ -733,6 +753,7 @@ class BackupSettingsViewModel
                             isImportingXml = false,
                             xmlImportProgressLabel = summary,
                             statusMessage = summary,
+                            statusKind = BackupStatusKind.SUCCESS,
                             failedOperation = null,
                         )
                     }
@@ -744,10 +765,34 @@ class BackupSettingsViewModel
                             isImportingXml = false,
                             xmlImportProgressLabel = null,
                             statusMessage = sanitizeBackupErrorMessage(e.message, "XML import could not be completed. Please try again."),
+                            statusKind = BackupStatusKind.ERROR,
                             failedOperation = BackupRetryOperation.XmlImport,
                         )
                     }
                 }
+            }
+        }
+
+        private suspend fun runXmlImport(
+            openInputStream: () -> InputStream?,
+            overwriteExisting: Boolean,
+        ) = withContext(effectiveIoDispatcher) {
+            val stream = openInputStream() ?: throw IOException("Could not open selected XML file")
+            stream.use { input ->
+                restoreManager.importSmsBackupRestoreXml(
+                    inputStream = input,
+                    overwriteExisting = overwriteExisting,
+                    onProgress = { progress ->
+                        _uiState.update {
+                            it.copy(
+                                xmlImportProgressLabel =
+                                    "Processed ${progress.processedElements} · " +
+                                        "Imported ${progress.importedSms} SMS, ${progress.importedMms} MMS · " +
+                                        "Skipped ${progress.skippedDuplicates} duplicates",
+                            )
+                        }
+                    },
+                )
             }
         }
 
@@ -760,6 +805,7 @@ class BackupSettingsViewModel
                     it.copy(
                         showPlaintextExportDialog = false,
                         statusMessage = AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
+                        statusKind = BackupStatusKind.ERROR,
                         failedOperation = BackupRetryOperation.PlaintextExport,
                     )
                 }
@@ -784,6 +830,7 @@ class BackupSettingsViewModel
                     it.copy(
                         showPlaintextExportDialog = false,
                         statusMessage = AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
+                        statusKind = BackupStatusKind.ERROR,
                         failedOperation = BackupRetryOperation.PlaintextExport,
                     )
                 }
@@ -811,6 +858,7 @@ class BackupSettingsViewModel
                     it.copy(
                         showPlaintextExportDialog = false,
                         statusMessage = AUTH_REQUIRED_PLAINTEXT_EXPORT_ERROR,
+                        statusKind = BackupStatusKind.ERROR,
                         failedOperation = BackupRetryOperation.PlaintextExport,
                     )
                 }
@@ -822,6 +870,7 @@ class BackupSettingsViewModel
                     isExportingPlaintext = true,
                     plaintextExportProgressLabel = "Exporting ${format.displayName} (OTPs redacted)…",
                     statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
                     failedOperation = null,
                 )
             }
@@ -859,6 +908,7 @@ class BackupSettingsViewModel
                                 isExportingPlaintext = false,
                                 plaintextExportProgressLabel = doneMsg,
                                 statusMessage = doneMsg,
+                                statusKind = BackupStatusKind.SUCCESS,
                                 failedOperation = null,
                             )
                         }
@@ -868,6 +918,7 @@ class BackupSettingsViewModel
                                 isExportingPlaintext = false,
                                 plaintextExportProgressLabel = "Plaintext export cancelled.",
                                 statusMessage = "Plaintext export cancelled.",
+                                statusKind = BackupStatusKind.ERROR,
                                 failedOperation = BackupRetryOperation.PlaintextExport,
                             )
                         }
@@ -881,6 +932,7 @@ class BackupSettingsViewModel
                                         e.message,
                                         "Plaintext export could not be completed. Please try again.",
                                     ),
+                                statusKind = BackupStatusKind.ERROR,
                                 failedOperation = BackupRetryOperation.PlaintextExport,
                             )
                         }
@@ -1002,6 +1054,7 @@ class BackupSettingsViewModel
                 safStorage ?: return _uiState.update {
                     it.copy(
                         statusMessage = "Backup folder storage is not set up",
+                        statusKind = BackupStatusKind.ERROR,
                         failedOperation = BackupRetryOperation.Restore,
                     )
                 }
@@ -1013,6 +1066,7 @@ class BackupSettingsViewModel
                         safRestorePickerTreeUri = treeUri,
                         safArchivePickerError = null,
                         statusMessage = null,
+                        statusKind = BackupStatusKind.INFO,
                         failedOperation = null,
                     )
                 }
@@ -1021,7 +1075,11 @@ class BackupSettingsViewModel
                 loadSafFolderArchives(storage, treeUri, effectiveIoDispatcher)
                     .onSuccess { entries -> applySafFolderArchivesLoaded(treeUri, entries, alwaysShowPicker) }
                     .onFailure { error ->
-                        val message = error.message ?: "Unable to read selected backup folder"
+                        val message =
+                            sanitizeBackupErrorMessage(
+                                error.message,
+                                "Unable to read selected backup folder",
+                            )
                         _uiState.update {
                             it.copy(
                                 showSafRestorePickerSheet = alwaysShowPicker,
@@ -1029,6 +1087,7 @@ class BackupSettingsViewModel
                                 safRestorePickerTreeUri = treeUri,
                                 safArchivePickerError = message,
                                 statusMessage = message,
+                                statusKind = BackupStatusKind.ERROR,
                                 failedOperation = BackupRetryOperation.Restore,
                             )
                         }
@@ -1051,6 +1110,7 @@ class BackupSettingsViewModel
                             safLocalArchives = emptyList(),
                             safArchivePickerError = null,
                             statusMessage = "No encrypted backups found in the selected folder",
+                            statusKind = BackupStatusKind.ERROR,
                             failedOperation = BackupRetryOperation.Restore,
                         )
                     }
@@ -1067,6 +1127,7 @@ class BackupSettingsViewModel
                             safLocalArchives = entries,
                             safArchivePickerError = null,
                             statusMessage = null,
+                            statusKind = BackupStatusKind.INFO,
                             failedOperation = null,
                         )
                     }
@@ -1081,6 +1142,7 @@ class BackupSettingsViewModel
                     isLoadingDriveArchives = true,
                     driveArchivePickerError = null,
                     statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
                     failedOperation = null,
                 )
             }
@@ -1152,7 +1214,12 @@ class BackupSettingsViewModel
                 return
             }
             _uiState.update {
-                it.copy(isRestoring = true, pendingRestoreUnlock = pendingUnlock.copy(errorMessage = null), statusMessage = null)
+                it.copy(
+                    isRestoring = true,
+                    pendingRestoreUnlock = pendingUnlock.copy(errorMessage = null),
+                    statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
+                )
             }
             viewModelScope.launch {
                 val savedCredential =
@@ -1171,6 +1238,7 @@ class BackupSettingsViewModel
                                 isRestoring = false,
                                 pendingRestoreUnlock = pendingUnlock.copy(errorMessage = message),
                                 statusMessage = message,
+                                statusKind = BackupStatusKind.ERROR,
                             )
                         }
                         return@launch
@@ -1204,6 +1272,7 @@ class BackupSettingsViewModel
                     isRestoring = true,
                     pendingRestoreUnlock = pendingUnlock.copy(errorMessage = null),
                     statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
                 )
             }
 
@@ -1226,12 +1295,17 @@ class BackupSettingsViewModel
                         blobTreeUri = pendingUnlock.blobTreeUri,
                     ),
                 onFailure = { error ->
-                    val message = error.message ?: "Backup verification failed"
+                    val message =
+                        sanitizeBackupErrorMessage(
+                            error.message,
+                            "Backup verification failed",
+                        )
                     _uiState.update {
                         it.copy(
                             isRestoring = false,
                             pendingRestoreUnlock = pendingUnlock.copy(errorMessage = message),
                             statusMessage = message,
+                            statusKind = BackupStatusKind.ERROR,
                             failedOperation = BackupRetryOperation.Restore,
                         )
                     }
@@ -1253,6 +1327,7 @@ class BackupSettingsViewModel
                     pendingRestoreConfirmation = null,
                     isRestoring = true,
                     statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
                 )
             }
 
@@ -1267,7 +1342,7 @@ class BackupSettingsViewModel
                             restoreManager = restoreManager,
                             ioDispatcher = effectiveIoDispatcher,
                         )
-                    _uiState.update { current -> result.applyTo(current) }
+                    _uiState.update { current -> result.applyTo(current, resources) }
                 } else {
                     runStreamingRestore(
                         request =
@@ -1280,11 +1355,16 @@ class BackupSettingsViewModel
                                 blobTreeUri = pending.blobTreeUri,
                             ),
                         onFailure = { error ->
-                            val message = error.message ?: "Restore failed"
+                            val message =
+                                sanitizeBackupErrorMessage(
+                                    error.message,
+                                    "Restore failed",
+                                )
                             _uiState.update {
                                 it.copy(
                                     isRestoring = false,
                                     statusMessage = message,
+                                    statusKind = BackupStatusKind.ERROR,
                                     failedOperation = BackupRetryOperation.Restore,
                                 )
                             }
@@ -1315,6 +1395,7 @@ class BackupSettingsViewModel
                                 outcome = outcome,
                                 clearUnlockPrompt = request.clearUnlockPrompt,
                                 blobTreeUri = request.blobTreeUri,
+                                resources = resources,
                             )
                         keep = shouldKeep
                         updated
@@ -1476,6 +1557,7 @@ private fun BackupSettingsUiState.applyPassphraseDialogToggle(
                 showPassphraseDialog = false,
                 passphraseError = BackupSettingsViewModel.AUTH_REQUIRED_PASSPHRASE_ERROR,
                 statusMessage = BackupSettingsViewModel.AUTH_REQUIRED_PASSPHRASE_ERROR,
+                statusKind = BackupStatusKind.ERROR,
             )
         else -> copy(showPassphraseDialog = true, passphraseError = null)
     }
@@ -1484,6 +1566,7 @@ private fun BackupSettingsUiState.applyPassphraseValidationError(error: String):
     copy(
         passphraseError = error,
         statusMessage = if (error == BackupSettingsViewModel.AUTH_REQUIRED_PASSPHRASE_ERROR) error else statusMessage,
+        statusKind = if (error == BackupSettingsViewModel.AUTH_REQUIRED_PASSPHRASE_ERROR) BackupStatusKind.ERROR else statusKind,
     )
 
 private fun BackupSettingsUiState.applyPassphraseSaved(): BackupSettingsUiState =
@@ -1491,6 +1574,7 @@ private fun BackupSettingsUiState.applyPassphraseSaved(): BackupSettingsUiState 
         showPassphraseDialog = false,
         passphraseError = null,
         statusMessage = "Backup passphrase updated for future encrypted archives",
+        statusKind = BackupStatusKind.SUCCESS,
         failedOperation = null,
     )
 
@@ -1508,4 +1592,5 @@ private fun BackupSettingsUiState.applySavedDeviceKeyAuthError(message: String):
     copy(
         pendingRestoreUnlock = pendingRestoreUnlock?.copy(errorMessage = message),
         statusMessage = message,
+        statusKind = BackupStatusKind.ERROR,
     )

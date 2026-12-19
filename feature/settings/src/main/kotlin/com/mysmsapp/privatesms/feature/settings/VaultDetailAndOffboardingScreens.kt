@@ -28,6 +28,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,6 +91,7 @@ fun DefaultSmsOffboardingScreen(
     onConfigureNewPin: (CharArray) -> Unit = {},
     modifier: Modifier = Modifier,
     isLoading: Boolean = inventory == null,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     // Always enforce FLAG_SECURE on offboarding screen so vaulted metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
@@ -134,6 +137,11 @@ fun DefaultSmsOffboardingScreen(
                 .fillMaxSize()
                 .testTag("default_sms_offboarding_screen"),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(hostState = snackbarHostState)
+            }
+        },
         topBar = {
             VaultTopBar(
                 title = stringResource(R.string.offboarding_flow_title),
@@ -258,6 +266,7 @@ fun PrivateVaultManagementScreen(
     onConfigureNewPin: (CharArray) -> Unit = {},
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
@@ -269,6 +278,11 @@ fun PrivateVaultManagementScreen(
                 .fillMaxSize()
                 .testTag("private_vault_management_screen"),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(hostState = snackbarHostState)
+            }
+        },
         topBar = {
             VaultTopBar(
                 title = stringResource(R.string.private_vault_title),
@@ -638,6 +652,7 @@ fun RecycleBinReviewScreen(
     onConfigureNewPin: (CharArray) -> Unit = {},
     modifier: Modifier = Modifier,
     isLoading: Boolean = false,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     // Always enforce FLAG_SECURE on Recycle Bin so trashed metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
@@ -665,6 +680,11 @@ fun RecycleBinReviewScreen(
                 .fillMaxSize()
                 .testTag("recycle_bin_review_screen"),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = {
+            if (snackbarHostState != null) {
+                SnackbarHost(hostState = snackbarHostState)
+            }
+        },
         topBar = {
             VaultTopBar(
                 title = stringResource(R.string.recycle_bin_title),
