@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.compose
 import android.Manifest
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
 import android.telephony.SubscriptionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -96,6 +95,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSettings
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
@@ -2386,16 +2386,7 @@ fun ComposeRoute(
             pendingContactPickAction = PendingContactPickAction.NONE
             contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
         },
-        onOpenContactsSettingsClick = {
-            runCatching {
-                context.startActivity(
-                    Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.fromParts("package", context.packageName, null),
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }
-        },
+        onOpenContactsSettingsClick = { context.openAppDetailsSettings() },
         onSelectContactSuggestion = viewModel::onSelectContactSuggestion,
         onConfirmContactsPermissionRequest = {
             viewModel.dismissContactsPermissionRationale()
