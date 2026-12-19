@@ -37,8 +37,9 @@ fun SimSelectorChip(
     borderColor: Color = LocalPrivateSmsExtendedColors.current.controlBorder,
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     labelStyle: TextStyle = MaterialTheme.typography.labelMedium,
+    containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
+    iconTintColor: Color = contentColor,
 ) {
-    val colors = MaterialTheme.colorScheme
     AssistChip(
         onClick = onClick,
         enabled = enabled,
@@ -60,9 +61,9 @@ fun SimSelectorChip(
         shape = CircleShape,
         colors =
             AssistChipDefaults.assistChipColors(
-                containerColor = colors.secondaryContainer,
+                containerColor = containerColor,
                 labelColor = contentColor,
-                leadingIconContentColor = contentColor,
+                leadingIconContentColor = iconTintColor,
             ),
         border =
             AssistChipDefaults.assistChipBorder(

@@ -19,7 +19,6 @@ import com.mysmsapp.privatesms.core.security.VaultPinRecord
 import com.mysmsapp.privatesms.core.security.VaultPinStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -92,12 +91,14 @@ class ScheduleNotificationWholeAppLockTest {
             expectedTitle = "Bill reminder",
             expectedText = "Unlock to view reminder details.",
             forbiddenSnippets = listOf("HDFC", "4821", "18,450", "BILL998811"),
+            expectedDestination = NotificationActionContract.DESTINATION_REMINDERS,
         )
         assertRedactedScheduleNotification(
             notification = travelNotif,
             expectedTitle = "Upcoming reminder",
             expectedText = "Unlock to view reminder details.",
             forbiddenSnippets = listOf("IndiGo", "6E-204", "ABC123", "DEL"),
+            expectedDestination = NotificationActionContract.DESTINATION_REMINDERS,
         )
     }
 
@@ -141,12 +142,14 @@ class ScheduleNotificationWholeAppLockTest {
             expectedTitle = "Scheduled message sent",
             expectedText = "Unlock to inspect scheduled message status.",
             forbiddenSnippets = listOf("+15551234567", "Happy birthday secret"),
+            expectedDestination = NotificationActionContract.DESTINATION_SCHEDULER,
         )
         assertRedactedScheduleNotification(
             notification = failedNotif,
             expectedTitle = "Scheduled message needs attention",
             expectedText = "Unlock to inspect scheduled message status.",
             forbiddenSnippets = listOf("Aanya", "+15559876543"),
+            expectedDestination = NotificationActionContract.DESTINATION_SCHEDULER,
         )
     }
 
@@ -190,6 +193,7 @@ class ScheduleNotificationWholeAppLockTest {
         expectedTitle: String,
         expectedText: String,
         forbiddenSnippets: List<String>,
+        expectedDestination: String,
     ) {
         assertEquals(NotificationCompat.VISIBILITY_PRIVATE, notification.visibility)
         val title =
@@ -213,8 +217,9 @@ class ScheduleNotificationWholeAppLockTest {
             notification.actions.isNullOrEmpty(),
         )
         val savedIntent = shadowOf(notification.contentIntent).savedIntent
-        assertNull(
-            "Locked schedule notification must omit destination extra",
+        assertEquals(
+            "Locked schedule notification must preserve static non-PII destination extra",
+            expectedDestination,
             savedIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
         )
     }
