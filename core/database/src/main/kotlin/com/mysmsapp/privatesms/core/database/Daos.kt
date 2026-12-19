@@ -624,7 +624,7 @@ interface PassbookDao {
     }
 
     @Transaction
-    @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
+    @Suppress("LongParameterList")
     suspend fun syncDerivedSnapshot(
         messages: List<SmsMessageMetaEntity>,
         accounts: List<FinancialAccountEntity>,
@@ -633,13 +633,57 @@ interface PassbookDao {
         clearExistingDerived: Boolean = false,
         pruneHiddenSuppressed: Boolean = true,
     ) {
+        syncDerivedSnapshotInternal(
+            messages = messages,
+            accounts = accounts,
+            transactions = transactions,
+            reminders = reminders,
+            clearExistingDerived = clearExistingDerived,
+            pruneHiddenSuppressed = pruneHiddenSuppressed,
+            precomputedSuppressedIds = null,
+        )
+    }
+
+    @Transaction
+    @Suppress("LongParameterList")
+    suspend fun syncDerivedSnapshot(
+        messages: List<SmsMessageMetaEntity>,
+        accounts: List<FinancialAccountEntity>,
+        transactions: List<FinancialTransactionEntity>,
+        reminders: List<SmartReminderEntity>,
+        clearExistingDerived: Boolean = false,
+        pruneHiddenSuppressed: Boolean = true,
+        precomputedSuppressedIds: Set<String>?,
+    ) {
+        syncDerivedSnapshotInternal(
+            messages = messages,
+            accounts = accounts,
+            transactions = transactions,
+            reminders = reminders,
+            clearExistingDerived = clearExistingDerived,
+            pruneHiddenSuppressed = pruneHiddenSuppressed,
+            precomputedSuppressedIds = precomputedSuppressedIds,
+        )
+    }
+
+    @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
+    private suspend fun syncDerivedSnapshotInternal(
+        messages: List<SmsMessageMetaEntity>,
+        accounts: List<FinancialAccountEntity>,
+        transactions: List<FinancialTransactionEntity>,
+        reminders: List<SmartReminderEntity>,
+        clearExistingDerived: Boolean,
+        pruneHiddenSuppressed: Boolean,
+        precomputedSuppressedIds: Set<String>?,
+    ) {
         val suppressedIds =
-            if (pruneHiddenSuppressed) {
-                getAllSuppressedPassbookSmsIds().toSet()
-            } else {
-                emptySet()
-            }
-        if (suppressedIds.isNotEmpty()) {
+            precomputedSuppressedIds
+                ?: if (pruneHiddenSuppressed) {
+                    getAllSuppressedPassbookSmsIds().toSet()
+                } else {
+                    emptySet()
+                }
+        if (pruneHiddenSuppressed && suppressedIds.isNotEmpty()) {
             pruneHiddenSuppressedMessages()
         }
         val filteredMessages =
@@ -893,6 +937,29 @@ interface PassbookDao {
             reminders = reminders,
             clearExistingDerived = clearExistingDerived,
             pruneHiddenSuppressed = true,
+        )
+    }
+
+    @Transaction
+    @Suppress("LongParameterList")
+    suspend fun replaceDerivedSnapshot(
+        messages: List<SmsMessageMetaEntity>,
+        accounts: List<FinancialAccountEntity>,
+        transactions: List<FinancialTransactionEntity>,
+        reminders: List<SmartReminderEntity>,
+        clearExistingDerived: Boolean = false,
+        precomputedSuppressedIds: Set<String>?,
+        pruneHiddenSuppressed: Boolean = true,
+    ) {
+        val resolvedSuppressedIds = precomputedSuppressedIds ?: getAllSuppressedPassbookSmsIds().toSet()
+        syncDerivedSnapshot(
+            messages = messages,
+            accounts = accounts,
+            transactions = transactions,
+            reminders = reminders,
+            clearExistingDerived = clearExistingDerived,
+            pruneHiddenSuppressed = pruneHiddenSuppressed,
+            precomputedSuppressedIds = resolvedSuppressedIds,
         )
     }
 

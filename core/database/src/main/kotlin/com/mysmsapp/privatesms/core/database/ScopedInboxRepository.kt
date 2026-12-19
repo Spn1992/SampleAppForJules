@@ -58,11 +58,14 @@ class ScopedInboxRepository(
             otpExtractor = otpExtractor,
         ),
 ) {
+    @Suppress("LongParameterList")
     suspend fun evaluateAndPersistBatch(
         messages: List<IncomingSms>,
         nowEpochMs: Long = System.currentTimeMillis(),
         outboundMessageIds: Set<String> = emptySet(),
         persistDerivedLedger: Boolean = true,
+        suppressedSmsIds: Set<String>? = null,
+        pruneHiddenSuppressed: Boolean = true,
     ): List<EvaluatedSmsMessage> =
         withContext(ioDispatcher) {
             if (messages.isEmpty()) {
@@ -97,13 +100,27 @@ class ScopedInboxRepository(
                 }
             database.classificationAuditDao().upsertAll(auditRecords)
 
+            val resolvedSuppressedIds =
+                when {
+                    suppressedSmsIds != null -> suppressedSmsIds
+                    !pruneHiddenSuppressed || !persistDerivedLedger ->
+                        passbookRepository.getSuppressedPassbookSmsIds()
+                    else -> null
+                }
+
             val validTxnByMsgId =
                 persistLedgerAndPruneNonTransactions(
                     decisions = decisions,
                     nowEpochMs = nowEpochMs,
                     persistDerivedLedger = persistDerivedLedger,
+                    suppressedSmsIds = resolvedSuppressedIds,
+                    pruneHiddenSuppressed = pruneHiddenSuppressed,
                 )
-            extractAndPersistOffers(decisions, nowEpochMs)
+            extractAndPersistOffers(
+                decisions = decisions,
+                nowEpochMs = nowEpochMs,
+                suppressedSmsIds = resolvedSuppressedIds,
+            )
 
             decisions.map { (sms, decision) ->
                 EvaluatedSmsMessage(
@@ -118,6 +135,8 @@ class ScopedInboxRepository(
         decisions: List<Pair<IncomingSms, ClassificationDecision>>,
         nowEpochMs: Long,
         persistDerivedLedger: Boolean,
+        suppressedSmsIds: Set<String>?,
+        pruneHiddenSuppressed: Boolean,
     ): Map<String, FinancialTransaction> {
         val smsRecords =
             decisions.map { (sms, decision) ->
@@ -149,9 +168,11 @@ class ScopedInboxRepository(
                 messages = smsRecords,
                 summary = ledgerSummary,
                 nowMillis = nowEpochMs,
+                suppressedSmsIds = suppressedSmsIds,
+                pruneHiddenSuppressed = pruneHiddenSuppressed,
             )
         } else {
-            val suppressedIds = passbookRepository.getSuppressedPassbookSmsIds()
+            val suppressedIds = suppressedSmsIds ?: passbookRepository.getSuppressedPassbookSmsIds()
             val visibleSmsRecords =
                 if (suppressedIds.isEmpty()) {
                     smsRecords
@@ -201,20 +222,27 @@ class ScopedInboxRepository(
         }
     }
 
-    private suspend fun extractAndPersistOffers(
+    internal suspend fun extractAndPersistOffers(
         decisions: List<Pair<IncomingSms, ClassificationDecision>>,
         nowEpochMs: Long,
+        suppressedSmsIds: Set<String>? = null,
     ) {
-        val suppressedIds = passbookRepository.getSuppressedPassbookSmsIds()
         val offerEntities = mutableListOf<ExtractedOfferEntity>()
         val ineligibleIds = mutableListOf<String>()
+        var resolvedSuppressedIds: Set<String>? = suppressedSmsIds
 
         for ((sms, decision) in decisions) {
-            val isOfferEligible =
-                sms.messageId !in suppressedIds &&
-                    decision.phishingBanner == null &&
+            val isOfferCandidate =
+                decision.phishingBanner == null &&
                     (decision.category == SmsCategory.PROMOTIONS || MessageLabel.OFFER in decision.labels)
-            if (!isOfferEligible) {
+            if (!isOfferCandidate) {
+                ineligibleIds += sms.messageId
+                continue
+            }
+            val suppressedIds =
+                resolvedSuppressedIds
+                    ?: passbookRepository.getSuppressedPassbookSmsIds().also { resolvedSuppressedIds = it }
+            if (sms.messageId in suppressedIds) {
                 ineligibleIds += sms.messageId
                 continue
             }

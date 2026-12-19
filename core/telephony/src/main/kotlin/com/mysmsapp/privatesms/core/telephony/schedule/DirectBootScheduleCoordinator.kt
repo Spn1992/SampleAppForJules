@@ -43,7 +43,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -660,18 +659,14 @@ class DirectBootScheduleCoordinator(
         reminderDao: ReminderScheduleDao,
         uniqueCanonicalIds: Set<String>,
     ): Map<String, ReminderEntity> {
-        if (uniqueCanonicalIds.size == 1) {
-            val id = uniqueCanonicalIds.first()
-            val existing = reminderDao.getReminderWithSchedules(id)?.reminder
-            return if (existing != null) mapOf(id to existing) else emptyMap()
+        if (uniqueCanonicalIds.isEmpty()) return emptyMap()
+        val existingById = LinkedHashMap<String, ReminderEntity>(uniqueCanonicalIds.size)
+        for (chunk in uniqueCanonicalIds.chunked(SUPPRESSION_QUERY_CHUNK_SIZE)) {
+            for (reminder in reminderDao.getRemindersByIds(chunk)) {
+                existingById[reminder.reminderId.lowercase()] = reminder
+            }
         }
-        return reminderDao
-            .observeAllRemindersWithSchedules()
-            .first()
-            .asSequence()
-            .map { it.reminder }
-            .filter { it.reminderId.lowercase() in uniqueCanonicalIds }
-            .associateBy { it.reminderId.lowercase() }
+        return existingById
     }
 
     private fun filterAndDeduplicateExtractedReminders(

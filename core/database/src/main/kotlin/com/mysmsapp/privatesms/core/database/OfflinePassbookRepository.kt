@@ -312,11 +312,14 @@ class OfflinePassbookRepository
             logger.info("passbook_delta_persisted", mapOf("status" to "ok"))
         }
 
+        @Suppress("LongParameterList")
         suspend fun persistComputedLedger(
             messages: List<PassbookSmsRecord>,
             summary: MonthlyPassbookSummary,
             nowMillis: Long = System.currentTimeMillis(),
             clearExistingDerived: Boolean = false,
+            suppressedSmsIds: Set<String>? = null,
+            pruneHiddenSuppressed: Boolean = true,
         ) {
             val smsEntities =
                 messages.map { sms ->
@@ -334,13 +337,25 @@ class OfflinePassbookRepository
 
             val (accountEntities, txnEntities, reminderEntities) = mapDerivedEntities(summary, nowMillis)
 
-            dao.replaceDerivedSnapshot(
-                messages = smsEntities,
-                accounts = accountEntities,
-                transactions = txnEntities,
-                reminders = reminderEntities,
-                clearExistingDerived = clearExistingDerived,
-            )
+            if (suppressedSmsIds == null && pruneHiddenSuppressed) {
+                dao.replaceDerivedSnapshot(
+                    messages = smsEntities,
+                    accounts = accountEntities,
+                    transactions = txnEntities,
+                    reminders = reminderEntities,
+                    clearExistingDerived = clearExistingDerived,
+                )
+            } else {
+                dao.replaceDerivedSnapshot(
+                    messages = smsEntities,
+                    accounts = accountEntities,
+                    transactions = txnEntities,
+                    reminders = reminderEntities,
+                    clearExistingDerived = clearExistingDerived,
+                    precomputedSuppressedIds = suppressedSmsIds,
+                    pruneHiddenSuppressed = pruneHiddenSuppressed,
+                )
+            }
             logger.info("passbook_snapshot_persisted", mapOf("status" to "ok"))
         }
 
