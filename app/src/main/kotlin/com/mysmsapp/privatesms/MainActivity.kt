@@ -271,6 +271,7 @@ import com.mysmsapp.privatesms.feature.settings.VaultPinSheet
 import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesStore
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -3524,28 +3525,38 @@ class MainActivity : FragmentActivity() {
         isAppLockEnabled: Boolean,
         isAuthStateHydrated: Boolean,
     ) {
-        if (!isAuthStateHydrated || isAppLockEnabled) {
+        fun failClosed() {
             ConversationShortcutManager.clearAllShortcuts(this)
             InboxUnreadWidgetProvider.requestRefresh(this)
+        }
+        if (!isAuthStateHydrated || isAppLockEnabled) {
+            failClosed()
             return
         }
-        val db = runCatching { privateSmsDatabase.get() }.getOrNull()
+        val db =
+            runCatching { privateSmsDatabase.get() }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrNull()
+                ?: return failClosed()
         val vaultedThreads =
-            runCatching { db?.vaultTrashDao()?.getAllVaultedThreads().orEmpty() }.getOrDefault(emptyList())
+            runCatching { db.vaultTrashDao().getAllVaultedThreads() }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrNull()
+                ?: return failClosed()
+        val matcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao())
+        val blockSnapshot =
+            runCatching { matcher.loadCompiledSnapshot() }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrNull()
+                ?: return failClosed()
         val vaultedIds = vaultedThreads.mapTo(HashSet()) { it.threadId }
         val vaultedAddresses =
             vaultedThreads
                 .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey).ifEmpty { null } }
                 .toHashSet()
-        val matcher = runCatching { db?.blockRuleDao()?.let(::BlockRuleMatcher) }.getOrNull()
-        val blockedThreadKeys = HashSet<String>()
-        if (matcher != null) {
-            for (thread in threads) {
-                val blocked =
-                    runCatching { matcher.isBlocked(thread.senderAddress, thread.snippet) }.getOrDefault(false)
-                if (blocked) blockedThreadKeys += thread.threadKey
-            }
-        }
         val candidates =
             ConversationShortcutManager.selectCandidates(
                 threads = threads,
@@ -3553,7 +3564,9 @@ class MainActivity : FragmentActivity() {
                 isAuthStateHydrated = true,
                 vaultedThreadIds = vaultedIds,
                 vaultedNormalizedAddresses = vaultedAddresses,
-                isBlocked = { it.threadKey in blockedThreadKeys },
+                isBlocked = { thread ->
+                    matcher.isBlocked(blockSnapshot, thread.senderAddress, thread.snippet)
+                },
             )
         ConversationShortcutManager.syncDynamicShortcuts(
             context = this,

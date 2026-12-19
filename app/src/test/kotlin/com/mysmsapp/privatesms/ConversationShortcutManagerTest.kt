@@ -2,8 +2,12 @@ package com.mysmsapp.privatesms
 
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ShortcutManager
 import android.os.Build
+import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -154,6 +158,59 @@ class ConversationShortcutManagerTest {
             ),
         )
     }
+
+    @Test
+    fun clearAllShortcutsRemovesChatAndConvShortcutsAndDisablesPinnedShortcuts() {
+        val shortcutManager = context.getSystemService(ShortcutManager::class.java)!!
+        val dynamicChat = buildTestShortcut(id = "chat_dyn_1", label = "Alice Dynamic", longLived = true)
+        val dynamicConv = buildTestShortcut(id = "conv_dyn_1", label = "Bob Dynamic", longLived = true)
+        val pinnedChat = buildTestShortcut(id = "chat_pin_1", label = "Alice Pinned")
+        val pinnedConv = buildTestShortcut(id = "conv_pin_1", label = "Bob Pinned")
+        val otherPinned = buildTestShortcut(id = "other_9999", label = "Compose")
+
+        ShortcutManagerCompat.pushDynamicShortcut(context, dynamicChat)
+        ShortcutManagerCompat.pushDynamicShortcut(context, dynamicConv)
+        ShortcutManagerCompat.requestPinShortcut(context, pinnedChat, null)
+        ShortcutManagerCompat.requestPinShortcut(context, pinnedConv, null)
+        ShortcutManagerCompat.requestPinShortcut(context, otherPinned, null)
+
+        ConversationShortcutManager.clearAllShortcuts(context)
+
+        assertTrue(ShortcutManagerCompat.getDynamicShortcuts(context).isEmpty())
+
+        // In Robolectric's ShadowShortcutManager, disabled pinned shortcuts are moved into
+        // disabledPinnedShortcuts, causing subsequent requestPinShortcut calls for those IDs
+        // to throw IllegalArgumentException while active pinned shortcuts continue to succeed.
+        assertTrue(
+            "chat_ pinned shortcut must be disabled by clearAllShortcuts",
+            runCatching {
+                shortcutManager.requestPinShortcut(pinnedChat.toShortcutInfo(), null)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            "conv_ pinned shortcut must be disabled by clearAllShortcuts",
+            runCatching {
+                shortcutManager.requestPinShortcut(pinnedConv.toShortcutInfo(), null)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            "Non-conversation pinned shortcut should remain active",
+            shortcutManager.requestPinShortcut(otherPinned.toShortcutInfo(), null),
+        )
+    }
+
+    private fun buildTestShortcut(
+        id: String,
+        label: String,
+        longLived: Boolean = false,
+    ): ShortcutInfoCompat =
+        ShortcutInfoCompat
+            .Builder(context, id)
+            .setShortLabel(label)
+            .setIcon(IconCompat.createWithResource(context, android.R.drawable.sym_action_chat))
+            .setIntent(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW))
+            .setLongLived(longLived)
+            .build()
 
     private fun sampleThread(
         threadId: Long,

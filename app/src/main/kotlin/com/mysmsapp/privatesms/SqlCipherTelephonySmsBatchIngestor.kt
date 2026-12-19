@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms
 
-import android.content.Context
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
@@ -25,7 +24,6 @@ import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
-import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.Locale
@@ -61,11 +59,9 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val threadTriageStateDao: ThreadTriageStateDao? = null,
-    private val onInboxUpdated: (() -> Unit)? = null,
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
-        @ApplicationContext context: Context,
         scopedInboxRepository: ScopedInboxRepository,
         offlinePassbookRepository: OfflinePassbookRepository,
         scheduleCoordinator: DirectBootScheduleCoordinator,
@@ -84,7 +80,6 @@ class SqlCipherTelephonySmsBatchIngestor(
         contactsResolver = contactsResolver,
         activeSimProvider = activeSimProvider,
         threadTriageStateDao = threadTriageStateDao,
-        onInboxUpdated = { InboxUnreadWidgetProvider.requestRefresh(context) },
     )
 
     private val passbookDirty = AtomicBoolean(false)
@@ -121,7 +116,6 @@ class SqlCipherTelephonySmsBatchIngestor(
         recordPassbookDirtyState(evaluated, previouslyFinancialSmsIds)
         autoUnarchiveThreadsForNewMessages(visibleMessages, nowMs)
         extractSmartCards(evaluated, nowMs)
-        onInboxUpdated?.invoke()
         return decisionById
     }
 

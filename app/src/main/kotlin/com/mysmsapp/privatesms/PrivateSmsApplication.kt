@@ -12,6 +12,7 @@ import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
 import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorkerFactory
@@ -20,6 +21,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import dagger.Lazy
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +30,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Provider
 
@@ -59,6 +62,9 @@ class PrivateSmsApplication :
     @Inject
     lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
 
+    @Inject
+    lateinit var backgroundInboxSorter: Lazy<BackgroundInboxSorter>
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -79,6 +85,8 @@ class PrivateSmsApplication :
         }
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val appLockObserverStarted = AtomicBoolean(false)
+    private val inboxThreadsObserverStarted = AtomicBoolean(false)
 
     private val userUnlockedReceiver =
         object : BroadcastReceiver() {
@@ -90,6 +98,8 @@ class PrivateSmsApplication :
                     if (::onboardingStateStoreProvider.isInitialized) {
                         runCatching { onboardingStateStoreProvider.get() }
                     }
+                    startAppLockWidgetObserverIfNeeded()
+                    startInboxThreadsWidgetObserverIfNeeded()
                     applicationScope.launch {
                         runCatching {
                             scheduleCoordinator.reconcileAll(ReconcileReason.USER_UNLOCKED)
@@ -139,14 +149,28 @@ class PrivateSmsApplication :
                     }
                 }
             }
+            startAppLockWidgetObserverIfNeeded()
+            startInboxThreadsWidgetObserverIfNeeded()
         }
         registerUserUnlockedHydrationReceiver()
         DatabaseDataErasureNotifier.registerListener {
             InboxUnreadWidgetProvider.clearWidgetsForErasure(this)
             ConversationShortcutManager.clearAllShortcuts(this)
         }
-        if (::vaultAuthSessionManager.isInitialized) {
+        if (::scheduleCoordinator.isInitialized) {
             applicationScope.launch {
+                runCatching {
+                    scheduleCoordinator.reconcileAll(ReconcileReason.APP_STARTUP)
+                }
+            }
+        }
+    }
+
+    private fun startAppLockWidgetObserverIfNeeded() {
+        if (!::vaultAuthSessionManager.isInitialized) return
+        if (!appLockObserverStarted.compareAndSet(false, true)) return
+        applicationScope.launch {
+            runCatching {
                 vaultAuthSessionManager
                     .get()
                     .isAppLockEnabled
@@ -157,13 +181,28 @@ class PrivateSmsApplication :
                         }
                         InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
                     }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                appLockObserverStarted.set(false)
             }
         }
-        if (::scheduleCoordinator.isInitialized) {
-            applicationScope.launch {
-                runCatching {
-                    scheduleCoordinator.reconcileAll(ReconcileReason.APP_STARTUP)
-                }
+    }
+
+    private fun startInboxThreadsWidgetObserverIfNeeded() {
+        if (!::backgroundInboxSorter.isInitialized) return
+        if (!inboxThreadsObserverStarted.compareAndSet(false, true)) return
+        applicationScope.launch {
+            runCatching {
+                backgroundInboxSorter
+                    .get()
+                    .threads
+                    .drop(1)
+                    .collect {
+                        InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+                inboxThreadsObserverStarted.set(false)
             }
         }
     }

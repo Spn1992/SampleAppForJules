@@ -14,6 +14,7 @@ import java.util.Locale
 
 internal const val MAX_DYNAMIC_CONVERSATION_SHORTCUTS = 4
 internal const val LAUNCHER_CONVERSATION_SHORTCUT_PREFIX = "chat_"
+private const val NOTIFICATION_CONVERSATION_SHORTCUT_PREFIX = "conv_"
 private const val SHORTCUT_HASH_HEX_LENGTH = 16
 
 internal data class ConversationShortcutCandidate(
@@ -173,6 +174,10 @@ internal object ConversationShortcutManager {
     }
 
     fun clearAllShortcuts(context: Context) {
+        val isConversationShortcutId: (String) -> Boolean = { id ->
+            id.startsWith(LAUNCHER_CONVERSATION_SHORTCUT_PREFIX) ||
+                id.startsWith(NOTIFICATION_CONVERSATION_SHORTCUT_PREFIX)
+        }
         runCatching {
             val launcherIds =
                 ShortcutManagerCompat
@@ -180,10 +185,28 @@ internal object ConversationShortcutManager {
                         context,
                         ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED,
                     ).map { it.id }
-                    .filter { it.startsWith(LAUNCHER_CONVERSATION_SHORTCUT_PREFIX) }
+                    .filter(isConversationShortcutId)
             if (launcherIds.isNotEmpty()) {
                 ShortcutManagerCompat.removeLongLivedShortcuts(context, launcherIds)
             }
+        }
+        runCatching {
+            val pinnedIds =
+                ShortcutManagerCompat
+                    .getShortcuts(
+                        context,
+                        ShortcutManagerCompat.FLAG_MATCH_PINNED,
+                    ).map { it.id }
+                    .filter(isConversationShortcutId)
+            if (pinnedIds.isNotEmpty()) {
+                ShortcutManagerCompat.disableShortcuts(
+                    context,
+                    pinnedIds,
+                    context.getString(R.string.widget_locked_title),
+                )
+            }
+        }
+        runCatching {
             ShortcutManagerCompat.removeAllDynamicShortcuts(context)
         }
     }
