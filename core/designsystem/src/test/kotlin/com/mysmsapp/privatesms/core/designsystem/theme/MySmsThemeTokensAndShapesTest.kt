@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.designsystem.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
@@ -167,5 +168,20 @@ class MySmsThemeTokensAndShapesTest {
         assertEquals(RoundedCornerShape(28.dp), capturedShapes?.extraLarge)
         assertEquals(Color.Black, capturedSurfaceLowest)
         assertEquals(Color.Black, capturedSchemeSurface)
+    }
+
+    @Test
+    fun `topOnly preserves top corners and zeroes bottom corners`() {
+        val topOnlyExtraLarge = MySmsShapes.extraLarge.topOnly()
+        assertEquals(MySmsShapes.extraLarge.topStart, topOnlyExtraLarge.topStart)
+        assertEquals(MySmsShapes.extraLarge.topEnd, topOnlyExtraLarge.topEnd)
+        assertEquals(ZeroCornerSize, topOnlyExtraLarge.bottomStart)
+        assertEquals(ZeroCornerSize, topOnlyExtraLarge.bottomEnd)
+
+        val topOnlyLarge = MySmsShapes.large.topOnly()
+        assertEquals(MySmsShapes.large.topStart, topOnlyLarge.topStart)
+        assertEquals(MySmsShapes.large.topEnd, topOnlyLarge.topEnd)
+        assertEquals(ZeroCornerSize, topOnlyLarge.bottomStart)
+        assertEquals(ZeroCornerSize, topOnlyLarge.bottomEnd)
     }
 }

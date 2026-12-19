@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -20,7 +19,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -41,7 +39,7 @@ fun MySmsModalDialog(
     securePolicy: SecureFlagPolicy = SecureFlagPolicy.Inherit,
     fullScreen: Boolean = false,
     testTag: String? = null,
-    shape: Shape = if (fullScreen) RectangleShape else RoundedCornerShape(24.dp),
+    shape: Shape = if (fullScreen) RectangleShape else MaterialTheme.shapes.extraLarge,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     content: @Composable () -> Unit,
