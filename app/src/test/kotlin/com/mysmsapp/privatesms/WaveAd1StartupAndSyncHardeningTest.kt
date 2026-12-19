@@ -89,38 +89,6 @@ class WaveAd1StartupAndSyncHardeningTest {
     }
 
     @Test
-    fun moveSingleMessageToTrash_passesCanonicalSingleRowUri_forSmsAndMms() =
-        runBlocking {
-            val dao = database.vaultTrashDao()
-            val smsId =
-                dao.insertMessageMeta(
-                    sampleMeta(providerId = 42L, protocol = MessageProtocol.SMS, threadId = 10L, address = "+15550001"),
-                )
-            val mmsId =
-                dao.insertMessageMeta(
-                    sampleMeta(providerId = 99L, protocol = MessageProtocol.MMS, threadId = 11L, address = "+15550002"),
-                )
-
-            val reconciledUris = mutableListOf<String>()
-            val resolvedSms =
-                resolveSingleMessageMetaIdForTrash(
-                    messageId = "sms:42",
-                    vaultTrashDao = dao,
-                    reconcileSingleUri = { uri -> reconciledUris += uri },
-                )
-            val resolvedMms =
-                resolveSingleMessageMetaIdForTrash(
-                    messageId = "mms:99",
-                    vaultTrashDao = dao,
-                    reconcileSingleUri = { uri -> reconciledUris += uri },
-                )
-
-            assertEquals(smsId, resolvedSms)
-            assertEquals(mmsId, resolvedMms)
-            assertEquals(listOf("content://sms/42", "content://mms/99"), reconciledUris)
-        }
-
-    @Test
     fun resolveConversationMetaIdsBounded_isolatesThreadIdFromSharedSender_andSkipsFullReconcileWhenPresent() =
         runBlocking {
             val vaultDao = database.vaultTrashDao()

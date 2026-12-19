@@ -5,10 +5,8 @@ import android.net.Uri
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
-import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.MessageProtocol
-import com.mysmsapp.privatesms.core.model.MessageStorageState
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -226,18 +224,6 @@ internal class ResumeSyncCoordinator(
             lastReconciledFingerprint.set(fingerprint)
         }
     }
-}
-
-internal suspend fun resolveSingleMessageMetaIdForTrash(
-    messageId: String,
-    vaultTrashDao: VaultTrashDao,
-    reconcileSingleUri: suspend (String) -> Unit,
-): Long? {
-    val (protocol, providerId) = parseCanonicalProviderMessageId(messageId) ?: return null
-    val canonicalUri = buildCanonicalProviderMessageUri(protocol, providerId) ?: return null
-    runCatching { reconcileSingleUri(canonicalUri) }
-    val meta = vaultTrashDao.findByProviderMessage(protocol, providerId)
-    return meta?.takeIf { it.storageState == MessageStorageState.PROVIDER_BACKED }?.messageMetaId
 }
 
 internal suspend fun resolveConversationMetaIdsBounded(

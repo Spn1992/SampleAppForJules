@@ -53,59 +53,6 @@ internal fun threadMatchesInboxFilter(
     return tabMatches && (!unreadOnly || thread.isUnread)
 }
 
-internal suspend fun loadStarredMessageThreadIndex(
-    starredMessageDao: StarredMessageDao,
-    boundedMessageQueryDao: BoundedMessageQueryDao,
-    pageSize: Int = BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT,
-): StarredMessageThreadIndex {
-    if (starredMessageDao.getStarredMessageIds().isEmpty()) {
-        return StarredMessageThreadIndex.Empty
-    }
-    val effectivePageSize = pageSize.coerceAtLeast(1)
-    val threadIds = LinkedHashSet<Long>()
-    val fallbackAddresses = LinkedHashSet<String>()
-    var cursorTimestamp: Long? = null
-    var cursorMetaId = Long.MAX_VALUE
-
-    while (true) {
-        val page =
-            boundedMessageQueryDao.queryProviderBackedFilteredPage(
-                starredOnly = true,
-                cursorTimestampMillis = cursorTimestamp,
-                cursorMessageMetaId = cursorMetaId,
-                limit = effectivePageSize,
-            )
-        if (page.isEmpty()) break
-        accumulateStarredPage(page, threadIds, fallbackAddresses)
-        if (page.size < effectivePageSize) break
-        val last = page.last()
-        cursorTimestamp = last.timestampMillis
-        cursorMetaId = last.messageMetaId
-    }
-
-    return StarredMessageThreadIndex(
-        threadIds = threadIds,
-        fallbackAddresses = fallbackAddresses,
-    )
-}
-
-private fun accumulateStarredPage(
-    page: List<MessageMetaEntity>,
-    threadIds: MutableSet<Long>,
-    fallbackAddresses: MutableSet<String>,
-) {
-    for (meta in page) {
-        if (meta.threadId > 0L) {
-            threadIds += meta.threadId
-        } else {
-            val normalized = meta.address.trim().lowercase()
-            if (normalized.isNotEmpty()) {
-                fallbackAddresses += normalized
-            }
-        }
-    }
-}
-
 internal fun parseCanonicalProviderMessageId(messageId: String): Pair<MessageProtocol, Long>? {
     val trimmed = messageId.trim()
     val (protocol, providerId) =

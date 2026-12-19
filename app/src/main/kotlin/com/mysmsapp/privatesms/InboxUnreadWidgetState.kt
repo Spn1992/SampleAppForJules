@@ -1,0 +1,333 @@
+package com.mysmsapp.privatesms
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.view.View
+import android.widget.RemoteViews
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.feature.compose.ComposeDestination
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+internal const val MAX_WIDGET_UNREAD_ROWS = 5
+private const val WIDGET_BADGE_MAX_DISPLAY = 99
+private const val WIDGET_COMPOSE_REQUEST_CODE = 7100
+private const val WIDGET_OPEN_APP_REQUEST_CODE = 7101
+private const val WIDGET_ROW_REQUEST_CODE_BASE = 7200
+private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
+
+internal data class InboxWidgetRow(
+    val threadKey: String,
+    val threadId: Long,
+    val senderAddress: String,
+    val displayTitle: String,
+    val snippet: String,
+    val timestampEpochMs: Long,
+    val unreadCount: Int,
+)
+
+internal sealed interface InboxUnreadWidgetState {
+    data object Locked : InboxUnreadWidgetState
+
+    data object Empty : InboxUnreadWidgetState
+
+    data class Content(
+        val totalUnreadThreads: Int,
+        val rows: List<InboxWidgetRow>,
+    ) : InboxUnreadWidgetState
+}
+
+internal suspend fun loadInboxUnreadWidgetState(
+    isUserUnlocked: Boolean,
+    authSessionManager: VaultAuthSessionManager,
+    inboxThreadSummaryDao: InboxThreadSummaryDao,
+    privacyFilter: MessageNotificationPrivacyFilter,
+    contactsResolver: ContactsResolver = EmptyContactsResolver,
+): InboxUnreadWidgetState {
+    if (!isUserUnlocked) return InboxUnreadWidgetState.Locked
+    authSessionManager.awaitHydration()
+    val mustRedact =
+        !authSessionManager.isAuthStateHydrated.value ||
+            authSessionManager.isAppLockEnabled.value ||
+            authSessionManager.hasPinStorageReadError.value
+    if (mustRedact) return InboxUnreadWidgetState.Locked
+
+    val unreadSummaries =
+        inboxThreadSummaryDao
+            .getAll()
+            .filter { it.unreadCount > 0 && it.senderAddress.isNotBlank() }
+            .sortedByDescending { it.timestampEpochMs }
+
+    val visibleUnread =
+        filterVisibleUnreadSummaries(
+            unreadSummaries = unreadSummaries,
+            privacyFilter = privacyFilter,
+        )
+    if (visibleUnread.isEmpty()) return InboxUnreadWidgetState.Empty
+
+    val topRows = visibleUnread.take(MAX_WIDGET_UNREAD_ROWS)
+    val resolvedContacts =
+        runCatching {
+            contactsResolver.lookupBatchByPhoneNumbers(topRows.map { it.senderAddress })
+        }.getOrDefault(emptyMap())
+
+    val rows =
+        topRows.map { entity ->
+            val title =
+                resolvedContacts[entity.senderAddress]
+                    ?.displayName
+                    ?.trim()
+                    .orEmpty()
+                    .ifBlank { entity.senderAddress }
+            InboxWidgetRow(
+                threadKey = entity.threadKey,
+                threadId = entity.threadId,
+                senderAddress = entity.senderAddress,
+                displayTitle = title,
+                snippet = entity.snippet.trim(),
+                timestampEpochMs = entity.timestampEpochMs,
+                unreadCount = entity.unreadCount,
+            )
+        }
+    return InboxUnreadWidgetState.Content(
+        totalUnreadThreads = visibleUnread.size,
+        rows = rows,
+    )
+}
+
+private suspend fun filterVisibleUnreadSummaries(
+    unreadSummaries: List<InboxThreadSummaryEntity>,
+    privacyFilter: MessageNotificationPrivacyFilter,
+): List<InboxThreadSummaryEntity> {
+    val visible = ArrayList<InboxThreadSummaryEntity>(unreadSummaries.size)
+    for (entity in unreadSummaries) {
+        val canonicalUri = buildSummaryCanonicalMessageUri(entity)
+        val allowed =
+            privacyFilter.shouldPostIncomingNotification(
+                threadId = entity.threadId.takeIf { it > 0L },
+                senderAddress = entity.senderAddress,
+                providerMessageUri = canonicalUri,
+                messageBody = entity.snippet,
+            )
+        if (allowed) {
+            visible += entity
+        }
+    }
+    return visible
+}
+
+private fun buildSummaryCanonicalMessageUri(entity: InboxThreadSummaryEntity): String? {
+    if (entity.latestMessageRowId <= 0L) return null
+    val protocol = if (entity.latestMessageIsMms) MessageProtocol.MMS else MessageProtocol.SMS
+    return buildCanonicalProviderMessageUri(protocol, entity.latestMessageRowId)
+}
+
+internal object InboxUnreadWidgetRenderer {
+    private val rowViewIds: List<WidgetRowViewIds> =
+        listOf(
+            WidgetRowViewIds(
+                containerId = R.id.widget_row_0,
+                senderId = R.id.widget_row_0_sender,
+                timeId = R.id.widget_row_0_time,
+                badgeId = R.id.widget_row_0_badge,
+                snippetId = R.id.widget_row_0_snippet,
+            ),
+            WidgetRowViewIds(
+                containerId = R.id.widget_row_1,
+                senderId = R.id.widget_row_1_sender,
+                timeId = R.id.widget_row_1_time,
+                badgeId = R.id.widget_row_1_badge,
+                snippetId = R.id.widget_row_1_snippet,
+            ),
+            WidgetRowViewIds(
+                containerId = R.id.widget_row_2,
+                senderId = R.id.widget_row_2_sender,
+                timeId = R.id.widget_row_2_time,
+                badgeId = R.id.widget_row_2_badge,
+                snippetId = R.id.widget_row_2_snippet,
+            ),
+            WidgetRowViewIds(
+                containerId = R.id.widget_row_3,
+                senderId = R.id.widget_row_3_sender,
+                timeId = R.id.widget_row_3_time,
+                badgeId = R.id.widget_row_3_badge,
+                snippetId = R.id.widget_row_3_snippet,
+            ),
+            WidgetRowViewIds(
+                containerId = R.id.widget_row_4,
+                senderId = R.id.widget_row_4_sender,
+                timeId = R.id.widget_row_4_time,
+                badgeId = R.id.widget_row_4_badge,
+                snippetId = R.id.widget_row_4_snippet,
+            ),
+        )
+
+    fun buildRemoteViews(
+        context: Context,
+        state: InboxUnreadWidgetState,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): RemoteViews {
+        val views = RemoteViews(context.packageName, R.layout.widget_inbox_unread)
+        val openAppPendingIntent = buildOpenAppPendingIntent(context)
+        views.setOnClickPendingIntent(R.id.widget_title, openAppPendingIntent)
+        views.setOnClickPendingIntent(R.id.widget_locked_container, openAppPendingIntent)
+        views.setOnClickPendingIntent(R.id.widget_empty_container, openAppPendingIntent)
+
+        clearAllRowSlots(views)
+        when (state) {
+            InboxUnreadWidgetState.Locked -> bindLockedState(views)
+            InboxUnreadWidgetState.Empty -> bindEmptyState(context, views)
+            is InboxUnreadWidgetState.Content -> bindContentState(context, views, state, nowEpochMs)
+        }
+        return views
+    }
+
+    private fun bindLockedState(views: RemoteViews) {
+        views.setViewVisibility(R.id.widget_locked_container, View.VISIBLE)
+        views.setViewVisibility(R.id.widget_empty_container, View.GONE)
+        views.setViewVisibility(R.id.widget_rows_container, View.GONE)
+        views.setViewVisibility(R.id.widget_unread_count_badge, View.GONE)
+        views.setViewVisibility(R.id.widget_compose_button, View.GONE)
+    }
+
+    private fun bindEmptyState(
+        context: Context,
+        views: RemoteViews,
+    ) {
+        views.setViewVisibility(R.id.widget_locked_container, View.GONE)
+        views.setViewVisibility(R.id.widget_empty_container, View.VISIBLE)
+        views.setViewVisibility(R.id.widget_rows_container, View.GONE)
+        views.setViewVisibility(R.id.widget_unread_count_badge, View.GONE)
+        views.setViewVisibility(R.id.widget_compose_button, View.VISIBLE)
+        views.setOnClickPendingIntent(R.id.widget_compose_button, buildComposePendingIntent(context))
+    }
+
+    private fun bindContentState(
+        context: Context,
+        views: RemoteViews,
+        state: InboxUnreadWidgetState.Content,
+        nowEpochMs: Long,
+    ) {
+        views.setViewVisibility(R.id.widget_locked_container, View.GONE)
+        views.setViewVisibility(R.id.widget_empty_container, View.GONE)
+        views.setViewVisibility(R.id.widget_rows_container, View.VISIBLE)
+        views.setViewVisibility(R.id.widget_compose_button, View.VISIBLE)
+        views.setOnClickPendingIntent(R.id.widget_compose_button, buildComposePendingIntent(context))
+
+        val totalUnreadText = formatWidgetBadgeCount(context, state.totalUnreadThreads)
+        views.setTextViewText(R.id.widget_unread_count_badge, totalUnreadText)
+        views.setViewVisibility(R.id.widget_unread_count_badge, View.VISIBLE)
+
+        val limitedRows = state.rows.take(rowViewIds.size)
+        limitedRows.forEachIndexed { index, row ->
+            val ids = rowViewIds[index]
+            views.setViewVisibility(ids.containerId, View.VISIBLE)
+            views.setTextViewText(ids.senderId, row.displayTitle)
+            views.setTextViewText(ids.snippetId, row.snippet)
+            views.setTextViewText(ids.timeId, formatWidgetTimestamp(row.timestampEpochMs, nowEpochMs))
+            views.setTextViewText(ids.badgeId, formatWidgetBadgeCount(context, row.unreadCount))
+            views.setOnClickPendingIntent(
+                ids.containerId,
+                buildConversationPendingIntent(context, row, index),
+            )
+        }
+    }
+
+    private fun clearAllRowSlots(views: RemoteViews) {
+        for (ids in rowViewIds) {
+            views.setViewVisibility(ids.containerId, View.GONE)
+            views.setTextViewText(ids.senderId, "")
+            views.setTextViewText(ids.snippetId, "")
+            views.setTextViewText(ids.timeId, "")
+            views.setTextViewText(ids.badgeId, "")
+        }
+    }
+
+    internal fun buildComposeIntent(context: Context): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(ComposeDestination.EXTRA_OPEN_COMPOSE, true)
+        }
+
+    internal fun buildConversationIntent(
+        context: Context,
+        row: InboxWidgetRow,
+    ): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
+            putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, row.threadId)
+            putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, row.senderAddress)
+        }
+
+    private fun buildOpenAppPendingIntent(context: Context): PendingIntent {
+        val intent =
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+        return PendingIntent.getActivity(
+            context,
+            WIDGET_OPEN_APP_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    private fun buildComposePendingIntent(context: Context): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            WIDGET_COMPOSE_REQUEST_CODE,
+            buildComposeIntent(context),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private fun buildConversationPendingIntent(
+        context: Context,
+        row: InboxWidgetRow,
+        index: Int,
+    ): PendingIntent =
+        PendingIntent.getActivity(
+            context,
+            WIDGET_ROW_REQUEST_CODE_BASE + index,
+            buildConversationIntent(context, row),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+    private data class WidgetRowViewIds(
+        val containerId: Int,
+        val senderId: Int,
+        val timeId: Int,
+        val badgeId: Int,
+        val snippetId: Int,
+    )
+}
+
+private fun formatWidgetBadgeCount(
+    context: Context,
+    count: Int,
+): String =
+    if (count > WIDGET_BADGE_MAX_DISPLAY) {
+        context.getString(R.string.widget_unread_overflow)
+    } else {
+        count.coerceAtLeast(1).toString()
+    }
+
+private fun formatWidgetTimestamp(
+    timestampEpochMs: Long,
+    nowEpochMs: Long,
+): String {
+    if (timestampEpochMs <= 0L) return ""
+    val pattern = if (nowEpochMs - timestampEpochMs < MILLIS_PER_DAY) "HH:mm" else "MMM d"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(timestampEpochMs))
+}

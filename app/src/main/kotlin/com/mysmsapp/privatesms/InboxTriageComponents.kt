@@ -691,10 +691,10 @@ private fun MoveToScopeOptionCard(
             },
         border =
             BorderStroke(
-                width = 1.dp,
+                width = if (selected) 1.5.dp else 1.dp,
                 color =
                     if (selected) {
-                        MaterialTheme.colorScheme.primaryContainer
+                        MaterialTheme.colorScheme.primary
                     } else {
                         extended.controlBorder
                     },

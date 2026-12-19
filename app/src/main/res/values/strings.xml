@@ -283,4 +283,16 @@
     <string name="database_recovery_confirm_body">This removes the unreadable local storage file and creates a new encryption key. Your device\'s SMS and MMS messages stay safe and will not be deleted.</string>
     <string name="database_recovery_confirm_action">Reset storage</string>
     <string name="database_recovery_reset_failed_fallback">Storage reset failed unexpectedly.</string>
+
+    <!-- Home screen unread inbox widget -->
+    <string name="widget_unread_inbox_label">Unread Inbox</string>
+    <string name="widget_unread_inbox_description">View up to 5 recent unread conversations and compose a new message.</string>
+    <string name="widget_unread_inbox_title">Unread messages</string>
+    <string name="widget_compose_action">Compose</string>
+    <string name="widget_compose_action_cd">Compose a new message</string>
+    <string name="widget_empty_title">All caught up</string>
+    <string name="widget_empty_subtitle">No unread conversations right now</string>
+    <string name="widget_locked_title">App Lock enabled</string>
+    <string name="widget_locked_subtitle">Tap to unlock and view unread messages</string>
+    <string name="widget_unread_overflow">99+</string>
 </resources>

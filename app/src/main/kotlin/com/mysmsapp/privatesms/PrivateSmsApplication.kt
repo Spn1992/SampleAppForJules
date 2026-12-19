@@ -9,7 +9,9 @@ import android.os.UserManager
 import androidx.core.content.ContextCompat
 import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorker
 import com.mysmsapp.privatesms.core.telephony.TrashPurgeWorkerFactory
@@ -21,6 +23,7 @@ import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.concurrent.Executor
@@ -52,6 +55,9 @@ class PrivateSmsApplication :
 
     @Inject
     lateinit var mmsColdStartRecoveryCoordinator: Lazy<MmsColdStartRecoveryCoordinator>
+
+    @Inject
+    lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
 
     override val workManagerConfiguration: Configuration
         get() {
@@ -93,6 +99,7 @@ class PrivateSmsApplication :
                                 mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
                             }
                         }
+                        InboxUnreadWidgetProvider.requestRefresh(context)
                     }
                     val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
                     if (dirsToSweep.isNotEmpty()) {
@@ -134,6 +141,24 @@ class PrivateSmsApplication :
             }
         }
         registerUserUnlockedHydrationReceiver()
+        DatabaseDataErasureNotifier.registerListener {
+            InboxUnreadWidgetProvider.clearWidgetsForErasure(this)
+            ConversationShortcutManager.clearAllShortcuts(this)
+        }
+        if (::vaultAuthSessionManager.isInitialized) {
+            applicationScope.launch {
+                vaultAuthSessionManager
+                    .get()
+                    .isAppLockEnabled
+                    .drop(1)
+                    .collect { appLockEnabled ->
+                        if (appLockEnabled) {
+                            ConversationShortcutManager.clearAllShortcuts(this@PrivateSmsApplication)
+                        }
+                        InboxUnreadWidgetProvider.requestRefresh(this@PrivateSmsApplication)
+                    }
+            }
+        }
         if (::scheduleCoordinator.isInitialized) {
             applicationScope.launch {
                 runCatching {
