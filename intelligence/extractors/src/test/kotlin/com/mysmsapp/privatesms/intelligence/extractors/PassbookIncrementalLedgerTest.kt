@@ -269,4 +269,200 @@ class PassbookIncrementalLedgerTest {
             persistedReminders[reminder.reminderId] = reminder
         }
     }
+
+    @Test
+    fun `requiresFullRebuildForOutOfOrderDelta catches out-of-order mandates even when account timestamps are pre-mutated`() {
+        val engine = PassbookLedgerEngine(IndianFinancialSmsExtractor())
+        val baseTime = 1_793_500_000_000L
+        val hourMs = 60L * 60L * 1000L
+        val mandateRecord =
+            PassbookSmsRecord(
+                smsId = "sms:late-mandate",
+                senderAddress = "AX-HDFCBK-S",
+                body =
+                    "INR 499.00 will be debited from HDFC Bank A/c XX4821 on 02-Nov-2026 " +
+                        "for Netflix AutoPay mandate. UMN: nf456@hdfcbank.",
+                timestampEpochMillis = baseTime + hourMs,
+            )
+        val extraction = engine.extractDeltaCandidates(listOf(mandateRecord), alreadyGated = true)
+        val mandateTxn = extraction.extractedTransactions.single()
+
+        // 1. Even if a pre-mutated account timestamp was overwritten to match the mandate's own timestamp,
+        //    the 2-arg guard (<=) still forces a full rebuild.
+        assertTrue(
+            engine.requiresFullRebuildForOutOfOrderDelta(
+                extractedTransactions = listOf(mandateTxn),
+                maxPersistedTimestampMillis = mandateTxn.occurredAtEpochMillis,
+            ),
+        )
+
+        // 2. Account-aware overload with pre-mutated account (lastSmsId == mandateTxn.sourceSmsId)
+        //    forces a full rebuild instead of trusting the mutated account timestamp.
+        val preMutatedAccount =
+            com.mysmsapp.privatesms.core.model.FinancialAccountRef(
+                accountId = mandateTxn.accountId,
+                institution = mandateTxn.institution,
+                displayName = "${mandateTxn.institution} ··${mandateTxn.last4}",
+                accountKind = mandateTxn.accountKind,
+                last4 = mandateTxn.last4,
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = null,
+                lastSmsTimestampMillis = mandateTxn.occurredAtEpochMillis - 1_000L,
+                lastSmsId = mandateTxn.sourceSmsId,
+            )
+        assertTrue(
+            engine.requiresFullRebuildForOutOfOrderDelta(
+                extractedTransactions = listOf(mandateTxn),
+                persistedAccounts = listOf(preMutatedAccount),
+            ),
+        )
+
+        // 3. Authoritative maxPersistedTransactionTimestampMillis (from financial_transactions)
+        //    triggers rebuild for out-of-order mandates even when account watermark lags behind,
+        //    and returns false for normal strictly newer in-order mandates.
+        assertTrue(
+            engine.requiresFullRebuildForOutOfOrderDelta(
+                extractedTransactions = listOf(mandateTxn),
+                persistedAccounts = listOf(preMutatedAccount.copy(lastSmsId = "sms:older", lastSmsTimestampMillis = baseTime)),
+                maxPersistedTransactionTimestampMillis = baseTime + 5 * hourMs,
+            ),
+        )
+        assertEquals(
+            false,
+            engine.requiresFullRebuildForOutOfOrderDelta(
+                extractedTransactions = listOf(mandateTxn),
+                persistedAccounts = listOf(preMutatedAccount.copy(lastSmsId = "sms:older", lastSmsTimestampMillis = baseTime)),
+                maxPersistedTransactionTimestampMillis = baseTime,
+            ),
+        )
+    }
+
+    @Test
+    fun `reconcileIncrementalDelta prunes phantom account when duplicate UPI debit merges into bank debit`() {
+        val engine = PassbookLedgerEngine(IndianFinancialSmsExtractor())
+        val baseTime = 1_793_500_000_000L
+        val bankSms =
+            PassbookSmsRecord(
+                smsId = "sms:bank-1",
+                senderAddress = "AX-HDFCBK-S",
+                body =
+                    "INR 1,200.00 debited from HDFC Bank A/c XX4821 to Swiggy via UPI. " +
+                        "UPI Ref 634011220099. Avl Bal: INR 50,000.00.",
+                timestampEpochMillis = baseTime,
+            )
+        val upiAppSms =
+            PassbookSmsRecord(
+                smsId = "sms:gpay-1",
+                senderAddress = "QP-GPAYIN-S",
+                body = "You paid INR 1,200.00 to Swiggy via UPI. UPI Ref 634011220099.",
+                timestampEpochMillis = baseTime + 60_000L,
+            )
+
+        val initialSummary = engine.processCorpus(listOf(bankSms), referenceTimeEpochMillis = baseTime, alreadyGated = true)
+        val bankTxn = initialSummary.allTransactions.single()
+        val bankAccount = initialSummary.accounts.single()
+
+        val extraction = engine.extractDeltaCandidates(listOf(upiAppSms), alreadyGated = true)
+        val upiTxn = extraction.extractedTransactions.single()
+        assertTrue("Expected distinct accountId for unmerged UPI app SMS", upiTxn.accountId != bankAccount.accountId)
+
+        // Simulate a phantom account previously persisted for the unmerged UPI app debit
+        val phantomUpiAccount =
+            com.mysmsapp.privatesms.core.model.FinancialAccountRef(
+                accountId = upiTxn.accountId,
+                institution = upiTxn.institution,
+                displayName = "${upiTxn.institution} ··${upiTxn.last4}",
+                accountKind = upiTxn.accountKind,
+                last4 = upiTxn.last4,
+                reportedBalancePaise = null,
+                availableCreditLimitPaise = null,
+                lastSmsTimestampMillis = upiTxn.occurredAtEpochMillis,
+                lastSmsId = upiTxn.sourceSmsId,
+            )
+
+        val delta =
+            engine.reconcileIncrementalDelta(
+                extractedTransactions = extraction.extractedTransactions,
+                reconciliationCandidates = listOf(bankTxn),
+                existingAccountTransactions = listOf(bankTxn),
+                existingAccounts = listOf(bankAccount, phantomUpiAccount),
+                referenceTimeEpochMillis = upiSmsTime(upiTxn),
+            )
+
+        assertTrue("Duplicate UPI txn must be deleted", upiTxn.id in delta.deletedTransactionIds)
+        assertTrue("Orphaned phantom UPI account must be deleted", phantomUpiAccount.accountId in delta.deletedAccountIds)
+        assertTrue(
+            "Phantom account must not be re-upserted",
+            delta.upsertedAccounts.none { it.accountId == phantomUpiAccount.accountId },
+        )
+        assertEquals(bankTxn.id, delta.upsertedTransactions.single().id)
+        assertEquals(upiTxn.sourceSmsId, delta.upsertedTransactions.single().pairedSourceSmsId)
+    }
+
+    @Test
+    fun `reconcileIncrementalDelta re-opens unsuperseded EXPIRED upcoming mandate and supersedes within 48h window`() {
+        val engine = PassbookLedgerEngine(IndianFinancialSmsExtractor())
+        val baseTime = 1_793_500_000_000L // Nov 1 2026
+        val hourMs = 60L * 60L * 1000L
+
+        val mandateSms =
+            PassbookSmsRecord(
+                smsId = "sms:mandate-exp",
+                senderAddress = "AX-HDFCBK-S",
+                body =
+                    "INR 199.00 will be debited from HDFC Bank A/c XX4821 on 02-Nov-2026 " +
+                        "for Spotify India AutoPay mandate. UMN: sp123@hdfcbank.",
+                timestampEpochMillis = baseTime,
+            )
+        // First expire the mandate using a later reference time (> 48h after scheduled debit)
+        val expiredSummary =
+            engine.processCorpus(
+                messages = listOf(mandateSms),
+                referenceTimeEpochMillis = baseTime + 120 * hourMs,
+                alreadyGated = true,
+            )
+        val expiredMandate = expiredSummary.allTransactions.single()
+        assertEquals(com.mysmsapp.privatesms.core.model.MandateLifecycleStatus.EXPIRED, expiredMandate.mandateStatus)
+
+        // Late-arriving settled debit whose timestamp is within 48h of the mandate's scheduled debit
+        val lateSettledDebitSms =
+            PassbookSmsRecord(
+                smsId = "sms:settled-late",
+                senderAddress = "AX-HDFCBK-S",
+                body =
+                    "INR 199.00 debited from HDFC Bank A/c XX4821 to Spotify India via UPI. " +
+                        "UPI Ref 634011220777. Avl Bal: INR 44,801.00.",
+                timestampEpochMillis = baseTime + 24 * hourMs,
+            )
+        val extraction = engine.extractDeltaCandidates(listOf(lateSettledDebitSms), alreadyGated = true)
+        val delta =
+            engine.reconcileIncrementalDelta(
+                extractedTransactions = extraction.extractedTransactions,
+                reconciliationCandidates = listOf(expiredMandate),
+                existingAccountTransactions = listOf(expiredMandate),
+                existingAccounts = expiredSummary.accounts,
+                referenceTimeEpochMillis = baseTime + 120 * hourMs,
+            )
+
+        val updatedMandate = delta.upsertedTransactions.first { it.id == expiredMandate.id }
+        val settledTxn = delta.upsertedTransactions.first { it.sourceSmsId == "sms:settled-late" }
+        assertEquals(com.mysmsapp.privatesms.core.model.MandateLifecycleStatus.SUPERSEDED, updatedMandate.mandateStatus)
+        assertEquals(settledTxn.id, updatedMandate.supersededByTransactionId)
+        assertEquals(expiredMandate.id, settledTxn.matchedMandateId)
+        val updatedReminder = delta.upsertedReminders.single { it.linkedTransactionId == expiredMandate.id }
+        assertEquals(com.mysmsapp.privatesms.core.model.ReminderLifecycleState.COMPLETED, updatedReminder.state)
+
+        // Unmatched EXPIRED mandate in candidates must re-expire cleanly with zero spurious writes
+        val noOpDelta =
+            engine.reconcileIncrementalDelta(
+                extractedTransactions = emptyList(),
+                reconciliationCandidates = listOf(expiredMandate),
+                existingAccountTransactions = listOf(expiredMandate),
+                existingAccounts = expiredSummary.accounts,
+                referenceTimeEpochMillis = baseTime + 120 * hourMs,
+            )
+        assertTrue("Unmatched expired mandate must not emit spurious delta writes", noOpDelta.isEmpty)
+    }
+
+    private fun upiSmsTime(txn: com.mysmsapp.privatesms.core.model.FinancialTransaction): Long = txn.occurredAtEpochMillis
 }

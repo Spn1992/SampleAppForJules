@@ -301,6 +301,32 @@ interface PassbookDao {
     @Query(
         """
         SELECT * FROM financial_transactions
+        WHERE state = 'UPCOMING_MANDATE'
+          AND mandateStatus IN ('OPEN', 'EXPIRED')
+          AND (mandateStatus = 'OPEN' OR supersededByTransactionId IS NULL)
+        ORDER BY occurredAtEpochMillis ASC
+        """,
+    )
+    suspend fun getReconcilableUpcomingMandates(): List<FinancialTransactionEntity>
+
+    @Query("SELECT COALESCE(MAX(occurredAtEpochMillis), 0) FROM financial_transactions")
+    suspend fun getMaxTransactionTimestampMillis(): Long
+
+    @Query(
+        """
+        SELECT COALESCE(MAX(occurredAtEpochMillis), 0)
+        FROM financial_transactions
+        WHERE sourceSmsId NOT IN (:excludedSourceSmsIds)
+        """,
+    )
+    suspend fun getMaxTransactionTimestampExcludingSourceSmsIds(excludedSourceSmsIds: List<String>): Long
+
+    @Query("SELECT DISTINCT accountId FROM financial_transactions WHERE sourceSmsId IN (:smsIds)")
+    suspend fun getAccountIdsByPrimarySourceSmsIds(smsIds: List<String>): List<String>
+
+    @Query(
+        """
+        SELECT * FROM financial_transactions
         WHERE accountId IN (:accountIds)
         ORDER BY occurredAtEpochMillis ASC
         """,
@@ -424,6 +450,23 @@ interface PassbookDao {
         if (smsIds.isEmpty()) return 0
         return deleteTransactionsByPrimarySourceSmsIds(smsIds) +
             deleteTransactionsByPairedSourceSmsIds(smsIds)
+    }
+
+    @Transaction
+    suspend fun pruneNonTransactionDerivedRowsByPrimarySourceSmsIds(smsIds: List<String>): List<String> {
+        if (smsIds.isEmpty()) return emptyList()
+        val affectedAccountIds = LinkedHashSet<String>()
+        var deletedTransactions = 0
+        for (chunk in smsIds.distinct().chunked(DELETE_CHUNK_SIZE)) {
+            affectedAccountIds.addAll(getAccountIdsByPrimarySourceSmsIds(chunk))
+            deleteRemindersByDirectSourceSmsIds(chunk)
+            deleteRemindersByTransactionSourceSmsIds(chunk)
+            deletedTransactions += deleteTransactionsByPrimarySourceSmsIds(chunk)
+        }
+        if (deletedTransactions > 0) {
+            deleteOrphanedAccounts()
+        }
+        return affectedAccountIds.toList()
     }
 
     @Query("DELETE FROM extracted_offers WHERE source_sms_id IN (:smsIds)")
@@ -633,7 +676,9 @@ interface PassbookDao {
         }
         if (!clearExistingDerived) {
             if (filteredAccounts.isNotEmpty()) {
-                upsertAccounts(filteredAccounts)
+                // Avoid overwriting existing reconciled account timestamps/balances with
+                // unreconciled single-batch snapshots before incremental delta sync runs.
+                insertAccountsIgnore(filteredAccounts)
             }
             if (filteredTransactions.isNotEmpty()) {
                 upsertTransactions(filteredTransactions)
