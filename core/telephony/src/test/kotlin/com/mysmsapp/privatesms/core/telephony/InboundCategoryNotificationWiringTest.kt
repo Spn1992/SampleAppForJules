@@ -22,6 +22,7 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
@@ -112,10 +113,14 @@ class InboundCategoryNotificationWiringTest {
                     object : MobileDataAvailabilityChecker {
                         override fun isMobileDataAvailable(): Boolean = false
                     },
-                notificationDispatcher = dispatcher,
-                backgroundInboxSorter = NoOpInboxSorter(),
-                notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
-                contactsResolver = singleContactResolver("+919800009999", "Rohan Mehta"),
+                postPersistenceCoordinator =
+                    InboundMessagePostPersistenceCoordinator(
+                        context = context,
+                        notificationDispatcher = dispatcher,
+                        backgroundInboxSorter = NoOpInboxSorter(),
+                        notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                        contactsResolver = singleContactResolver("+919800009999", "Rohan Mehta"),
+                    ),
             )
 
         val pduBytes =
@@ -150,16 +155,8 @@ class InboundCategoryNotificationWiringTest {
                 preferenceReader = preferenceReader,
             )
         val mmsHandler =
-            InboundMmsPersistenceHandler(
-                context = context,
-                smsTransportGateway = NoOpSmsTransportGateway(),
-                mobileDataChecker =
-                    object : MobileDataAvailabilityChecker {
-                        override fun isMobileDataAvailable(): Boolean = false
-                    },
-                notificationDispatcher = dispatcher,
-                backgroundInboxSorter = NoOpInboxSorter(),
-                notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+            buildOfflineMmsHandler(
+                dispatcher = dispatcher,
                 preferenceReader = preferenceReader,
             )
 
@@ -280,6 +277,27 @@ class InboundCategoryNotificationWiringTest {
         if (bitCount > 0) out.write(bitBuffer and 0xFF)
         return out.toByteArray()
     }
+
+    private fun buildOfflineMmsHandler(
+        dispatcher: SmsNotificationDispatcher,
+        preferenceReader: TelephonyMetadataPreferenceReader,
+    ): InboundMmsPersistenceHandler =
+        InboundMmsPersistenceHandler(
+            context = context,
+            smsTransportGateway = NoOpSmsTransportGateway(),
+            mobileDataChecker =
+                object : MobileDataAvailabilityChecker {
+                    override fun isMobileDataAvailable(): Boolean = false
+                },
+            postPersistenceCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = NoOpInboxSorter(),
+                    notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                    preferenceReader = preferenceReader,
+                ),
+        )
 
     private data class RecordedNotification(
         val senderDisplayName: String?,

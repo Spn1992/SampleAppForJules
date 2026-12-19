@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
@@ -227,11 +228,15 @@ class WaveAc3ContactsSortingAndUnknownSenderQuarantineTest {
                         object : MobileDataAvailabilityChecker {
                             override fun isMobileDataAvailable(): Boolean = false
                         },
-                    notificationDispatcher = dispatcher,
-                    backgroundInboxSorter = sorter,
-                    notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
-                    contactsResolver = contactsResolver,
-                    preferenceReader = preferenceReader,
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = context,
+                            notificationDispatcher = dispatcher,
+                            backgroundInboxSorter = sorter,
+                            notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                            contactsResolver = contactsResolver,
+                            preferenceReader = preferenceReader,
+                        ),
                 )
 
             val unknownMms =

@@ -84,7 +84,7 @@ class InboundMmsPostPersistenceCoordinatorTest {
                     onLookup = { events += "contact_lookup" },
                 )
             val coordinator =
-                InboundMmsPostPersistenceCoordinator(
+                InboundMessagePostPersistenceCoordinator(
                     context = null,
                     notificationDispatcher = dispatcher,
                     backgroundInboxSorter = sorter,
@@ -141,7 +141,7 @@ class InboundMmsPostPersistenceCoordinatorTest {
                         ),
                 )
             val lockedCoordinator =
-                InboundMmsPostPersistenceCoordinator(
+                InboundMessagePostPersistenceCoordinator(
                     context = null,
                     notificationDispatcher = dispatcher,
                     backgroundInboxSorter = sorter,
@@ -185,7 +185,7 @@ class InboundMmsPostPersistenceCoordinatorTest {
                         ),
                 )
             val deniedCoordinator =
-                InboundMmsPostPersistenceCoordinator(
+                InboundMessagePostPersistenceCoordinator(
                     context = null,
                     notificationDispatcher = dispatcher,
                     backgroundInboxSorter = sorter,
@@ -218,7 +218,7 @@ class InboundMmsPostPersistenceCoordinatorTest {
             val sorter = RecordingSorter()
             val privacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao())
             val coordinator =
-                InboundMmsPostPersistenceCoordinator(
+                InboundMessagePostPersistenceCoordinator(
                     context = context,
                     notificationDispatcher = dispatcher,
                     backgroundInboxSorter = sorter,
@@ -271,7 +271,7 @@ class InboundMmsPostPersistenceCoordinatorTest {
             val dispatcher = RecordingMmsDispatcher()
             val sorter = RecordingSorter()
             val coordinator =
-                InboundMmsPostPersistenceCoordinator(
+                InboundMessagePostPersistenceCoordinator(
                     context = null,
                     notificationDispatcher = dispatcher,
                     backgroundInboxSorter = sorter,

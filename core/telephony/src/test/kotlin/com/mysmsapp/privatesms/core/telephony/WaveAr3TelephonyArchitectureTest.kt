@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
@@ -395,13 +396,17 @@ class WaveAr3TelephonyArchitectureTest {
                         object : MobileDataAvailabilityChecker {
                             override fun isMobileDataAvailable(): Boolean = false
                         },
-                    notificationDispatcher = dispatcher,
-                    backgroundInboxSorter = NoOpInboxSorter(),
-                    notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
-                    contactsResolver = contactsResolver,
-                    preferenceReader = quarantinePrefs,
-                    passbookDao = database.passbookDao(),
-                    threadTriageStateDao = database.threadTriageStateDao(),
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = app,
+                            notificationDispatcher = dispatcher,
+                            backgroundInboxSorter = NoOpInboxSorter(),
+                            notificationPrivacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
+                            contactsResolver = contactsResolver,
+                            preferenceReader = quarantinePrefs,
+                            passbookDao = database.passbookDao(),
+                            threadTriageStateDao = database.threadTriageStateDao(),
+                        ),
                 )
             val mmsPdu =
                 MmsPduCodec.encode(

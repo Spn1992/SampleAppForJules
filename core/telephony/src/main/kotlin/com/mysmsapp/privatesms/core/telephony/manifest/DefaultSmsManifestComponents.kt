@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
 import com.mysmsapp.privatesms.core.telephony.custody.CellularRoamingChecker
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
@@ -126,8 +127,13 @@ internal object TelephonyCustodyDependencyResolver {
                     context = appContext,
                     smsTransportGateway = fallback.value.smsTransportGateway,
                     mobileDataChecker = mobileDataChecker.value,
-                    notificationDispatcher = fallback.value.notificationDispatcher,
-                    backgroundInboxSorter = fallback.value.backgroundInboxSorter,
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = appContext,
+                            notificationDispatcher = fallback.value.notificationDispatcher,
+                            backgroundInboxSorter = fallback.value.backgroundInboxSorter,
+                        ),
+                    activeSimProvider = fallback.value.activeSimProvider,
                 )
             },
             outboundSmsHandlerProvider = {
@@ -541,6 +547,13 @@ class MmsDownloadResultReceiver(
         val mmsId = intent.getLongExtra(EXTRA_MMS_ID, -1L)
         if (mmsId <= 0L) return
         val stagingUri = intent.getStringExtra(EXTRA_STAGING_URI)?.let(Uri::parse)
+        val subId = if (intent.hasExtra(EXTRA_SUB_ID)) intent.getIntExtra(EXTRA_SUB_ID, -1) else null
+        val receivedAtEpochMs =
+            if (intent.hasExtra(EXTRA_RECEIVED_AT_EPOCH_MS)) {
+                intent.getLongExtra(EXTRA_RECEIVED_AT_EPOCH_MS, -1L).takeIf { it > 0L }
+            } else {
+                null
+            }
         val capturedResultCode = resultCode
         val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
@@ -552,7 +565,12 @@ class MmsDownloadResultReceiver(
                         persistenceHandlerOverride
                             ?: TelephonyCustodyDependencyResolver.resolve(appContext).inboundMmsHandler
                     if (capturedResultCode == Activity.RESULT_OK) {
-                        handler.markMmsDownloadCompleted(mmsId, stagingUri)
+                        handler.markMmsDownloadCompletedSuspend(
+                            mmsId = mmsId,
+                            stagingUri = stagingUri,
+                            subId = subId,
+                            receivedAtEpochMs = receivedAtEpochMs,
+                        )
                     } else {
                         handler.markMmsDownloadRetryable(mmsId)
                     }
@@ -565,6 +583,8 @@ class MmsDownloadResultReceiver(
     companion object {
         const val EXTRA_MMS_ID = "com.mysmsapp.privatesms.extra.MMS_ID"
         const val EXTRA_STAGING_URI = "com.mysmsapp.privatesms.extra.MMS_STAGING_URI"
+        const val EXTRA_SUB_ID = "com.mysmsapp.privatesms.extra.SUB_ID"
+        const val EXTRA_RECEIVED_AT_EPOCH_MS = "com.mysmsapp.privatesms.extra.RECEIVED_AT_EPOCH_MS"
     }
 }
 
