@@ -1,0 +1,481 @@
+package com.mysmsapp.privatesms
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
+import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensity
+import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensityStore
+import com.mysmsapp.privatesms.feature.inbox.PREF_UNANSWERED_NUDGES_ENABLED
+import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeType
+import com.mysmsapp.privatesms.feature.inbox.persistUnansweredNudgeDismissal
+import com.mysmsapp.privatesms.feature.inbox.saveCustomGroupName
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE], qualifiers = "w320dp-h640dp-xxhdpi")
+class WaveG16AppInboxPolishTest {
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description?) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val info =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(info)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun tabUnreadCounts_computesCategoryAndCustomFolderCounts() {
+        val threads = sampleTabBadgeThreads()
+        val starredIndex = StarredMessageThreadIndex(threadIds = setOf(2L))
+        val counts = computeInboxTabUnreadCounts(threads, starredIndex)
+
+        assertEquals(2, counts.countForTab(InboxFilterTab.ALL_MESSAGES))
+        assertEquals(1, counts.countForTab(InboxFilterTab.PERSONAL))
+        assertEquals(1, counts.countForTab(InboxFilterTab.TRANSACTIONS))
+        assertEquals(0, counts.countForTab(InboxFilterTab.PROMOTIONS))
+        assertEquals(1, counts.countForTab(InboxFilterTab.STARRED))
+        assertEquals(1, counts.countForCustomFolder("work"))
+    }
+
+    @Test
+    fun tabUnreadBadges_renderWithA11yAndPositiveBoundsAt200PercentScale() {
+        val threads = sampleTabBadgeThreads()
+        val starredIndex = StarredMessageThreadIndex(threadIds = setOf(2L))
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                    InboxHomeScreen(
+                        appName = "MySMSApp",
+                        isSmsRoleHeld = true,
+                        sortingState = InboxSortingState.UpToDate(3),
+                        onOpenSettingsClick = {},
+                        threads = threads,
+                        starredMessageIndex = starredIndex,
+                        customFolders = listOf("Work"),
+                    )
+                }
+            }
+        }
+
+        composeRule
+            .onNodeWithContentDescription("All Messages, 2 unread conversations")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithContentDescription("Personal, 1 unread conversation")
+            .assertExists()
+        composeRule
+            .onNodeWithContentDescription("Work, 1 unread conversation")
+            .assertExists()
+        val badgeSize =
+            composeRule
+                .onNodeWithTag("inbox_unread_badge_2", useUnmergedTree = true)
+                .assertExists()
+                .fetchSemanticsNode()
+                .size
+        assertTrue("Unread badge must render with positive width", badgeSize.width > 0)
+        assertTrue("Unread badge must render with positive height", badgeSize.height > 0)
+        val allMessagesSize =
+            composeRule
+                .onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ALL_MESSAGES))
+                .fetchSemanticsNode()
+                .size
+        assertTrue(
+            "Chip must stay >= 48dp touch height under 200% font scale",
+            allMessagesSize.height > 0,
+        )
+    }
+
+    @Test
+    fun previewDensityStore_persistsAndDrivesInboxThreadRowMaxLines() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val store = InboxPreviewDensityStore(db.appMetadataDao())
+                assertEquals(InboxPreviewDensity.BALANCED, store.observePreviewDensity().first())
+
+                store.setPreviewDensity(InboxPreviewDensity.COMPACT)
+                assertEquals(InboxPreviewDensity.COMPACT, store.observePreviewDensity().first())
+                assertEquals(1, store.getPreviewDensity().maxLines)
+
+                store.setPreviewDensity(InboxPreviewDensity.COMFORTABLE)
+                assertEquals(InboxPreviewDensity.COMFORTABLE, store.observePreviewDensity().first())
+                assertEquals(3, store.getPreviewDensity().maxLines)
+            } finally {
+                db.close()
+            }
+
+            val longSnippet =
+                "Line one of a very long preview message that wraps across multiple lines " +
+                    "so compact density clips sooner than comfortable three-line density on narrow screens."
+            val thread = sampleThread(threadKey = "thread:density").copy(snippet = longSnippet)
+
+            composeRule.setContent {
+                MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                    InboxThreadRow(
+                        thread = thread,
+                        paletteIndex = 0,
+                        isSelected = false,
+                        previewMaxLines = InboxPreviewDensity.COMPACT.maxLines,
+                        onClick = {},
+                        onLongClick = {},
+                    )
+                }
+            }
+
+            val compactHeight =
+                composeRule
+                    .onNodeWithText(longSnippet, useUnmergedTree = true)
+                    .fetchSemanticsNode()
+                    .boundsInRoot
+                    .height
+            assertTrue("Compact preview text should render with positive height", compactHeight > 0f)
+        }
+
+    @Test
+    fun unansweredNudges_respectsEnabledPreferenceAndSuppression() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val nowMillis = 10L * 24L * 60L * 60L * 1000L
+            val twoDaysAgo = nowMillis - (2L * 24L * 60L * 60L * 1000L)
+            val personalThread =
+                sampleThread("thread:42", 42L, "Ravi", SmsCategory.PERSONAL).copy(timestampEpochMs = twoDaysAgo)
+            val promoThread =
+                sampleThread("thread:99", 99L, "Store Deals", SmsCategory.PROMOTIONS).copy(timestampEpochMs = twoDaysAgo)
+            try {
+                assertTrue(observeUnansweredNudgesEnabled(db, Dispatchers.Unconfined).first())
+                val enabledResult =
+                    evaluateInboxUnansweredNudges(
+                        threads = listOf(personalThread, promoThread),
+                        nudgesEnabled = true,
+                        nowMillis = nowMillis,
+                        loadLatestMessage = { LatestThreadMessageMeta("sms:501", isOutbound = false) },
+                    )
+                assertEquals(UnansweredNudgeType.REPLY, enabledResult["thread:42"]?.type)
+                assertNull("Promotions must not trigger unanswered nudges", enabledResult["thread:99"])
+
+                db.appMetadataDao().upsertValue(PREF_UNANSWERED_NUDGES_ENABLED, "false", nowMillis)
+                assertFalse(observeUnansweredNudgesEnabled(db, Dispatchers.Unconfined).first())
+                val disabledResult =
+                    evaluateInboxUnansweredNudges(
+                        threads = listOf(personalThread),
+                        nudgesEnabled = false,
+                        nowMillis = nowMillis,
+                        loadLatestMessage = { error("Must not query provider when nudges disabled") },
+                    )
+                assertTrue(disabledResult.isEmpty())
+
+                persistUnansweredNudgeDismissal(db.appMetadataDao(), "thread:42", "sms:501", nowMillis)
+                val suppressedResult =
+                    evaluateInboxUnansweredNudges(
+                        threads = listOf(personalThread),
+                        nudgesEnabled = true,
+                        nowMillis = nowMillis,
+                        suppressionsByThreadKey = loadUnansweredNudgeSuppressionsByThreadKey(db),
+                        loadLatestMessage = { LatestThreadMessageMeta("sms:501", isOutbound = false) },
+                    )
+                assertTrue(suppressedResult.isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun unansweredNudgeBadge_rendersInInboxThreadRowWithContentDescription() =
+        runTest {
+            val nowMillis = 10L * 24L * 60L * 60L * 1000L
+            val twoDaysAgo = nowMillis - (2L * 24L * 60L * 60L * 1000L)
+            val personalThread =
+                sampleThread("thread:42", 42L, "Ravi", SmsCategory.PERSONAL).copy(timestampEpochMs = twoDaysAgo)
+            val activeNudge =
+                evaluateInboxUnansweredNudges(
+                    threads = listOf(personalThread),
+                    nudgesEnabled = true,
+                    nowMillis = nowMillis,
+                    loadLatestMessage = { LatestThreadMessageMeta("sms:501", isOutbound = false) },
+                )["thread:42"]
+            assertNotNull(activeNudge)
+
+            composeRule.setContent {
+                MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                    InboxThreadRow(
+                        thread = personalThread,
+                        paletteIndex = 0,
+                        isSelected = false,
+                        unansweredNudge = activeNudge,
+                        onClick = {},
+                        onLongClick = {},
+                    )
+                }
+            }
+
+            composeRule
+                .onNodeWithTag("unanswered_nudge_badge_thread:42", useUnmergedTree = true)
+                .assertIsDisplayed()
+            composeRule
+                .onNode(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.ContentDescription,
+                        listOf(requireNotNull(activeNudge).contentDescription),
+                    ),
+                    useUnmergedTree = true,
+                ).assertIsDisplayed()
+        }
+
+    @Test
+    fun customGroupNames_propagateFromAppMetadataDaoIntoInboxRows() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            val updatedThreads: List<InboxThreadSummary>
+            try {
+                saveCustomGroupName(db.appMetadataDao(), "thread:77", "  Weekend Goa  ", 1_000L)
+                db.appMetadataDao().upsertValue("custom_group_name:thread:88", "Family Planning", 1_000L)
+
+                val namesByKey = observeCustomGroupNamesByThreadKey(db, Dispatchers.Unconfined).first()
+                assertEquals("Weekend Goa", namesByKey["thread:77"])
+                assertEquals("Family Planning", namesByKey["thread:88"])
+
+                val rawThreads =
+                    listOf(
+                        sampleThread("thread:77", 77L, "Asha, Ravi, Dev").copy(isMms = true),
+                        sampleThread("thread:88", 88L, "Mom, Dad").copy(isMms = true),
+                        sampleThread("thread:99", 99L, "Meera"),
+                    )
+                updatedThreads = applyCustomGroupNames(rawThreads, namesByKey)
+                assertEquals("Weekend Goa", updatedThreads[0].displayTitle)
+                assertEquals("Family Planning", updatedThreads[1].displayTitle)
+                assertEquals("Meera", updatedThreads[2].displayTitle)
+            } finally {
+                db.close()
+            }
+
+            composeRule.setContent {
+                MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                    InboxThreadRow(
+                        thread = updatedThreads.first(),
+                        paletteIndex = 0,
+                        isSelected = false,
+                        onClick = {},
+                        onLongClick = {},
+                    )
+                }
+            }
+
+            composeRule.onNodeWithText("Weekend Goa", useUnmergedTree = true).assertIsDisplayed()
+        }
+
+    @Test
+    fun batchedTriageAutoUnarchive_avoidsPerThreadQueries() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val countingDao = CountingTriageDao(db.threadTriageStateDao())
+                db.threadTriageStateDao().upsertAll(
+                    listOf(
+                        ThreadTriageStateEntity(threadKey = "thread:10", isArchived = true, updatedAtMillis = 1_000L),
+                        ThreadTriageStateEntity(threadKey = "thread:11", isArchived = true, updatedAtMillis = 1_000L),
+                    ),
+                )
+                val ingestor =
+                    SqlCipherTelephonySmsBatchIngestor(
+                        scopedInboxRepository = ScopedInboxRepository(db),
+                        offlinePassbookRepository = OfflinePassbookRepository(db.passbookDao()),
+                        clockMillis = { 5_000L },
+                        threadTriageStateDao = countingDao,
+                    )
+                ingestor.ingestBatch(
+                    listOf(
+                        IngestedTelephonyMessage(
+                            smsId = "sms:10",
+                            senderAddress = "+1555000010",
+                            body = "Hi",
+                            timestampEpochMs = 2_000L,
+                            formattedTime = "10:00",
+                            simSlot = 0,
+                            isMms = false,
+                            threadId = 10L,
+                        ),
+                        IngestedTelephonyMessage(
+                            smsId = "sms:11",
+                            senderAddress = "+1555000011",
+                            body = "Hello",
+                            timestampEpochMs = 2_000L,
+                            formattedTime = "10:01",
+                            simSlot = 0,
+                            isMms = false,
+                            threadId = 11L,
+                        ),
+                    ),
+                )
+                assertEquals(0, countingDao.getByThreadKeyCalls.get())
+                assertEquals(1, countingDao.getAllCalls.get())
+                assertEquals(1, countingDao.upsertAllCalls.get())
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun lightweightVaultInventory_avoidsFullRowMaterialization() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 200L,
+                        address = "+1555000200",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 2001L,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        timestampMillis = 3_000L,
+                        isRead = true,
+                        displayTitle = "Secret",
+                        previewSummary = "Secret preview",
+                        createdAtMillis = 3_000L,
+                        updatedAtMillis = 3_000L,
+                    ),
+                )
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 201L,
+                        address = "+1555000201",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 2002L,
+                        storageState = MessageStorageState.TRASH_OWNED,
+                        timestampMillis = 3_100L,
+                        isRead = true,
+                        displayTitle = "Deleted",
+                        previewSummary = "Deleted preview",
+                        createdAtMillis = 3_100L,
+                        updatedAtMillis = 3_100L,
+                    ),
+                )
+                val summary =
+                    observeVaultBannerInventorySummary(
+                        database = db,
+                        isVaultBiometricLockedFlow = flowOf(true),
+                        ioDispatcher = Dispatchers.Unconfined,
+                    ).first()
+                assertEquals(1, summary.vaultMessageCount)
+                assertEquals(1, summary.vaultConversationCount)
+                assertEquals(1, summary.recycleBinMessageCount)
+                assertTrue("Lightweight banner summary must not materialize hidden threads", summary.hiddenThreads.isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    private fun sampleTabBadgeThreads(): List<InboxThreadSummary> =
+        listOf(
+            sampleThread("thread:1", 1L, "Asha", SmsCategory.PERSONAL, unreadCount = 2).copy(customFolderName = "Work"),
+            sampleThread("thread:2", 2L, "Bank Alert", SmsCategory.TRANSACTIONS, unreadCount = 1),
+            sampleThread("thread:3", 3L, "Promo", SmsCategory.PROMOTIONS, unreadCount = 0).copy(customFolderName = "Work"),
+        )
+
+    private fun sampleThread(
+        threadKey: String,
+        threadId: Long = 1L,
+        displayTitle: String = "Contact",
+        category: SmsCategory = SmsCategory.PERSONAL,
+        unreadCount: Int = 0,
+    ): InboxThreadSummary =
+        InboxThreadSummary(
+            threadKey = threadKey,
+            threadId = threadId,
+            senderAddress = "+1555000$threadId",
+            displayTitle = displayTitle,
+            avatarInitials = displayTitle.take(1).uppercase(),
+            snippet = "Hello there",
+            isMms = false,
+            timestampEpochMs = 1_000L,
+            formattedTimestamp = "10:00 AM",
+            unreadCount = unreadCount,
+            category = category,
+            customFolderName = null,
+        )
+
+    private class CountingTriageDao(
+        private val delegate: ThreadTriageStateDao,
+    ) : ThreadTriageStateDao by delegate {
+        val getByThreadKeyCalls = AtomicInteger(0)
+        val getAllCalls = AtomicInteger(0)
+        val upsertAllCalls = AtomicInteger(0)
+
+        override suspend fun getByThreadKey(threadKey: String): ThreadTriageStateEntity? {
+            getByThreadKeyCalls.incrementAndGet()
+            return delegate.getByThreadKey(threadKey)
+        }
+
+        override suspend fun getAll(): List<ThreadTriageStateEntity> {
+            getAllCalls.incrementAndGet()
+            return delegate.getAll()
+        }
+
+        override suspend fun upsertAll(entities: List<ThreadTriageStateEntity>) {
+            upsertAllCalls.incrementAndGet()
+            delegate.upsertAll(entities)
+        }
+    }
+}

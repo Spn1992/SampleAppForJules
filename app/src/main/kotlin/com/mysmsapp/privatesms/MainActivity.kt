@@ -237,7 +237,13 @@ import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.DefaultSmsRoleBanner
 import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
+import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensity
+import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensityStore
+import com.mysmsapp.privatesms.feature.inbox.InboxUnreadBadgeCalculator
+import com.mysmsapp.privatesms.feature.inbox.InboxUnreadCountBadge
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
+import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeBadge
+import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeResult
 import com.mysmsapp.privatesms.feature.offers.OffersDestination
 import com.mysmsapp.privatesms.feature.offers.OffersRoute
 import com.mysmsapp.privatesms.feature.onboarding.OnboardingRoute
@@ -1340,6 +1346,75 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
+                                    val previewDensity by produceState(initialValue = InboxPreviewDensity.DEFAULT) {
+                                        val densityFlow =
+                                            withContext(Dispatchers.IO) {
+                                                InboxPreviewDensityStore(privateSmsDatabase.get().appMetadataDao())
+                                                    .observePreviewDensity()
+                                            }
+                                        densityFlow.collect { nextDensity ->
+                                            if (nextDensity != value) {
+                                                value = nextDensity
+                                            }
+                                        }
+                                    }
+
+                                    val customGroupNamesByKey by produceState(initialValue = emptyMap<String, String>()) {
+                                        val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
+                                        observeCustomGroupNamesByThreadKey(database = db).collect { nextNames ->
+                                            if (nextNames != value) {
+                                                value = nextNames
+                                            }
+                                        }
+                                    }
+
+                                    val displayThreads =
+                                        remember(hydratedThreads, customGroupNamesByKey) {
+                                            applyCustomGroupNames(
+                                                threads = hydratedThreads,
+                                                customGroupNamesByKey = customGroupNamesByKey,
+                                            )
+                                        }
+
+                                    val unansweredNudgesEnabled by produceState(initialValue = true) {
+                                        val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
+                                        observeUnansweredNudgesEnabled(database = db).collect { enabled ->
+                                            if (enabled != value) {
+                                                value = enabled
+                                            }
+                                        }
+                                    }
+
+                                    val unansweredNudgesByThreadKey by produceState(
+                                        initialValue = emptyMap<String, UnansweredNudgeResult>(),
+                                        key1 = displayThreads,
+                                        key2 = unansweredNudgesEnabled,
+                                        key3 = isRoleHeld,
+                                    ) {
+                                        if (!unansweredNudgesEnabled || !isRoleHeld || displayThreads.isEmpty()) {
+                                            value = emptyMap()
+                                            return@produceState
+                                        }
+                                        val computed =
+                                            withContext(Dispatchers.IO) {
+                                                val db = privateSmsDatabase.get()
+                                                val suppressions = loadUnansweredNudgeSuppressionsByThreadKey(db)
+                                                val repo = telephonyThreadRepository.get()
+                                                evaluateInboxUnansweredNudges(
+                                                    threads = displayThreads,
+                                                    nudgesEnabled = true,
+                                                    nowMillis = System.currentTimeMillis(),
+                                                    suppressionsByThreadKey = suppressions,
+                                                    loadLatestMessage = { thread ->
+                                                        loadLatestThreadMessageMeta(thread, repo)
+                                                    },
+                                                )
+                                            }
+                                        if (computed != value) {
+                                            value = computed
+                                        }
+                                    }
+
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
 
                                     LifecycleResumeEffect(onboardingState) {
@@ -1479,10 +1554,12 @@ class MainActivity : FragmentActivity() {
                                                 }
                                             }
                                         },
-                                        threads = hydratedThreads,
+                                        threads = displayThreads,
                                         starredMessageIndex = starredMessageIndex,
                                         defaultInboxTab = defaultInboxTab,
                                         customFolders = customFolders,
+                                        previewDensity = previewDensity,
+                                        unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
                                         vaultTrashInventory = vaultInventory,
                                         statusBannerMessage = inboxStatusBanner,
                                         statusBannerIsError = inboxStatusBannerIsError,
@@ -3702,6 +3779,8 @@ internal fun MainWorkspaceShell(
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     customFolders: List<String> = emptyList(),
+    previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
+    unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
     vaultTrashInventory: VaultTrashInventory = emptyVaultTrashInventory(),
     statusBannerMessage: String? = null,
     statusBannerIsError: Boolean = false,
@@ -3790,6 +3869,8 @@ internal fun MainWorkspaceShell(
                                 starredMessageIndex = starredMessageIndex,
                                 defaultInboxTab = defaultInboxTab,
                                 customFolders = customFolders,
+                                previewDensity = previewDensity,
+                                unansweredNudgesByThreadKey = unansweredNudgesByThreadKey,
                                 vaultTrashInventory = vaultTrashInventory,
                                 statusBannerMessage = statusBannerMessage,
                                 statusBannerIsError = statusBannerIsError,
@@ -3911,6 +3992,8 @@ fun InboxHomeScreen(
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
     defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     customFolders: List<String> = emptyList(),
+    previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
+    unansweredNudgesByThreadKey: Map<String, UnansweredNudgeResult> = emptyMap(),
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
     onOpenThreadClick: (InboxThreadSummary) -> Unit = { onOpenSampleConversationClick() },
@@ -4029,6 +4112,23 @@ fun InboxHomeScreen(
             }
         }
     val tabMatchingUnreadCount = tabMatchingUnreadThreads.size
+    val simFilteredThreads =
+        remember(threads, activeSimFilterId, availableSims) {
+            threads.filter {
+                AppSimColorResolver.threadMatchesSimFilter(
+                    thread = it,
+                    selectedSimSubscriptionId = activeSimFilterId,
+                    availableSims = availableSims,
+                )
+            }
+        }
+    val tabUnreadCounts =
+        remember(simFilteredThreads, starredMessageIndex) {
+            computeInboxTabUnreadCounts(
+                threads = simFilteredThreads,
+                starredMessageIndex = starredMessageIndex,
+            )
+        }
     val archivedThreadCount = remember(threads) { threads.count { it.isArchived } }
     val visibleThreads =
         remember(threads, selectedTab, selectedCustomFolder, unreadOnly, starredMessageIndex, activeSimFilterId, availableSims) {
@@ -4491,6 +4591,7 @@ fun InboxHomeScreen(
                         InboxCategoryChip(
                             label = tab.label,
                             isSelected = isSelected,
+                            unreadCount = tabUnreadCounts.countForTab(tab),
                             onClick = {
                                 selectedCustomFolder = null
                                 selectedTab = tab
@@ -4503,6 +4604,7 @@ fun InboxHomeScreen(
                         InboxCategoryChip(
                             label = folderName,
                             isSelected = isSelected,
+                            unreadCount = tabUnreadCounts.countForCustomFolder(folderName),
                             onClick = { selectedCustomFolder = folderName },
                             modifier = Modifier.testTag(InboxTestTags.customFolderChip(folderName)),
                         )
@@ -4814,6 +4916,8 @@ fun InboxHomeScreen(
                                 menuActions = rowMenuActions,
                                 availableSims = availableSims,
                                 subscriptionTints = subscriptionTints,
+                                previewMaxLines = previewDensity.maxLines,
+                                unansweredNudge = unansweredNudgesByThreadKey[thread.threadKey],
                                 onTriggerSwipeAction = { action -> triggerThreadAction(thread, action) },
                                 onClick = {
                                     if (isSelectionMode) {
@@ -5053,14 +5157,22 @@ private fun InboxCategoryChip(
     isSelected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    unreadCount: Int = 0,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
+    val chipContentDescription =
+        InboxUnreadBadgeCalculator.buildTabUnreadContentDescription(
+            tabLabel = label,
+            unreadCount = unreadCount,
+        )
     Surface(
         modifier =
             modifier
                 .heightIn(min = 48.dp)
                 .clip(CircleShape)
-                .selectable(
+                .semantics {
+                    contentDescription = chipContentDescription
+                }.selectable(
                     selected = isSelected,
                     role = Role.Tab,
                     onClick = onClick,
@@ -5079,9 +5191,10 @@ private fun InboxCategoryChip(
                 BorderStroke(1.dp, extended.controlBorder)
             },
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            contentAlignment = Alignment.Center,
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = label,
@@ -5097,6 +5210,10 @@ private fun InboxCategoryChip(
                     },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+            InboxUnreadCountBadge(
+                count = unreadCount,
+                isSelected = isSelected,
             )
         }
     }
@@ -5177,6 +5294,8 @@ internal fun InboxThreadRow(
     menuActions: InboxThreadMenuActions = InboxThreadMenuActions(),
     availableSims: List<ActiveSimSlot> = emptyList(),
     subscriptionTints: Map<Int, Int> = emptyMap(),
+    previewMaxLines: Int = InboxPreviewDensity.DEFAULT.maxLines,
+    unansweredNudge: UnansweredNudgeResult? = null,
     onTriggerSwipeAction: (InboxSwipeAction) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -5459,7 +5578,7 @@ internal fun InboxThreadRow(
                                     fontWeight = FontWeight.Medium,
                                 ),
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
+                            maxLines = previewMaxLines.coerceIn(1, 3),
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else {
@@ -5485,7 +5604,7 @@ internal fun InboxThreadRow(
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
-                            maxLines = 2,
+                            maxLines = previewMaxLines.coerceIn(1, 3),
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -5513,7 +5632,8 @@ internal fun InboxThreadRow(
                     thread.hasAutoPayNotice ||
                     thread.isArchived ||
                     simBadgeLabel != null ||
-                    showMmsBadge
+                    showMmsBadge ||
+                    unansweredNudge != null
             if (hasBadges) {
                 FlowRow(
                     modifier = Modifier.padding(top = 4.dp),
@@ -5521,6 +5641,9 @@ internal fun InboxThreadRow(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (unansweredNudge != null) {
+                        UnansweredNudgeBadge(nudge = unansweredNudge)
+                    }
                     if (thread.isArchived) {
                         InboxThreadBadge(
                             text = stringResource(R.string.inbox_badge_archived),

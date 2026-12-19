@@ -203,7 +203,6 @@
     <string name="recent_otps_mark_read_cd">Mark OTP from %1$s as read</string>
     <string name="recent_otps_delete_cd">Delete OTP from %1$s</string>
     <string name="recent_otps_open_thread_label">Open conversation</string>
-    <string name="recent_otps_open_thread_cd">Open OTP conversation from %1$s</string>
     <string name="inbox_sim_filter_all">All SIMs</string>
     <string name="inbox_sim_filter_row_cd">Filter conversations by SIM card</string>
 
