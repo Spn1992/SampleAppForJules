@@ -1003,39 +1003,33 @@ private fun SchedulerErrorBanner(
         severity = AccessibleStatusBannerSeverity.Error,
         modifier = modifier.testTag("scheduler_error_banner"),
         actionsContent = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (canRetry) {
-                    TextButton(
-                        onClick = onRetry,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("scheduler_error_retry_button"),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.scheduler_error_retry_cta),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
+            if (canRetry) {
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = onRetry,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("scheduler_error_dismiss_button"),
+                            .testTag("scheduler_error_retry_button"),
                 ) {
                     Text(
-                        text = stringResource(R.string.scheduler_error_dismiss_cta),
-                        style = MaterialTheme.typography.labelLarge,
+                        text = stringResource(R.string.scheduler_error_retry_cta),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
+            }
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("scheduler_error_dismiss_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.scheduler_error_dismiss_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
             }
         },
     )

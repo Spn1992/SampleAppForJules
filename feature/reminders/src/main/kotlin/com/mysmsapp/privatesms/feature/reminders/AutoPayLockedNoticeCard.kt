@@ -161,39 +161,33 @@ internal fun RemindersErrorBanner(
         severity = AccessibleStatusBannerSeverity.Error,
         modifier = modifier.testTag(RemindersTestTags.ERROR_BANNER),
         actionsContent = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (canRetry) {
-                    TextButton(
-                        onClick = onRetry,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(RemindersTestTags.ERROR_RETRY_BUTTON),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.reminders_error_retry_action),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
+            if (canRetry) {
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = onRetry,
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag(RemindersTestTags.ERROR_DISMISS_BUTTON),
+                            .testTag(RemindersTestTags.ERROR_RETRY_BUTTON),
                 ) {
                     Text(
-                        text = stringResource(R.string.reminders_error_dismiss_action),
-                        style = MaterialTheme.typography.labelLarge,
+                        text = stringResource(R.string.reminders_error_retry_action),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
+            }
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(RemindersTestTags.ERROR_DISMISS_BUTTON),
+            ) {
+                Text(
+                    text = stringResource(R.string.reminders_error_dismiss_action),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
             }
         },
     )

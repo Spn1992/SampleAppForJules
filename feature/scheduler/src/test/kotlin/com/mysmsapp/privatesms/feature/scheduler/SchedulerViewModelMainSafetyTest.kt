@@ -230,6 +230,7 @@ class SchedulerViewModelMainSafetyTest {
                 coordinator = coordinator,
                 radioDispatcher = radioDispatcher,
                 exactAlarmCapability = exactAlarmCapability,
+                appContext = ApplicationProvider.getApplicationContext(),
             )
 
         val checksBeforeResume = userUnlockedChecks.get()

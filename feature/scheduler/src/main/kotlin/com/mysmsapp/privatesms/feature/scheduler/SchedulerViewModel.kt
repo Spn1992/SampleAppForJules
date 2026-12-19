@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.scheduler
 
+import android.content.Context
 import android.content.Intent
+import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -28,6 +30,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -55,6 +58,7 @@ class SchedulerViewModel
         private val coordinator: DirectBootScheduleCoordinator,
         private val radioDispatcher: ScheduledSmsRadioDispatcher,
         private val exactAlarmCapability: ExactAlarmCapability,
+        @ApplicationContext private val appContext: Context,
         private val contactsResolver: ContactsResolver = EmptyContactsResolver,
         private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
         private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
@@ -119,6 +123,7 @@ class SchedulerViewModel
                     availableSims = emptyList(),
                     contactsResolver = contactsResolver,
                     contactDisplayNameCache = contactDisplayNameCache,
+                    resources = appContext.resources,
                 )
             }.distinctUntilChanged()
                 .flowOn(dispatcherProvider.io)
@@ -348,6 +353,7 @@ private fun buildSchedulerUiState(
     availableSims: List<ActiveSimSlot>,
     contactsResolver: ContactsResolver,
     contactDisplayNameCache: ContactDisplayNameCache,
+    resources: Resources,
 ): SchedulerUiState {
     val needsAttention = mutableListOf<NeedsAttentionMessageCardUiModel>()
     val scheduled = mutableListOf<ScheduledQueueItemUiModel>()
@@ -494,8 +500,12 @@ private fun buildSchedulerUiState(
                         scheduleUuid = bundle.message.scheduleUuid,
                         recipientTitle = recipientTitle,
                         timingSubtitle =
-                            "$formattedSentTime · " +
-                                "Sent ($totalParts SMS ${if (totalParts == 1) "part" else "parts"})",
+                            resources.getQuantityString(
+                                R.plurals.scheduler_sent_sms_parts,
+                                totalParts,
+                                formattedSentTime,
+                                totalParts,
+                            ),
                         bodyPreview = normalizeBodyPreview(bundle.message.bodyText),
                         simBadgeLabel = bundle.message.simLabel,
                         isEditable = false,
