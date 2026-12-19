@@ -7,6 +7,9 @@ import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
+import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
@@ -176,12 +179,12 @@ class PassbookLocalMetadataBackupRestoreTest {
             assertEquals(2, outcome.organizationCounts.passbookTransactionAnnotationsRestored)
 
             val restoredExpenses =
-                PassbookLocalMetadataBackupCodec.decodeManualCashExpenses(
-                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES)?.metadataValue,
+                PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(
+                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES)?.metadataValue,
                 )
             val restoredAnnotations =
-                PassbookLocalMetadataBackupCodec.decodeTransactionAnnotations(
-                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS)?.metadataValue,
+                PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(
+                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS)?.metadataValue,
                 )
 
             assertEquals(2, restoredExpenses.size)
@@ -278,9 +281,9 @@ class PassbookLocalMetadataBackupRestoreTest {
             assertEquals(0, firstOutcome.organizationCounts.passbookTransactionAnnotationsRestored)
 
             val restoredExpenses =
-                PassbookLocalMetadataBackupCodec
+                PassbookLocalMetadataJsonCodec
                     .decodeManualCashExpenses(
-                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES)?.metadataValue,
+                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES)?.metadataValue,
                     ).associateBy { it.id }
             assertEquals("Edited Locally Bakery", restoredExpenses["cash_1"]?.merchantName)
             assertEquals(17500L, restoredExpenses["cash_1"]?.amountPaise)
@@ -288,9 +291,9 @@ class PassbookLocalMetadataBackupRestoreTest {
             assertEquals(22000L, restoredExpenses["cash_2"]?.amountPaise)
 
             val restoredAnnotations =
-                PassbookLocalMetadataBackupCodec
+                PassbookLocalMetadataJsonCodec
                     .decodeTransactionAnnotations(
-                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS)?.metadataValue,
+                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS)?.metadataValue,
                     ).associateBy { it.transactionId }
             assertEquals("Newer local annotation", restoredAnnotations["txn_sms:77"]?.note)
 
@@ -339,9 +342,9 @@ class PassbookLocalMetadataBackupRestoreTest {
 
             assertEquals(2, restoredCount)
             val restored =
-                PassbookLocalMetadataBackupCodec
+                PassbookLocalMetadataJsonCodec
                     .decodeTransactionAnnotations(
-                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS)?.metadataValue,
+                        targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS)?.metadataValue,
                     ).associateBy { it.transactionId }
 
             assertNotNull(restored["txn_sms:909"])
@@ -411,8 +414,8 @@ class PassbookLocalMetadataBackupRestoreTest {
             assertEquals(0, outcome.organizationCounts.passbookTransactionAnnotationsRestored)
 
             val remainingExpenses =
-                PassbookLocalMetadataBackupCodec.decodeManualCashExpenses(
-                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES)?.metadataValue,
+                PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(
+                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES)?.metadataValue,
                 )
             assertEquals(1, remainingExpenses.size)
             assertEquals("cash_existing", remainingExpenses.single().id)
@@ -424,17 +427,40 @@ class PassbookLocalMetadataBackupRestoreTest {
         annotations: List<PassbookTransactionAnnotationBackupRecord>,
         now: Long,
     ) {
+        val wireExpenses =
+            expenses.map { item ->
+                PassbookManualCashExpenseWireRecord(
+                    id = item.id,
+                    merchantName = item.merchantName,
+                    amountPaise = item.amountPaise,
+                    category = item.category,
+                    occurredAtEpochMillis = item.occurredAtEpochMillis,
+                    note = item.note,
+                    tags = item.tags,
+                    updatedAtEpochMillis = item.updatedAtEpochMillis,
+                    state = item.state,
+                )
+            }
+        val wireAnnotations =
+            annotations.map { item ->
+                PassbookTransactionAnnotationWireRecord(
+                    transactionId = item.transactionId,
+                    note = item.note,
+                    tags = item.tags,
+                    updatedAtEpochMillis = item.updatedAtEpochMillis,
+                )
+            }
         db.appMetadataDao().upsertAll(
             listOf(
                 AppMetadataEntity(
-                    metadataKey = PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES,
-                    metadataValue = PassbookLocalMetadataBackupCodec.encodeManualCashExpenses(expenses),
+                    metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES,
+                    metadataValue = PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(wireExpenses),
                     createdAtEpochMillis = now,
                     updatedAtEpochMillis = now,
                 ),
                 AppMetadataEntity(
-                    metadataKey = PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS,
-                    metadataValue = PassbookLocalMetadataBackupCodec.encodeTransactionAnnotations(annotations),
+                    metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
+                    metadataValue = PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(wireAnnotations),
                     createdAtEpochMillis = now,
                     updatedAtEpochMillis = now,
                 ),

@@ -11,8 +11,12 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
+import java.util.concurrent.atomic.AtomicReference
 
 internal class FallbackSafBlobIndex(
     private val gateway: SafTreeGateway,
@@ -37,28 +41,30 @@ internal class AndroidSafBlobIndex(
     private val treeUri: Uri,
     private val checkWritePermission: () -> Boolean,
 ) : SafBlobIndex {
-    private val indexLock = Any()
-    private val blobsBySha = LinkedHashMap<String, Uri>()
-    private var blobsDirUri: Uri? = null
+    private data class SafSnapshot(
+        val blobsBySha: Map<String, Uri> = emptyMap(),
+        val blobsDirUri: Uri? = null,
+    )
+
+    private val snapshotRef = AtomicReference(SafSnapshot())
+    private val stateLock = Any()
+    private val dirCreationLock = Any()
+    private var inFlightRefresh: CompletableFuture<Unit>? = null
+    private val pendingMutations = LinkedHashMap<String, Uri?>()
+    private var pendingDirUri: Uri? = null
 
     init {
         refreshIndex()
     }
 
-    override fun contains(sha256Hex: String): Boolean =
-        synchronized(indexLock) {
-            normalizeSha(sha256Hex) in blobsBySha
-        }
+    override fun contains(sha256Hex: String): Boolean = normalizeSha(sha256Hex) in snapshotRef.get().blobsBySha
 
-    override fun listBlobs(): Set<String> =
-        synchronized(indexLock) {
-            blobsBySha.keys.toSet()
-        }
+    override fun listBlobs(): Set<String> = snapshotRef.get().blobsBySha.keys
 
     override fun openInputStream(sha256Hex: String): InputStream {
         val sha = normalizeSha(sha256Hex)
         val indexedUri =
-            synchronized(indexLock) { blobsBySha[sha] }
+            snapshotRef.get().blobsBySha[sha]
                 ?: throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
         return openStreamWithSingleRefresh(sha, indexedUri)
     }
@@ -73,7 +79,7 @@ internal class AndroidSafBlobIndex(
         val sha = normalizeSha(sha256Hex)
         val fileName = SidecarBlobCipher.blobFileName(sha)
         val dirUri = ensureBlobsDirUri()
-        synchronized(indexLock) { blobsBySha.remove(sha) }?.let { existingUri ->
+        updateBlobInSnapshot(sha, uri = null)?.let { existingUri ->
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, existingUri) }
         }
         val createdUri = createBlobDocumentWithRetry(dirUri, fileName)
@@ -87,24 +93,20 @@ internal class AndroidSafBlobIndex(
                 writer(out)
                 out.flush()
             }
-            synchronized(indexLock) {
-                blobsBySha[sha] = createdUri
-            }
+            updateBlobInSnapshot(sha, createdUri)
             succeeded = true
             return countingOut.bytesWritten
         } finally {
             if (!succeeded) {
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, createdUri) }
-                synchronized(indexLock) {
-                    blobsBySha.remove(sha)
-                }
+                updateBlobInSnapshot(sha, uri = null)
             }
         }
     }
 
     override fun deleteBlob(sha256Hex: String): Boolean {
         val sha = normalizeSha(sha256Hex)
-        val existingUri = synchronized(indexLock) { blobsBySha[sha] } ?: return false
+        val existingUri = snapshotRef.get().blobsBySha[sha] ?: return false
         val deleted =
             try {
                 DocumentsContract.deleteDocument(context.contentResolver, existingUri)
@@ -114,12 +116,22 @@ internal class AndroidSafBlobIndex(
                 false
             }
         if (deleted) {
-            synchronized(indexLock) {
-                blobsBySha.remove(sha)
-            }
+            updateBlobInSnapshot(sha, uri = null)
             return true
         }
-        return retryDeleteAfterRefresh(sha)
+        refreshIndex()
+        val refreshedUri = snapshotRef.get().blobsBySha[sha] ?: return false
+        val retryDeleted =
+            try {
+                DocumentsContract.deleteDocument(context.contentResolver, refreshedUri)
+            } catch (_: FileNotFoundException) {
+                updateBlobInSnapshot(sha, uri = null)
+                return false
+            }
+        if (retryDeleted) {
+            updateBlobInSnapshot(sha, uri = null)
+        }
+        return retryDeleted
     }
 
     private fun openStreamWithSingleRefresh(
@@ -139,30 +151,10 @@ internal class AndroidSafBlobIndex(
         }
         refreshIndex()
         val refreshedUri =
-            synchronized(indexLock) { blobsBySha[sha] }
+            snapshotRef.get().blobsBySha[sha]
                 ?: throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
         return context.contentResolver.openInputStream(refreshedUri)
             ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_READ_ATTACHMENT)
-    }
-
-    private fun retryDeleteAfterRefresh(sha: String): Boolean {
-        refreshIndex()
-        val refreshedUri = synchronized(indexLock) { blobsBySha[sha] } ?: return false
-        val deleted =
-            try {
-                DocumentsContract.deleteDocument(context.contentResolver, refreshedUri)
-            } catch (_: FileNotFoundException) {
-                synchronized(indexLock) {
-                    blobsBySha.remove(sha)
-                }
-                return false
-            }
-        if (deleted) {
-            synchronized(indexLock) {
-                blobsBySha.remove(sha)
-            }
-        }
-        return deleted
     }
 
     private fun createBlobDocumentWithRetry(
@@ -190,9 +182,10 @@ internal class AndroidSafBlobIndex(
         return created ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_CREATE_ATTACHMENT)
     }
 
-    private fun ensureBlobsDirUri(): Uri =
-        synchronized(indexLock) {
-            blobsDirUri?.let { return it }
+    private fun ensureBlobsDirUri(): Uri {
+        snapshotRef.get().blobsDirUri?.let { return it }
+        return synchronized(dirCreationLock) {
+            snapshotRef.get().blobsDirUri?.let { return@synchronized it }
             val rootDocId =
                 runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
                     ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_OPEN_FOLDER)
@@ -204,31 +197,98 @@ internal class AndroidSafBlobIndex(
                     DocumentsContract.Document.MIME_TYPE_DIR,
                     SidecarBlobCipher.BLOBS_SUBFOLDER_NAME,
                 ) ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_ACCESS_ATTACHMENTS_FOLDER)
-            blobsDirUri = createdDir
+            synchronized(stateLock) {
+                val current = snapshotRef.get()
+                snapshotRef.set(current.copy(blobsDirUri = createdDir))
+                if (inFlightRefresh != null) {
+                    pendingDirUri = createdDir
+                }
+            }
             createdDir
         }
+    }
 
+    private fun updateBlobInSnapshot(
+        sha: String,
+        uri: Uri?,
+    ): Uri? =
+        synchronized(stateLock) {
+            val current = snapshotRef.get()
+            val previous = current.blobsBySha[sha]
+            if (uri != null) {
+                val updated = LinkedHashMap<String, Uri>(current.blobsBySha.size + 1)
+                updated.putAll(current.blobsBySha)
+                updated[sha] = uri
+                snapshotRef.set(current.copy(blobsBySha = Collections.unmodifiableMap(updated)))
+            } else if (previous != null) {
+                val updated = LinkedHashMap<String, Uri>(current.blobsBySha.size)
+                updated.putAll(current.blobsBySha)
+                updated.remove(sha)
+                snapshotRef.set(current.copy(blobsBySha = Collections.unmodifiableMap(updated)))
+            }
+            if (inFlightRefresh != null) {
+                pendingMutations[sha] = uri
+            }
+            previous
+        }
+
+    @Suppress("TooGenericExceptionCaught")
     private fun refreshIndex() {
-        synchronized(indexLock) {
-            blobsBySha.clear()
-            blobsDirUri = null
-            val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return
-            val blobsDocId = findBlobsDirectoryDocumentId(context, treeUri, rootDocId) ?: return
-            blobsDirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, blobsDocId)
-            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, blobsDocId)
-            val cursor = context.contentResolver.query(childrenUri, BLOB_INDEX_PROJECTION, null, null, null) ?: return
-            cursor.use { c ->
-                val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                while (c.moveToNext()) {
-                    val docId = if (idIdx >= 0) c.getString(idIdx) else null
-                    val displayName = if (nameIdx >= 0) c.getString(nameIdx) else null
-                    val mimeType = if (mimeIdx >= 0) c.getString(mimeIdx) else null
-                    if (docId.isNullOrBlank() || mimeType == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                    val sha = parseBlobShaFromName(displayName) ?: continue
-                    blobsBySha[sha] = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        var existingFuture: CompletableFuture<Unit>? = null
+        var ownedFuture: CompletableFuture<Unit>? = null
+        synchronized(stateLock) {
+            val active = inFlightRefresh
+            if (active != null) {
+                existingFuture = active
+            } else {
+                ownedFuture = CompletableFuture<Unit>()
+                inFlightRefresh = ownedFuture
+                pendingMutations.clear()
+                pendingDirUri = null
+            }
+        }
+        existingFuture?.let {
+            awaitRefreshFuture(it)
+            return
+        }
+        val future = ownedFuture!!
+        var failure: Throwable? = null
+        try {
+            val (scannedDirUri, scannedBlobs) = scanSafBlobsDirectory(context, treeUri)
+            synchronized(stateLock) {
+                val merged = LinkedHashMap<String, Uri>(scannedBlobs.size + pendingMutations.size)
+                merged.putAll(scannedBlobs)
+                for ((sha, uri) in pendingMutations) {
+                    if (uri != null) {
+                        merged[sha] = uri
+                    } else {
+                        merged.remove(sha)
+                    }
                 }
+                val resolvedDirUri = pendingDirUri ?: scannedDirUri
+                snapshotRef.set(
+                    SafSnapshot(
+                        blobsBySha = Collections.unmodifiableMap(merged),
+                        blobsDirUri = resolvedDirUri,
+                    ),
+                )
+            }
+        } catch (t: Throwable) {
+            failure = t
+            throw t
+        } finally {
+            synchronized(stateLock) {
+                if (inFlightRefresh === future) {
+                    inFlightRefresh = null
+                    pendingMutations.clear()
+                    pendingDirUri = null
+                }
+            }
+            val caught = failure
+            if (caught != null) {
+                future.completeExceptionally(caught)
+            } else {
+                future.complete(Unit)
             }
         }
     }
@@ -241,6 +301,34 @@ internal class AndroidSafBlobIndex(
                 DocumentsContract.Document.COLUMN_MIME_TYPE,
             )
     }
+}
+
+private fun scanSafBlobsDirectory(
+    context: Context,
+    treeUri: Uri,
+): Pair<Uri?, Map<String, Uri>> {
+    val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return null to emptyMap()
+    val blobsDocId = findBlobsDirectoryDocumentId(context, treeUri, rootDocId) ?: return null to emptyMap()
+    val blobsDirUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, blobsDocId)
+    val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, blobsDocId)
+    val cursor =
+        context.contentResolver.query(childrenUri, AndroidSafBlobIndex.BLOB_INDEX_PROJECTION, null, null, null)
+            ?: return blobsDirUri to emptyMap()
+    val scanned = LinkedHashMap<String, Uri>()
+    cursor.use { c ->
+        val idIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+        val nameIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        val mimeIdx = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+        while (c.moveToNext()) {
+            val docId = if (idIdx >= 0) c.getString(idIdx) else null
+            val displayName = if (nameIdx >= 0) c.getString(nameIdx) else null
+            val mimeType = if (mimeIdx >= 0) c.getString(mimeIdx) else null
+            if (docId.isNullOrBlank() || mimeType == DocumentsContract.Document.MIME_TYPE_DIR) continue
+            val sha = parseBlobShaFromName(displayName) ?: continue
+            scanned[sha] = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+        }
+    }
+    return blobsDirUri to scanned
 }
 
 private fun findBlobsDirectoryDocumentId(
@@ -280,34 +368,30 @@ internal class DirectorySafBlobIndex(
     private val blobsDir: File,
     private val checkWritePermission: () -> Boolean,
 ) : SafBlobIndex {
-    private val indexLock = Any()
-    private val blobsBySha = LinkedHashMap<String, File>()
+    private val snapshotRef = AtomicReference<Map<String, File>>(emptyMap())
+    private val stateLock = Any()
+    private var inFlightRefresh: CompletableFuture<Unit>? = null
+    private val pendingMutations = LinkedHashMap<String, File?>()
 
     init {
         refreshIndex()
     }
 
-    override fun contains(sha256Hex: String): Boolean =
-        synchronized(indexLock) {
-            normalizeSha(sha256Hex) in blobsBySha
-        }
+    override fun contains(sha256Hex: String): Boolean = normalizeSha(sha256Hex) in snapshotRef.get()
 
-    override fun listBlobs(): Set<String> =
-        synchronized(indexLock) {
-            blobsBySha.keys.toSet()
-        }
+    override fun listBlobs(): Set<String> = snapshotRef.get().keys
 
     override fun openInputStream(sha256Hex: String): InputStream {
         val sha = normalizeSha(sha256Hex)
         val file =
-            synchronized(indexLock) { blobsBySha[sha] }
+            snapshotRef.get()[sha]
                 ?: throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
         return try {
             FileInputStream(file)
         } catch (_: FileNotFoundException) {
             refreshIndex()
             val refreshed =
-                synchronized(indexLock) { blobsBySha[sha] }
+                snapshotRef.get()[sha]
                     ?: throw FileNotFoundException(SafStorageErrorMessages.ATTACHMENT_NOT_FOUND)
             FileInputStream(refreshed)
         }
@@ -338,9 +422,7 @@ internal class DirectorySafBlobIndex(
                 tempFile.copyTo(finalFile, overwrite = true)
                 tempFile.delete()
             }
-            synchronized(indexLock) {
-                blobsBySha[sha] = finalFile
-            }
+            putBlobInSnapshot(sha, finalFile)
             succeeded = true
             return countingOut.bytesWritten
         } finally {
@@ -352,42 +434,129 @@ internal class DirectorySafBlobIndex(
 
     override fun deleteBlob(sha256Hex: String): Boolean {
         val sha = normalizeSha(sha256Hex)
-        val file = synchronized(indexLock) { blobsBySha[sha] } ?: return false
+        val file = snapshotRef.get()[sha] ?: return false
         if (!file.exists()) {
             refreshIndex()
-            val refreshed = synchronized(indexLock) { blobsBySha[sha] } ?: return false
+            val refreshed = snapshotRef.get()[sha] ?: return false
             val deleted = refreshed.exists() && refreshed.delete()
             if (deleted) {
-                synchronized(indexLock) {
-                    blobsBySha.remove(sha)
-                }
+                removeBlobFromSnapshot(sha)
             }
             return deleted
         }
         val deleted = file.delete()
         if (deleted) {
-            synchronized(indexLock) {
-                blobsBySha.remove(sha)
-            }
+            removeBlobFromSnapshot(sha)
         }
         return deleted
     }
 
+    private fun putBlobInSnapshot(
+        sha: String,
+        file: File,
+    ) {
+        synchronized(stateLock) {
+            val current = snapshotRef.get()
+            val updated = LinkedHashMap<String, File>(current.size + 1)
+            updated.putAll(current)
+            updated[sha] = file
+            snapshotRef.set(Collections.unmodifiableMap(updated))
+            if (inFlightRefresh != null) {
+                pendingMutations[sha] = file
+            }
+        }
+    }
+
+    private fun removeBlobFromSnapshot(sha: String) {
+        synchronized(stateLock) {
+            val current = snapshotRef.get()
+            if (sha in current) {
+                val updated = LinkedHashMap<String, File>(current.size)
+                updated.putAll(current)
+                updated.remove(sha)
+                snapshotRef.set(Collections.unmodifiableMap(updated))
+            }
+            if (inFlightRefresh != null) {
+                pendingMutations[sha] = null
+            }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
     private fun refreshIndex() {
-        synchronized(indexLock) {
-            blobsBySha.clear()
-            if (!blobsDir.exists()) return
-            blobsDir
-                .listFiles()
-                ?.asSequence()
-                ?.filter { it.isFile }
-                ?.forEach { file ->
-                    val sha = parseBlobShaFromName(file.name)
-                    if (sha != null) {
-                        blobsBySha[sha] = file
+        var existingFuture: CompletableFuture<Unit>? = null
+        var ownedFuture: CompletableFuture<Unit>? = null
+        synchronized(stateLock) {
+            val active = inFlightRefresh
+            if (active != null) {
+                existingFuture = active
+            } else {
+                ownedFuture = CompletableFuture<Unit>()
+                inFlightRefresh = ownedFuture
+                pendingMutations.clear()
+            }
+        }
+        existingFuture?.let {
+            awaitRefreshFuture(it)
+            return
+        }
+        val future = ownedFuture!!
+        var failure: Throwable? = null
+        try {
+            val scanned = scanDirectoryBlobs(blobsDir)
+            synchronized(stateLock) {
+                val merged = LinkedHashMap<String, File>(scanned.size + pendingMutations.size)
+                merged.putAll(scanned)
+                for ((sha, file) in pendingMutations) {
+                    if (file != null) {
+                        merged[sha] = file
+                    } else {
+                        merged.remove(sha)
                     }
                 }
+                snapshotRef.set(Collections.unmodifiableMap(merged))
+            }
+        } catch (t: Throwable) {
+            failure = t
+            throw t
+        } finally {
+            synchronized(stateLock) {
+                if (inFlightRefresh === future) {
+                    inFlightRefresh = null
+                    pendingMutations.clear()
+                }
+            }
+            val caught = failure
+            if (caught != null) {
+                future.completeExceptionally(caught)
+            } else {
+                future.complete(Unit)
+            }
         }
+    }
+}
+
+private fun scanDirectoryBlobs(blobsDir: File): Map<String, File> {
+    if (!blobsDir.exists()) return emptyMap()
+    val scanned = LinkedHashMap<String, File>()
+    blobsDir
+        .listFiles()
+        ?.asSequence()
+        ?.filter { it.isFile }
+        ?.forEach { file ->
+            val sha = parseBlobShaFromName(file.name)
+            if (sha != null) {
+                scanned[sha] = file
+            }
+        }
+    return scanned
+}
+
+private fun awaitRefreshFuture(future: CompletableFuture<Unit>) {
+    try {
+        future.join()
+    } catch (e: CompletionException) {
+        throw e.cause ?: e
     }
 }
 

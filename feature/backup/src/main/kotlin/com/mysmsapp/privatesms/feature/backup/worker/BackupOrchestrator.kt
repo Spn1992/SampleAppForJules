@@ -286,6 +286,18 @@ class BackupOrchestrator
                                         )
                                     }
                                 }
+                                if (contentSelection.includeFinance) {
+                                    dataSource.financeTransactions().collect { finance ->
+                                        val parsed =
+                                            CanonicalMessageIdCodec.parse(finance.sourceMessageFingerprint)
+                                                ?: CanonicalMessageIdCodec.parseTransactionId(finance.id)
+                                        collectReferencedProviderId(
+                                            parsed,
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
+                                    }
+                                }
                                 val reminderSourceMessageIds = HashMap<String, Long>()
                                 for (reminder in reminders) {
                                     val srcId = dataSource.reminderSourceMessageId(reminder.id)?.takeIf { it > 0L } ?: continue
@@ -541,7 +553,13 @@ class BackupOrchestrator
                                 }
                                 if (contentSelection.includeFinance) {
                                     dataSource.financeTransactions().collect { finance ->
-                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.Finance(finance))
+                                        val enrichedRecord =
+                                            enrichFinanceRecord(
+                                                finance = finance,
+                                                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                            )
+                                        ndjsonWriter.writeRecord(enrichedRecord)
                                         financeRecordCount++
                                     }
                                     for (txOverride in passbookTransactionOverrides) {
@@ -750,4 +768,39 @@ internal fun resolveFingerprintAndProtocol(
         }
     }
     return null to (existingProtocol ?: parsed.protocol)
+}
+
+internal fun enrichFinanceRecord(
+    finance: com.mysmsapp.privatesms.core.model.FinanceTransactionRecord,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+): NdjsonArchiveRecord.Finance {
+    val parsed =
+        CanonicalMessageIdCodec.parse(finance.sourceMessageFingerprint)
+            ?: CanonicalMessageIdCodec.parseTransactionId(finance.id)
+    val enriched =
+        if (parsed == null) {
+            finance
+        } else {
+            val (resolvedFp, resolvedProtocol) =
+                resolveFingerprintAndProtocol(
+                    parsed = parsed,
+                    existingProtocol = finance.protocol,
+                    smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                    mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                )
+            finance.copy(
+                sourceMessageFingerprint = resolvedFp ?: finance.sourceMessageFingerprint,
+                protocol = resolvedProtocol ?: finance.protocol,
+            )
+        }
+    val envelopeFingerprint =
+        enriched.sourceMessageFingerprint
+            .trim()
+            .takeIf { it.isNotEmpty() && CanonicalMessageIdCodec.parse(it) == null }
+    return NdjsonArchiveRecord.Finance(
+        record = enriched,
+        sourceMessageFingerprint = envelopeFingerprint,
+        protocol = enriched.protocol,
+    )
 }

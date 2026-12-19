@@ -40,6 +40,9 @@ import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
+import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.ReminderStatus
@@ -69,7 +72,6 @@ import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreference
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
-import com.mysmsapp.privatesms.feature.backup.PassbookLocalMetadataBackupCodec
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
@@ -267,9 +269,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             if (normalized.isEmpty()) return null
             val activeIndex = index ?: buildStreamingSessionIndex().also { index = it }
             activeIndex.threadIdByNormalizedAddress[normalized]?.let { return it }
-            if (activeIndex.hasInsertedSinceThreadScan) {
+            if (activeIndex.hasInsertedSinceThreadScan || hasInsertedMmsSinceThreadScan) {
                 refreshThreadIdMap(activeIndex)
                 activeIndex.hasInsertedSinceThreadScan = false
+                hasInsertedMmsSinceThreadScan = false
             }
             return activeIndex.threadIdByNormalizedAddress[normalized]
         }
@@ -288,6 +291,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
 
     @Volatile
     private var sessionIndex: SmsRestoreSessionIndex? = null
+
+    @Volatile
+    private var hasInsertedMmsSinceThreadScan: Boolean = false
 
     override fun canWriteSmsToDevice(): Boolean = smsRoleController.isSmsRoleHeld()
 
@@ -319,6 +325,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
 
     override fun openSmsRestoreSession(): SmsRestoreSession {
+        hasInsertedMmsSinceThreadScan = false
         mmsAndVaultHelper.beginSession()
         return PersistentSmsRestoreSession()
     }
@@ -327,6 +334,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         synchronized(sessionLock) {
             sessionActive = true
             sessionIndex = null
+            hasInsertedMmsSinceThreadScan = false
         }
         mmsAndVaultHelper.beginSession()
     }
@@ -336,6 +344,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             sessionActive = false
             sessionIndex?.clear()
             sessionIndex = null
+            hasInsertedMmsSinceThreadScan = false
         }
         mmsAndVaultHelper.endSession()
     }
@@ -348,7 +357,12 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         blobSource: SidecarBlobSource?,
     ): MmsRestoreRecordResult =
         withContext(dispatcherProvider.io) {
-            mmsAndVaultHelper.insertRestoredMms(record, blobTable, blobSource)
+            val result = mmsAndVaultHelper.insertRestoredMms(record, blobTable, blobSource)
+            if (result.inserted) {
+                hasInsertedMmsSinceThreadScan = true
+                sessionIndex?.hasInsertedSinceThreadScan = true
+            }
+            result
         }
 
     override suspend fun restoreVaultTrashSms(record: VaultTrashSmsRecord): VaultTrashRestoreItemResult =
@@ -970,7 +984,79 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     }
                 }
         }
+        indexMmsThreads(index)
     }
+
+    private fun indexMmsThreads(index: SmsRestoreSessionIndex) {
+        val mmsCursor = queryMmsThreadCursor() ?: return
+        val indexedMmsThreads = HashSet<Long>()
+        mmsCursor.use { cursor ->
+            val idCol = cursor.getColumnIndex(Telephony.Mms._ID)
+            val threadIdCol = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
+            if (idCol < 0 || threadIdCol < 0) return
+            while (cursor.moveToNext()) {
+                val mmsId = cursor.getLongOrNull(idCol) ?: -1L
+                val threadId = cursor.getLongOrNull(threadIdCol) ?: -1L
+                val isNewValidThread = mmsId > 0L && threadId > 0L && threadId !in indexedMmsThreads
+                if (isNewValidThread && indexMmsAddressesForThread(mmsId, threadId, index)) {
+                    indexedMmsThreads.add(threadId)
+                }
+            }
+        }
+    }
+
+    private fun indexMmsAddressesForThread(
+        mmsId: Long,
+        threadId: Long,
+        index: SmsRestoreSessionIndex,
+    ): Boolean {
+        val addrUri =
+            Telephony.Mms.CONTENT_URI
+                .buildUpon()
+                .appendPath(mmsId.toString())
+                .appendPath("addr")
+                .build()
+        val addrCursor = queryMmsAddrCursor(addrUri) ?: return false
+        var mappedAny = false
+        addrCursor.use { cursor ->
+            val addressCol = cursor.getColumnIndex(Telephony.Mms.Addr.ADDRESS)
+            if (addressCol < 0) return false
+            while (cursor.moveToNext()) {
+                val rawAddress = cursor.getStringOrEmpty(addressCol).trim()
+                if (rawAddress.isEmpty() || rawAddress.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) {
+                    continue
+                }
+                val normalized = addressNormalizer.normalize(rawAddress)
+                if (normalized.isNotEmpty()) {
+                    index.threadIdByNormalizedAddress.putIfAbsent(normalized, threadId)
+                    mappedAny = true
+                }
+            }
+        }
+        return mappedAny
+    }
+
+    private fun queryMmsThreadCursor(): Cursor? =
+        try {
+            try {
+                context.contentResolver.query(Telephony.Mms.CONTENT_URI, MMS_THREAD_PROJECTION, null, null, null)
+            } catch (_: IllegalArgumentException) {
+                context.contentResolver.query(Telephony.Mms.CONTENT_URI, null, null, null, null)
+            }
+        } catch (_: SecurityException) {
+            null
+        }
+
+    private fun queryMmsAddrCursor(addrUri: Uri): Cursor? =
+        try {
+            try {
+                context.contentResolver.query(addrUri, MMS_ADDR_PROJECTION, null, null, null)
+            } catch (_: IllegalArgumentException) {
+                context.contentResolver.query(addrUri, null, null, null, null)
+            }
+        } catch (_: SecurityException) {
+            null
+        }
 
     private fun flushPendingInsertBatch(
         index: SmsRestoreSessionIndex,
@@ -1070,33 +1156,36 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     )
 
     private fun buildStreamingSessionIndex(): SmsRestoreSessionIndex {
-        val cursor = querySmsIndexCursor() ?: return emptySessionIndex()
-        cursor.use { c ->
-            if (!c.moveToFirst()) return emptySessionIndex()
+        val cursor = querySmsIndexCursor()
+        val index = cursor?.use(::populateSmsSessionIndex) ?: emptySessionIndex()
+        indexMmsThreads(index)
+        return index
+    }
 
-            val initialCapacity = (c.count.coerceAtLeast(16) * 4) / 3 + 1
-            val index =
-                SmsRestoreSessionIndex(
-                    providerIdByFingerprint = HashMap(initialCapacity),
-                    providerIdBySlot = HashMap(initialCapacity),
-                    fingerprintBySlot = HashMap(initialCapacity),
-                    threadIdByNormalizedAddress = HashMap(),
-                )
-            val cols =
-                SmsIndexColumnIndices(
-                    idCol = c.getColumnIndex(Telephony.Sms._ID),
-                    threadIdCol = c.getColumnIndex(Telephony.Sms.THREAD_ID),
-                    addressCol = c.getColumnIndex(Telephony.Sms.ADDRESS),
-                    bodyCol = c.getColumnIndex(Telephony.Sms.BODY),
-                    dateCol = c.getColumnIndex(Telephony.Sms.DATE),
-                    dateSentCol = c.getColumnIndex(Telephony.Sms.DATE_SENT),
-                    typeCol = c.getColumnIndex(Telephony.Sms.TYPE),
-                )
-            do {
-                indexSmsCursorRow(c, cols, index)
-            } while (c.moveToNext())
-            return index
-        }
+    private fun populateSmsSessionIndex(cursor: Cursor): SmsRestoreSessionIndex {
+        if (!cursor.moveToFirst()) return emptySessionIndex()
+        val initialCapacity = (cursor.count.coerceAtLeast(16) * 4) / 3 + 1
+        val built =
+            SmsRestoreSessionIndex(
+                providerIdByFingerprint = HashMap(initialCapacity),
+                providerIdBySlot = HashMap(initialCapacity),
+                fingerprintBySlot = HashMap(initialCapacity),
+                threadIdByNormalizedAddress = HashMap(),
+            )
+        val cols =
+            SmsIndexColumnIndices(
+                idCol = cursor.getColumnIndex(Telephony.Sms._ID),
+                threadIdCol = cursor.getColumnIndex(Telephony.Sms.THREAD_ID),
+                addressCol = cursor.getColumnIndex(Telephony.Sms.ADDRESS),
+                bodyCol = cursor.getColumnIndex(Telephony.Sms.BODY),
+                dateCol = cursor.getColumnIndex(Telephony.Sms.DATE),
+                dateSentCol = cursor.getColumnIndex(Telephony.Sms.DATE_SENT),
+                typeCol = cursor.getColumnIndex(Telephony.Sms.TYPE),
+            )
+        do {
+            indexSmsCursorRow(cursor, cols, built)
+        } while (cursor.moveToNext())
+        return built
     }
 
     private fun emptySessionIndex(): SmsRestoreSessionIndex =
@@ -1408,26 +1497,43 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
 
     override suspend fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>) {
-        if (transactions.isEmpty()) return
-        withContext(dispatcherProvider.io) {
+        replaceFinanceTransactionsWithSourceLinks(transactions = transactions, resolveSmsProviderId = { null })
+    }
+
+    override suspend fun replaceFinanceTransactionsWithSourceLinks(
+        transactions: List<FinanceTransactionRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        if (transactions.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
             val dao = databaseProvider.get().passbookDao()
+            val existingTransactionIds = dao.getTransactionsSnapshot().mapTo(HashSet()) { it.id }
             val existingAccountsByKey =
                 dao
                     .getAccountsSnapshot()
                     .associateBy { Triple(it.institution, it.last4, it.accountKind) }
             val parentSmsMeta = mutableListOf<SmsMessageMetaEntity>()
             val entities = mutableListOf<FinancialTransactionEntity>()
+            val seenRemappedIds = HashSet<String>(transactions.size * 2)
 
             for (tx in transactions) {
-                val (meta, entity) = mapRestoredFinanceTransaction(tx, existingAccountsByKey)
-                parentSmsMeta += meta
-                entities += entity
+                val mapped =
+                    mapRestoredFinanceTransaction(
+                        tx = tx,
+                        existingAccountsByKey = existingAccountsByKey,
+                        resolveSmsProviderId = resolveSmsProviderId,
+                    ) ?: continue
+                val entityId = mapped.second.id
+                if (entityId in existingTransactionIds || !seenRemappedIds.add(entityId)) continue
+                parentSmsMeta += mapped.first
+                entities += mapped.second
             }
 
             val accountEntities = buildRestoredAccountEntities(entities, existingAccountsByKey)
             if (parentSmsMeta.isNotEmpty()) dao.insertSmsMessagesIgnore(parentSmsMeta)
             if (accountEntities.isNotEmpty()) dao.upsertAccounts(accountEntities)
             if (entities.isNotEmpty()) dao.upsertTransactions(entities)
+            entities.size
         }
     }
 
@@ -1573,9 +1679,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         if (expenses.isEmpty()) return 0
         return withContext(dispatcherProvider.io) {
             val dao = databaseProvider.get().appMetadataDao()
-            val existingRow = dao.getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES)
+            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES)
             val mergedById =
-                PassbookLocalMetadataBackupCodec
+                PassbookLocalMetadataJsonCodec
                     .decodeManualCashExpenses(existingRow?.metadataValue)
                     .associateByTo(LinkedHashMap()) { it.id }
             var restored = 0
@@ -1594,8 +1700,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 val now = System.currentTimeMillis()
                 dao.upsert(
                     AppMetadataEntity(
-                        metadataKey = PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES,
-                        metadataValue = PassbookLocalMetadataBackupCodec.encodeManualCashExpenses(mergedById.values.toList()),
+                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES,
+                        metadataValue = PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(mergedById.values.toList()),
                         createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
                         updatedAtEpochMillis = now,
                     ),
@@ -1612,9 +1718,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         if (annotations.isEmpty()) return 0
         return withContext(dispatcherProvider.io) {
             val dao = databaseProvider.get().appMetadataDao()
-            val existingRow = dao.getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS)
+            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS)
             val mergedByTxId =
-                PassbookLocalMetadataBackupCodec
+                PassbookLocalMetadataJsonCodec
                     .decodeTransactionAnnotations(existingRow?.metadataValue)
                     .associateByTo(LinkedHashMap()) { it.transactionId }
             var restored = 0
@@ -1633,8 +1739,8 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 val now = System.currentTimeMillis()
                 dao.upsert(
                     AppMetadataEntity(
-                        metadataKey = PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS,
-                        metadataValue = PassbookLocalMetadataBackupCodec.encodeTransactionAnnotations(mergedByTxId.values),
+                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
+                        metadataValue = PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(mergedByTxId.values),
                         createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
                         updatedAtEpochMillis = now,
                     ),
@@ -1644,31 +1750,31 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    private fun sanitizeManualCashExpense(record: PassbookManualCashExpenseBackupRecord): PassbookManualCashExpenseBackupRecord? {
+    private fun sanitizeManualCashExpense(record: PassbookManualCashExpenseBackupRecord): PassbookManualCashExpenseWireRecord? {
         val id = record.id.trim()
         val merchant = record.merchantName.trim()
         val hasRequiredText = id.isNotEmpty() && merchant.isNotEmpty()
         if (!hasRequiredText || record.amountPaise <= 0L || record.occurredAtEpochMillis <= 0L) {
             return null
         }
-        return PassbookManualCashExpenseBackupRecord(
+        return PassbookManualCashExpenseWireRecord(
             id = id,
             merchantName = merchant,
             amountPaise = record.amountPaise,
             category = record.category?.trim()?.takeIf { it.isNotEmpty() },
             occurredAtEpochMillis = record.occurredAtEpochMillis,
             note = record.note.trim(),
-            tags = PassbookLocalMetadataBackupCodec.normalizeTags(record.tags),
+            tags = PassbookLocalMetadataJsonCodec.normalizeTagList(record.tags),
             updatedAtEpochMillis =
                 record.updatedAtEpochMillis.takeIf { it > 0L } ?: record.occurredAtEpochMillis,
-            state = PassbookLocalMetadataBackupCodec.normalizeTransactionState(record.state),
+            state = PassbookLocalMetadataJsonCodec.normalizeTransactionState(record.state).name,
         )
     }
 
     private fun sanitizeTransactionAnnotation(
         record: PassbookTransactionAnnotationBackupRecord,
         resolveSmsProviderId: (String) -> Long?,
-    ): PassbookTransactionAnnotationBackupRecord? {
+    ): PassbookTransactionAnnotationWireRecord? {
         val txId =
             resolveRelinkedTransactionId(
                 originalTransactionId = record.transactionId,
@@ -1677,9 +1783,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 resolveSmsProviderId = resolveSmsProviderId,
             ) ?: return null
         val note = record.note.trim()
-        val tags = PassbookLocalMetadataBackupCodec.normalizeTags(record.tags)
+        val tags = PassbookLocalMetadataJsonCodec.normalizeTagList(record.tags)
         if (note.isEmpty() && tags.isEmpty()) return null
-        return PassbookTransactionAnnotationBackupRecord(
+        return PassbookTransactionAnnotationWireRecord(
             transactionId = txId,
             note = note,
             tags = tags,
@@ -1757,13 +1863,51 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         return parentMeta to entity
     }
 
+    private fun resolveRestoredFinanceIds(
+        tx: FinanceTransactionRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Pair<String, String>? {
+        val trimmedId = tx.id.trim()
+        val trimmedSource = tx.sourceMessageFingerprint.trim()
+        if (trimmedId.isEmpty()) return null
+        val parsedTxnId = CanonicalMessageIdCodec.parseTransactionId(trimmedId)
+        val parsedSource = CanonicalMessageIdCodec.parse(trimmedSource)
+        val isTelephonyBacked = parsedTxnId != null || parsedSource != null || !tx.protocol.isNullOrBlank()
+        if (!isTelephonyBacked) {
+            return trimmedId to trimmedSource.ifEmpty { trimmedId }
+        }
+        val canonicalFingerprint = trimmedSource.takeIf { it.isNotEmpty() && parsedSource == null } ?: return null
+        val remappedTxId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = trimmedId,
+                fingerprint = canonicalFingerprint,
+                protocol = tx.protocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        val originalMessageId =
+            when {
+                parsedSource != null -> trimmedSource
+                parsedTxnId != null -> "${parsedTxnId.prefix.removePrefix("txn_")}${parsedTxnId.providerId}"
+                else -> ""
+            }
+        val remappedSourceSmsId =
+            resolveRelinkedMessageId(
+                originalMessageId = originalMessageId,
+                fingerprint = canonicalFingerprint,
+                protocol = tx.protocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        return remappedTxId to remappedSourceSmsId
+    }
+
     private fun mapRestoredFinanceTransaction(
         tx: FinanceTransactionRecord,
         existingAccountsByKey: Map<Triple<String, String, AccountKind>, FinancialAccountEntity>,
-    ): Pair<SmsMessageMetaEntity, FinancialTransactionEntity> {
+        resolveSmsProviderId: (String) -> Long?,
+    ): Pair<SmsMessageMetaEntity, FinancialTransactionEntity>? {
+        val (resolvedTxId, sourceId) = resolveRestoredFinanceIds(tx, resolveSmsProviderId) ?: return null
         val safeLast4 = normalizeMaskedLast4(tx.maskedAccountLast4)
         val safeCounterpartyLast4 = tx.counterpartyLast4?.let(::normalizeMaskedLast4OrNull)
-        val sourceId = tx.sourceMessageFingerprint.ifBlank { tx.id }
         val normalizedInst = tx.institution.trim().ifBlank { "UNKNOWN" }
         val resolvedMerchant = tx.merchantOrPayee?.trim()?.ifBlank { null } ?: normalizedInst
         val resolvedAccountKind = parseAccountKind(tx.accountKind)
@@ -1782,7 +1926,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val meta = buildRestoredParentSmsMeta(sourceId, normalizedInst, tx.timestampEpochMs)
         val entity =
             FinancialTransactionEntity(
-                id = tx.id,
+                id = resolvedTxId,
                 sourceSmsId = sourceId,
                 pairedSourceSmsId = null,
                 accountId = resolvedAccountId,
@@ -2067,9 +2211,12 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         private const val DB_BATCH_CHUNK_SIZE = 250
         private const val AUDIT_LOOKUP_CHUNK_SIZE = 500
         private const val THREAD_KEY_PREFIX = "thread:"
+        private const val MMS_INSERT_ADDRESS_TOKEN = "insert-address-token"
 
         private val EMPTY_CHECK_PROJECTION = arrayOf(Telephony.Sms._ID)
         private val THREAD_ADDRESS_PROJECTION = arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS)
+        private val MMS_THREAD_PROJECTION = arrayOf(Telephony.Mms._ID, Telephony.Mms.THREAD_ID)
+        private val MMS_ADDR_PROJECTION = arrayOf(Telephony.Mms.Addr.ADDRESS)
 
         private val INDEX_SMS_PROJECTION =
             arrayOf(

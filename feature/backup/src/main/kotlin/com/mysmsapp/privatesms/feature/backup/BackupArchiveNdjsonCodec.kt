@@ -75,6 +75,8 @@ sealed interface NdjsonArchiveRecord {
     @SerialName("finance")
     data class Finance(
         val record: FinanceTransactionRecord,
+        val sourceMessageFingerprint: String? = null,
+        val protocol: String? = null,
     ) : NdjsonArchiveRecord
 
     @Serializable

@@ -591,8 +591,10 @@ class RoomPassbookLocalMetadataStore(
         internal const val LEGACY_KEY_ANNOTATIONS: String = "transaction_annotations_json"
         internal const val LEGACY_KEY_HIDDEN_ACCOUNTS: String = "hidden_account_ids_json"
 
-        internal const val METADATA_KEY_MANUAL_EXPENSES: String = "passbook_local_manual_cash_expenses_json"
-        internal const val METADATA_KEY_ANNOTATIONS: String = "passbook_local_transaction_annotations_json"
+        internal const val METADATA_KEY_MANUAL_EXPENSES: String =
+            com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES
+        internal const val METADATA_KEY_ANNOTATIONS: String =
+            com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS
         internal const val METADATA_KEY_HIDDEN_ACCOUNTS: String = "passbook_local_hidden_account_ids_json"
         internal const val METADATA_KEY_ACCOUNT_NICKNAMES: String = "passbook_local_account_nicknames_json"
     }
@@ -623,18 +625,9 @@ private fun sanitizeManualExpense(
     )
 }
 
-internal fun normalizeTagList(tags: List<String>): List<String> {
-    if (tags.isEmpty()) return emptyList()
-    val seen = HashSet<String>()
-    val normalized = ArrayList<String>(tags.size)
-    tags.forEach { raw ->
-        val cleaned = raw.trim().removePrefix("#").trim()
-        if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase(Locale.ROOT))) {
-            normalized.add(cleaned)
-        }
-    }
-    return normalized
-}
+internal fun normalizeTagList(tags: List<String>): List<String> =
+    com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
+        .normalizeTagList(tags)
 
 internal fun normalizeAccountNicknames(nicknames: Map<String, String>): Map<String, String> {
     if (nicknames.isEmpty()) return emptyMap()
