@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -122,29 +123,40 @@ internal fun clearPendingRestoreConfirmation(pending: PendingRestoreConfirmation
 }
 
 internal sealed interface PendingRestoreStepResult {
-    fun applyTo(current: BackupSettingsUiState): BackupSettingsUiState
+    fun applyTo(
+        current: BackupSettingsUiState,
+        resources: Resources? = null,
+    ): BackupSettingsUiState
 
     data class Outcome(
         val pending: PendingRestoreConfirmation,
         val outcome: RestoreOutcome,
     ) : PendingRestoreStepResult {
-        override fun applyTo(current: BackupSettingsUiState): BackupSettingsUiState =
+        override fun applyTo(
+            current: BackupSettingsUiState,
+            resources: Resources?,
+        ): BackupSettingsUiState =
             applyRestoreOutcomeState(
                 current = current,
                 archiveSource = pending.archiveSource,
                 credential = pending.credential,
                 outcome = outcome,
                 clearUnlockPrompt = false,
+                resources = resources,
             ).first
     }
 
     data class Failure(
         val message: String,
     ) : PendingRestoreStepResult {
-        override fun applyTo(current: BackupSettingsUiState): BackupSettingsUiState =
+        override fun applyTo(
+            current: BackupSettingsUiState,
+            resources: Resources?,
+        ): BackupSettingsUiState =
             current.copy(
                 isRestoring = false,
                 statusMessage = message,
+                statusKind = BackupStatusKind.ERROR,
                 failedOperation = BackupRetryOperation.Restore,
             )
     }
@@ -258,6 +270,7 @@ internal fun applyRestoreOutcomeState(
     outcome: RestoreOutcome,
     clearUnlockPrompt: Boolean = true,
     blobTreeUri: String? = null,
+    resources: Resources? = null,
 ): Pair<BackupSettingsUiState, Boolean> =
     when (outcome) {
         is RestoreOutcome.Completed ->
@@ -267,7 +280,8 @@ internal fun applyRestoreOutcomeState(
                 pendingRestoreConfirmation = null,
                 lastRestoreSummary = outcome.summary,
                 lastRestoreOrganizationCounts = outcome.organizationCounts.takeIf { it.totalItems > 0 },
-                statusMessage = formatRestoreCompletedStatus(outcome.summary, outcome.organizationCounts),
+                statusMessage = formatRestoreCompletedStatus(outcome.summary, outcome.organizationCounts, resources),
+                statusKind = BackupStatusKind.SUCCESS,
                 failedOperation = null,
             ) to false
 
@@ -293,6 +307,7 @@ internal fun applyRestoreOutcomeState(
                 pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
                 pendingRestoreConfirmation = null,
                 statusMessage = outcome.reason,
+                statusKind = BackupStatusKind.ERROR,
                 failedOperation = BackupRetryOperation.Restore,
             ) to false
     }

@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
+import com.mysmsapp.privatesms.feature.backup.ui.BackupStatusKind
 import com.mysmsapp.privatesms.feature.backup.ui.DriveRestorePickerBottomSheet
 import org.junit.Rule
 import org.junit.Test
@@ -33,6 +34,7 @@ class WaveQ4BackupA11yTest {
                     state =
                         BackupSettingsUiState(
                             statusMessage = "Backup failed: insufficient storage",
+                            statusKind = BackupStatusKind.ERROR,
                         ),
                 )
             }

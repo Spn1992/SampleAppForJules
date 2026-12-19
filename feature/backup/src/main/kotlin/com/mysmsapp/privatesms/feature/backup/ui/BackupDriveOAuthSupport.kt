@@ -35,13 +35,29 @@ internal suspend fun exchangeDriveAuthCodeSafely(
         )
     }
 
+internal sealed interface DriveOAuthFlowOutcome {
+    val message: String
+
+    data class Connected(
+        override val message: String = "Google Drive connected",
+    ) : DriveOAuthFlowOutcome
+
+    data class Cancelled(
+        override val message: String,
+    ) : DriveOAuthFlowOutcome
+
+    data class Failed(
+        override val message: String,
+    ) : DriveOAuthFlowOutcome
+}
+
 internal suspend fun persistDriveOAuthOutcome(
     result: DriveOAuthResult,
     grantedScopeMode: DriveSyncScopeMode,
     configRepository: BackupConfigRepository,
     clockEpochMs: () -> Long,
     ioDispatcher: CoroutineDispatcher,
-): String =
+): DriveOAuthFlowOutcome =
     when (result) {
         is DriveOAuthResult.Authorized -> {
             val now = clockEpochMs()
@@ -63,12 +79,12 @@ internal suspend fun persistDriveOAuthOutcome(
                     lastErrorType = DriveOAuthErrorType.NONE,
                 ),
             )
-            "Google Drive connected"
+            DriveOAuthFlowOutcome.Connected()
         }
-        is DriveOAuthResult.Cancelled -> result.reason
+        is DriveOAuthResult.Cancelled -> DriveOAuthFlowOutcome.Cancelled(result.reason)
         is DriveOAuthResult.Failed -> {
             recordDriveOAuthErrorIfEnabled(configRepository, result.errorType)
-            result.message
+            DriveOAuthFlowOutcome.Failed(result.message)
         }
     }
 
@@ -84,7 +100,7 @@ internal suspend fun processPendingDriveOAuthRedirect(
     context: DriveOAuthRedirectContext,
     redirectUriString: String,
     preloadedPending: PendingDriveOAuthRequest? = null,
-): String? {
+): DriveOAuthFlowOutcome? {
     val pending =
         withContext(context.ioDispatcher) {
             context.configRepository.consumePendingDriveOAuthRedirectUri()
@@ -95,7 +111,7 @@ internal suspend fun processPendingDriveOAuthRedirect(
         withContext(context.ioDispatcher) {
             context.configRepository.setPendingDriveOAuthRequest(null)
         }
-        return "Google Drive sign-in expired. Please try connecting again."
+        return DriveOAuthFlowOutcome.Failed("Google Drive sign-in expired. Please try connecting again.")
     }
 
     val parsed = context.driveOAuthClient.parseRedirectUri(redirectUriString, expectedState = pending.state)
@@ -129,10 +145,10 @@ internal suspend fun processPendingDriveOAuthRedirect(
                 context.onExchangingChanged(false)
             }
         }
-        is DriveOAuthRedirectResult.Cancelled -> parsed.reason
+        is DriveOAuthRedirectResult.Cancelled -> DriveOAuthFlowOutcome.Cancelled(parsed.reason)
         is DriveOAuthRedirectResult.Failed -> {
             recordDriveOAuthErrorIfEnabled(context.configRepository, parsed.errorType)
-            parsed.message
+            DriveOAuthFlowOutcome.Failed(parsed.message)
         }
     }
 }
