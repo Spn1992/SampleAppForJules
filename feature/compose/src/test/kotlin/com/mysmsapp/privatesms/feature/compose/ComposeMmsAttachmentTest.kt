@@ -169,12 +169,12 @@ class ComposeMmsAttachmentTest {
             }
         }
 
-        // Plain single-recipient SMS keeps GSM-7 counter
+        // Plain single-recipient SMS keeps Standard counter
         composeRule
             .onNodeWithText(
                 com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
                     .calculate("Hello")
-                    .formatSummary(),
+                    .formatUserSummary(),
             ).assertIsDisplayed()
 
         composeRule.onNodeWithTag(ComposeTestTags.ATTACH_BUTTON).performClick()

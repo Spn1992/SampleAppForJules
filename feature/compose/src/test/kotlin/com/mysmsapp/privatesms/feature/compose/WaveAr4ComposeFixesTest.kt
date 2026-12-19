@@ -213,7 +213,7 @@ class WaveAr4ComposeFixesTest {
         composeRule
             .onNodeWithTag("compose_segment_counter")
             .assertIsDisplayed()
-            .assertTextContains("UCS-2", substring = true)
+            .assertTextContains("Unicode", substring = true)
 
         composeRule
             .onNodeWithTag("compose_simple_chars_toggle")
@@ -244,7 +244,7 @@ class WaveAr4ComposeFixesTest {
         composeRule
             .onNodeWithTag("compose_segment_counter")
             .assertIsDisplayed()
-            .assertTextContains("GSM-7", substring = true)
+            .assertTextContains("Standard", substring = true)
     }
 
     @Test
