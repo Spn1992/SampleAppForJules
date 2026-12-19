@@ -14,11 +14,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -30,6 +33,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -47,6 +52,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 private fun isOrderedDescendingByTimestamp(messages: List<PassbookSmsRecord>): Boolean {
     for (index in 1 until messages.size) {
@@ -114,6 +120,7 @@ internal fun filterMessagesForCustomFolder(
  * Every message stays reachable in All Messages, and Passbook deep-links directly to its source SMS.
  */
 @Composable
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 fun AllMessagesScreen(
     messages: List<PassbookSmsRecord>,
     highlightedSmsId: String?,
@@ -123,17 +130,37 @@ fun AllMessagesScreen(
     selectedCustomFolderFilter: String? = null,
     onEmptySpam: ((List<PassbookSmsRecord>) -> Unit)? = null,
     onBulkDeleteMessages: ((List<PassbookSmsRecord>) -> Unit)? = null,
+    availableSims: List<ActiveSimSlot> = emptyList(),
+    messageSubIdBySmsId: Map<String, Int> = emptyMap(),
+    selectedSimSubscriptionId: Int? = null,
+    onSelectSimFilter: ((Int?) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
+    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val subscriptionTints =
+        remember(context, availableSims) {
+            if (availableSims.size > 1) InboxSimColorResolver.readSubscriptionTintMap(context) else emptyMap()
+        }
+    val simBySubscriptionId = remember(availableSims) { availableSims.associateBy { it.subscriptionId } }
+    var localSelectedSimId by remember(availableSims) { mutableStateOf<Int?>(null) }
+    val activeSimFilterId = if (onSelectSimFilter != null) selectedSimSubscriptionId else localSelectedSimId
     var clearedSmsIds by remember(messages) { mutableStateOf<Set<String>>(emptySet()) }
+    var persistenceNotice by remember(messages) { mutableStateOf<String?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedSmsIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showEmptySpamDialog by remember { mutableStateOf(false) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
+    val deleteUnavailableText = stringResource(R.string.inbox_all_messages_delete_unavailable)
 
     val visibleMessages =
-        remember(messages, clearedSmsIds, selectedCustomFolderFilter) {
+        remember(messages, clearedSmsIds, selectedCustomFolderFilter, activeSimFilterId, messageSubIdBySmsId) {
             val remaining = if (clearedSmsIds.isEmpty()) messages else messages.filterNot { it.smsId in clearedSmsIds }
-            filterMessagesForCustomFolder(remaining, selectedCustomFolderFilter)
+            val folderFiltered = filterMessagesForCustomFolder(remaining, selectedCustomFolderFilter)
+            if (activeSimFilterId == null) {
+                folderFiltered
+            } else {
+                folderFiltered.filter { record -> messageSubIdBySmsId[record.smsId] == activeSimFilterId }
+            }
         }
     val spamMessages =
         remember(visibleMessages) {
@@ -150,9 +177,14 @@ fun AllMessagesScreen(
             onConfirm = {
                 showEmptySpamDialog = false
                 val targetSpam = spamMessages
-                clearedSmsIds = clearedSmsIds + targetSpam.map { it.smsId }
-                selectedSmsIds = selectedSmsIds - targetSpam.mapTo(HashSet()) { it.smsId }
-                onEmptySpam?.invoke(targetSpam)
+                if (onEmptySpam != null) {
+                    clearedSmsIds = clearedSmsIds + targetSpam.map { it.smsId }
+                    selectedSmsIds = selectedSmsIds - targetSpam.mapTo(HashSet()) { it.smsId }
+                    persistenceNotice = null
+                    onEmptySpam(targetSpam)
+                } else {
+                    persistenceNotice = deleteUnavailableText
+                }
             },
             onDismiss = { showEmptySpamDialog = false },
         )
@@ -164,10 +196,15 @@ fun AllMessagesScreen(
             selectedCount = selectedRecords.size,
             onConfirm = {
                 showBulkDeleteDialog = false
-                clearedSmsIds = clearedSmsIds + selectedRecords.map { it.smsId }
-                selectedSmsIds = emptySet()
-                isSelectionMode = false
-                onBulkDeleteMessages?.invoke(selectedRecords)
+                if (onBulkDeleteMessages != null) {
+                    clearedSmsIds = clearedSmsIds + selectedRecords.map { it.smsId }
+                    selectedSmsIds = emptySet()
+                    isSelectionMode = false
+                    persistenceNotice = null
+                    onBulkDeleteMessages(selectedRecords)
+                } else {
+                    persistenceNotice = deleteUnavailableText
+                }
             },
             onDismiss = { showBulkDeleteDialog = false },
         )
@@ -185,6 +222,42 @@ fun AllMessagesScreen(
             subtitle = stringResource(R.string.all_messages_subtitle),
             titleSubtitleSpacing = 2.dp,
         )
+
+        if (availableSims.size > 1) {
+            AllMessagesDualSimFilterRow(
+                availableSims = availableSims,
+                selectedSimSubscriptionId = activeSimFilterId,
+                subscriptionTints = subscriptionTints,
+                isDarkTheme = isDarkTheme,
+                onSelectSim = { nextSubId ->
+                    if (onSelectSimFilter != null) {
+                        onSelectSimFilter(nextSubId)
+                    } else {
+                        localSelectedSimId = nextSubId
+                    }
+                },
+            )
+        }
+
+        if (!persistenceNotice.isNullOrBlank()) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .semantics { liveRegion = LiveRegionMode.Polite }
+                        .testTag("all_messages_persistence_notice"),
+            ) {
+                Text(
+                    text = persistenceNotice.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
 
         if (spamMessages.isNotEmpty()) {
             SpamCleanupBanner(
@@ -235,6 +308,20 @@ fun AllMessagesScreen(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(ordered, key = { it.smsId }) { sms ->
                     val isSelected = sms.smsId in selectedSmsIds
+                    val simSlot =
+                        if (availableSims.size > 1) {
+                            messageSubIdBySmsId[sms.smsId]?.let { simBySubscriptionId[it] }
+                        } else {
+                            null
+                        }
+                    val simColors =
+                        simSlot?.let {
+                            InboxSimColorResolver.resolveColorsForSim(
+                                sim = it,
+                                subscriptionTints = subscriptionTints,
+                                isDarkTheme = isDarkTheme,
+                            )
+                        }
                     AllMessagesListCard(
                         sms = sms,
                         resolvedName =
@@ -244,6 +331,8 @@ fun AllMessagesScreen(
                         isHighlighted = sms.smsId == highlightedSmsId,
                         isSelectionMode = isSelectionMode,
                         isSelected = isSelected,
+                        simLabel = simSlot?.chipLabel,
+                        simBadgeColors = simColors,
                         onToggleSelection = { selected ->
                             selectedSmsIds = if (selected) selectedSmsIds + sms.smsId else selectedSmsIds - sms.smsId
                         },
@@ -256,6 +345,65 @@ fun AllMessagesScreen(
 }
 
 @Composable
+private fun AllMessagesDualSimFilterRow(
+    availableSims: List<ActiveSimSlot>,
+    selectedSimSubscriptionId: Int?,
+    subscriptionTints: Map<Int, Int>,
+    isDarkTheme: Boolean,
+    onSelectSim: (Int?) -> Unit,
+) {
+    FlowRow(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("all_messages_sim_filter_row"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        FilterChip(
+            selected = selectedSimSubscriptionId == null,
+            onClick = { onSelectSim(null) },
+            label = { Text(stringResource(R.string.inbox_all_messages_sim_filter_all)) },
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("all_messages_sim_filter_all"),
+        )
+        availableSims.forEach { sim ->
+            val simColors =
+                InboxSimColorResolver.resolveColorsForSim(
+                    sim = sim,
+                    subscriptionTints = subscriptionTints,
+                    isDarkTheme = isDarkTheme,
+                )
+            val isSelected = selectedSimSubscriptionId == sim.subscriptionId
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelectSim(if (isSelected) null else sim.subscriptionId) },
+                label = { Text(sim.chipLabel) },
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = simColors.containerColor,
+                        selectedLabelColor = simColors.contentColor,
+                    ),
+                border =
+                    FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isSelected,
+                        borderColor = simColors.borderColor,
+                        selectedBorderColor = simColors.contentColor,
+                    ),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("all_messages_sim_filter_${sim.subscriptionId}"),
+            )
+        }
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
 private fun AllMessagesListCard(
     sms: PassbookSmsRecord,
     resolvedName: String?,
@@ -264,6 +412,8 @@ private fun AllMessagesListCard(
     isSelected: Boolean,
     onToggleSelection: (Boolean) -> Unit,
     onClick: () -> Unit,
+    simLabel: String? = null,
+    simBadgeColors: SimBadgeColors? = null,
 ) {
     val displayTitle = resolvedName ?: sms.senderAddress
     val showAddressCaption =
@@ -352,6 +502,21 @@ private fun AllMessagesListCard(
                                 text = stringResource(R.string.all_messages_linked_message_badge),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (!simLabel.isNullOrBlank() && simBadgeColors != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = simBadgeColors.containerColor,
+                            border = BorderStroke(1.dp, simBadgeColors.borderColor),
+                            modifier = Modifier.testTag("all_messages_sim_badge_${sms.smsId}"),
+                        ) {
+                            Text(
+                                text = simLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = simBadgeColors.contentColor,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                             )
                         }

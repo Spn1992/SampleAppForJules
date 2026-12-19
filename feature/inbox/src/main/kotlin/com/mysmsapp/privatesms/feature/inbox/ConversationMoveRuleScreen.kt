@@ -90,6 +90,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Report
@@ -137,6 +138,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -307,6 +309,23 @@ internal fun sanitizeChatFontScale(scale: Float): Float =
         CHAT_FONT_SCALE_DEFAULT
     }
 
+@Suppress("LongParameterList")
+class ConversationActionBridge(
+    val onToggleMuteChat: (Boolean) -> Unit,
+    val onSelectNotificationMode: (ChatNotificationMode) -> Unit,
+    val onSnoozeChat: (ChatSnoozePreset) -> Unit,
+    val onClearChatSnooze: () -> Unit,
+    val onScheduleRemindMe: (EvaluatedSmsMessage?, RemindMePreset) -> Unit,
+    val onReportNotSpam: () -> Unit,
+    val onEmptySpam: () -> Unit,
+    val onSetCustomScheduleEpochMillis: (Long) -> Unit,
+    val onEditScheduledMessage: (String, String, Long) -> Unit,
+    val onSendScheduledMessageNow: (String) -> Unit,
+    val onCancelScheduledMessage: (String) -> Unit,
+    val onSelectChatThemeColor: (ChatThemeColor) -> Unit,
+    val onOpenSystemNotificationSettings: (() -> Unit)? = null,
+)
+
 data class ConversationMoveUiState(
     val threadHeader: TraiHeaderInfo,
     val contactDisplayName: String? = null,
@@ -375,6 +394,9 @@ data class ConversationMoveUiState(
     val chatNotificationMode: ChatNotificationMode = ChatNotificationMode.DEFAULT,
     val firstUnreadMessageId: String? = null,
     val unreadMessageCount: Int = 0,
+    val threadId: Long = -1L,
+    val chatThemeColor: ChatThemeColor = ChatThemeColor.DEFAULT,
+    val actionBridge: ConversationActionBridge? = null,
 ) {
     val activeSignature: String?
         get() =
@@ -575,6 +597,7 @@ fun ConversationMoveRuleScreen(
     onSelectNotificationMode: ((ChatNotificationMode) -> Unit)? = null,
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onExportChat: (() -> Unit)? = null,
+    onSelectChatThemeColor: ((ChatThemeColor) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -604,6 +627,8 @@ fun ConversationMoveRuleScreen(
     var showChatSnoozeSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localSnoozedUntilEpochMillis by remember(state.threadHeader.rawSender) { mutableStateOf<Long?>(null) }
     var showNotificationSettingsSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var showChatThemePickerSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var localChatThemeColor by remember(state.threadHeader.rawSender) { mutableStateOf<ChatThemeColor?>(null) }
     var localChatMuted by remember(state.threadHeader.rawSender) { mutableStateOf<Boolean?>(null) }
     var localChatNotificationMode by remember(state.threadHeader.rawSender) {
         mutableStateOf<ChatNotificationMode?>(null)
@@ -791,49 +816,82 @@ fun ConversationMoveRuleScreen(
     val chatMutedFeedbackText = stringResource(R.string.inbox_feedback_chat_muted)
     val chatUnmutedFeedbackText = stringResource(R.string.inbox_feedback_chat_unmuted)
     val notifModeUpdatedFeedbackText = stringResource(R.string.inbox_feedback_notif_mode_updated)
+    val chatThemeUpdatedFeedbackText = stringResource(R.string.inbox_feedback_chat_theme_updated)
     val linkCopiedFeedbackText = stringResource(R.string.inbox_feedback_link_copied)
     val attachmentFallbackLabel = stringResource(R.string.inbox_feedback_attachment_fallback)
+    val bridge = state.actionBridge
+    val resolvedOnToggleMuteChat = onToggleMuteChat ?: bridge?.onToggleMuteChat
+    val resolvedOnSelectNotificationMode = onSelectNotificationMode ?: bridge?.onSelectNotificationMode
+    val resolvedOnReportNotSpam = onReportNotSpam ?: bridge?.onReportNotSpam
+    val resolvedOnSnoozeChat = onSnoozeChat ?: bridge?.onSnoozeChat
+    val resolvedOnClearChatSnooze = onClearChatSnooze ?: bridge?.onClearChatSnooze
+    val resolvedOnScheduleRemindMe = onScheduleRemindMe ?: bridge?.onScheduleRemindMe
+    val resolvedOnEmptySpam = onEmptySpam ?: bridge?.onEmptySpam
+    val resolvedOnSetCustomScheduleEpochMillis =
+        onSetCustomScheduleEpochMillis ?: bridge?.onSetCustomScheduleEpochMillis
+    val resolvedOnEditScheduledMessage = onEditScheduledMessage ?: bridge?.onEditScheduledMessage
+    val resolvedOnSendScheduledMessageNow = onSendScheduledMessageNow ?: bridge?.onSendScheduledMessageNow
+    val resolvedOnCancelScheduledMessage = onCancelScheduledMessage ?: bridge?.onCancelScheduledMessage
+    val resolvedOnOpenSystemNotificationSettings =
+        onOpenSystemNotificationSettings ?: bridge?.onOpenSystemNotificationSettings
+    val resolvedOnSelectChatThemeColor = onSelectChatThemeColor ?: bridge?.onSelectChatThemeColor
+
     val effectiveSnoozedUntil = state.snoozedUntilEpochMillis ?: localSnoozedUntilEpochMillis
     val effectiveChatMuted =
-        if (onToggleMuteChat != null) {
+        if (resolvedOnToggleMuteChat != null) {
             state.isChatMuted
         } else {
             localChatMuted ?: state.isChatMuted
         }
     val effectiveChatNotificationMode =
-        if (onSelectNotificationMode != null) {
+        if (resolvedOnSelectNotificationMode != null) {
             state.chatNotificationMode
         } else {
             localChatNotificationMode ?: state.chatNotificationMode
         }
+    val effectiveChatThemeColor =
+        if (resolvedOnSelectChatThemeColor != null) {
+            state.chatThemeColor
+        } else {
+            localChatThemeColor ?: state.chatThemeColor
+        }
+    val chatBubblePalette = resolveChatBubblePalette(effectiveChatThemeColor)
     val handleToggleMuteChat: (Boolean) -> Unit = { muted ->
-        if (onToggleMuteChat != null) {
-            onToggleMuteChat(muted)
+        if (resolvedOnToggleMuteChat != null) {
+            resolvedOnToggleMuteChat(muted)
         } else {
             localChatMuted = muted
             reportActionFeedback(if (muted) chatMutedFeedbackText else chatUnmutedFeedbackText)
         }
     }
     val handleSelectNotificationMode: (ChatNotificationMode) -> Unit = { mode ->
-        if (onSelectNotificationMode != null) {
-            onSelectNotificationMode(mode)
+        if (resolvedOnSelectNotificationMode != null) {
+            resolvedOnSelectNotificationMode(mode)
         } else {
             localChatNotificationMode = mode
             reportActionFeedback(notifModeUpdatedFeedbackText)
         }
     }
+    val handleSelectChatThemeColor: (ChatThemeColor) -> Unit = { themeColor ->
+        if (resolvedOnSelectChatThemeColor != null) {
+            resolvedOnSelectChatThemeColor(themeColor)
+        } else {
+            localChatThemeColor = themeColor
+            reportActionFeedback(chatThemeUpdatedFeedbackText)
+        }
+    }
     val handleReportNotSpam: () -> Unit = {
         localDismissedPhishingBanner = true
-        if (onReportNotSpam != null) {
-            onReportNotSpam()
+        if (resolvedOnReportNotSpam != null) {
+            resolvedOnReportNotSpam()
         } else {
             reportActionFeedback(markedNotSpamFeedbackText)
         }
     }
     val handleSnoozeChat: (ChatSnoozePreset) -> Unit = { preset ->
         showChatSnoozeSheet = false
-        if (onSnoozeChat != null) {
-            onSnoozeChat(preset)
+        if (resolvedOnSnoozeChat != null) {
+            resolvedOnSnoozeChat(preset)
         } else {
             val until = computeChatSnoozeUntilEpochMillis(preset)
             localSnoozedUntilEpochMillis = until
@@ -844,8 +902,8 @@ fun ConversationMoveRuleScreen(
     val handleClearChatSnooze: () -> Unit = {
         showChatSnoozeSheet = false
         localSnoozedUntilEpochMillis = null
-        if (onClearChatSnooze != null) {
-            onClearChatSnooze()
+        if (resolvedOnClearChatSnooze != null) {
+            resolvedOnClearChatSnooze()
         } else {
             reportActionFeedback(unsnoozedFeedbackText)
         }
@@ -854,8 +912,8 @@ fun ConversationMoveRuleScreen(
         val target = remindMeTargetMessage
         showRemindMeSheet = false
         remindMeTargetMessage = null
-        if (onScheduleRemindMe != null) {
-            onScheduleRemindMe(target, preset)
+        if (resolvedOnScheduleRemindMe != null) {
+            resolvedOnScheduleRemindMe(target, preset)
         } else {
             val targetTime = computeRemindMeEpochMillis(preset)
             val formatted = formatScheduleTargetTime(targetTime)
@@ -864,8 +922,8 @@ fun ConversationMoveRuleScreen(
     }
     val handleConfirmEmptySpam: () -> Unit = {
         showEmptySpamDialog = false
-        if (onEmptySpam != null) {
-            onEmptySpam()
+        if (resolvedOnEmptySpam != null) {
+            resolvedOnEmptySpam()
         } else {
             val spamMessages =
                 state.messages.filter {
@@ -1340,8 +1398,18 @@ fun ConversationMoveRuleScreen(
                 showNotificationSettingsSheet = false
                 showChatSnoozeSheet = true
             },
-            onOpenSystemNotificationSettings = onOpenSystemNotificationSettings,
+            onOpenSystemNotificationSettings = resolvedOnOpenSystemNotificationSettings,
             onDismiss = { showNotificationSettingsSheet = false },
+            threadId = state.threadId.takeIf { it > 0L },
+            senderAddress = state.threadHeader.rawSender,
+        )
+    }
+
+    if (showChatThemePickerSheet) {
+        ChatThemeColorPickerSheet(
+            selectedThemeColor = effectiveChatThemeColor,
+            onSelectThemeColor = handleSelectChatThemeColor,
+            onDismiss = { showChatThemePickerSheet = false },
         )
     }
 
@@ -1350,7 +1418,11 @@ fun ConversationMoveRuleScreen(
             scheduled = targetScheduled,
             onConfirmEdit = { updatedBody, updatedEpochMillis ->
                 editingScheduledMessage = null
-                onEditScheduledMessage?.invoke(targetScheduled.scheduleUuid, updatedBody, updatedEpochMillis)
+                resolvedOnEditScheduledMessage?.invoke(
+                    targetScheduled.scheduleUuid,
+                    updatedBody,
+                    updatedEpochMillis,
+                )
             },
             onDismiss = { editingScheduledMessage = null },
         )
@@ -1477,6 +1549,7 @@ fun ConversationMoveRuleScreen(
                                 showEmptySpam = canEmptySpam,
                                 onOpenStarredMessages = handleOpenStarredMessages,
                                 onOpenTextSizeControls = { showTextSizeControlBar = !showTextSizeControlBar },
+                                onOpenChatThemePicker = { showChatThemePickerSheet = true },
                                 onOpenNotificationSettings = { showNotificationSettingsSheet = true },
                                 onOpenSnoozeSheet = { showChatSnoozeSheet = true },
                                 onOpenRemindMeSheet = {
@@ -1741,6 +1814,7 @@ fun ConversationMoveRuleScreen(
                                     senderAttributionLabel = senderAttributionLabel,
                                     searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
                                     chatFontScale = localChatFontScale,
+                                    chatBubblePalette = chatBubblePalette,
                                     onSelectMessage = { id ->
                                         if (effectiveMultiSelectActive) {
                                             handleToggleSelection(id)
@@ -1792,10 +1866,10 @@ fun ConversationMoveRuleScreen(
                                 scheduled = scheduled,
                                 onEditClick = { editingScheduledMessage = scheduled },
                                 onSendNowClick = {
-                                    onSendScheduledMessageNow?.invoke(scheduled.scheduleUuid)
+                                    resolvedOnSendScheduledMessageNow?.invoke(scheduled.scheduleUuid)
                                 },
                                 onCancelClick = {
-                                    onCancelScheduledMessage?.invoke(scheduled.scheduleUuid)
+                                    resolvedOnCancelScheduledMessage?.invoke(scheduled.scheduleUuid)
                                 },
                                 modifier = Modifier.padding(top = 8.dp),
                             )
@@ -2028,8 +2102,8 @@ fun ConversationMoveRuleScreen(
                 onSelectPreset = onSelectSchedulePreset,
                 onAdjustCustomSchedule = onAdjustCustomSchedule,
                 onSetCustomScheduleEpochMillis = { epochMillis ->
-                    if (onSetCustomScheduleEpochMillis != null) {
-                        onSetCustomScheduleEpochMillis(epochMillis)
+                    if (resolvedOnSetCustomScheduleEpochMillis != null) {
+                        resolvedOnSetCustomScheduleEpochMillis(epochMillis)
                     } else {
                         val baseline =
                             state.customScheduledEpochMillis
@@ -2774,6 +2848,7 @@ private data class ConversationTopBarTriageActions(
     val showEmptySpam: Boolean = false,
     val onOpenStarredMessages: () -> Unit = {},
     val onOpenTextSizeControls: () -> Unit = {},
+    val onOpenChatThemePicker: () -> Unit = {},
     val onOpenNotificationSettings: () -> Unit = {},
     val onOpenSnoozeSheet: () -> Unit = {},
     val onOpenRemindMeSheet: () -> Unit = {},
@@ -3308,6 +3383,7 @@ private fun IncomingSmsBubble(
     senderAttributionLabel: String? = null,
     searchQuery: String = "",
     chatFontScale: Float = 1.0f,
+    chatBubblePalette: ResolvedChatBubblePalette? = null,
     isHighlighted: Boolean,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
@@ -3349,7 +3425,12 @@ private fun IncomingSmsBubble(
         return
     }
 
-    val bgColor = if (isHighlighted) colors.secondaryContainer else colors.surfaceContainerHigh
+    val bgColor =
+        if (isHighlighted) {
+            colors.secondaryContainer
+        } else {
+            chatBubblePalette?.incomingContainer ?: colors.surfaceContainerHigh
+        }
     val textColor = if (isHighlighted) colors.onSecondaryContainer else colors.onSurface
     val metaColor = extended.subtleText
     val borderStroke =
@@ -3475,6 +3556,7 @@ private fun OutboundSmsBubble(
     mmsMeta: MmsMessageMeta? = null,
     searchQuery: String = "",
     chatFontScale: Float = 1.0f,
+    chatBubblePalette: ResolvedChatBubblePalette? = null,
     isHighlighted: Boolean = false,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
@@ -3500,9 +3582,11 @@ private fun OutboundSmsBubble(
             bottomEnd = 18.dp,
             bottomStart = 18.dp,
         )
-    val bgColor = if (isFailed) colors.errorContainer else outboundColors.container
-    val bodyColor = if (isFailed) colors.onErrorContainer else outboundColors.content
-    val metaColor = outboundColors.content.copy(alpha = 0.85f)
+    val resolvedOutboundContainer = chatBubblePalette?.outboundContainer ?: outboundColors.container
+    val resolvedOutboundContent = chatBubblePalette?.outboundContent ?: outboundColors.content
+    val bgColor = if (isFailed) colors.errorContainer else resolvedOutboundContainer
+    val bodyColor = if (isFailed) colors.onErrorContainer else resolvedOutboundContent
+    val metaColor = resolvedOutboundContent.copy(alpha = 0.85f)
     val borderStroke = outboundBubbleBorder(isHighlighted, isFailed, colors)
     val columnWidthModifier = outboundBubbleWidthModifier(isFailed, hasMmsParts = mmsMeta != null && mmsMeta.parts.isNotEmpty())
 
@@ -4261,6 +4345,7 @@ private fun ConversationMessageListItem(
     senderAttributionLabel: String?,
     searchQuery: String,
     chatFontScale: Float = 1.0f,
+    chatBubblePalette: ResolvedChatBubblePalette? = null,
     onSelectMessage: (String) -> Unit,
     onLongPressMessage: (String) -> Unit,
     onToggleSelectionAction: ((String) -> Unit)? = null,
@@ -4288,6 +4373,7 @@ private fun ConversationMessageListItem(
                 mmsMeta = mmsMeta,
                 searchQuery = searchQuery,
                 chatFontScale = chatFontScale,
+                chatBubblePalette = chatBubblePalette,
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
@@ -4310,6 +4396,7 @@ private fun ConversationMessageListItem(
                 senderAttributionLabel = senderAttributionLabel,
                 searchQuery = searchQuery,
                 chatFontScale = chatFontScale,
+                chatBubblePalette = chatBubblePalette,
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
@@ -5012,6 +5099,31 @@ private fun ConversationReplySimChip(
     onRequestSimPermissionRationale: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
+    val context = LocalContext.current
+    val isDarkTheme = colors.surface.luminance() < 0.5f
+    val subscriptionTints =
+        remember(context, availableSims, hasReadPhoneStatePermission) {
+            if (availableSims.size > 1 && hasReadPhoneStatePermission) {
+                InboxSimColorResolver.readSubscriptionTintMap(context)
+            } else {
+                emptyMap()
+            }
+        }
+    val selectedSimSlot =
+        remember(availableSims, selectedSimLabel) {
+            availableSims.firstOrNull { it.chipLabel == selectedSimLabel }
+        }
+    val simBadgeColors =
+        if (availableSims.size > 1 && selectedSimSlot != null) {
+            InboxSimColorResolver.resolveColorsForSim(
+                sim = selectedSimSlot,
+                subscriptionTints = subscriptionTints,
+                isDarkTheme = isDarkTheme,
+            )
+        } else {
+            null
+        }
     val options =
         remember(availableSims) {
             availableSims.map { sim ->
@@ -5028,7 +5140,8 @@ private fun ConversationReplySimChip(
         onSelectSim = onSelectSim,
         onRequestSimPermissionRationale = onRequestSimPermissionRationale,
         chipTestTag = "conversation_sim_chip",
-        contentColor = colors.onSecondaryContainer,
+        borderColor = simBadgeColors?.borderColor ?: extended.controlBorder,
+        contentColor = simBadgeColors?.contentColor ?: colors.onSecondaryContainer,
         labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
         modifier = Modifier.heightIn(min = 48.dp),
     )
@@ -5333,6 +5446,15 @@ private fun ConversationTopBarTriageMenuItems(
             triageActions.onOpenTextSizeControls()
         },
         modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_text_size"),
+    )
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.inbox_menu_chat_theme)) },
+        leadingIcon = { Icon(imageVector = Icons.Outlined.Palette, contentDescription = null) },
+        onClick = {
+            onDismissMenu()
+            triageActions.onOpenChatThemePicker()
+        },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_chat_theme"),
     )
     DropdownMenuItem(
         text = {

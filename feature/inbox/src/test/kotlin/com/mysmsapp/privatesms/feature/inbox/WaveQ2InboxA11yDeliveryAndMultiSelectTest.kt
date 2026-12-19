@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -43,6 +44,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -220,6 +222,18 @@ class WaveQ2InboxA11yDeliveryAndMultiSelectTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("mms_photo_viewer_dialog").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 10_000L) {
+            ShadowLooper.idleMainLooper()
+            val displayed =
+                composeRule
+                    .onAllNodesWithText("Unable to load photo")
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+            if (!displayed) {
+                Thread.sleep(15)
+            }
+            displayed
+        }
         composeRule.onNodeWithText("Unable to load photo").assertIsDisplayed()
     }
 

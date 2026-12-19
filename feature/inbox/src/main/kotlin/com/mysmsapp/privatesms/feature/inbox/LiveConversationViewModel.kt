@@ -12,6 +12,9 @@ import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -28,10 +31,13 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.ChatSnoozeStatus
+import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
@@ -64,6 +70,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.feature.compose.SharedSchedulePresetValidator
@@ -141,6 +148,8 @@ class LiveConversationViewModel(
     private val reminderDao: ReminderDao? = null,
     private val scheduledMessageLedgerDao: ScheduledMessageLedgerDao? = null,
     private val appContext: Context? = null,
+    private val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
+    private val directBootScheduleCoordinator: DirectBootScheduleCoordinator? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -166,6 +175,8 @@ class LiveConversationViewModel(
         blockRuleDao: BlockRuleDao,
         reminderDao: ReminderDao,
         scheduledMessageLedgerDao: ScheduledMessageLedgerDao,
+        conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
+        directBootScheduleCoordinator: DirectBootScheduleCoordinator,
         @ApplicationContext appContext: Context,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
@@ -191,6 +202,8 @@ class LiveConversationViewModel(
         reminderDao = reminderDao,
         scheduledMessageLedgerDao = scheduledMessageLedgerDao,
         appContext = appContext,
+        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+        directBootScheduleCoordinator = directBootScheduleCoordinator,
     )
 
     private var observeJob: Job? = null
@@ -214,6 +227,22 @@ class LiveConversationViewModel(
     private val bindGeneration = AtomicLong(0L)
     private val evaluatedCacheByMessageId =
         LinkedHashMap<String, Pair<MessageEvalSignature, EvaluatedSmsMessage>>()
+    private val resolvedGroupContactCache = LinkedHashMap<String, ContactSummary?>()
+    private val actionBridge =
+        ConversationActionBridge(
+            onToggleMuteChat = { muted -> setChatMuted(muted) },
+            onSelectNotificationMode = { mode -> setChatNotificationMode(mode) },
+            onSnoozeChat = { preset -> snoozeChat(preset) },
+            onClearChatSnooze = { clearChatSnooze() },
+            onScheduleRemindMe = { message, preset -> scheduleRemindMe(message, preset) },
+            onReportNotSpam = { reportNotSpam() },
+            onEmptySpam = { emptySpamMessages() },
+            onSetCustomScheduleEpochMillis = { epochMillis -> onSetCustomScheduleEpochMillis(epochMillis) },
+            onEditScheduledMessage = { uuid, body, epochMillis -> onEditScheduledMessage(uuid, body, epochMillis) },
+            onSendScheduledMessageNow = { uuid -> onSendScheduledMessageNow(uuid) },
+            onCancelScheduledMessage = { uuid -> onCancelScheduledMessage(uuid) },
+            onSelectChatThemeColor = { color -> setChatThemeColor(color) },
+        )
     private var boundSenderAddress: String? = null
     private var boundThreadId: Long = -1L
     private var rawThreadParticipantAddresses: List<String> = emptyList()
@@ -397,6 +426,7 @@ class LiveConversationViewModel(
             selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
             hasReadPhoneStatePermission = false,
             isSmsRoleHeld = true,
+            actionBridge = actionBridge,
         )
 
     fun bindConversation(
@@ -464,21 +494,26 @@ class LiveConversationViewModel(
         galleryLoadJob?.cancel()
     }
 
-    private fun resetStateForConversationBind(
-        normalized: String,
-        normalizedHighlight: String?,
-    ) {
-        cancelActiveBindJobs()
+    private fun resetConversationLocalCaches() {
         manualSelectedSubscriptionId = null
         persistedThreadSubscriptionId = null
         loadedThreadRecords = emptyList()
         rawThreadParticipantAddresses = emptyList()
+        resolvedGroupContactCache.clear()
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
         lastThreadSignature = null
         hasCapturedInitialUnread = false
         initialFirstUnreadMessageId = null
         initialUnreadMessageCount = 0
+    }
+
+    private fun resetStateForConversationBind(
+        normalized: String,
+        normalizedHighlight: String?,
+    ) {
+        cancelActiveBindJobs()
+        resetConversationLocalCaches()
         deepLinkHighlightedMessageId = normalizedHighlight
         _replyDraftState.value = ConversationReplyDraftState()
 
@@ -523,6 +558,8 @@ class LiveConversationViewModel(
                 chatNotificationMode = ChatNotificationMode.DEFAULT,
                 firstUnreadMessageId = null,
                 unreadMessageCount = 0,
+                threadId = -1L,
+                chatThemeColor = ChatThemeColor.DEFAULT,
             )
         }
     }
@@ -548,6 +585,7 @@ class LiveConversationViewModel(
             }
         if (bindGeneration.get() != generation) return
         boundThreadId = resolvedThreadId
+        _uiState.update { it.copy(threadId = resolvedThreadId) }
 
         val loadedPersistedSubId = loadPersistedThreadSim(threadId = resolvedThreadId, address = normalized)
         if (bindGeneration.get() != generation) return
@@ -569,9 +607,7 @@ class LiveConversationViewModel(
         if (bindGeneration.get() != generation) return
         lastThreadSignature = preLoadSignature
 
-        viewModelScope.launch { restorePersistedDraft(resolvedThreadId, normalized) }
-        viewModelScope.launch { restorePersistedChatSnooze(resolvedThreadId, normalized, generation) }
-        viewModelScope.launch { restorePersistedChatNotificationState(resolvedThreadId, normalized, generation) }
+        launchPostBindRestorers(resolvedThreadId, normalized, generation)
         observePendingScheduledMessages(resolvedThreadId, normalized, generation)
         initialBindCompleted = true
         val shouldMarkReadNow = allowMarkAsReadForBind
@@ -594,6 +630,17 @@ class LiveConversationViewModel(
                 previousSignature = preLoadSignature,
                 generation = generation,
             )
+        }
+    }
+
+    private fun launchPostBindRestorers(
+        resolvedThreadId: Long,
+        normalized: String,
+        generation: Long,
+    ) {
+        viewModelScope.launch { restorePersistedDraft(resolvedThreadId, normalized) }
+        viewModelScope.launch {
+            restorePersistedChatNotificationAndSnoozeState(resolvedThreadId, normalized, generation)
         }
     }
 
@@ -1206,9 +1253,33 @@ class LiveConversationViewModel(
             )
         }
         val senderNames = LinkedHashMap<String, String>()
+        val allLookupAddresses = LinkedHashSet<String>()
+        allLookupAddresses += nonSelfAddresses
+        for (rec in threadRecords) {
+            if (!rec.isOutbound) {
+                val sender = rec.address.trim()
+                if (sender.isNotEmpty()) {
+                    allLookupAddresses += sender
+                }
+            }
+        }
+        val uncachedAddresses =
+            allLookupAddresses.filter { address ->
+                val cacheKey = ActiveSimProvider.normalizePhoneKey(address).ifEmpty { address }
+                cacheKey !in resolvedGroupContactCache
+            }
+        if (uncachedAddresses.isNotEmpty()) {
+            val batchResults = contactsResolver.lookupBatchByPhoneNumbers(uncachedAddresses)
+            for (address in uncachedAddresses) {
+                val cacheKey = ActiveSimProvider.normalizePhoneKey(address).ifEmpty { address }
+                val summary = batchResults[address] ?: batchResults[cacheKey]
+                resolvedGroupContactCache[cacheKey] = summary
+            }
+        }
         val participants =
             nonSelfAddresses.map { address ->
-                val contact = contactsResolver.lookupByPhoneNumber(address)
+                val cacheKey = ActiveSimProvider.normalizePhoneKey(address).ifEmpty { address }
+                val contact = resolvedGroupContactCache[cacheKey]
                 val displayName = contact?.displayName?.takeIf { it.isNotBlank() }
                 recordDisplayName(senderNames, address, displayName)
                 GroupParticipantUiModel(
@@ -1235,7 +1306,8 @@ class LiveConversationViewModel(
             if (sender.isEmpty()) continue
             val normalizedKey = ActiveSimProvider.normalizePhoneKey(sender)
             if (sender in senderNames || normalizedKey in senderNames) continue
-            val contactName = contactsResolver.lookupByPhoneNumber(sender)?.displayName?.takeIf { it.isNotBlank() }
+            val cacheKey = normalizedKey.ifEmpty { sender }
+            val contactName = resolvedGroupContactCache[cacheKey]?.displayName?.takeIf { it.isNotBlank() }
             recordDisplayName(senderNames, sender, contactName)
         }
     }
@@ -1383,15 +1455,21 @@ class LiveConversationViewModel(
         val unarchivedAny =
             withContext(ioDispatcher) {
                 val now = System.currentTimeMillis()
-                var changed = false
-                for (key in candidateKeys) {
-                    val existing = dao.getByThreadKey(key) ?: continue
-                    if (existing.isArchived && activityTimestampEpochMs > existing.updatedAtMillis) {
-                        dao.upsert(existing.copy(isArchived = false, updatedAtMillis = now))
-                        changed = true
+                val updatedRows =
+                    candidateKeys.mapNotNull { key ->
+                        val existing = dao.getByThreadKey(key) ?: return@mapNotNull null
+                        if (existing.isArchived && activityTimestampEpochMs > existing.updatedAtMillis) {
+                            existing.copy(isArchived = false, updatedAtMillis = now)
+                        } else {
+                            null
+                        }
                     }
+                if (updatedRows.isNotEmpty()) {
+                    dao.upsertAll(updatedRows)
+                    true
+                } else {
+                    false
                 }
-                changed
             }
         if (unarchivedAny) {
             backgroundInboxSorter?.refreshInboxIfAuthorized()
@@ -3790,10 +3868,38 @@ class LiveConversationViewModel(
         }
     }
 
+    fun setChatThemeColor(
+        color: ChatThemeColor,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        _uiState.update { current ->
+            current.copy(
+                chatThemeColor = color,
+                actionFeedbackMessage =
+                    resolveText(R.string.inbox_feedback_chat_theme_updated, "Chat color updated"),
+            )
+        }
+        val sender = boundSenderAddress.orEmpty()
+        val canonicalKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(
+                threadId = boundThreadId.takeIf { it > 0L },
+                sender = sender,
+            ) ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        val metadataKey = buildChatThemeColorMetadataKey(canonicalKey)
+        viewModelScope.launch(ioDispatcher) {
+            appMetadataDao?.upsertValue(
+                key = metadataKey,
+                value = color.storageValue,
+                nowMillis = nowMillis,
+            )
+        }
+    }
+
     fun setChatMuted(
         muted: Boolean,
         nowMillis: Long = System.currentTimeMillis(),
     ) {
+        val currentMode = _uiState.value.chatNotificationMode
         _uiState.update { current ->
             current.copy(
                 isChatMuted = muted,
@@ -3806,28 +3912,82 @@ class LiveConversationViewModel(
                     },
             )
         }
-        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty())
-        val snoozeKey = buildChatSnoozeMetadataKey(resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty()))
+        val threadIdOpt = boundThreadId.takeIf { it > 0L }
+        val sender = boundSenderAddress.orEmpty()
+        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        val snoozeKeys = PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(threadIdOpt, sender)
+        val canonicalPrefKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
+                ?: triageKey
         viewModelScope.launch(ioDispatcher) {
             if (!muted) {
-                appMetadataDao?.deleteByKey(snoozeKey)
+                snoozeKeys.forEach { key -> appMetadataDao?.deleteByKey(key) }
             }
-            threadTriageStateDao?.let { dao ->
-                val existing = dao.getByThreadKey(triageKey)
-                dao.upsert(
-                    (existing ?: ThreadTriageStateEntity(threadKey = triageKey)).copy(
-                        isMuted = muted,
-                        updatedAtMillis = nowMillis,
-                    ),
-                )
-            }
+            upsertThreadTriageMuted(triageKey = triageKey, muted = muted, nowMillis = nowMillis)
+            val targetAlertLevel = if (muted) ConversationAlertLevel.MUTED else currentMode.toAlertLevel()
+            persistConversationNotificationPreference(
+                threadIdOpt = threadIdOpt,
+                sender = sender,
+                canonicalPrefKey = canonicalPrefKey,
+                muted = muted,
+                targetAlertLevel = targetAlertLevel,
+                nowMillis = nowMillis,
+            )
         }
+    }
+
+    private suspend fun upsertThreadTriageMuted(
+        triageKey: String,
+        muted: Boolean,
+        nowMillis: Long,
+    ) {
+        val dao = threadTriageStateDao ?: return
+        val existing = dao.getByThreadKey(triageKey)
+        dao.upsert(
+            (existing ?: ThreadTriageStateEntity(threadKey = triageKey)).copy(
+                isMuted = muted,
+                updatedAtMillis = nowMillis,
+            ),
+        )
+    }
+
+    private suspend fun persistConversationNotificationPreference(
+        threadIdOpt: Long?,
+        sender: String,
+        canonicalPrefKey: String,
+        muted: Boolean,
+        targetAlertLevel: ConversationAlertLevel,
+        nowMillis: Long,
+    ) {
+        val prefDao = conversationNotificationPreferenceDao ?: return
+        val existing =
+            PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                dao = prefDao,
+                threadId = threadIdOpt,
+                sender = sender,
+            )
+        val basePref =
+            (existing ?: ConversationNotificationPreferenceEntity(threadKey = canonicalPrefKey)).copy(
+                alertLevel = targetAlertLevel.name,
+                isMuted = muted,
+                updatedAtEpochMillis = nowMillis,
+            )
+        val resolvedChannelId =
+            appContext?.let { ctx ->
+                if (basePref.hasCustomChannelOverrides() || muted) {
+                    PerThreadNotificationChannelManager.ensurePerThreadChannel(ctx, basePref)
+                } else {
+                    basePref.customChannelId
+                }
+            } ?: basePref.customChannelId
+        prefDao.upsert(basePref.copy(customChannelId = resolvedChannelId))
     }
 
     fun setChatNotificationMode(
         mode: ChatNotificationMode,
         nowMillis: Long = System.currentTimeMillis(),
     ) {
+        val currentlyMuted = _uiState.value.isChatMuted
         _uiState.update { current ->
             current.copy(
                 chatNotificationMode = mode,
@@ -3835,16 +3995,42 @@ class LiveConversationViewModel(
                     resolveText(R.string.inbox_feedback_notif_mode_updated, "Notification style updated"),
             )
         }
-        val metadataKey =
-            buildChatNotificationModeMetadataKey(
-                resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty()),
-            )
+        val threadIdOpt = boundThreadId.takeIf { it > 0L }
+        val sender = boundSenderAddress.orEmpty()
+        val canonicalKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
+                ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        val metadataKey = buildChatNotificationModeMetadataKey(resolveCanonicalNotificationThreadKey(boundThreadId, sender))
         viewModelScope.launch(ioDispatcher) {
             appMetadataDao?.upsertValue(
                 key = metadataKey,
                 value = mode.storageValue,
                 nowMillis = nowMillis,
             )
+            conversationNotificationPreferenceDao?.let { prefDao ->
+                val existing =
+                    PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                        dao = prefDao,
+                        threadId = threadIdOpt,
+                        sender = sender,
+                    )
+                val effectiveMuted = existing?.isMuted ?: currentlyMuted
+                val basePref =
+                    (existing ?: ConversationNotificationPreferenceEntity(threadKey = canonicalKey)).copy(
+                        alertLevel = if (effectiveMuted) ConversationAlertLevel.MUTED.name else mode.toAlertLevel().name,
+                        isMuted = effectiveMuted,
+                        updatedAtEpochMillis = nowMillis,
+                    )
+                val resolvedChannelId =
+                    appContext?.let { ctx ->
+                        if (basePref.hasCustomChannelOverrides() || effectiveMuted) {
+                            PerThreadNotificationChannelManager.ensurePerThreadChannel(ctx, basePref)
+                        } else {
+                            basePref.customChannelId
+                        }
+                    } ?: basePref.customChannelId
+                prefDao.upsert(basePref.copy(customChannelId = resolvedChannelId))
+            }
         }
     }
 
@@ -3866,9 +4052,14 @@ class LiveConversationViewModel(
                     ),
             )
         }
-        val snoozeKey = resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty())
+        val threadIdOpt = boundThreadId.takeIf { it > 0L }
+        val sender = boundSenderAddress.orEmpty()
+        val snoozeKey = resolveSnoozeThreadKey(boundThreadId, sender)
         val metadataKey = buildChatSnoozeMetadataKey(snoozeKey)
-        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty())
+        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        val canonicalPrefKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(threadId = threadIdOpt, sender = sender)
+                ?: triageKey
         viewModelScope.launch(ioDispatcher) {
             appMetadataDao?.upsertValue(
                 key = metadataKey,
@@ -3884,10 +4075,26 @@ class LiveConversationViewModel(
                     ),
                 )
             }
+            conversationNotificationPreferenceDao?.let { prefDao ->
+                val existing =
+                    PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                        dao = prefDao,
+                        threadId = threadIdOpt,
+                        sender = sender,
+                    )
+                prefDao.upsert(
+                    (existing ?: ConversationNotificationPreferenceEntity(threadKey = canonicalPrefKey)).copy(
+                        alertLevel = ConversationAlertLevel.MUTED.name,
+                        isMuted = true,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                )
+            }
         }
     }
 
     fun clearChatSnooze(nowMillis: Long = System.currentTimeMillis()) {
+        val currentMode = _uiState.value.chatNotificationMode
         _uiState.update { current ->
             current.copy(
                 isChatMuted = false,
@@ -3896,11 +4103,12 @@ class LiveConversationViewModel(
                     resolveText(R.string.inbox_feedback_unsnoozed, "Notifications resumed"),
             )
         }
-        val snoozeKey = resolveSnoozeThreadKey(boundThreadId, boundSenderAddress.orEmpty())
-        val metadataKey = buildChatSnoozeMetadataKey(snoozeKey)
-        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty())
+        val threadIdOpt = boundThreadId.takeIf { it > 0L }
+        val sender = boundSenderAddress.orEmpty()
+        val snoozeKeys = PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(threadIdOpt, sender)
+        val triageKey = resolveCanonicalNotificationThreadKey(boundThreadId, sender)
         viewModelScope.launch(ioDispatcher) {
-            appMetadataDao?.deleteByKey(metadataKey)
+            snoozeKeys.forEach { key -> appMetadataDao?.deleteByKey(key) }
             threadTriageStateDao?.let { dao ->
                 val existing = dao.getByThreadKey(triageKey)
                 if (existing != null) {
@@ -3908,6 +4116,23 @@ class LiveConversationViewModel(
                         existing.copy(
                             isMuted = false,
                             updatedAtMillis = nowMillis,
+                        ),
+                    )
+                }
+            }
+            conversationNotificationPreferenceDao?.let { prefDao ->
+                val existing =
+                    PerThreadNotificationChannelManager.resolvePreferenceForConversation(
+                        dao = prefDao,
+                        threadId = threadIdOpt,
+                        sender = sender,
+                    )
+                if (existing != null && existing.isEffectivelyMuted()) {
+                    prefDao.upsert(
+                        existing.copy(
+                            alertLevel = currentMode.toAlertLevel().name,
+                            isMuted = false,
+                            updatedAtEpochMillis = nowMillis,
                         ),
                     )
                 }
@@ -3934,12 +4159,7 @@ class LiveConversationViewModel(
                 ?.trim()
                 ?.take(80)
                 .orEmpty()
-        val title =
-            if (snippet.isNotEmpty()) {
-                "Follow up with $sender: $snippet"
-            } else {
-                "Follow up with $sender"
-            }
+        val title = if (snippet.isNotEmpty()) "Follow up with $sender: $snippet" else "Follow up with $sender"
         _uiState.update {
             it.copy(
                 actionFeedbackMessage =
@@ -3950,21 +4170,56 @@ class LiveConversationViewModel(
                     ),
             )
         }
-        val dao = reminderDao ?: return
-        viewModelScope.launch(ioDispatcher) {
-            dao.upsert(
-                ReminderEntity(
-                    reminderId = "rem_${UUID.randomUUID().toString().take(12)}",
-                    sourceMessageId = message?.sms?.messageId?.toLongOrNull(),
-                    reminderType = REMINDER_TYPE_MESSAGE_FOLLOW_UP,
-                    title = title,
-                    providerName = sender.ifEmpty { null },
-                    eventEpochMillis = targetEpochMillis,
-                    status = REMINDER_STATUS_ACTIVE,
-                    createdAtEpochMillis = nowMillis,
-                    updatedAtEpochMillis = nowMillis,
-                ),
+        persistRemindMeEntry(
+            sourceMessageId = message?.sms?.messageId?.toLongOrNull(),
+            title = title,
+            sender = sender,
+            targetEpochMillis = targetEpochMillis,
+            nowMillis = nowMillis,
+        )
+    }
+
+    private fun persistRemindMeEntry(
+        sourceMessageId: Long?,
+        title: String,
+        sender: String,
+        targetEpochMillis: Long,
+        nowMillis: Long,
+    ) {
+        val coordinator = directBootScheduleCoordinator
+        val dao = reminderDao
+        if (coordinator == null && dao == null) return
+        val reminderId = UUID.randomUUID().toString()
+        val scheduleId = UUID.randomUUID().toString()
+        val fallbackReminder =
+            ReminderEntity(
+                reminderId = reminderId,
+                sourceMessageId = sourceMessageId,
+                reminderType = REMINDER_TYPE_MESSAGE_FOLLOW_UP,
+                title = title,
+                providerName = sender.ifEmpty { null },
+                eventEpochMillis = targetEpochMillis,
+                status = REMINDER_STATUS_ACTIVE,
+                createdAtEpochMillis = nowMillis,
+                updatedAtEpochMillis = nowMillis,
             )
+        viewModelScope.launch(ioDispatcher) {
+            if (coordinator != null) {
+                runCatching {
+                    coordinator.scheduleReminder(
+                        reminderId = reminderId,
+                        scheduleId = scheduleId,
+                        reminderType = ReminderType.CUSTOM,
+                        title = title,
+                        providerName = sender.ifEmpty { null },
+                        eventEpochMillis = targetEpochMillis,
+                        triggerEpochMillis = targetEpochMillis,
+                        nowEpochMillis = nowMillis,
+                    )
+                }.onFailure { dao?.upsert(fallbackReminder) }
+            } else {
+                dao?.upsert(fallbackReminder)
+            }
         }
     }
 
@@ -3993,49 +4248,110 @@ class LiveConversationViewModel(
         onPersistDelete?.invoke(spamMessages)
     }
 
-    private suspend fun restorePersistedChatSnooze(
+    private suspend fun restorePersistedChatNotificationAndSnoozeState(
         threadId: Long,
         address: String,
         expectedGeneration: Long,
     ) {
-        val dao = appMetadataDao ?: return
-        val threadKey = resolveSnoozeThreadKey(threadId, address)
-        val metadataKey = buildChatSnoozeMetadataKey(threadKey)
-        val storedUntil =
-            withContext(ioDispatcher) {
-                dao.getByKey(metadataKey)?.metadataValue?.toLongOrNull()
-            }
-        if (bindGeneration.get() != expectedGeneration) return
         val now = System.currentTimeMillis()
-        if (storedUntil != null && storedUntil > now) {
-            _uiState.update { it.copy(snoozedUntilEpochMillis = storedUntil) }
-        } else if (storedUntil != null) {
-            withContext(ioDispatcher) { dao.deleteByKey(metadataKey) }
-        }
-    }
-
-    private suspend fun restorePersistedChatNotificationState(
-        threadId: Long,
-        address: String,
-        expectedGeneration: Long,
-    ) {
-        val triageKey = resolveCanonicalNotificationThreadKey(threadId, address)
-        val modeMetadataKey = buildChatNotificationModeMetadataKey(triageKey)
-        val (persistedMuted, persistedModeRaw) =
+        val restored =
             withContext(ioDispatcher) {
-                val muted = threadTriageStateDao?.getByThreadKey(triageKey)?.isMuted ?: false
-                val modeRaw = appMetadataDao?.getByKey(modeMetadataKey)?.metadataValue
-                muted to modeRaw
+                loadRestoredChatSettings(threadId = threadId, address = address, nowMillis = now)
             }
         if (bindGeneration.get() != expectedGeneration) return
-        val mode = ChatNotificationMode.fromStorageValue(persistedModeRaw)
         _uiState.update { current ->
             current.copy(
-                isChatMuted = persistedMuted || current.snoozedUntilEpochMillis != null,
-                chatNotificationMode = mode,
+                snoozedUntilEpochMillis = restored.snoozedUntilEpochMillis,
+                isChatMuted = restored.isMuted,
+                chatNotificationMode = restored.notificationMode,
+                chatThemeColor = restored.themeColor,
             )
         }
     }
+
+    private suspend fun loadRestoredChatSettings(
+        threadId: Long,
+        address: String,
+        nowMillis: Long,
+    ): RestoredChatSettings {
+        val threadIdOpt = threadId.takeIf { it > 0L }
+        val snoozeStatus =
+            PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+                appMetadataDao = appMetadataDao,
+                threadTriageStateDao = threadTriageStateDao,
+                conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+                threadId = threadIdOpt,
+                sender = address,
+                nowMillis = nowMillis,
+            )
+        val activeSnoozeUntil = readActiveSnoozeUntil(snoozeStatus, threadIdOpt, address, nowMillis)
+        val effectivePref =
+            PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
+                preferenceDao = conversationNotificationPreferenceDao,
+                appMetadataDao = appMetadataDao,
+                threadId = threadIdOpt,
+                sender = address,
+            )
+        val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
+        val triageMuted =
+            threadTriageStateDao?.let { dao ->
+                candidateKeys.any { key -> dao.getByThreadKey(key)?.isMuted == true }
+            } == true
+        val mode =
+            effectivePref?.let { pref ->
+                ChatNotificationMode.fromAlertLevel(
+                    PerThreadNotificationChannelManager.resolveEffectiveAlertLevel(pref),
+                )
+            } ?: run {
+                val modeKey =
+                    buildChatNotificationModeMetadataKey(
+                        resolveCanonicalNotificationThreadKey(threadId, address),
+                    )
+                ChatNotificationMode.fromStorageValue(appMetadataDao?.getByKey(modeKey)?.metadataValue)
+            }
+        val themeColorKey =
+            buildChatThemeColorMetadataKey(
+                PerThreadNotificationChannelManager.canonicalThreadKey(
+                    threadId = threadIdOpt,
+                    sender = address,
+                ) ?: resolveCanonicalNotificationThreadKey(threadId, address),
+            )
+        val themeColor = ChatThemeColor.fromStorageValue(appMetadataDao?.getByKey(themeColorKey)?.metadataValue)
+        return RestoredChatSettings(
+            snoozedUntilEpochMillis = activeSnoozeUntil,
+            isMuted = activeSnoozeUntil != null || (effectivePref?.isEffectivelyMuted() == true) || triageMuted,
+            notificationMode = mode,
+            themeColor = themeColor,
+        )
+    }
+
+    private suspend fun readActiveSnoozeUntil(
+        snoozeStatus: ChatSnoozeStatus,
+        threadIdOpt: Long?,
+        address: String,
+        nowMillis: Long,
+    ): Long? {
+        if (snoozeStatus != ChatSnoozeStatus.ACTIVE) return null
+        return PerThreadNotificationChannelManager
+            .candidateSnoozeMetadataKeys(threadId = threadIdOpt, sender = address)
+            .firstNotNullOfOrNull { key ->
+                appMetadataDao
+                    ?.getByKey(key)
+                    ?.metadataValue
+                    ?.trim()
+                    ?.toLongOrNull()
+                    ?.takeIf { it > nowMillis }
+            }
+    }
+
+    private data class RestoredChatSettings(
+        val snoozedUntilEpochMillis: Long?,
+        val isMuted: Boolean,
+        val notificationMode: ChatNotificationMode,
+        val themeColor: ChatThemeColor,
+    )
+
+    private fun buildChatThemeColorMetadataKey(threadKey: String): String = "$CHAT_THEME_COLOR_METADATA_PREFIX$threadKey"
 
     private fun resolveCanonicalNotificationThreadKey(
         threadId: Long,
@@ -4101,6 +4417,7 @@ class LiveConversationViewModel(
         private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"
         private const val CHAT_SNOOZE_METADATA_PREFIX = "chat_snooze:"
         private const val CHAT_NOTIF_MODE_METADATA_PREFIX = "chat_notif_mode:"
+        private const val CHAT_THEME_COLOR_METADATA_PREFIX = "chat_theme_color:"
         private const val THREAD_GALLERY_MAX_MESSAGES = 500
         private const val BLOCK_RULE_TYPE_SENDER = "SENDER"
         private const val BLOCK_RULE_TYPE_NUMBER = "NUMBER"
