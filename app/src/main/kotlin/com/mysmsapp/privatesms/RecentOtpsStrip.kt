@@ -19,9 +19,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -70,6 +73,10 @@ object RecentOtpsTestTags {
 
     fun copyButton(threadKey: String): String = "recent_otp_copy_btn_$threadKey"
 
+    fun markReadButton(threadKey: String): String = "recent_otp_mark_read_btn_$threadKey"
+
+    fun deleteButton(threadKey: String): String = "recent_otp_delete_btn_$threadKey"
+
     fun expiredBadge(threadKey: String): String = "recent_otp_expired_badge_$threadKey"
 }
 
@@ -79,6 +86,9 @@ data class RecentOtpItem(
     val code: String,
     val receivedEpochMs: Long,
     val isExpired: Boolean = false,
+    val isUnread: Boolean = false,
+    val threadId: Long = -1L,
+    val senderAddress: String = "",
 )
 
 /**
@@ -123,6 +133,9 @@ fun deriveRecentOtpItems(
                         code = code,
                         receivedEpochMs = thread.timestampEpochMs,
                         isExpired = ageMs > effectiveWindowMs,
+                        isUnread = thread.unreadCount > 0,
+                        threadId = thread.threadId,
+                        senderAddress = thread.senderAddress,
                     )
                 } else {
                     null
@@ -154,6 +167,9 @@ internal fun RecentOtpsSection(
     threads: List<InboxThreadSummary>,
     enabled: Boolean,
     onCopyOtp: (RecentOtpItem) -> Unit,
+    onMarkOtpRead: ((RecentOtpItem) -> Unit)? = null,
+    onDeleteOtp: ((RecentOtpItem) -> Unit)? = null,
+    onOpenOtpThread: ((RecentOtpItem) -> Unit)? = null,
     expiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     expiredGraceMillis: Long = DEFAULT_EXPIRED_OTP_GRACE_MILLIS,
     onSelectExpiryMinutes: ((Int) -> Unit)? = null,
@@ -192,6 +208,9 @@ internal fun RecentOtpsSection(
         expiryMinutes = normalizedExpiryMinutes,
         onSelectExpiryMinutes = onSelectExpiryMinutes,
         onCopyOtp = onCopyOtp,
+        onMarkOtpRead = onMarkOtpRead,
+        onDeleteOtp = onDeleteOtp,
+        onOpenOtpThread = onOpenOtpThread,
         modifier = modifier,
     )
 }
@@ -201,6 +220,9 @@ internal fun RecentOtpsStrip(
     items: List<RecentOtpItem>,
     nowEpochMs: Long,
     onCopyOtp: (RecentOtpItem) -> Unit,
+    onMarkOtpRead: ((RecentOtpItem) -> Unit)? = null,
+    onDeleteOtp: ((RecentOtpItem) -> Unit)? = null,
+    onOpenOtpThread: ((RecentOtpItem) -> Unit)? = null,
     expiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onSelectExpiryMinutes: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -266,6 +288,9 @@ internal fun RecentOtpsStrip(
                     item = item,
                     ageLabel = formatOtpAgeLabel(item.receivedEpochMs, nowEpochMs),
                     onCopyClick = { onCopyOtp(item) },
+                    onMarkReadClick = onMarkOtpRead?.let { handler -> { handler(item) } },
+                    onDeleteClick = onDeleteOtp?.let { handler -> { handler(item) } },
+                    onOpenThreadClick = onOpenOtpThread?.let { handler -> { handler(item) } },
                 )
             }
         }
@@ -357,6 +382,9 @@ private fun RecentOtpCard(
     item: RecentOtpItem,
     ageLabel: String,
     onCopyClick: () -> Unit,
+    onMarkReadClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null,
+    onOpenThreadClick: (() -> Unit)? = null,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     val expired = item.isExpired
@@ -367,6 +395,9 @@ private fun RecentOtpCard(
         } else {
             stringResource(R.string.recent_otps_copy_cd, item.senderTitle)
         }
+    val markReadDescription = stringResource(R.string.recent_otps_mark_read_cd, item.senderTitle)
+    val deleteDescription = stringResource(R.string.recent_otps_delete_cd, item.senderTitle)
+    val openThreadLabel = stringResource(R.string.recent_otps_open_thread_label)
     val expiredStateCd = stringResource(R.string.recent_otps_expired_state_cd)
     val cardContainerColor =
         if (expired) {
@@ -381,19 +412,20 @@ private fun RecentOtpCard(
         } else {
             MaterialTheme.colorScheme.onSurface
         }
+    val cardBaseModifier =
+        Modifier
+            .widthIn(min = 216.dp, max = 320.dp)
+            .semantics {
+                if (expired) {
+                    stateDescription = expiredStateCd
+                }
+            }.testTag(RecentOtpsTestTags.card(item.threadKey))
 
     Surface(
         shape = MaterialTheme.shapes.large,
         color = cardContainerColor,
         border = BorderStroke(1.dp, cardBorderColor),
-        modifier =
-            Modifier
-                .widthIn(min = 216.dp, max = 320.dp)
-                .semantics {
-                    if (expired) {
-                        stateDescription = expiredStateCd
-                    }
-                }.testTag(RecentOtpsTestTags.card(item.threadKey)),
+        modifier = cardBaseModifier,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -413,7 +445,16 @@ private fun RecentOtpCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier =
                         Modifier
-                            .clearAndSetSemantics {
+                            .let { base ->
+                                if (onOpenThreadClick != null) {
+                                    base.clickable(
+                                        onClickLabel = openThreadLabel,
+                                        onClick = onOpenThreadClick,
+                                    )
+                                } else {
+                                    base
+                                }
+                            }.clearAndSetSemantics {
                                 contentDescription = senderDescription
                             },
                 )
@@ -460,6 +501,15 @@ private fun RecentOtpCard(
                     color = primaryTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier =
+                        if (onOpenThreadClick != null) {
+                            Modifier.clickable(
+                                onClickLabel = openThreadLabel,
+                                onClick = onOpenThreadClick,
+                            )
+                        } else {
+                            Modifier
+                        },
                 )
                 Button(
                     onClick = onCopyClick,
@@ -492,6 +542,42 @@ private fun RecentOtpCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+                if (onMarkReadClick != null && item.isUnread) {
+                    IconButton(
+                        onClick = onMarkReadClick,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = markReadDescription
+                                }.testTag(RecentOtpsTestTags.markReadButton(item.threadKey)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.MarkEmailRead,
+                            contentDescription = null,
+                            tint = primaryTextColor,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                if (onDeleteClick != null) {
+                    IconButton(
+                        onClick = onDeleteClick,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = deleteDescription
+                                }.testTag(RecentOtpsTestTags.deleteButton(item.threadKey)),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }
