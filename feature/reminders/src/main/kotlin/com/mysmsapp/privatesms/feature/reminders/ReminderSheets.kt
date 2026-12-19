@@ -75,27 +75,25 @@ private val ReminderDateTimeDeltaAdjusterTestTags =
     )
 
 internal enum class ReminderTimePreset(
-    val label: String,
     @StringRes val labelRes: Int,
 ) {
-    KEEP_CURRENT("Current time", R.string.reminder_preset_keep_current),
-    IN_ONE_HOUR("In 1 hour", R.string.reminder_preset_in_one_hour),
-    TONIGHT_8_PM("Tonight, 8:00 PM", R.string.reminder_preset_tonight_8_pm),
-    TOMORROW_9_AM("Tomorrow, 9:00 AM", R.string.reminder_preset_tomorrow_9_am),
-    CUSTOM("Custom", R.string.reminder_preset_custom),
+    KEEP_CURRENT(R.string.reminder_preset_keep_current),
+    IN_ONE_HOUR(R.string.reminder_preset_in_one_hour),
+    TONIGHT_8_PM(R.string.reminder_preset_tonight_8_pm),
+    TOMORROW_9_AM(R.string.reminder_preset_tomorrow_9_am),
+    CUSTOM(R.string.reminder_preset_custom),
 }
 
 internal enum class SnoozeDurationOption(
-    val label: String,
     @StringRes val labelRes: Int,
     val testTagSuffix: String,
     val durationMillis: Long?,
 ) {
-    FIFTEEN_MINUTES("15 minutes", R.string.reminder_snooze_15m, "15m", 15L * 60_000L),
-    ONE_HOUR("1 hour", R.string.reminder_snooze_1h, "1h", 60L * 60_000L),
-    THREE_HOURS("3 hours", R.string.reminder_snooze_3h, "3h", 3L * 60L * 60_000L),
-    TOMORROW_9_AM("Tomorrow, 9:00 AM", R.string.reminder_snooze_tomorrow_9am, "tomorrow_9am", null),
-    CUSTOM("Custom time", R.string.reminder_snooze_custom, "custom", null),
+    FIFTEEN_MINUTES(R.string.reminder_snooze_15m, "15m", 15L * 60_000L),
+    ONE_HOUR(R.string.reminder_snooze_1h, "1h", 60L * 60_000L),
+    THREE_HOURS(R.string.reminder_snooze_3h, "3h", 3L * 60L * 60_000L),
+    TOMORROW_9_AM(R.string.reminder_snooze_tomorrow_9am, "tomorrow_9am", null),
+    CUSTOM(R.string.reminder_snooze_custom, "custom", null),
 }
 
 private const val TRIGGER_TIME_PATTERN = "EEE, MMM d · h:mm a"

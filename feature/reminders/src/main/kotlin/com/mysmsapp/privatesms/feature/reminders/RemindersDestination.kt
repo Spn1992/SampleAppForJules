@@ -5,6 +5,7 @@ package com.mysmsapp.privatesms.feature.reminders
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -28,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -43,7 +45,6 @@ import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Payments
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Schedule
@@ -147,15 +148,14 @@ object RemindersTestTags {
 }
 
 enum class ReminderFilterCategory(
-    val label: String,
     @StringRes val labelRes: Int,
 ) {
-    ALL("All", R.string.reminders_filter_all),
-    BILLS("Bills", R.string.reminders_filter_bills),
-    TRAVEL("Travel", R.string.reminders_filter_travel),
-    AUTOPAY("AutoPay", R.string.reminders_filter_autopay),
-    CUSTOM("Custom", R.string.reminders_filter_custom),
-    COMPLETED("Completed", R.string.reminders_filter_completed),
+    ALL(R.string.reminders_filter_all),
+    BILLS(R.string.reminders_filter_bills),
+    TRAVEL(R.string.reminders_filter_travel),
+    AUTOPAY(R.string.reminders_filter_autopay),
+    CUSTOM(R.string.reminders_filter_custom),
+    COMPLETED(R.string.reminders_filter_completed),
     ;
 
     fun matchesReminderType(type: ReminderType): Boolean =
@@ -209,6 +209,7 @@ data class ReminderCardUiModel(
     val recurrenceRule: String? = null,
     val repeatLabel: String? = ReminderRecurrencePreset.formatLabel(recurrenceRule),
     val alertOffsetsMillis: List<Long> = listOf(0L),
+    @StringRes val repeatLabelRes: Int? = ReminderRecurrencePreset.formatLabelRes(recurrenceRule),
 )
 
 data class RemindersUiState(
@@ -403,6 +404,7 @@ fun RemindersRoute(
         onShareBillClick = { reminder ->
             val shareIntent =
                 SmartAssistActionHelper.createShareBillIntent(
+                    resources = resources,
                     title = reminder.title,
                     providerName = reminder.providerName,
                     amountPaise = reminder.amountPaise,
@@ -416,7 +418,7 @@ fun RemindersRoute(
             val calIntent =
                 SmartAssistActionHelper.createAddToCalendarIntent(
                     title = reminder.title,
-                    description = reminder.subtitle,
+                    description = resolveReminderSubtitle(resources, reminder),
                     startEpochMillis = reminder.eventEpochMillis.takeIf { it > 0L } ?: System.currentTimeMillis(),
                 )
             runCatching { context.startActivity(calIntent) }
@@ -1713,7 +1715,8 @@ private fun ReminderDetailCard(
                 )
             }
 
-            if (!item.repeatLabel.isNullOrBlank()) {
+            val repeatBadgeText = item.repeatLabelRes?.let { stringResource(it) } ?: item.repeatLabel
+            if (!repeatBadgeText.isNullOrBlank()) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -1731,7 +1734,7 @@ private fun ReminderDetailCard(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = item.repeatLabel,
+                            text = repeatBadgeText,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
@@ -2185,6 +2188,18 @@ private fun resolveReminderSubtitle(item: ReminderCardUiModel): String =
         null -> item.subtitle
     }
 
+private fun resolveReminderSubtitle(
+    resources: Resources,
+    item: ReminderCardUiModel,
+): String =
+    when (val display = item.subtitleDisplay) {
+        is ReminderSubtitleDisplay.Suggested ->
+            resources.getString(R.string.reminders_subtitle_suggested_format, display.formattedEventDateTime)
+        ReminderSubtitleDisplay.PrivateLocal ->
+            resources.getString(R.string.reminders_subtitle_private_local)
+        null -> item.subtitle
+    }
+
 @Composable
 private fun resolveReminderScheduleSummary(item: ReminderCardUiModel): String =
     when (val display = item.scheduleDisplay) {
@@ -2225,7 +2240,7 @@ internal fun reminderIconFor(item: ReminderCardUiModel): ImageVector {
         }
     }
     return when (item.reminderType) {
-        ReminderType.BILL -> Icons.Outlined.ReceiptLong
+        ReminderType.BILL -> Icons.AutoMirrored.Outlined.ReceiptLong
         ReminderType.APPOINTMENT -> Icons.Outlined.EventAvailable
         ReminderType.CUSTOM -> Icons.Outlined.Schedule
         ReminderType.TRAVEL -> Icons.Outlined.Train

@@ -14,6 +14,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -21,8 +23,10 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.PrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.ReminderType
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -140,6 +144,55 @@ class RemindersFormatterCopyAndContrastTest {
         assertTrue(
             "Dismiss button clipped past banner right edge: $dismissBounds vs $bannerBounds",
             dismissBounds.right <= bannerBounds.right,
+        )
+    }
+
+    @Test
+    fun reminderAlertOffsetsSection_reflowsCustomOffsetActionsCleanlyAt200PercentFontScaleOnNarrowWidth() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(280.dp)) {
+                        ReminderAlertOffsetsSection(
+                            selectedOffsetsMillis = listOf(0L),
+                            onToggleOffset = {},
+                            onAddCustomOffset = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("new_reminder_alert_add_custom_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("new_reminder_alert_custom_add_confirm").assertIsDisplayed()
+        composeRule.onNodeWithTag("new_reminder_alert_custom_cancel").assertIsDisplayed()
+        val sectionBounds = composeRule.onNodeWithTag("new_reminder_alerts_section").getUnclippedBoundsInRoot()
+        val addBounds = composeRule.onNodeWithTag("new_reminder_alert_custom_add_confirm").getUnclippedBoundsInRoot()
+        val cancelBounds = composeRule.onNodeWithTag("new_reminder_alert_custom_cancel").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Add alert button clipped past section right edge: $addBounds vs $sectionBounds",
+            addBounds.right <= sectionBounds.right,
+        )
+        assertTrue(
+            "Cancel button clipped past section right edge: $cancelBounds vs $sectionBounds",
+            cancelBounds.right <= sectionBounds.right,
+        )
+    }
+
+    @Test
+    fun reminderRecurrencePreset_formatLabelResMapsBuiltInAndCustomRules() {
+        assertNull(ReminderRecurrencePreset.formatLabelRes(null))
+        assertNull(ReminderRecurrencePreset.formatLabelRes("   "))
+        assertEquals(R.string.reminder_repeat_daily, ReminderRecurrencePreset.formatLabelRes("FREQ=DAILY;INTERVAL=1"))
+        assertEquals(R.string.reminder_repeat_weekly, ReminderRecurrencePreset.formatLabelRes("FREQ=WEEKLY;INTERVAL=1"))
+        assertEquals(R.string.reminder_repeat_monthly, ReminderRecurrencePreset.formatLabelRes("FREQ=MONTHLY;INTERVAL=1"))
+        assertEquals(R.string.reminder_repeat_yearly, ReminderRecurrencePreset.formatLabelRes("FREQ=YEARLY;INTERVAL=1"))
+        assertEquals(
+            R.string.reminder_repeat_custom,
+            ReminderRecurrencePreset.formatLabelRes("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR"),
         )
     }
 
