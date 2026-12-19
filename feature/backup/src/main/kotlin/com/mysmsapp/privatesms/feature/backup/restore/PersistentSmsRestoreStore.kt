@@ -10,6 +10,7 @@ import android.net.Uri
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
@@ -68,7 +69,10 @@ import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreference
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookLocalMetadataBackupCodec
+import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
@@ -1563,6 +1567,124 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             restored
         }
+    }
+
+    override suspend fun restorePassbookManualCashExpensesBatch(expenses: List<PassbookManualCashExpenseBackupRecord>): Int {
+        if (expenses.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().appMetadataDao()
+            val existingRow = dao.getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES)
+            val mergedById =
+                PassbookLocalMetadataBackupCodec
+                    .decodeManualCashExpenses(existingRow?.metadataValue)
+                    .associateByTo(LinkedHashMap()) { it.id }
+            var restored = 0
+            for (record in expenses) {
+                val sanitized = sanitizeManualCashExpense(record) ?: continue
+                val existing = mergedById[sanitized.id]
+                if (existing != null &&
+                    (existing.updatedAtEpochMillis > sanitized.updatedAtEpochMillis || existing == sanitized)
+                ) {
+                    continue
+                }
+                mergedById[sanitized.id] = sanitized
+                restored++
+            }
+            if (restored > 0) {
+                val now = System.currentTimeMillis()
+                dao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES,
+                        metadataValue = PassbookLocalMetadataBackupCodec.encodeManualCashExpenses(mergedById.values.toList()),
+                        createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+            restored
+        }
+    }
+
+    override suspend fun restorePassbookTransactionAnnotationsBatch(
+        annotations: List<PassbookTransactionAnnotationBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        if (annotations.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().appMetadataDao()
+            val existingRow = dao.getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS)
+            val mergedByTxId =
+                PassbookLocalMetadataBackupCodec
+                    .decodeTransactionAnnotations(existingRow?.metadataValue)
+                    .associateByTo(LinkedHashMap()) { it.transactionId }
+            var restored = 0
+            for (record in annotations) {
+                val sanitized = sanitizeTransactionAnnotation(record, resolveSmsProviderId) ?: continue
+                val existing = mergedByTxId[sanitized.transactionId]
+                if (existing != null &&
+                    (existing.updatedAtEpochMillis > sanitized.updatedAtEpochMillis || existing == sanitized)
+                ) {
+                    continue
+                }
+                mergedByTxId[sanitized.transactionId] = sanitized
+                restored++
+            }
+            if (restored > 0) {
+                val now = System.currentTimeMillis()
+                dao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS,
+                        metadataValue = PassbookLocalMetadataBackupCodec.encodeTransactionAnnotations(mergedByTxId.values),
+                        createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+            restored
+        }
+    }
+
+    private fun sanitizeManualCashExpense(record: PassbookManualCashExpenseBackupRecord): PassbookManualCashExpenseBackupRecord? {
+        val id = record.id.trim()
+        val merchant = record.merchantName.trim()
+        val hasRequiredText = id.isNotEmpty() && merchant.isNotEmpty()
+        if (!hasRequiredText || record.amountPaise <= 0L || record.occurredAtEpochMillis <= 0L) {
+            return null
+        }
+        return PassbookManualCashExpenseBackupRecord(
+            id = id,
+            merchantName = merchant,
+            amountPaise = record.amountPaise,
+            category = record.category?.trim()?.takeIf { it.isNotEmpty() },
+            occurredAtEpochMillis = record.occurredAtEpochMillis,
+            note = record.note.trim(),
+            tags = PassbookLocalMetadataBackupCodec.normalizeTags(record.tags),
+            updatedAtEpochMillis =
+                record.updatedAtEpochMillis.takeIf { it > 0L } ?: record.occurredAtEpochMillis,
+            state = PassbookLocalMetadataBackupCodec.normalizeTransactionState(record.state),
+        )
+    }
+
+    private fun sanitizeTransactionAnnotation(
+        record: PassbookTransactionAnnotationBackupRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): PassbookTransactionAnnotationBackupRecord? {
+        val txId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = record.transactionId,
+                fingerprint = record.sourceMessageFingerprint,
+                protocol = record.protocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        val note = record.note.trim()
+        val tags = PassbookLocalMetadataBackupCodec.normalizeTags(record.tags)
+        if (note.isEmpty() && tags.isEmpty()) return null
+        return PassbookTransactionAnnotationBackupRecord(
+            transactionId = txId,
+            note = note,
+            tags = tags,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+        )
     }
 
     override suspend fun restoreSavedOfferBookmarksBatch(

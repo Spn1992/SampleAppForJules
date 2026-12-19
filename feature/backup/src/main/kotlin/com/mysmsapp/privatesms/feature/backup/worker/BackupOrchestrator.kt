@@ -223,6 +223,12 @@ class BackupOrchestrator
                                     } else {
                                         emptyList()
                                     }
+                                val passbookTransactionAnnotations =
+                                    if (contentSelection.includeFinance) {
+                                        dataSource.passbookTransactionAnnotations().toList()
+                                    } else {
+                                        emptyList()
+                                    }
                                 val referencedSmsProviderIds = HashSet<Long>()
                                 val referencedMmsProviderIds = HashSet<Long>()
                                 for (starred in starredMessages) {
@@ -265,6 +271,15 @@ class BackupOrchestrator
                                     if (categoryOverride.sourceMessageFingerprint.isNullOrBlank()) {
                                         collectReferencedProviderId(
                                             CanonicalMessageIdCodec.parseTransactionId(categoryOverride.transactionId),
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
+                                    }
+                                }
+                                for (annotation in passbookTransactionAnnotations) {
+                                    if (annotation.sourceMessageFingerprint.isNullOrBlank()) {
+                                        collectReferencedProviderId(
+                                            CanonicalMessageIdCodec.parseTransactionId(annotation.transactionId),
                                             referencedSmsProviderIds,
                                             referencedMmsProviderIds,
                                         )
@@ -568,6 +583,30 @@ class BackupOrchestrator
                                     }
                                     for (monthlyBudget in dataSource.passbookMonthlyBudgets()) {
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookMonthlyBudget(monthlyBudget))
+                                    }
+                                    for (manualCashExpense in dataSource.passbookManualCashExpenses()) {
+                                        ndjsonWriter.writeRecord(
+                                            NdjsonArchiveRecord.PassbookManualCashExpense(manualCashExpense),
+                                        )
+                                    }
+                                    for (annotation in passbookTransactionAnnotations) {
+                                        val enriched =
+                                            if (!annotation.sourceMessageFingerprint.isNullOrBlank()) {
+                                                annotation
+                                            } else {
+                                                val (resolvedFp, resolvedProtocol) =
+                                                    resolveFingerprintAndProtocol(
+                                                        parsed = CanonicalMessageIdCodec.parseTransactionId(annotation.transactionId),
+                                                        existingProtocol = annotation.protocol,
+                                                        smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                        mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                                    )
+                                                annotation.copy(
+                                                    sourceMessageFingerprint = resolvedFp,
+                                                    protocol = resolvedProtocol,
+                                                )
+                                            }
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookTransactionAnnotation(enriched))
                                     }
                                 }
                                 val vaultBlobDelta =

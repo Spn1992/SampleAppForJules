@@ -137,6 +137,10 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun passbookMonthlyBudgets(): Sequence<PassbookMonthlyBudgetBackupRecord> = emptySequence()
 
+    fun passbookManualCashExpenses(): Sequence<PassbookManualCashExpenseBackupRecord> = emptySequence()
+
+    fun passbookTransactionAnnotations(): Sequence<PassbookTransactionAnnotationBackupRecord> = emptySequence()
+
     fun savedOfferBookmarks(): Sequence<SavedOfferBookmarkBackupRecord> = emptySequence()
 
     fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> = emptySequence()

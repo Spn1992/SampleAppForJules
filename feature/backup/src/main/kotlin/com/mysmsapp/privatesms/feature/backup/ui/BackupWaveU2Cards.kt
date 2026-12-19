@@ -14,7 +14,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -79,7 +78,7 @@ internal fun BackupContentSelectionCard(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier =
             modifier
                 .fillMaxWidth()
@@ -157,7 +156,7 @@ private fun ContentToggleRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(MaterialTheme.shapes.small)
                 .toggleable(
                     value = checked,
                     role = Role.Switch,
@@ -200,7 +199,7 @@ internal fun BackupImportAndPlaintextExportCard(
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier =
             modifier
                 .fillMaxWidth()
@@ -340,7 +339,7 @@ internal fun PlaintextExportConfirmationDialog(
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .selectable(
                                         selected = selected,
                                         role = Role.RadioButton,
@@ -373,7 +372,7 @@ internal fun PlaintextExportConfirmationDialog(
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(MaterialTheme.shapes.small)
                             .toggleable(
                                 value = includeVaultAndTrash,
                                 role = Role.Checkbox,

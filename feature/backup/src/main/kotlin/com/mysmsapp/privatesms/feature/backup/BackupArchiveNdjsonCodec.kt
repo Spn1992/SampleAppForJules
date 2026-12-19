@@ -168,6 +168,18 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("passbook_manual_cash_expense")
+    data class PassbookManualCashExpense(
+        val record: PassbookManualCashExpenseBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("passbook_transaction_annotation")
+    data class PassbookTransactionAnnotation(
+        val record: PassbookTransactionAnnotationBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("saved_offer_bookmark")
     data class SavedOfferBookmark(
         val record: SavedOfferBookmarkBackupRecord,
