@@ -31,6 +31,7 @@ data class OfflineSearchUiState(
     val recentQueries: List<String> = emptyList(),
     val isDualSimAvailable: Boolean = true,
     val isContactsPermissionGranted: Boolean = false,
+    val isContactsPermissionPermanentlyDenied: Boolean = false,
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
@@ -297,13 +298,58 @@ class OfflineSearchViewModel(
 
     fun setSenderTypeFilter(senderTypeFilter: SearchSenderTypeFilter) {
         pendingRetryAction = null
+        val granted = contactsResolver.hasReadContactsPermission()
         _uiState.update { current ->
             current.copy(
-                isContactsPermissionGranted = contactsResolver.hasReadContactsPermission(),
+                isContactsPermissionGranted = granted,
+                isContactsPermissionPermanentlyDenied = if (granted) false else current.isContactsPermissionPermanentlyDenied,
                 filters = current.filters.copy(senderTypeFilter = senderTypeFilter),
             )
         }
         scheduleSearch(debounce = false, recordRecent = false)
+    }
+
+    fun onContactsPermissionResult(
+        granted: Boolean,
+        permanentlyDenied: Boolean = false,
+    ) {
+        val effectiveGranted = granted || contactsResolver.hasReadContactsPermission()
+        val current = _uiState.value
+        val permissionChanged = effectiveGranted != current.isContactsPermissionGranted
+        _uiState.update { state ->
+            state.copy(
+                isContactsPermissionGranted = effectiveGranted,
+                isContactsPermissionPermanentlyDenied =
+                    if (effectiveGranted) {
+                        false
+                    } else {
+                        permanentlyDenied || state.isContactsPermissionPermanentlyDenied
+                    },
+            )
+        }
+        if (permissionChanged && current.filters.senderTypeFilter != SearchSenderTypeFilter.ANY) {
+            scheduleSearch(debounce = false, recordRecent = false)
+        }
+    }
+
+    fun refreshContactsPermission() {
+        val granted = contactsResolver.hasReadContactsPermission()
+        val current = _uiState.value
+        val permissionChanged = granted != current.isContactsPermissionGranted
+        _uiState.update { state ->
+            state.copy(
+                isContactsPermissionGranted = granted,
+                isContactsPermissionPermanentlyDenied =
+                    if (granted) {
+                        false
+                    } else {
+                        state.isContactsPermissionPermanentlyDenied
+                    },
+            )
+        }
+        if (permissionChanged && current.filters.senderTypeFilter != SearchSenderTypeFilter.ANY) {
+            scheduleSearch(debounce = false, recordRecent = false)
+        }
     }
 
     fun cycleSenderTypeFilter() {
@@ -358,27 +404,21 @@ class OfflineSearchViewModel(
                 val outcome =
                     runCatching {
                         withContext(ioDispatcher) {
-                            val found =
-                                repository.searchFilteredInboxMessagesWithMetadata(
-                                    rawQuery = trimmed,
-                                    filters = activeFilters,
-                                )
-                            if (recordRecent && trimmed.isNotEmpty()) {
-                                repository.recordRecentQuery(trimmed)
-                            }
+                            val found = repository.searchFilteredInboxMessagesWithMetadata(trimmed, activeFilters)
+                            if (recordRecent && trimmed.isNotEmpty()) repository.recordRecentQuery(trimmed)
                             found
                         }
-                    }.onFailure { error ->
-                        if (error is CancellationException) throw error
-                    }
+                    }.onFailure { error -> if (error is CancellationException) throw error }
                 outcome
                     .onSuccess { found ->
                         pendingRetryAction = null
+                        val granted = contactsResolver.hasReadContactsPermission()
                         _uiState.update {
                             it.copy(
                                 results = found.records,
                                 categoriesByMetaId = found.categoriesByMetaId,
-                                isContactsPermissionGranted = contactsResolver.hasReadContactsPermission(),
+                                isContactsPermissionGranted = granted,
+                                isContactsPermissionPermanentlyDenied = !granted && it.isContactsPermissionPermanentlyDenied,
                                 isLoading = false,
                                 errorMessage = null,
                                 errorMessageRes = null,
