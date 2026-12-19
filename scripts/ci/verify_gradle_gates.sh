@@ -52,8 +52,9 @@ Stages:
                  modules (debug-only in --pr mode, full root `test` otherwise), and verify
                  committed Roborazzi golden screenshots (unless --skip-roborazzi is passed).
   roborazzi      Verify committed Roborazzi golden screenshots only.
-  static         Run release Android Lint (lintStandardRelease in --pr mode; all 3 lint tasks
-                 otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM generation.
+  static         Run release Android Lint (lintRelease and lintStandardRelease in --pr mode;
+                 all 3 lint tasks otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM
+                 generation.
   all            Run build, test, and static stages in order (default).
 
 Options:
@@ -211,6 +212,7 @@ run_test_stage() {
 run_static_stage() {
   if [[ "$PR_MODE" == "true" ]]; then
     run_gradle \
+      lintRelease \
       lintStandardRelease \
       detekt \
       spotlessCheck \

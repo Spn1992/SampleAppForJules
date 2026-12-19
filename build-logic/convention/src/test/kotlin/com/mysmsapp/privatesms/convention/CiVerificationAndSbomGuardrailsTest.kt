@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.convention
 
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
@@ -58,6 +59,46 @@ class CiVerificationAndSbomGuardrailsTest {
         assertTrue(
             releaseAssemblyBody.contains("verifyNative16KbAlignment"),
             "verify_gradle_gates.sh full mode must invoke verifyNative16KbAlignment",
+        )
+    }
+
+    @Test
+    fun `verify_gradle_gates static stage runs lintRelease and lintStandardRelease in PR mode and all lint tasks in full mode`() {
+        val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
+        val staticStageBody = extractShellFunctionBody(script, "run_static_stage")
+
+        assertTrue(
+            staticStageBody.contains("else"),
+            "run_static_stage() must branch between PR mode and full mode",
+        )
+
+        val prBranch = staticStageBody.substringBefore("else")
+        val fullBranch = staticStageBody.substringAfter("else")
+
+        assertTrue(
+            Regex("""\blintRelease\b""").containsMatchIn(prBranch),
+            "verify_gradle_gates.sh static stage PR mode must invoke lintRelease to cover unflavored Android library modules",
+        )
+        assertTrue(
+            Regex("""\blintStandardRelease\b""").containsMatchIn(prBranch),
+            "verify_gradle_gates.sh static stage PR mode must invoke lintStandardRelease to cover flavored Android modules",
+        )
+        assertFalse(
+            Regex("""\blintOfflineRelease\b""").containsMatchIn(prBranch),
+            "verify_gradle_gates.sh static stage PR mode should skip lintOfflineRelease on pull requests",
+        )
+
+        assertTrue(
+            Regex("""\blintRelease\b""").containsMatchIn(fullBranch),
+            "verify_gradle_gates.sh static stage full mode must invoke lintRelease",
+        )
+        assertTrue(
+            Regex("""\blintStandardRelease\b""").containsMatchIn(fullBranch),
+            "verify_gradle_gates.sh static stage full mode must invoke lintStandardRelease",
+        )
+        assertTrue(
+            Regex("""\blintOfflineRelease\b""").containsMatchIn(fullBranch),
+            "verify_gradle_gates.sh static stage full mode must invoke lintOfflineRelease",
         )
     }
 
