@@ -8,7 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -73,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -926,57 +929,108 @@ fun RemindersScreen(
 
 @Composable
 private fun RemindersTopBar(onOpenSchedulerClick: () -> Unit) {
-    Row(
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.reminders_title),
-                style =
-                    MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 20.sp,
-                        lineHeight = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                maxLines = 1,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier =
-                    Modifier
-                        .padding(start = 4.dp)
-                        .semantics { heading() },
-            )
-        }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            val openSchedulerCd = stringResource(R.string.reminders_open_scheduler_cd)
-            PrivateSmsAccentTextButton(
-                onClick = onOpenSchedulerClick,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                modifier =
-                    Modifier
-                        .testTag("reminders_open_scheduler_button")
-                        .semantics {
-                            contentDescription = openSchedulerCd
-                        },
+        val stackHeader = fontScale >= 1.5f || maxWidth < 340.dp
+        val openSchedulerCd = stringResource(R.string.reminders_open_scheduler_cd)
+        if (stackHeader) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = stringResource(R.string.reminders_scheduled_sms_button),
-                    maxLines = 1,
-                    style = MaterialTheme.typography.labelMedium,
+                    text = stringResource(R.string.reminders_title),
+                    style =
+                        MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 20.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier =
+                        Modifier
+                            .padding(start = 4.dp)
+                            .semantics { heading() },
                 )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PrivateSmsAccentTextButton(
+                        onClick = onOpenSchedulerClick,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier =
+                            Modifier
+                                .testTag("reminders_open_scheduler_button")
+                                .semantics {
+                                    contentDescription = openSchedulerCd
+                                },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reminders_scheduled_sms_button),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    OfflinePrivateBadge()
+                }
             }
-            OfflinePrivateBadge()
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.reminders_title),
+                        style =
+                            MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 20.sp,
+                                lineHeight = 26.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        maxLines = 1,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier =
+                            Modifier
+                                .padding(start = 4.dp)
+                                .semantics { heading() },
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PrivateSmsAccentTextButton(
+                        onClick = onOpenSchedulerClick,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier =
+                            Modifier
+                                .testTag("reminders_open_scheduler_button")
+                                .semantics {
+                                    contentDescription = openSchedulerCd
+                                },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.reminders_scheduled_sms_button),
+                            maxLines = 1,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    OfflinePrivateBadge()
+                }
+            }
         }
     }
 }
@@ -1033,7 +1087,7 @@ private fun SuggestedReminderCard(
             modifier
                 .fillMaxWidth()
                 .testTag("suggested_reminder_card_${item.reminderId}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
     ) {
@@ -1079,11 +1133,12 @@ private fun SuggestedReminderCard(
 
             HorizontalDivider(color = LocalPrivateSmsExtendedColors.current.controlBorder)
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement =
                     if (onViewSmsClick != null) Arrangement.SpaceBetween else Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onViewSmsClick != null) {
                     TextButton(
@@ -1097,14 +1152,13 @@ private fun SuggestedReminderCard(
                         Text(
                             text = stringResource(R.string.reminders_view_sms_action),
                             style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     OutlinedButton(
                         onClick = onDismissClick,
@@ -1119,8 +1173,6 @@ private fun SuggestedReminderCard(
                         Text(
                             text = stringResource(R.string.reminders_dismiss_action),
                             style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     Button(
@@ -1140,8 +1192,6 @@ private fun SuggestedReminderCard(
                         Text(
                             text = stringResource(R.string.reminders_confirm_action),
                             style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -1190,7 +1240,7 @@ private fun AutoPayNoticeCard(
             SmsDateFormatter.formatDayMonth(item.dueAtEpochMillis)
         }
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
@@ -1268,7 +1318,7 @@ private fun CompletedReminderCard(
             modifier
                 .fillMaxWidth()
                 .testTag("completed_reminder_card_${item.reminderId}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
     ) {
@@ -1460,7 +1510,7 @@ private fun ReminderDetailCard(
             modifier
                 .fillMaxWidth()
                 .testTag("reminder_card_${item.reminderId}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border =
             BorderStroke(
@@ -1633,73 +1683,141 @@ private fun ReminderActionFooter(
             stringResource(R.string.reminders_mark_done_cd, item.title)
         }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (primarySmartAssist != null) {
-            OutlinedButton(
-                onClick = { onSmartAssistClick(primarySmartAssist) },
-                shape = CircleShape,
-                border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                contentPadding = buttonPadding,
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}"),
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val wrapActions = fontScale >= 1.5f || maxWidth < 340.dp
+        if (wrapActions) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label,
-                    style = buttonTextStyle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (primarySmartAssist != null) {
+                    OutlinedButton(
+                        onClick = { onSmartAssistClick(primarySmartAssist) },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                        contentPadding = buttonPadding,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}"),
+                    ) {
+                        Text(
+                            text = primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label,
+                            style = buttonTextStyle,
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onSnoozeClick,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                    contentPadding = buttonPadding,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("reminder_snooze_${item.reminderId}"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.reminders_snooze_action),
+                        style = buttonTextStyle,
+                    )
+                }
+                Button(
+                    onClick = onMarkDoneClick,
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                    contentPadding = buttonPadding,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("reminder_mark_done_${item.reminderId}")
+                            .semantics {
+                                contentDescription = completionCd
+                            },
+                ) {
+                    Text(
+                        text = completionLabel,
+                        style = buttonTextStyle,
+                    )
+                }
             }
-        }
-        OutlinedButton(
-            onClick = onSnoozeClick,
-            shape = CircleShape,
-            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-            contentPadding = buttonPadding,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("reminder_snooze_${item.reminderId}"),
-        ) {
-            Text(
-                text = stringResource(R.string.reminders_snooze_action),
-                style = buttonTextStyle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Button(
-            onClick = onMarkDoneClick,
-            shape = CircleShape,
-            colors =
-                ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ),
-            contentPadding = buttonPadding,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("reminder_mark_done_${item.reminderId}")
-                    .semantics {
-                        contentDescription = completionCd
-                    },
-        ) {
-            Text(
-                text = completionLabel,
-                style = buttonTextStyle,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (primarySmartAssist != null) {
+                    OutlinedButton(
+                        onClick = { onSmartAssistClick(primarySmartAssist) },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                        contentPadding = buttonPadding,
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("smart_assist_${primarySmartAssist.id}_${item.reminderId}"),
+                    ) {
+                        Text(
+                            text = primarySmartAssist.labelRes?.let { stringResource(it) } ?: primarySmartAssist.label,
+                            style = buttonTextStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onSnoozeClick,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                    contentPadding = buttonPadding,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("reminder_snooze_${item.reminderId}"),
+                ) {
+                    Text(
+                        text = stringResource(R.string.reminders_snooze_action),
+                        style = buttonTextStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Button(
+                    onClick = onMarkDoneClick,
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                    contentPadding = buttonPadding,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("reminder_mark_done_${item.reminderId}")
+                            .semantics {
+                                contentDescription = completionCd
+                            },
+                ) {
+                    Text(
+                        text = completionLabel,
+                        style = buttonTextStyle,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
     }
 }

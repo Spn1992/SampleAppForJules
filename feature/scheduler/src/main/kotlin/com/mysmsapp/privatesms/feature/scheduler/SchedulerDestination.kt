@@ -23,7 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -620,7 +619,7 @@ fun SchedulerScreen(
                                     .fillMaxWidth()
                                     .testTag("scheduler_status_banner")
                                     .semantics { liveRegion = LiveRegionMode.Polite },
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.secondaryContainer,
                         ) {
                             FlowRow(
@@ -850,7 +849,7 @@ private fun ScheduledQueueCard(
                     contentDescription = "$manageDescription. $resolvedTimingSubtitle"
                 }
             }
-    val shape = RoundedCornerShape(16.dp)
+    val shape = MaterialTheme.shapes.large
     val border =
         BorderStroke(
             width = 1.dp,
