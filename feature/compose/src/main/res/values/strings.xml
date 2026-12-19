@@ -22,10 +22,6 @@
     <string name="compose_mass_sms_mode_label">Mass SMS</string>
     <string name="compose_group_mms_carrier_disabled_note">Group MMS is disabled by your carrier. Messages will be sent as individual SMS.</string>
     <string name="compose_send_long_press_schedule_label">Schedule send</string>
-    <string name="compose_schedule_pick_date_cta">Pick date</string>
-    <string name="compose_schedule_pick_time_cta">Pick time</string>
-    <string name="compose_schedule_time_picker_title">Select time</string>
-    <string name="compose_schedule_picker_ok">OK</string>
     <string name="compose_default_sent_confirmation">Sending message.</string>
     <string name="compose_mms_sent_confirmation">Sending multimedia message.</string>
     <string name="compose_default_scheduled_confirmation">Message scheduled.</string>

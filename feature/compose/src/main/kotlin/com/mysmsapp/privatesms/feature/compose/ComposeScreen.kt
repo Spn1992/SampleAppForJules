@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -89,7 +88,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendSheetTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
@@ -133,14 +134,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Instant
-import java.time.LocalTime
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
@@ -228,6 +228,23 @@ object ComposeTestTags {
     fun recipientChipRemove(index: Int): String = "compose_recipient_chip_remove_$index"
 }
 
+private val ComposeScheduleSendSheetTestTags =
+    ScheduleSendSheetTestTags(
+        sheet = ComposeTestTags.SCHEDULE_SHEET,
+        presetLaterToday = ComposeTestTags.SCHEDULE_PRESET_TONIGHT,
+        presetTomorrowMorning = ComposeTestTags.SCHEDULE_PRESET_TOMORROW,
+        presetCustom = ComposeTestTags.SCHEDULE_PRESET_CUSTOM,
+        customPlusDay = ComposeTestTags.CUSTOM_DATE_PLUS_DAY,
+        customPlusHour = ComposeTestTags.CUSTOM_TIME_PLUS_HOUR,
+        confirmButton = ComposeTestTags.CONFIRM_SCHEDULE_BUTTON,
+        customPickDateButton = ComposeTestTags.CUSTOM_PICK_DATE_BUTTON,
+        customPickTimeButton = ComposeTestTags.CUSTOM_PICK_TIME_BUTTON,
+        datePickerDialog = ComposeTestTags.CUSTOM_DATE_PICKER_DIALOG,
+        datePickerConfirmButton = ComposeTestTags.CUSTOM_DATE_PICKER_CONFIRM,
+        timePickerDialog = ComposeTestTags.CUSTOM_TIME_PICKER_DIALOG,
+        timePickerConfirmButton = ComposeTestTags.CUSTOM_TIME_PICKER_CONFIRM,
+    )
+
 enum class SchedulePresetOption {
     TONIGHT,
     TOMORROW_MORNING,
@@ -235,59 +252,38 @@ enum class SchedulePresetOption {
 }
 
 object SchedulePresetCalculator {
-    private const val DISPLAY_PATTERN = "EEE, MMM d · h:mm a"
+    private const val TONIGHT_HOUR = 20
+    private const val TONIGHT_MINUTE = 0
+    private const val TOMORROW_HOUR = 8
+    private const val TOMORROW_MINUTE = 30
 
     fun computePresetEpochMillis(
         preset: SchedulePresetOption,
         nowEpochMillis: Long = System.currentTimeMillis(),
         customEpochMillis: Long? = null,
         zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Long {
-        val nowZdt = Instant.ofEpochMilli(nowEpochMillis).atZone(zoneId)
-        return when (preset) {
-            SchedulePresetOption.TONIGHT -> {
-                val tonight = nowZdt.toLocalDate().atTime(LocalTime.of(20, 0)).atZone(zoneId)
-                val target =
-                    if (tonight.isAfter(nowZdt.plusMinutes(1))) {
-                        tonight
-                    } else {
-                        tonight.plusDays(1)
-                    }
-                target.toInstant().toEpochMilli()
-            }
-
-            SchedulePresetOption.TOMORROW_MORNING -> {
-                nowZdt
-                    .toLocalDate()
-                    .plusDays(1)
-                    .atTime(LocalTime.of(8, 30))
-                    .atZone(zoneId)
-                    .toInstant()
-                    .toEpochMilli()
-            }
-
-            SchedulePresetOption.CUSTOM -> {
-                customEpochMillis
-                    ?: nowZdt
-                        .toLocalDate()
-                        .plusDays(1)
-                        .atTime(LocalTime.of(9, 0))
-                        .atZone(zoneId)
-                        .toInstant()
-                        .toEpochMilli()
-            }
-        }
-    }
+    ): Long =
+        ScheduleSendTimeCalculator.computePresetEpochMillis(
+            preset = preset.toSharedPreset(),
+            nowEpochMillis = nowEpochMillis,
+            customEpochMillis = customEpochMillis,
+            zoneId = zoneId,
+            laterTodayHour = TONIGHT_HOUR,
+            laterTodayMinute = TONIGHT_MINUTE,
+            tomorrowHour = TOMORROW_HOUR,
+            tomorrowMinute = TOMORROW_MINUTE,
+        )
 
     fun formatScheduleTime(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
     ): String =
-        Instant
-            .ofEpochMilli(epochMillis)
-            .atZone(zoneId)
-            .format(DateTimeFormatter.ofPattern(DISPLAY_PATTERN, locale))
+        ScheduleSendTimeCalculator.formatDateTime(
+            epochMillis = epochMillis,
+            zoneId = zoneId,
+            locale = locale,
+        )
 }
 
 enum class ComposeRetryAction {
@@ -605,6 +601,27 @@ class ComposeViewModel(
             stageSharedAttachmentUriStrings(initialAttachmentUris)
         }
         loadSimpleCharactersPreference()
+        observeCustomQuickReplies()
+    }
+
+    private fun observeCustomQuickReplies() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            dao
+                .observeByKey(KEY_CUSTOM_QUICK_REPLIES)
+                .flowOn(ioDispatcher)
+                .catch { emit(null) }
+                .collect { entity ->
+                    val templates = decodeCustomQuickRepliesOrDefault(entity?.metadataValue)
+                    _uiState.update { current ->
+                        if (current.quickReplyTemplates == templates) {
+                            current
+                        } else {
+                            current.copy(quickReplyTemplates = templates)
+                        }
+                    }
+                }
+        }
     }
 
     private fun refreshCarrierGroupMmsCapability(subscriptionId: Int = _uiState.value.selectedSubscriptionId) {
@@ -2709,7 +2726,7 @@ fun ComposeScreen(
                             .testTag(ComposeTestTags.BODY_INPUT),
                     label = { Text(stringResource(R.string.compose_body_label)) },
                     placeholder = { Text(stringResource(R.string.compose_body_placeholder)) },
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     trailingIcon = {
                         IconButton(
                             onClick = handleVoiceTypingClick,
@@ -2974,11 +2991,19 @@ fun ComposeScreen(
                         partLabel,
                     )
                 }
-            ComposeScheduleSendModalSheet(
-                selectedPreset = uiState.selectedPreset,
+            ScheduleSendModalBottomSheet(
+                selectedPreset = uiState.selectedPreset.toSharedPreset(),
                 customScheduledEpochMillis = uiState.customScheduledEpochMillis,
                 simAndPartSummary = simAndPartSummary,
                 canScheduleExactAlarms = uiState.canScheduleExactAlarms,
+                onSelectPreset = { sharedPreset -> onSelectSchedulePreset(sharedPreset.toComposePreset()) },
+                onAdjustCustomSchedule = onAdjustCustomSchedule,
+                onConfirmClick = onConfirmScheduleClick,
+                onCancelClick = onDismissScheduleSheet,
+                laterTodayLabel = stringResource(R.string.compose_schedule_tonight_label),
+                laterTodayTimeText = "",
+                tomorrowMorningLabel = stringResource(R.string.compose_schedule_tomorrow_label),
+                tomorrowMorningTimeText = "",
                 confirmButtonText =
                     stringResource(
                         if (uiState.isEditingScheduledSms) {
@@ -2988,13 +3013,8 @@ fun ComposeScreen(
                         },
                     ),
                 validationError = effectiveScheduleError,
-                onSelectPreset = onSelectSchedulePreset,
-                onAdjustCustomSchedule = onAdjustCustomSchedule,
-                onSetCustomScheduleEpochMillis = { epochMillis ->
-                    onSetCustomScheduleEpochMillis?.invoke(epochMillis)
-                },
-                onConfirmClick = onConfirmScheduleClick,
-                onCancelClick = onDismissScheduleSheet,
+                testTags = ComposeScheduleSendSheetTestTags,
+                onSetCustomScheduleEpochMillis = onSetCustomScheduleEpochMillis,
             )
         }
     }
@@ -3026,7 +3046,7 @@ private fun InlineContactsPermissionCard(
             Modifier
                 .fillMaxWidth()
                 .testTag(ComposeTestTags.CONTACTS_PERMISSION_CARD),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainerLow,
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
@@ -3087,7 +3107,7 @@ private fun ContactSuggestionsCard(
             Modifier
                 .fillMaxWidth()
                 .testTag(ComposeTestTags.CONTACT_SUGGESTIONS_CARD),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colors.surfaceContainerLowest,
         border = BorderStroke(1.dp, colors.outlineVariant),
         shadowElevation = 2.dp,
@@ -3191,7 +3211,7 @@ private fun ContactSuggestionAvatar(
             }
     }
 
-    val avatarSize = if (LocalDensity.current.fontScale > 1.3f) 48.dp else 40.dp
+    val avatarSize = 40.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)
     Box(
         modifier =
             Modifier
