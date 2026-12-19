@@ -26,7 +26,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -705,7 +704,7 @@ private fun QuarantinedMessageCard(
 
     Surface(
         color = colors.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, controlBorder),
         modifier =
             Modifier
@@ -868,7 +867,7 @@ private fun QuarantinedMessageReviewModal(
             )
             Surface(
                 color = colors.surfaceContainerLow,
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -1119,7 +1118,7 @@ private fun BlockRuleCard(
     val displayPattern = formatRulePatternDisplay(rule.kind, rule.pattern)
     Surface(
         color = colors.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, controlBorder),
         modifier =
             Modifier
@@ -1229,7 +1228,7 @@ private fun AddBlockRuleOverlay(
             if (selectedKind == BlockingRuleKind.NON_NUMERIC) {
                 Surface(
                     color = colors.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier =
                         Modifier
                             .fillMaxWidth()
