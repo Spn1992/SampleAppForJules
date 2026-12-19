@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.content.Context
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -37,6 +38,8 @@ interface AppSecurityPreferencesStore {
     fun currentOtpClipboardAutoClearSeconds(): Int = otpClipboardAutoClearSeconds.value
 
     fun setOtpClipboardAutoClearSeconds(seconds: Int) = Unit
+
+    fun clearAll() = Unit
 }
 
 @Singleton
@@ -69,7 +72,10 @@ class SharedPreferencesAppSecurityPreferencesStore(
     override val wholeAppFlagSecureEnabled: StateFlow<Boolean> = wholeAppFlagSecureState.asStateFlow()
     override val otpClipboardAutoClearSeconds: StateFlow<Int> = otpClipboardAutoClearState.asStateFlow()
 
+    private val erasureListener: () -> Unit = { clearAll() }
+
     init {
+        DatabaseDataErasureNotifier.registerListener(erasureListener)
         storeScope.launch {
             val persisted =
                 runCatching {
@@ -134,6 +140,24 @@ class SharedPreferencesAppSecurityPreferencesStore(
         }
     }
 
+    override fun clearAll() {
+        synchronized(stateLock) {
+            if (!hydrated) {
+                flagSecureWrittenBeforeHydration = true
+                otpAutoClearWrittenBeforeHydration = true
+            }
+            wholeAppFlagSecureState.value = DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED
+            otpClipboardAutoClearState.value = DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS
+        }
+        runCatching {
+            appContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+        }
+    }
+
     companion object {
         internal const val PREFS_NAME = "privatesms_app_security_prefs"
         internal const val KEY_WHOLE_APP_FLAG_SECURE_ENABLED = "whole_app_flag_secure_enabled"
@@ -159,5 +183,10 @@ class InMemoryAppSecurityPreferencesStore(
 
     override fun setOtpClipboardAutoClearSeconds(seconds: Int) {
         otpClipboardAutoClearState.value = seconds.coerceAtLeast(0)
+    }
+
+    override fun clearAll() {
+        wholeAppFlagSecureState.value = false
+        otpClipboardAutoClearState.value = 0
     }
 }

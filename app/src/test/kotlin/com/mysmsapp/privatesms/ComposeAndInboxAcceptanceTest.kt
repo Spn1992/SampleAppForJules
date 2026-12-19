@@ -59,6 +59,7 @@ import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.compose.ComposeTestTags
 import com.mysmsapp.privatesms.feature.search.MessageSearchRepository
+import com.mysmsapp.privatesms.feature.search.OfflineSearchTab
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
