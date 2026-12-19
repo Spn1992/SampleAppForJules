@@ -19,6 +19,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -43,6 +45,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
@@ -77,8 +80,12 @@ object PassbookManualCashTestTags {
     const val DELETE_CONFIRM_BUTTON = "passbook_cash_delete_confirm_button"
     const val DELETE_CANCEL_BUTTON = "passbook_cash_delete_cancel_button"
     const val CATEGORY_AUTO_CHIP = "passbook_cash_category_AUTO"
+    const val AMOUNT_REVEAL_BUTTON = "passbook_cash_amount_reveal_button"
+    const val AMOUNT_PRIVACY_HINT = "passbook_cash_amount_privacy_hint"
 
     fun categoryChip(category: PassbookExpenseCategory): String = "passbook_cash_category_${category.name}"
+
+    fun categoryChipByKey(categoryKey: PassbookCategoryKey): String = "passbook_cash_category_${categoryKey.rawKey}"
 }
 
 private val CASH_DATE_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
@@ -108,7 +115,7 @@ internal fun fromUtcCashDatePickerSelectedMillis(utcMillis: Long): Long =
         .toEpochMilli()
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Suppress("LongMethod", "CyclomaticComplexMethod")
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
 @Composable
 internal fun PassbookManualCashEditorSheet(
     existingExpense: ManualCashExpense?,
@@ -117,21 +124,32 @@ internal fun PassbookManualCashEditorSheet(
     onDismiss: () -> Unit,
     onSave: (ManualCashExpense) -> Unit,
     onDelete: ((String) -> Unit)? = null,
+    customCategories: List<PassbookCustomCategory> = emptyList(),
+    initialCategoryKey: PassbookCategoryKey? = existingExpense?.category?.let(PassbookCategoryKey::of),
+    onSaveWithCategoryKey: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
 ) {
     val isEditing = existingExpense != null
     val initialEpochMillis = existingExpense?.occurredAtEpochMillis ?: defaultEpochMillis
     val stateKey = existingExpense?.id to existingExpense?.updatedAtEpochMillis
 
-    var amountText by remember(stateKey) {
+    var isAmountRevealed by remember(stateKey, hideBalances) { mutableStateOf(false) }
+    var hasUserEditedAmount by remember(stateKey, hideBalances) { mutableStateOf(false) }
+    val isAmountMasked = isEditing && hideBalances && !isAmountRevealed
+
+    var amountText by remember(stateKey, hideBalances) {
         mutableStateOf(
-            existingExpense?.let { PassbookBudgetCalculator.formatPaiseForInput(it.amountPaise) }.orEmpty(),
+            if (isEditing && hideBalances) {
+                ""
+            } else {
+                existingExpense?.let { PassbookBudgetCalculator.formatPaiseForInput(it.amountPaise) }.orEmpty()
+            },
         )
     }
     var merchantText by remember(stateKey) {
         mutableStateOf(existingExpense?.merchantName.orEmpty())
     }
-    var selectedCategory by remember(stateKey) {
-        mutableStateOf(existingExpense?.category)
+    var selectedCategoryKey by remember(stateKey, initialCategoryKey) {
+        mutableStateOf(initialCategoryKey)
     }
     var selectedEpochMillis by remember(stateKey, initialEpochMillis) {
         mutableStateOf(initialEpochMillis)
@@ -144,7 +162,7 @@ internal fun PassbookManualCashEditorSheet(
     var tagsText by remember(stateKey) {
         mutableStateOf(existingExpense?.let { formatTransactionTags(it.tags) }.orEmpty())
     }
-    var showAmountError by remember(stateKey) { mutableStateOf(false) }
+    var showAmountError by remember(stateKey, hideBalances) { mutableStateOf(false) }
     var showMerchantError by remember(stateKey) { mutableStateOf(false) }
 
     MySmsModalBottomSheet(
@@ -175,6 +193,7 @@ internal fun PassbookManualCashEditorSheet(
                 value = amountText,
                 onValueChange = { next ->
                     amountText = next
+                    hasUserEditedAmount = true
                     showAmountError = false
                 },
                 label = stringResource(R.string.passbook_cash_amount_label),
@@ -193,6 +212,84 @@ internal fun PassbookManualCashEditorSheet(
                         .fillMaxWidth()
                         .testTag(PassbookManualCashTestTags.AMOUNT_INPUT),
             )
+
+            if (existingExpense != null && hideBalances) {
+                val revealCd =
+                    stringResource(
+                        if (isAmountMasked) {
+                            R.string.passbook_cash_privacy_reveal_cd
+                        } else {
+                            R.string.passbook_cash_privacy_hide_cd
+                        },
+                    )
+                val revealStateDesc =
+                    stringResource(
+                        if (isAmountMasked) {
+                            R.string.passbook_detail_privacy_state_hidden
+                        } else {
+                            R.string.passbook_detail_privacy_state_visible
+                        },
+                    )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isAmountMasked && !hasUserEditedAmount && amountText.isBlank()) {
+                        Text(
+                            text = stringResource(R.string.passbook_cash_privacy_preserved_hint),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier =
+                                Modifier
+                                    .padding(end = 8.dp)
+                                    .testTag(PassbookManualCashTestTags.AMOUNT_PRIVACY_HINT),
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            if (isAmountMasked) {
+                                isAmountRevealed = true
+                                if (!hasUserEditedAmount && amountText.isBlank()) {
+                                    amountText = PassbookBudgetCalculator.formatPaiseForInput(existingExpense.amountPaise)
+                                }
+                            } else {
+                                isAmountRevealed = false
+                                if (!hasUserEditedAmount) {
+                                    amountText = ""
+                                }
+                            }
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = revealCd
+                                    stateDescription = revealStateDesc
+                                }.testTag(PassbookManualCashTestTags.AMOUNT_REVEAL_BUTTON),
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (isAmountMasked) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text =
+                                stringResource(
+                                    if (isAmountMasked) {
+                                        R.string.passbook_cash_privacy_reveal
+                                    } else {
+                                        R.string.passbook_cash_privacy_hide
+                                    },
+                                ),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
 
             PrivateSmsLabeledTextField(
                 value = merchantText,
@@ -230,19 +327,29 @@ internal fun PassbookManualCashEditorSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 PrivateSmsFilterChip(
-                    selected = selectedCategory == null,
-                    onClick = { selectedCategory = null },
+                    selected = selectedCategoryKey == null,
+                    onClick = { selectedCategoryKey = null },
                     label = { Text(stringResource(R.string.passbook_cash_category_auto)) },
                     role = Role.RadioButton,
                     modifier = Modifier.testTag(PassbookManualCashTestTags.CATEGORY_AUTO_CHIP),
                 )
                 PassbookExpenseCategory.entries.forEach { category ->
+                    val builtInKey = PassbookCategoryKey.of(category)
                     PrivateSmsFilterChip(
-                        selected = selectedCategory == category,
-                        onClick = { selectedCategory = category },
+                        selected = selectedCategoryKey == builtInKey,
+                        onClick = { selectedCategoryKey = builtInKey },
                         label = { Text(stringResource(category.labelResId)) },
                         role = Role.RadioButton,
                         modifier = Modifier.testTag(PassbookManualCashTestTags.categoryChip(category)),
+                    )
+                }
+                customCategories.forEach { custom ->
+                    PrivateSmsFilterChip(
+                        selected = selectedCategoryKey == custom.key,
+                        onClick = { selectedCategoryKey = custom.key },
+                        label = { Text(custom.label) },
+                        role = Role.RadioButton,
+                        modifier = Modifier.testTag(PassbookManualCashTestTags.categoryChipByKey(custom.key)),
                     )
                 }
             }
@@ -303,7 +410,17 @@ internal fun PassbookManualCashEditorSheet(
                 }
                 Button(
                     onClick = {
-                        val paise = PassbookBudgetCalculator.parseRupeeInputToPaise(amountText)
+                        val preserveHiddenAmount =
+                            existingExpense != null &&
+                                hideBalances &&
+                                !hasUserEditedAmount &&
+                                amountText.isBlank()
+                        val paise =
+                            if (preserveHiddenAmount) {
+                                existingExpense.amountPaise
+                            } else {
+                                PassbookBudgetCalculator.parseRupeeInputToPaise(amountText)
+                            }
                         val trimmedMerchant = merchantText.trim()
                         showAmountError = paise == null
                         showMerchantError = trimmedMerchant.isEmpty()
@@ -313,7 +430,7 @@ internal fun PassbookManualCashEditorSheet(
                                     existingExpense.copy(
                                         merchantName = trimmedMerchant,
                                         amountPaise = paise,
-                                        category = selectedCategory,
+                                        category = selectedCategoryKey?.builtInOrNull,
                                         occurredAtEpochMillis = selectedEpochMillis,
                                         note = noteText.trim(),
                                         tags = parseTransactionTags(tagsText),
@@ -322,13 +439,17 @@ internal fun PassbookManualCashEditorSheet(
                                     ManualCashExpense(
                                         merchantName = trimmedMerchant,
                                         amountPaise = paise,
-                                        category = selectedCategory,
+                                        category = selectedCategoryKey?.builtInOrNull,
                                         occurredAtEpochMillis = selectedEpochMillis,
                                         note = noteText.trim(),
                                         tags = parseTransactionTags(tagsText),
                                     )
                                 }
-                            onSave(updated)
+                            if (onSaveWithCategoryKey != null) {
+                                onSaveWithCategoryKey(updated, selectedCategoryKey)
+                            } else {
+                                onSave(updated)
+                            }
                             onDismiss()
                         }
                     },

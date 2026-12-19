@@ -19,6 +19,8 @@ data class PassbookCategorySpendBreakdownItem(
     val shareFraction: Float,
     val sharePercent: Int,
     val transactionCount: Int,
+    val categoryKey: PassbookCategoryKey = PassbookCategoryKey.of(category),
+    val categoryLabel: String = category.label,
 )
 
 /**
@@ -85,6 +87,8 @@ data class PassbookRecurringBillItem(
     val dateEpochMillis: Long,
     val accountLast4: String,
     val occurrenceCount: Int = 1,
+    val categoryKey: PassbookCategoryKey = PassbookCategoryKey.of(category),
+    val categoryLabel: String = category.label,
 )
 
 /**
@@ -118,35 +122,60 @@ object PassbookAnalyticsCalculator {
         monthBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         categorizer: (FinancialTransaction) -> PassbookExpenseCategory,
+    ): List<PassbookCategorySpendBreakdownItem> =
+        computeCategoryBreakdownByKey(
+            settledActivity = settledActivity,
+            monthBounds = monthBounds,
+            selectedAccountId = selectedAccountId,
+            categorizer = { txn ->
+                val cat = categorizer(txn)
+                PassbookResolvedCategory(
+                    key = PassbookCategoryKey.of(cat),
+                    label = cat.label,
+                    builtIn = cat,
+                )
+            },
+        )
+
+    fun computeCategoryBreakdownByKey(
+        settledActivity: List<FinancialTransaction>,
+        monthBounds: Pair<Long, Long>?,
+        selectedAccountId: String?,
+        categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
     ): List<PassbookCategorySpendBreakdownItem> {
-        val amountsByCategory = LinkedHashMap<PassbookExpenseCategory, Long>()
-        val countsByCategory = LinkedHashMap<PassbookExpenseCategory, Int>()
+        val amountsByKey = LinkedHashMap<PassbookCategoryKey, Long>()
+        val countsByKey = LinkedHashMap<PassbookCategoryKey, Int>()
+        val resolvedByKey = LinkedHashMap<PassbookCategoryKey, PassbookResolvedCategory>()
         var totalSpendPaise = 0L
 
         settledActivity.forEach { txn ->
             if (!matchesActivePeriodSpend(txn, monthBounds, selectedAccountId)) return@forEach
-            val category = categorizer(txn)
-            amountsByCategory[category] = (amountsByCategory[category] ?: 0L) + txn.amountPaise
-            countsByCategory[category] = (countsByCategory[category] ?: 0) + 1
+            val resolved = categorizer(txn)
+            amountsByKey[resolved.key] = (amountsByKey[resolved.key] ?: 0L) + txn.amountPaise
+            countsByKey[resolved.key] = (countsByKey[resolved.key] ?: 0) + 1
+            resolvedByKey.putIfAbsent(resolved.key, resolved)
             totalSpendPaise += txn.amountPaise
         }
 
         if (totalSpendPaise <= 0L) return emptyList()
-        return amountsByCategory.entries
+        return amountsByKey.entries
             .asSequence()
             .filter { it.value > 0L }
-            .map { (category, amount) ->
+            .map { (key, amount) ->
+                val resolved = resolvedByKey.getValue(key)
                 val fraction = (amount.toDouble() / totalSpendPaise.toDouble()).toFloat().coerceIn(0f, 1f)
                 PassbookCategorySpendBreakdownItem(
-                    category = category,
+                    category = resolved.builtIn ?: PassbookExpenseCategory.OTHER,
                     amountPaise = amount,
                     shareFraction = fraction,
                     sharePercent = (fraction * 100f).roundToInt(),
-                    transactionCount = countsByCategory[category] ?: 0,
+                    transactionCount = countsByKey[key] ?: 0,
+                    categoryKey = resolved.key,
+                    categoryLabel = resolved.label,
                 )
             }.sortedWith(
                 compareByDescending<PassbookCategorySpendBreakdownItem> { it.amountPaise }
-                    .thenBy { it.category.label },
+                    .thenBy { it.categoryLabel },
             ).toList()
     }
 
@@ -246,6 +275,28 @@ object PassbookAnalyticsCalculator {
         selectedAccountId: String?,
         categorizer: (FinancialTransaction) -> PassbookExpenseCategory,
         maxItems: Int = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS,
+    ): PassbookRecurringBillsSummary =
+        computeRecurringBillsSummaryByKey(
+            summary = summary,
+            monthBounds = monthBounds,
+            selectedAccountId = selectedAccountId,
+            categorizer = { txn ->
+                val cat = categorizer(txn)
+                PassbookResolvedCategory(
+                    key = PassbookCategoryKey.of(cat),
+                    label = cat.label,
+                    builtIn = cat,
+                )
+            },
+            maxItems = maxItems,
+        )
+
+    fun computeRecurringBillsSummaryByKey(
+        summary: MonthlyPassbookSummary,
+        monthBounds: Pair<Long, Long>?,
+        selectedAccountId: String?,
+        categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
+        maxItems: Int = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS,
     ): PassbookRecurringBillsSummary {
         val monthsByMerchant = collectMerchantMonthSpread(summary.settledActivity, selectedAccountId)
         val itemsByMerchant = LinkedHashMap<String, PassbookRecurringBillItem>()
@@ -308,12 +359,13 @@ object PassbookAnalyticsCalculator {
         monthBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         monthsByMerchant: Map<String, Set<YearMonth>>,
-        categorizer: (FinancialTransaction) -> PassbookExpenseCategory,
+        categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
         sink: MutableMap<String, PassbookRecurringBillItem>,
     ) {
         settledActivity.forEach { txn ->
             if (!matchesActivePeriodSpend(txn, monthBounds, selectedAccountId)) return@forEach
-            val category = categorizer(txn)
+            val resolved = categorizer(txn)
+            val category = resolved.builtIn ?: PassbookExpenseCategory.OTHER
             val merchantKey = resolveMerchantKey(txn)
             val distinctMonths = monthsByMerchant[merchantKey]?.size ?: 1
             val isRecurring =
@@ -336,6 +388,8 @@ object PassbookAnalyticsCalculator {
                         dateEpochMillis = txn.occurredAtEpochMillis,
                         accountLast4 = txn.last4,
                         occurrenceCount = 1,
+                        categoryKey = resolved.key,
+                        categoryLabel = resolved.label,
                     )
                 } else {
                     existing.copy(
@@ -350,7 +404,7 @@ object PassbookAnalyticsCalculator {
     private fun collectUpcomingRecurringMandates(
         openUpcomingMandates: List<FinancialTransaction>,
         selectedAccountId: String?,
-        categorizer: (FinancialTransaction) -> PassbookExpenseCategory,
+        categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
         sink: MutableMap<String, PassbookRecurringBillItem>,
     ) {
         openUpcomingMandates.forEach { mandate ->
@@ -359,7 +413,8 @@ object PassbookAnalyticsCalculator {
             val merchantKey = resolveMerchantKey(mandate)
             if (sink.containsKey(merchantKey)) return@forEach
             val display = resolveMerchantDisplay(mandate)
-            val category = categorizer(mandate)
+            val resolved = categorizer(mandate)
+            val category = resolved.builtIn ?: PassbookExpenseCategory.OTHER
             sink[merchantKey] =
                 PassbookRecurringBillItem(
                     merchantKey = merchantKey,
@@ -370,6 +425,8 @@ object PassbookAnalyticsCalculator {
                     dateEpochMillis = mandate.scheduledDebitEpochMillis ?: mandate.occurredAtEpochMillis,
                     accountLast4 = mandate.last4,
                     occurrenceCount = 1,
+                    categoryKey = resolved.key,
+                    categoryLabel = resolved.label,
                 )
         }
     }

@@ -38,6 +38,8 @@ interface PassbookBudgetStore {
         yearMonth: String,
     )
 
+    fun clearBudgetsForScope(scopeKey: String)
+
     fun dismissAlert(
         scopeKey: String,
         yearMonth: String,
@@ -75,6 +77,13 @@ class InMemoryPassbookBudgetStore(
     ) {
         _budgets.update { current ->
             current.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
+        }
+    }
+
+    override fun clearBudgetsForScope(scopeKey: String) {
+        if (scopeKey.isBlank()) return
+        _budgets.update { current ->
+            current.filterNot { it.scopeKey == scopeKey }
         }
     }
 
@@ -167,6 +176,25 @@ class RoomPassbookBudgetStore(
         }
         scope.launch {
             dao.deleteBudget(scopeKey = scopeKey, yearMonth = yearMonth)
+        }
+    }
+
+    override fun clearBudgetsForScope(scopeKey: String) {
+        if (scopeKey.isBlank()) return
+        val yearMonthsToDelete =
+            buildSet {
+                add("")
+                _budgets.value.forEach { cfg ->
+                    if (cfg.scopeKey == scopeKey) add(cfg.yearMonth)
+                }
+            }
+        _budgets.update { current ->
+            current.filterNot { it.scopeKey == scopeKey }
+        }
+        scope.launch {
+            yearMonthsToDelete.forEach { ym ->
+                dao.deleteBudget(scopeKey = scopeKey, yearMonth = ym)
+            }
         }
     }
 

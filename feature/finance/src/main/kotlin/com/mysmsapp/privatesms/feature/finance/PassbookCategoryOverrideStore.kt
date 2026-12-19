@@ -16,7 +16,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicBoolean
@@ -24,44 +23,71 @@ import javax.inject.Singleton
 
 /**
  * Local-only persistence for per-transaction Passbook expense category overrides
- * (`transactionId -> PassbookExpenseCategory`).
+ * (`transactionId -> PassbookCategoryKey`, supporting both built-in [PassbookExpenseCategory]
+ * and user-defined custom categories).
  */
 interface PassbookCategoryOverrideStore {
     val overrides: StateFlow<Map<String, PassbookExpenseCategory>>
+    val keyOverrides: StateFlow<Map<String, PassbookCategoryKey>>
 
     fun getCategoryOverride(transactionId: String): PassbookExpenseCategory? = overrides.value[transactionId]
+
+    fun getCategoryKeyOverride(transactionId: String): PassbookCategoryKey? = keyOverrides.value[transactionId]
 
     fun setCategoryOverride(
         transactionId: String,
         category: PassbookExpenseCategory?,
+    ) {
+        setCategoryKeyOverride(transactionId, category?.let(PassbookCategoryKey::of))
+    }
+
+    fun setCategoryKeyOverride(
+        transactionId: String,
+        categoryKey: PassbookCategoryKey?,
     )
 
     fun clearCategoryOverride(transactionId: String) {
-        setCategoryOverride(transactionId, null)
+        setCategoryKeyOverride(transactionId, null)
     }
+
+    fun clearCategoryKeyOverridesForCategory(categoryKey: PassbookCategoryKey)
 }
 
 class InMemoryPassbookCategoryOverrideStore(
     initialOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+    initialKeyOverrides: Map<String, PassbookCategoryKey> =
+        initialOverrides.mapValues { (_, category) -> PassbookCategoryKey.of(category) },
 ) : PassbookCategoryOverrideStore {
-    private val _overrides = MutableStateFlow(initialOverrides)
+    private val _keyOverrides = MutableStateFlow(initialKeyOverrides)
+    override val keyOverrides: StateFlow<Map<String, PassbookCategoryKey>> = _keyOverrides.asStateFlow()
+
+    private val _overrides = MutableStateFlow(extractBuiltInOverrides(initialKeyOverrides))
     override val overrides: StateFlow<Map<String, PassbookExpenseCategory>> = _overrides.asStateFlow()
 
-    override fun setCategoryOverride(
+    override fun setCategoryKeyOverride(
         transactionId: String,
-        category: PassbookExpenseCategory?,
+        categoryKey: PassbookCategoryKey?,
     ) {
         if (transactionId.isBlank()) return
-        _overrides.update { current ->
-            if (category == null) {
-                current - transactionId
+        val nextKeys =
+            if (categoryKey == null) {
+                _keyOverrides.value - transactionId
             } else {
-                current + (transactionId to category)
+                _keyOverrides.value + (transactionId to categoryKey)
             }
-        }
+        _keyOverrides.value = nextKeys
+        _overrides.value = extractBuiltInOverrides(nextKeys)
+    }
+
+    override fun clearCategoryKeyOverridesForCategory(categoryKey: PassbookCategoryKey) {
+        val nextKeys = _keyOverrides.value.filterValues { it != categoryKey }
+        if (nextKeys.size == _keyOverrides.value.size) return
+        _keyOverrides.value = nextKeys
+        _overrides.value = extractBuiltInOverrides(nextKeys)
     }
 
     fun clearAllInMemory() {
+        _keyOverrides.value = emptyMap()
         _overrides.value = emptyMap()
     }
 }
@@ -84,10 +110,13 @@ class RoomPassbookCategoryOverrideStore(
     private val appContext: Context = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val migrationCompleted = AtomicBoolean(false)
+    private val _keyOverrides = MutableStateFlow<Map<String, PassbookCategoryKey>>(emptyMap())
+    override val keyOverrides: StateFlow<Map<String, PassbookCategoryKey>> = _keyOverrides.asStateFlow()
     private val _overrides = MutableStateFlow<Map<String, PassbookExpenseCategory>>(emptyMap())
     override val overrides: StateFlow<Map<String, PassbookExpenseCategory>> = _overrides.asStateFlow()
 
     private val erasureListener: () -> Unit = {
+        _keyOverrides.value = emptyMap()
         _overrides.value = emptyMap()
     }
 
@@ -96,41 +125,59 @@ class RoomPassbookCategoryOverrideStore(
         scope.launch {
             migrateLegacySharedPreferencesIfNeeded()
             dao.observeAll().collect { entities ->
-                val mapped = LinkedHashMap<String, PassbookExpenseCategory>(entities.size)
+                val mappedKeys = LinkedHashMap<String, PassbookCategoryKey>(entities.size)
                 for (entity in entities) {
-                    val parsed = PassbookExpenseCategory.fromPersistedNameOrNull(entity.categoryName)
+                    val parsed = PassbookCategoryKey.fromPersistedOrNull(entity.categoryName)
                     if (entity.transactionId.isNotBlank() && parsed != null) {
-                        mapped[entity.transactionId] = parsed
+                        mappedKeys[entity.transactionId] = parsed
                     }
                 }
-                _overrides.value = mapped
+                _keyOverrides.value = mappedKeys
+                _overrides.value = extractBuiltInOverrides(mappedKeys)
             }
         }
     }
 
-    override fun setCategoryOverride(
+    override fun setCategoryKeyOverride(
         transactionId: String,
-        category: PassbookExpenseCategory?,
+        categoryKey: PassbookCategoryKey?,
     ) {
         if (transactionId.isBlank()) return
-        _overrides.update { current ->
-            if (category == null) {
-                current - transactionId
+        val nextKeys =
+            if (categoryKey == null) {
+                _keyOverrides.value - transactionId
             } else {
-                current + (transactionId to category)
+                _keyOverrides.value + (transactionId to categoryKey)
             }
-        }
+        _keyOverrides.value = nextKeys
+        _overrides.value = extractBuiltInOverrides(nextKeys)
         scope.launch {
-            if (category == null) {
+            if (categoryKey == null) {
                 dao.deleteByTransactionId(transactionId)
             } else {
                 dao.upsert(
                     PassbookCategoryOverrideEntity(
                         transactionId = transactionId,
-                        categoryName = category.name,
+                        categoryName = categoryKey.rawKey,
                         updatedAtEpochMillis = clockMillis(),
                     ),
                 )
+            }
+        }
+    }
+
+    override fun clearCategoryKeyOverridesForCategory(categoryKey: PassbookCategoryKey) {
+        val matchingIds =
+            _keyOverrides.value.entries
+                .filter { it.value == categoryKey }
+                .map { it.key }
+        if (matchingIds.isEmpty()) return
+        val nextKeys = _keyOverrides.value - matchingIds.toSet()
+        _keyOverrides.value = nextKeys
+        _overrides.value = extractBuiltInOverrides(nextKeys)
+        scope.launch {
+            matchingIds.forEach { txnId ->
+                dao.deleteByTransactionId(txnId)
             }
         }
     }
@@ -197,4 +244,16 @@ object PassbookCategoryOverrideModule {
         ).also { store ->
             PassbookCategoryOverrideStoreRegistry.register(context, store)
         }
+}
+
+private fun extractBuiltInOverrides(keyOverrides: Map<String, PassbookCategoryKey>): Map<String, PassbookExpenseCategory> {
+    if (keyOverrides.isEmpty()) return emptyMap()
+    val result = LinkedHashMap<String, PassbookExpenseCategory>(keyOverrides.size)
+    keyOverrides.forEach { (txnId, key) ->
+        val builtIn = key.builtInOrNull
+        if (builtIn != null) {
+            result[txnId] = builtIn
+        }
+    }
+    return result
 }
