@@ -48,8 +48,10 @@
     <string name="reminders_open_source_sms_action">Open source SMS</string>
     <string name="reminders_error_exact_alarm_settings">Could not open Exact Alarm settings on this device.</string>
     <string name="reminders_error_no_browser">No browser app available to open %1$s.</string>
+    <string name="reminders_error_no_payment_app">No payment or browser app available to open %1$s.</string>
     <string name="reminders_error_no_share_app">No app available to share this bill.</string>
     <string name="reminders_error_no_calendar_app">No calendar app found on this device.</string>
+    <string name="reminders_error_state_title">Couldn\'t load reminders</string>
     <string name="reminders_error_load">Unable to load reminders right now.</string>
     <string name="reminders_error_load_sms_alerts">Unable to load scheduled SMS alerts right now.</string>
     <string name="reminders_error_load_autopay">Unable to load AutoPay notices right now.</string>
@@ -78,6 +80,13 @@
     <string name="reminders_smart_assist_flight_status">Flight Status</string>
     <string name="reminders_smart_assist_web_checkin">Web Check-in</string>
     <string name="reminders_smart_assist_pnr_status">PNR Status</string>
+    <string name="reminders_smart_assist_pay_bill">Pay Bill</string>
+    <string name="reminders_smart_assist_bharat_billpay">Bharat BillPay</string>
+    <string name="reminders_copy_pnr_action">Copy PNR %1$s</string>
+    <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated reminders_copy_pnr_action label. -->
+    <string name="reminders_copy_pnr_cd">Copy PNR %1$s to clipboard</string>
+    <string name="reminders_copy_pnr_clipboard_label">Travel PNR</string>
+    <string name="reminders_pnr_copied_snackbar">Copied PNR %1$s</string>
     <string name="reminders_marked_done_snackbar">Marked \"%1$s\" as done</string>
     <string name="reminders_marked_paid_snackbar">Marked \"%1$s\" as paid</string>
     <string name="reminders_dismissed_snackbar">Dismissed \"%1$s\"</string>

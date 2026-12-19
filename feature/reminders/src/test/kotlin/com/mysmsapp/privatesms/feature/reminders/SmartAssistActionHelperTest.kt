@@ -212,4 +212,55 @@ class SmartAssistActionHelperTest {
             )
         assertEquals(Icons.Outlined.Train, reminderIconFor(trainCard))
     }
+
+    @Test
+    fun `derives Pay Bill UPI and Bharat BillPay actions for bill reminders`() {
+        val actions =
+            SmartAssistActionHelper.deriveActions(
+                reminderType = ReminderType.BILL,
+                title = "BESCOM Electricity Bill",
+                providerName = "BESCOM",
+                referenceCode = "CA 123456789",
+            )
+
+        assertEquals(listOf("Pay Bill", "Bharat BillPay"), actions.map { it.label })
+        assertEquals(listOf("pay_bill", "pay_bill_web"), actions.map { it.id })
+        assertEquals(SmartAssistActionHelper.URL_UPI_PAY, actions[0].url)
+        assertEquals(SmartAssistActionHelper.URL_BHARAT_BILLPAY, actions[1].url)
+        assertEquals(R.string.reminders_smart_assist_pay_bill, actions[0].labelRes)
+        assertEquals(R.string.reminders_smart_assist_bharat_billpay, actions[1].labelRes)
+
+        val payIntent = SmartAssistActionHelper.createViewUrlIntent(actions[0].url)
+        assertEquals(Intent.ACTION_VIEW, payIntent.action)
+        assertEquals(SmartAssistActionHelper.URL_UPI_PAY, payIntent.dataString)
+    }
+
+    @Test
+    fun `validates supported Smart Assist URL schemes and rejects unsafe schemes`() {
+        assertTrue(SmartAssistActionHelper.isSupportedActionUrl(SmartAssistActionHelper.URL_UPI_PAY))
+        assertTrue(SmartAssistActionHelper.isSupportedActionUrl(SmartAssistActionHelper.URL_BHARAT_BILLPAY))
+        assertFalse(SmartAssistActionHelper.isSupportedActionUrl("javascript:alert(1)"))
+        assertFalse(SmartAssistActionHelper.isSupportedActionUrl("http://insecure.example.com"))
+        assertFalse(SmartAssistActionHelper.isSupportedActionUrl("file:///etc/passwd"))
+
+        var threw = false
+        try {
+            SmartAssistActionHelper.createViewUrlIntent("javascript:alert(1)")
+        } catch (_: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue("Expected unsafe URL scheme to throw IllegalArgumentException", threw)
+    }
+
+    @Test
+    fun `extractPnrCode extracts train and flight PNRs and ignores non-PNR references`() {
+        assertEquals("8421904412", SmartAssistActionHelper.extractPnrCode("PNR 8421904412 · Coach C4 Seat 21"))
+        assertEquals("8421904412", SmartAssistActionHelper.extractPnrCode("PNR: 8421904412"))
+        assertEquals("AB12CD", SmartAssistActionHelper.extractPnrCode("PNR AB12CD · Flight 6E-204"))
+        assertEquals("VIST12", SmartAssistActionHelper.extractPnrCode("pnr-VIST12"))
+        assertEquals(null, SmartAssistActionHelper.extractPnrCode("CA 123456789"))
+        assertEquals(null, SmartAssistActionHelper.extractPnrCode("Card XX1234"))
+        assertEquals(null, SmartAssistActionHelper.extractPnrCode("   "))
+        assertEquals(null, SmartAssistActionHelper.extractPnrCode(null))
+    }
 }

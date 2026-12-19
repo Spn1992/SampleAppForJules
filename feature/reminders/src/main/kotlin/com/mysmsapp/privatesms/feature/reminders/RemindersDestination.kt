@@ -2,6 +2,9 @@
 
 package com.mysmsapp.privatesms.feature.reminders
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -29,14 +32,17 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Flight
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Replay
@@ -86,11 +92,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
@@ -127,11 +136,14 @@ object RemindersTestTags {
     const val AUTOPAY_RECOVERY_GUIDANCE = "reminders_autopay_recovery_guidance"
     const val COMPLETED_SECTION_HEADER = "reminders_completed_section_header"
     const val ERROR_BANNER = "reminders_error_banner"
+    const val ERROR_STATE = "reminders_error_state"
     const val ERROR_RETRY_BUTTON = "reminders_error_retry_button"
     const val ERROR_DISMISS_BUTTON = "reminders_error_dismiss_button"
     const val DELETE_CONFIRM_DIALOG = "reminders_delete_confirm_dialog"
     const val DELETE_CONFIRM_BUTTON = "reminders_delete_confirm_button"
     const val DELETE_DISMISS_BUTTON = "reminders_delete_dismiss_button"
+
+    fun copyPnrButton(reminderId: String): String = "reminder_copy_pnr_$reminderId"
 }
 
 enum class ReminderFilterCategory(
@@ -213,6 +225,7 @@ data class RemindersUiState(
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
     val canRetryError: Boolean = false,
+    val hasLoadError: Boolean = false,
 ) {
     companion object {
         fun previewMockupState(): RemindersUiState =
@@ -278,6 +291,13 @@ data class RemindersUiState(
                 amountPaise = 184_000L,
                 eventEpochMillis = 1_765_942_200_000L,
                 sourceMessageId = 503L,
+                smartAssistActions =
+                    SmartAssistActionHelper.deriveActions(
+                        reminderType = ReminderType.BILL,
+                        title = "BESCOM Electricity Bill",
+                        providerName = "BESCOM",
+                        referenceCode = null,
+                    ),
             )
     }
 }
@@ -305,6 +325,11 @@ fun RemindersRoute(
         coroutineScope.launch {
             snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
         }
+    }
+
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onForegroundResume()
+        onPauseOrDispose { }
     }
 
     DisposableEffect(viewModel) {
@@ -347,8 +372,33 @@ fun RemindersRoute(
         onEditReminderWithAlerts = viewModel::onEditReminder,
         onSmartAssistActionClick = { action ->
             val resolvedActionLabel = action.labelRes?.let(resources::getString) ?: action.label
-            runCatching { context.startActivity(SmartAssistActionHelper.createViewUrlIntent(action.url)) }
-                .onFailure { showLaunchFailure(resources.getString(R.string.reminders_error_no_browser, resolvedActionLabel)) }
+            val launched =
+                runCatching {
+                    context.startActivity(SmartAssistActionHelper.createViewUrlIntent(action.url))
+                }.isSuccess
+            if (!launched) {
+                val fallbackLaunched =
+                    if (action.url == SmartAssistActionHelper.URL_UPI_PAY) {
+                        runCatching {
+                            context.startActivity(
+                                SmartAssistActionHelper.createViewUrlIntent(
+                                    SmartAssistActionHelper.URL_BHARAT_BILLPAY,
+                                ),
+                            )
+                        }.isSuccess
+                    } else {
+                        false
+                    }
+                if (!fallbackLaunched) {
+                    val failureRes =
+                        if (action.url == SmartAssistActionHelper.URL_UPI_PAY) {
+                            R.string.reminders_error_no_payment_app
+                        } else {
+                            R.string.reminders_error_no_browser
+                        }
+                    showLaunchFailure(resources.getString(failureRes, resolvedActionLabel))
+                }
+            }
         },
         onShareBillClick = { reminder ->
             val shareIntent =
@@ -431,6 +481,7 @@ fun RemindersScreen(
     onStageReminderCompletionClick: ((String) -> Unit)? = null,
     onCancelStagedReminderCompletionClick: ((String) -> Unit)? = null,
     onCommitStagedReminderCompletionClick: ((String) -> Unit)? = null,
+    onCopyPnrClick: ((String) -> Unit)? = null,
 ) {
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
     var editingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -478,6 +529,7 @@ fun RemindersScreen(
         selectedFilter == ReminderFilterCategory.ALL || selectedFilter == ReminderFilterCategory.AUTOPAY
     val showLockedAutoPayNotice = showAutoPay && state.isFinanceLocked
     val visibleAutoPay = if (showAutoPay && !state.isFinanceLocked) state.autoPayNotices else emptyList()
+    val context = LocalContext.current
     val resources = LocalResources.current
     val recoveryGuidanceText =
         if (showAutoPayRecoveryGuidance) {
@@ -502,6 +554,28 @@ fun RemindersScreen(
     val emptyCompletedBody = stringResource(R.string.reminders_empty_completed_body)
     val emptyUpcomingTitle = stringResource(R.string.reminders_empty_upcoming_title)
     val emptyUpcomingBody = stringResource(R.string.reminders_empty_upcoming_body)
+    val errorStateTitle = stringResource(R.string.reminders_error_state_title)
+    val defaultLoadErrorMessage = stringResource(R.string.reminders_error_load)
+    val errorRetryLabel = stringResource(R.string.reminders_error_retry_action)
+    val hasErrorMessage = state.errorMessageRes != null || !state.errorMessage.isNullOrBlank()
+    val resolvedErrorMessage =
+        state.errorMessageRes?.let { stringResource(it) }
+            ?: state.errorMessage?.takeIf { it.isNotBlank() }
+            ?: defaultLoadErrorMessage
+    val isVisibleContentEmpty =
+        if (isCompletedFilter) {
+            state.completedReminders.isEmpty()
+        } else {
+            !showLockedAutoPayNotice &&
+                shouldShowEmptyRemindersState(
+                    isLoading = state.isLoading,
+                    filteredActive = filteredActive,
+                    filteredSuggested = filteredSuggested,
+                    needsAttention = visibleNeedsAttention,
+                    visibleAutoPay = visibleAutoPay,
+                )
+        }
+    val showFullErrorState = !state.isLoading && state.hasLoadError && isVisibleContentEmpty
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
@@ -545,14 +619,10 @@ fun RemindersScreen(
                     )
                 }
 
-                val hasErrorMessage = state.errorMessageRes != null || !state.errorMessage.isNullOrBlank()
-                if (hasErrorMessage) {
+                if (hasErrorMessage && !showFullErrorState) {
                     item(key = "reminders_error_banner") {
-                        val errorMessage =
-                            state.errorMessageRes?.let { stringResource(it) }
-                                ?: state.errorMessage.orEmpty()
                         RemindersErrorBanner(
-                            message = errorMessage,
+                            message = resolvedErrorMessage,
                             canRetry = state.canRetryError,
                             onRetry = onRetryErrorClick,
                             onDismiss = onDismissErrorClick,
@@ -711,6 +781,19 @@ fun RemindersScreen(
                             onAddToCalendarClick = { onAddToCalendarClick(reminder) },
                             onShareBillClick = { onShareBillClick(reminder) },
                             onSmartAssistClick = onSmartAssistActionClick,
+                            onCopyPnrClick = { pnrCode ->
+                                if (onCopyPnrClick != null) {
+                                    onCopyPnrClick(pnrCode)
+                                } else {
+                                    copyPnrToClipboard(context, pnrCode)
+                                }
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        message = resources.getString(R.string.reminders_pnr_copied_snackbar, pnrCode),
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                }
+                            },
                         )
                     }
                 }
@@ -779,29 +862,52 @@ fun RemindersScreen(
                     }
                 }
 
-                if (isCompletedFilter && !state.isLoading && state.completedReminders.isEmpty()) {
-                    scheduleEmptyStateItem(
-                        key = "empty_completed_reminders_card",
-                        title = emptyCompletedTitle,
-                        body = emptyCompletedBody,
-                        cardTestTag = RemindersTestTags.EMPTY_STATE,
-                    )
-                } else if (!isCompletedFilter &&
-                    !showLockedAutoPayNotice &&
-                    shouldShowEmptyRemindersState(
-                        isLoading = state.isLoading,
-                        filteredActive = filteredActive,
-                        filteredSuggested = filteredSuggested,
-                        needsAttention = visibleNeedsAttention,
-                        visibleAutoPay = visibleAutoPay,
-                    )
-                ) {
-                    scheduleEmptyStateItem(
-                        key = "empty_reminders_card",
-                        title = emptyUpcomingTitle,
-                        body = emptyUpcomingBody,
-                        cardTestTag = RemindersTestTags.EMPTY_STATE,
-                    )
+                if (showFullErrorState) {
+                    item(key = "reminders_error_state") {
+                        AccessibleStatePlaceholder(
+                            kind = AccessibleStatePlaceholderKind.Error,
+                            title = errorStateTitle,
+                            message = resolvedErrorMessage,
+                            icon = Icons.Outlined.ErrorOutline,
+                            titleIsHeading = true,
+                            actionLabel = if (state.canRetryError) errorRetryLabel else null,
+                            onActionClick = if (state.canRetryError) onRetryErrorClick else null,
+                            actionTestTag = RemindersTestTags.ERROR_RETRY_BUTTON,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 16.dp)
+                                    .testTag(RemindersTestTags.ERROR_STATE),
+                        )
+                    }
+                } else if (!hasErrorMessage) {
+                    val showCompletedEmptyState =
+                        isCompletedFilter && !state.isLoading && state.completedReminders.isEmpty()
+                    val showUpcomingEmptyState =
+                        !isCompletedFilter &&
+                            !showLockedAutoPayNotice &&
+                            shouldShowEmptyRemindersState(
+                                isLoading = state.isLoading,
+                                filteredActive = filteredActive,
+                                filteredSuggested = filteredSuggested,
+                                needsAttention = visibleNeedsAttention,
+                                visibleAutoPay = visibleAutoPay,
+                            )
+                    if (showCompletedEmptyState) {
+                        scheduleEmptyStateItem(
+                            key = "empty_completed_reminders_card",
+                            title = emptyCompletedTitle,
+                            body = emptyCompletedBody,
+                            cardTestTag = RemindersTestTags.EMPTY_STATE,
+                        )
+                    } else if (showUpcomingEmptyState) {
+                        scheduleEmptyStateItem(
+                            key = "empty_reminders_card",
+                            title = emptyUpcomingTitle,
+                            body = emptyUpcomingBody,
+                            cardTestTag = RemindersTestTags.EMPTY_STATE,
+                        )
+                    }
                 }
             }
         }
@@ -1491,6 +1597,7 @@ private fun CompletedReminderOverflowMenu(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun ReminderDetailCard(
     item: ReminderCardUiModel,
@@ -1502,8 +1609,17 @@ private fun ReminderDetailCard(
     onAddToCalendarClick: () -> Unit,
     onShareBillClick: () -> Unit,
     onSmartAssistClick: (SmartAssistAction) -> Unit,
+    onCopyPnrClick: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val travelPnrCode =
+        remember(item.reminderType, item.referenceCode) {
+            if (item.reminderType == ReminderType.TRAVEL) {
+                SmartAssistActionHelper.extractPnrCode(item.referenceCode)
+            } else {
+                null
+            }
+        }
     Surface(
         modifier =
             modifier
@@ -1620,6 +1736,35 @@ private fun ReminderDetailCard(
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                         )
                     }
+                }
+            }
+
+            if (travelPnrCode != null) {
+                val copyPnrLabel = stringResource(R.string.reminders_copy_pnr_action, travelPnrCode)
+                val copyPnrCd = stringResource(R.string.reminders_copy_pnr_cd, travelPnrCode)
+                OutlinedButton(
+                    onClick = { onCopyPnrClick(travelPnrCode) },
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(RemindersTestTags.copyPnrButton(item.reminderId))
+                            .semantics {
+                                contentDescription = copyPnrCd
+                            },
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = copyPnrLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(start = 6.dp),
+                    )
                 }
             }
 
@@ -2013,8 +2158,22 @@ private fun smartAssistIconFor(action: SmartAssistAction): ImageVector =
     when (action.id) {
         "book_cab" -> Icons.Outlined.DirectionsCar
         "web_checkin" -> Icons.Outlined.Language
+        "pay_bill" -> Icons.Outlined.Payments
         else -> Icons.AutoMirrored.Outlined.OpenInNew
     }
+
+private fun copyPnrToClipboard(
+    context: Context,
+    pnrCode: String,
+) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+    clipboard.setPrimaryClip(
+        ClipData.newPlainText(
+            context.getString(R.string.reminders_copy_pnr_clipboard_label),
+            pnrCode,
+        ),
+    )
+}
 
 @Composable
 private fun resolveReminderSubtitle(item: ReminderCardUiModel): String =
