@@ -185,7 +185,7 @@ class WaveAr4InboxFixesTest {
         composeRule
             .onNodeWithTag("conversation_segment_counter")
             .assertIsDisplayed()
-            .assertTextContains("UCS-2", substring = true)
+            .assertTextContains("Unicode", substring = true)
 
         composeRule
             .onNodeWithTag("conversation_simple_characters_chip")

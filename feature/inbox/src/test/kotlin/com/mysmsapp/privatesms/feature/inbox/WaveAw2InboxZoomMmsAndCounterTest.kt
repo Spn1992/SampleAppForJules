@@ -163,9 +163,9 @@ class WaveAw2InboxZoomMmsAndCounterTest {
         composeRule
             .onNodeWithTag("conversation_segment_counter")
             .assertIsDisplayed()
-            .assertTextContains("7 chars · 153 left · 1 SMS (GSM-7)")
+            .assertTextContains("7 chars · 153 left · 1 SMS (Standard)")
         composeRule
-            .onAllNodesWithText("7 chars · 153 left · 1 SMS (GSM-7)", substring = true)
+            .onAllNodesWithText("7 chars · 153 left · 1 SMS (Standard)", substring = true)
             .assertCountEquals(2)
     }
 
