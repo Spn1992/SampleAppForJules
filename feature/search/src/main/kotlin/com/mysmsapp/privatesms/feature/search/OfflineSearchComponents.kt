@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.search
 
 import androidx.compose.foundation.BorderStroke
@@ -12,7 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.Lock
@@ -30,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -72,7 +75,7 @@ internal fun OfflineSearchHeader() {
         )
         Surface(
             color = colors.surfaceContainerLow,
-            shape = RoundedCornerShape(999.dp),
+            shape = CircleShape,
             border = BorderStroke(1.dp, colors.outline),
             modifier = Modifier.testTag("offline_search_local_badge"),
         ) {
@@ -117,83 +120,135 @@ internal fun OfflineSearchCompactFilterBar(
             stringResource(R.string.offline_search_filters_button_cd_none)
         }
     val summaryItems = buildActiveFilterSummaries(filters, callbacks)
+    val wrapFilterBar = LocalDensity.current.fontScale >= LARGE_FONT_SCALE_THRESHOLD
 
-    Row(
+    if (wrapFilterBar) {
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("offline_search_filters_row"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            FiltersTriggerChip(
+                activeCount = activeCount,
+                triggerLabel = triggerLabel,
+                triggerDescription = triggerDescription,
+                onOpenFiltersSheet = onOpenFiltersSheet,
+            )
+            for (item in summaryItems) {
+                ActiveFilterSummaryChip(item = item, maxLines = 2)
+            }
+            if (filters.hasActiveFilters && callbacks.onClearFilters != null) {
+                ClearFiltersButton(onClearFilters = callbacks.onClearFilters)
+            }
+        }
+    } else {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("offline_search_filters_row"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FiltersTriggerChip(
+                activeCount = activeCount,
+                triggerLabel = triggerLabel,
+                triggerDescription = triggerDescription,
+                onOpenFiltersSheet = onOpenFiltersSheet,
+            )
+            if (summaryItems.isNotEmpty()) {
+                Row(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    for (item in summaryItems) {
+                        ActiveFilterSummaryChip(item = item, maxLines = 1)
+                    }
+                }
+            }
+            if (filters.hasActiveFilters && callbacks.onClearFilters != null) {
+                ClearFiltersButton(onClearFilters = callbacks.onClearFilters)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FiltersTriggerChip(
+    activeCount: Int,
+    triggerLabel: String,
+    triggerDescription: String,
+    onOpenFiltersSheet: () -> Unit,
+) {
+    val triggerIcon: @Composable () -> Unit = {
+        Icon(
+            imageVector = Icons.Outlined.Tune,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+    PrivateSmsFilterChip(
+        selected = activeCount > 0,
+        onClick = onOpenFiltersSheet,
+        leadingIcon = triggerIcon,
+        selectedLeadingIcon = triggerIcon,
+        label = { Text(triggerLabel) },
         modifier =
             Modifier
-                .fillMaxWidth()
-                .testTag("offline_search_filters_row"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val triggerIcon: @Composable () -> Unit = {
+                .semantics { contentDescription = triggerDescription }
+                .testTag("search_filters_trigger"),
+    )
+}
+
+@Composable
+private fun ActiveFilterSummaryChip(
+    item: ActiveFilterSummaryItem,
+    maxLines: Int,
+) {
+    val removeAction = stringResource(R.string.offline_search_remove_filter_action, item.label)
+    PrivateSmsFilterChip(
+        selected = true,
+        onClick = item.onRemove,
+        trailingIcon = {
             Icon(
-                imageVector = Icons.Outlined.Tune,
+                imageVector = Icons.Default.Close,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
             )
-        }
-        PrivateSmsFilterChip(
-            selected = activeCount > 0,
-            onClick = onOpenFiltersSheet,
-            leadingIcon = triggerIcon,
-            selectedLeadingIcon = triggerIcon,
-            label = { Text(triggerLabel) },
-            modifier =
-                Modifier
-                    .semantics { contentDescription = triggerDescription }
-                    .testTag("search_filters_trigger"),
-        )
+        },
+        label = {
+            Text(
+                text = item.label,
+                maxLines = maxLines,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        modifier =
+            Modifier
+                .semantics {
+                    onClick(label = removeAction, action = null)
+                }.testTag(item.testTag),
+    )
+}
 
-        if (summaryItems.isNotEmpty()) {
-            Row(
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                for (item in summaryItems) {
-                    val removeAction = stringResource(R.string.offline_search_remove_filter_action, item.label)
-                    PrivateSmsFilterChip(
-                        selected = true,
-                        onClick = item.onRemove,
-                        trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = item.label,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        modifier =
-                            Modifier
-                                .semantics {
-                                    onClick(label = removeAction, action = null)
-                                }.testTag(item.testTag),
-                    )
-                }
-            }
-        }
-
-        if (filters.hasActiveFilters && callbacks.onClearFilters != null) {
-            TextButton(
-                onClick = callbacks.onClearFilters,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("search_clear_filters_button"),
-            ) {
-                Text(stringResource(R.string.offline_search_filter_reset))
-            }
-        }
+@Composable
+private fun ClearFiltersButton(onClearFilters: () -> Unit) {
+    TextButton(
+        onClick = onClearFilters,
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .testTag("search_clear_filters_button"),
+    ) {
+        Text(stringResource(R.string.offline_search_filter_reset))
     }
 }
 
@@ -346,7 +401,7 @@ internal fun OfflineSearchContactFilterField(
         value = contactFilter,
         onValueChange = onContactFilterChange,
         singleLine = true,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         colors = PrivateSmsTextFieldDefaults.outlinedColors(),
         label = { Text(stringResource(R.string.offline_search_contact_filter_label)) },
         placeholder = { Text(stringResource(R.string.offline_search_contact_filter_placeholder)) },
@@ -418,9 +473,10 @@ internal fun OfflineSearchResultCard(
             formatSearchTimestamp(item.timestampMillis, locale = locale)
         }
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    val stackHeader = LocalDensity.current.fontScale >= LARGE_FONT_SCALE_THRESHOLD
     Surface(
         color = colors.surfaceContainerLow,
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, controlBorder),
         modifier =
             Modifier
@@ -440,25 +496,47 @@ internal fun OfflineSearchResultCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = highlightedTitle,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = formattedTimestamp,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
+                if (stackHeader) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = highlightedTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = formattedTimestamp,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = highlightedTitle,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = formattedTimestamp,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 8.dp),
+                        )
+                    }
                 }
                 if (showAddressSubtitle) {
                     Text(
@@ -518,7 +596,7 @@ private fun SearchMetadataBadge(
 ) {
     Surface(
         color = containerColor,
-        shape = RoundedCornerShape(999.dp),
+        shape = CircleShape,
         border = borderColor?.let { BorderStroke(1.dp, it) },
         modifier = Modifier.testTag(testTag),
     ) {
@@ -531,6 +609,7 @@ private fun SearchMetadataBadge(
     }
 }
 
+private const val LARGE_FONT_SCALE_THRESHOLD = 1.3f
 private val SEARCH_WHITESPACE_REGEX = Regex("\\s+")
 private const val SEARCH_TIME_PATTERN = "h:mm a"
 private const val SEARCH_DATE_PATTERN = "MMM d"

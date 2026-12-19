@@ -13,7 +13,7 @@ import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 interface VaultTrashDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessageMeta(entity: MessageMetaEntity): Long
@@ -142,6 +142,45 @@ interface VaultTrashDao {
         """,
     )
     suspend fun getHiddenMessageSummaryCounts(): HiddenMessageSummaryCounts
+
+    @Query(
+        """
+        SELECT
+            COALESCE(SUM(CASE WHEN storage_state = 'VAULT_OWNED' THEN 1 ELSE 0 END), 0) AS vault_count,
+            COALESCE(SUM(CASE WHEN storage_state = 'TRASH_OWNED' THEN 1 ELSE 0 END), 0) AS trash_count,
+            COALESCE(
+                SUM(CASE WHEN storage_state = 'TRASH_OWNED' AND origin_before_trash = 'VAULT_OWNED' THEN 1 ELSE 0 END),
+                0
+            ) AS vault_originated_trash_count
+        FROM message_meta
+        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+        """,
+    )
+    fun observeHiddenMessageSummaryCounts(): Flow<HiddenMessageSummaryCounts>
+
+    @Query(
+        """
+        SELECT
+            COUNT(DISTINCT CASE WHEN storage_state = 'VAULT_OWNED' THEN thread_id END) AS vault_conversation_count,
+            COALESCE(SUM(CASE WHEN storage_state = 'VAULT_OWNED' THEN 1 ELSE 0 END), 0) AS vault_message_count,
+            COALESCE(SUM(CASE WHEN storage_state = 'VAULT_OWNED' THEN mms_photo_count ELSE 0 END), 0) AS vault_mms_photo_count,
+            COALESCE(SUM(CASE WHEN storage_state = 'TRASH_OWNED' THEN 1 ELSE 0 END), 0) AS recycle_bin_message_count,
+            COALESCE(
+                SUM(CASE WHEN storage_state = 'TRASH_OWNED' AND protocol = 'MMS' THEN 1 ELSE 0 END),
+                0
+            ) AS recycle_bin_mms_count,
+            COALESCE(
+                SUM(CASE WHEN storage_state = 'TRASH_OWNED' AND origin_before_trash = 'VAULT_OWNED' THEN 1 ELSE 0 END),
+                0
+            ) AS vault_originated_trash_count
+        FROM message_meta
+        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+        """,
+    )
+    fun observeVaultTrashInventoryMetrics(): Flow<VaultTrashInventoryMetrics>
+
+    @Query("SELECT DISTINCT address FROM message_meta WHERE storage_state = 'VAULT_OWNED'")
+    suspend fun getDistinctVaultedAddresses(): List<String>
 
     @Query(
         """
@@ -371,6 +410,12 @@ interface VaultTrashDao {
     @Query("DELETE FROM vaulted_thread_rule WHERE thread_id = :threadId")
     suspend fun deleteVaultedThread(threadId: Long)
 
+    @Query("DELETE FROM vaulted_thread_rule WHERE thread_id IN (:threadIds)")
+    suspend fun deleteVaultedThreadsByIds(threadIds: List<Long>)
+
+    @Query("DELETE FROM vaulted_thread_rule WHERE normalized_address_key = :normalizedAddressKey")
+    suspend fun deleteVaultedThreadByNormalizedAddress(normalizedAddressKey: String)
+
     // --- FTS Search Index (strictly PROVIDER_BACKED) ---
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertFtsEntry(entry: MessageSearchFtsEntity)
@@ -477,15 +522,79 @@ interface VaultTrashDao {
         ftsEntry: MessageSearchFtsEntity,
         clearVaultThreadIfEmpty: Boolean,
     ) {
+        finalizeRematerializationToProviderBacked(
+            restoredMeta = restoredMeta,
+            ftsEntry = ftsEntry,
+            clearVaultThreadIfEmpty = clearVaultThreadIfEmpty,
+            originalThreadId = restoredMeta.threadId,
+        )
+    }
+
+    @Transaction
+    suspend fun finalizeRematerializationToProviderBacked(
+        restoredMeta: MessageMetaEntity,
+        ftsEntry: MessageSearchFtsEntity,
+        clearVaultThreadIfEmpty: Boolean,
+        originalThreadId: Long,
+    ) {
         deleteArchivedSms(restoredMeta.messageMetaId)
         deleteArchivedMmsCascade(restoredMeta.messageMetaId)
         deleteTombstoneForMessage(restoredMeta.messageMetaId)
         updateMessageMeta(restoredMeta)
         upsertFtsEntry(ftsEntry)
         if (clearVaultThreadIfEmpty) {
-            if (!existsMessageInThreadWithState(restoredMeta.threadId, MessageStorageState.VAULT_OWNED)) {
-                deleteVaultedThread(restoredMeta.threadId)
+            cleanupVaultedThreadRulesIfEmpty(
+                threadIds = listOf(originalThreadId, restoredMeta.threadId),
+                senderAddresses = listOf(restoredMeta.address),
+            )
+        }
+    }
+
+    @Transaction
+    suspend fun cleanupVaultedThreadRulesIfEmpty(
+        threadIds: Collection<Long>,
+        senderAddresses: Collection<String>,
+    ) {
+        val emptyThreadIds =
+            threadIds
+                .distinct()
+                .filter { threadId -> !existsMessageInThreadWithState(threadId, MessageStorageState.VAULT_OWNED) }
+        if (emptyThreadIds.isNotEmpty()) {
+            for (chunk in emptyThreadIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+                deleteVaultedThreadsByIds(chunk)
             }
+        }
+        val normalizedTargets =
+            senderAddresses
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .map { SenderAddressNormalizer.DEFAULT.normalize(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        if (normalizedTargets.isEmpty()) return
+
+        val remainingVaultedNormalized =
+            getDistinctVaultedAddresses()
+                .asSequence()
+                .map { SenderAddressNormalizer.DEFAULT.normalize(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+        val addressesToClear = normalizedTargets - remainingVaultedNormalized
+        if (addressesToClear.isEmpty()) return
+
+        for (normalizedAddress in addressesToClear) {
+            deleteVaultedThreadByNormalizedAddress(normalizedAddress)
+        }
+        val staleRuleThreadIds =
+            getAllVaultedThreads()
+                .filter { rule ->
+                    val normalizedRuleAddress = SenderAddressNormalizer.DEFAULT.normalize(rule.normalizedAddressKey)
+                    normalizedRuleAddress.isNotEmpty() && normalizedRuleAddress in addressesToClear
+                }.map { it.threadId }
+                .distinct()
+        for (chunk in staleRuleThreadIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            deleteVaultedThreadsByIds(chunk)
         }
     }
 
@@ -508,6 +617,43 @@ interface VaultTrashDao {
                     lockedAtMillis = updatedMeta.updatedAtMillis,
                 ),
             )
+        }
+    }
+
+    @Transaction
+    suspend fun transitionEncryptedOwnershipBatchWithoutProviderIo(
+        updatedMetas: List<MessageMetaEntity>,
+        updatedTombstoneState: MessageStorageState,
+    ) {
+        if (updatedMetas.isEmpty()) return
+        val metaIds = updatedMetas.map { it.messageMetaId }
+        val existingTombstonesById =
+            getTombstonesByMessageMetaIds(metaIds).associateBy { it.messageMetaId }
+        for (updatedMeta in updatedMetas) {
+            updateMessageMeta(updatedMeta)
+        }
+        for (chunk in metaIds.distinct().chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            deleteFtsEntriesByIds(chunk)
+        }
+        val updatedTombstones =
+            updatedMetas.mapNotNull { meta ->
+                existingTombstonesById[meta.messageMetaId]?.copy(ownershipState = updatedTombstoneState)
+            }
+        if (updatedTombstones.isNotEmpty()) {
+            upsertSuppressionTombstones(updatedTombstones)
+        }
+        if (updatedTombstoneState == MessageStorageState.VAULT_OWNED) {
+            val rules =
+                updatedMetas
+                    .distinctBy { it.threadId }
+                    .map { meta ->
+                        VaultedThreadEntity(
+                            threadId = meta.threadId,
+                            normalizedAddressKey = SenderAddressNormalizer.DEFAULT.normalize(meta.address),
+                            lockedAtMillis = meta.updatedAtMillis,
+                        )
+                    }
+            upsertVaultedThreads(rules)
         }
     }
 
@@ -608,6 +754,27 @@ data class HiddenMessageSummaryCounts(
 
     val hasProtectedVaultItems: Boolean
         get() = vaultCount > 0 || vaultOriginatedTrashCount > 0
+}
+
+data class VaultTrashInventoryMetrics(
+    @ColumnInfo(name = "vault_conversation_count")
+    val vaultConversationCount: Int,
+    @ColumnInfo(name = "vault_message_count")
+    val vaultMessageCount: Int,
+    @ColumnInfo(name = "vault_mms_photo_count")
+    val vaultMmsPhotoCount: Int,
+    @ColumnInfo(name = "recycle_bin_message_count")
+    val recycleBinMessageCount: Int,
+    @ColumnInfo(name = "recycle_bin_mms_count")
+    val recycleBinMmsCount: Int,
+    @ColumnInfo(name = "vault_originated_trash_count")
+    val vaultOriginatedTrashCount: Int,
+) {
+    val totalHiddenCount: Int
+        get() = vaultMessageCount + recycleBinMessageCount
+
+    val hasProtectedVaultItems: Boolean
+        get() = vaultMessageCount > 0 || vaultOriginatedTrashCount > 0
 }
 
 data class ProviderBackedSyncKeyProjection(

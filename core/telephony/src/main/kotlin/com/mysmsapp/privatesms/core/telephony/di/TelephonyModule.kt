@@ -182,6 +182,7 @@ abstract class TelephonyModule {
                     ReminderCleanupHook { smsRowIds ->
                         scheduleCoordinator.get().purgeRemindersForSourceMessageIds(smsRowIds)
                     },
+                ioDispatcher = Dispatchers.IO,
             )
 
         @Provides

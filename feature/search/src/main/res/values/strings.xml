@@ -21,12 +21,10 @@
     <string name="offline_search_filter_personal">Personal</string>
     <string name="offline_search_filter_unread">Unread</string>
     <string name="offline_search_filter_links">Links</string>
-    <string name="offline_search_filter_sender">Sender</string>
     <string name="offline_search_filter_sender_value">Sender: %1$s</string>
     <string name="offline_search_filter_attachments">Attachments</string>
     <string name="offline_search_filter_amounts">Amounts</string>
     <string name="offline_search_filter_reset">Reset</string>
-    <string name="offline_search_filter_active_label">Active filters</string>
     <string name="offline_search_filters_button">Filters</string>
     <string name="offline_search_filters_button_count">Filters (%1$d)</string>
     <string name="offline_search_filters_button_cd_none">Open search filters, no filters active</string>
@@ -68,12 +66,6 @@
     <string name="offline_search_custom_date_summary_range">%1$s – %2$s</string>
     <string name="offline_search_custom_date_summary_from">From %1$s</string>
     <string name="offline_search_custom_date_summary_until">Until %1$s</string>
-    <string name="offline_search_cycle_media_action">Cycle media filter</string>
-    <string name="offline_search_cycle_sim_action">Cycle SIM filter</string>
-    <string name="offline_search_cycle_date_action">Cycle date range</string>
-    <string name="offline_search_cycle_media_state">Media filter: %1$s</string>
-    <string name="offline_search_cycle_sim_state">SIM filter: %1$s</string>
-    <string name="offline_search_cycle_date_state">Date range: %1$s</string>
     <string name="offline_search_contact_filter_label">Sender filter</string>
     <string name="offline_search_contact_filter_placeholder">Filter by sender name or number…</string>
     <string name="offline_search_contact_filter_clear_cd">Clear sender filter</string>

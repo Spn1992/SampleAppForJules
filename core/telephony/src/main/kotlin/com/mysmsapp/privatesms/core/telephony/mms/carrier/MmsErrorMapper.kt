@@ -106,7 +106,7 @@ object MmsErrorMapper {
                     code = MmsErrorCode.INVALID_OR_MISSING_APN,
                     title = "Mobile network settings need attention",
                     userMessage =
-                        "Check your SIM Access Point Name (APN) settings so multimedia messaging " +
+                        "Check your SIM mobile network settings so multimedia messaging " +
                             "is configured for your carrier.",
                     canRetry = true,
                     recommendedAction = MmsRecoveryAction.CHECK_APN_SETTINGS,

@@ -1925,24 +1925,27 @@ internal suspend fun isThreadOrSenderMutedSuspend(
 ): Boolean {
     if (!runCatching { isUserUnlocked() }.getOrDefault(false)) return false
     val triageDao = threadTriageStateDaoProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return false
-    return runCatching {
-        if (threadId != null && threadId > 0L && triageDao.getByThreadKey("thread:$threadId")?.isMuted == true) {
-            return@runCatching true
-        }
-        val trimmedSender = senderAddress.orEmpty().trim()
-        if (trimmedSender.isEmpty()) return@runCatching false
-        val lowerKey = "sender:${trimmedSender.lowercase(Locale.ROOT)}"
-        if (triageDao.getByThreadKey(lowerKey)?.isMuted == true) {
-            return@runCatching true
-        }
-        val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-        if (normalized.isNotEmpty()) {
-            val normalizedKey = "sender:$normalized"
-            if (normalizedKey != lowerKey && triageDao.getByThreadKey(normalizedKey)?.isMuted == true) {
-                return@runCatching true
+    val candidateKeys =
+        buildList(capacity = 3) {
+            if (threadId != null && threadId > 0L) {
+                add("thread:$threadId")
+            }
+            val trimmedSender = senderAddress.orEmpty().trim()
+            if (trimmedSender.isNotEmpty()) {
+                val lowerKey = "sender:${trimmedSender.lowercase(Locale.ROOT)}"
+                add(lowerKey)
+                val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+                if (normalized.isNotEmpty()) {
+                    val normalizedKey = "sender:$normalized"
+                    if (normalizedKey != lowerKey) {
+                        add(normalizedKey)
+                    }
+                }
             }
         }
-        false
+    if (candidateKeys.isEmpty()) return false
+    return runCatching {
+        triageDao.getByThreadKeys(candidateKeys).any { it.isMuted }
     }.getOrDefault(false)
 }
 

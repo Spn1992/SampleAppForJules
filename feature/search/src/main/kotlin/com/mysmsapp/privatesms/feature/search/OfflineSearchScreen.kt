@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -478,7 +477,7 @@ private fun OfflineSearchInputField(
         clearButtonTestTag = "offline_search_clear_button",
         onClear = onClearQuery,
         keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -596,7 +595,7 @@ private fun OfflineSearchRecentSection(
             items(recentQueries.withIndex().toList(), key = { it.value }) { (idx, recent) ->
                 Surface(
                     color = colors.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, controlBorder),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
