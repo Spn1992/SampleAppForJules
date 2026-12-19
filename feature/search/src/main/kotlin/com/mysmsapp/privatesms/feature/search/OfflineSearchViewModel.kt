@@ -14,14 +14,33 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+
+sealed interface OfflineSearchUiEvent {
+    data class PresetSaved(
+        val presetName: String,
+    ) : OfflineSearchUiEvent
+
+    data class PresetDeleted(
+        val preset: SavedSearchPreset,
+    ) : OfflineSearchUiEvent
+
+    data class PersistenceError(
+        @StringRes val messageRes: Int,
+        val fallbackMessage: String,
+        val canRetry: Boolean = true,
+    ) : OfflineSearchUiEvent
+}
 
 data class OfflineSearchUiState(
     val query: String = "",
@@ -72,6 +91,9 @@ class OfflineSearchViewModel(
             ),
         )
     val uiState: StateFlow<OfflineSearchUiState> = _uiState.asStateFlow()
+
+    private val _uiEvents = Channel<OfflineSearchUiEvent>(Channel.BUFFERED)
+    val uiEvents: Flow<OfflineSearchUiEvent> = _uiEvents.receiveAsFlow()
 
     private var searchJob: Job? = null
     private var pendingRetryAction: (() -> Unit)? = null
@@ -127,37 +149,78 @@ class OfflineSearchViewModel(
     }
 
     fun setSearchHistoryEnabled(enabled: Boolean) {
-        _uiState.update { it.copy(isSearchHistoryEnabled = enabled) }
+        val previousEnabled = _uiState.value.isSearchHistoryEnabled
+        _uiState.update { it.copy(isSearchHistoryEnabled = enabled, errorMessage = null, errorMessageRes = null) }
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
                     savedSearchStore.setSearchHistoryEnabled(enabled)
                 }
+            }.onSuccess {
+                pendingRetryAction = null
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
+                pendingRetryAction = { setSearchHistoryEnabled(enabled) }
+                _uiState.update {
+                    it.copy(
+                        isSearchHistoryEnabled = previousEnabled,
+                        errorMessage = HISTORY_TOGGLE_ERROR_MESSAGE,
+                        errorMessageRes = R.string.offline_search_error_history_toggle,
+                    )
+                }
+                _uiEvents.send(
+                    OfflineSearchUiEvent.PersistenceError(
+                        messageRes = R.string.offline_search_error_history_toggle,
+                        fallbackMessage = HISTORY_TOGGLE_ERROR_MESSAGE,
+                    ),
+                )
             }
         }
-    }
-
-    fun toggleSearchHistoryEnabled() {
-        setSearchHistoryEnabled(!_uiState.value.isSearchHistoryEnabled)
     }
 
     fun saveCurrentSearch(name: String? = null) {
         val snapshot = _uiState.value
         val trimmed = snapshot.query.trim()
         if (trimmed.isEmpty() && !snapshot.filters.hasActiveFilters) return
+        persistSavedSearch(name = name, trimmedQuery = trimmed, filters = snapshot.filters)
+    }
+
+    private fun persistSavedSearch(
+        name: String?,
+        trimmedQuery: String,
+        filters: SearchFilterCriteria,
+    ) {
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
                     savedSearchStore.saveSearch(
                         name = name,
-                        query = trimmed,
-                        filters = snapshot.filters,
+                        query = trimmedQuery,
+                        filters = filters,
                     )
+                }
+            }.onSuccess { savedPreset ->
+                pendingRetryAction = null
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
+                if (savedPreset != null) {
+                    _uiEvents.send(OfflineSearchUiEvent.PresetSaved(savedPreset.name))
                 }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
+                pendingRetryAction = { persistSavedSearch(name, trimmedQuery, filters) }
+                _uiState.update {
+                    it.copy(
+                        errorMessage = SAVE_PRESET_ERROR_MESSAGE,
+                        errorMessageRes = R.string.offline_search_error_save_preset,
+                    )
+                }
+                _uiEvents.send(
+                    OfflineSearchUiEvent.PersistenceError(
+                        messageRes = R.string.offline_search_error_save_preset,
+                        fallbackMessage = SAVE_PRESET_ERROR_MESSAGE,
+                    ),
+                )
             }
         }
     }
@@ -179,13 +242,61 @@ class OfflineSearchViewModel(
     }
 
     fun deleteSavedSearch(presetId: String) {
+        val deletedPreset = _uiState.value.savedSearches.firstOrNull { it.id == presetId }
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
                     savedSearchStore.deleteSavedSearch(presetId)
                 }
+            }.onSuccess {
+                pendingRetryAction = null
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
+                if (deletedPreset != null) {
+                    _uiEvents.send(OfflineSearchUiEvent.PresetDeleted(deletedPreset))
+                }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
+                pendingRetryAction = { deleteSavedSearch(presetId) }
+                _uiState.update {
+                    it.copy(
+                        errorMessage = DELETE_PRESET_ERROR_MESSAGE,
+                        errorMessageRes = R.string.offline_search_error_delete_preset,
+                    )
+                }
+                _uiEvents.send(
+                    OfflineSearchUiEvent.PersistenceError(
+                        messageRes = R.string.offline_search_error_delete_preset,
+                        fallbackMessage = DELETE_PRESET_ERROR_MESSAGE,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun restoreSavedSearch(preset: SavedSearchPreset) {
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    savedSearchStore.restoreSavedSearch(preset)
+                }
+            }.onSuccess {
+                pendingRetryAction = null
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                pendingRetryAction = { restoreSavedSearch(preset) }
+                _uiState.update {
+                    it.copy(
+                        errorMessage = RESTORE_PRESET_ERROR_MESSAGE,
+                        errorMessageRes = R.string.offline_search_error_restore_preset,
+                    )
+                }
+                _uiEvents.send(
+                    OfflineSearchUiEvent.PersistenceError(
+                        messageRes = R.string.offline_search_error_restore_preset,
+                        fallbackMessage = RESTORE_PRESET_ERROR_MESSAGE,
+                    ),
+                )
             }
         }
     }
@@ -226,7 +337,8 @@ class OfflineSearchViewModel(
             }.onSuccess {
                 pendingRetryAction = null
                 _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
-            }.onFailure {
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
                 pendingRetryAction = { deleteRecentQuery(recentQuery) }
                 _uiState.update {
                     it.copy(
@@ -247,7 +359,8 @@ class OfflineSearchViewModel(
             }.onSuccess {
                 pendingRetryAction = null
                 _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
-            }.onFailure {
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
                 pendingRetryAction = { clearAllRecentQueries() }
                 _uiState.update {
                     it.copy(
@@ -323,14 +436,6 @@ class OfflineSearchViewModel(
         val entries = SearchSimFilter.entries
         val nextIdx = (entries.indexOf(_uiState.value.filters.simFilter) + 1) % entries.size
         setSimFilter(entries[nextIdx])
-    }
-
-    fun toggleAttachmentsOnly() {
-        pendingRetryAction = null
-        _uiState.update { current ->
-            current.copy(filters = current.filters.copy(attachmentsOnly = !current.filters.attachmentsOnly))
-        }
-        scheduleSearch(debounce = false, recordRecent = false)
     }
 
     fun toggleAmountOnly() {
@@ -435,12 +540,6 @@ class OfflineSearchViewModel(
         }
     }
 
-    fun cycleSenderTypeFilter() {
-        val entries = SearchSenderTypeFilter.entries
-        val nextIdx = (entries.indexOf(_uiState.value.filters.senderTypeFilter) + 1) % entries.size
-        setSenderTypeFilter(entries[nextIdx])
-    }
-
     fun setContactFilter(contact: String) {
         pendingRetryAction = null
         _uiState.update { current ->
@@ -540,5 +639,9 @@ class OfflineSearchViewModel(
         const val SEARCH_ERROR_MESSAGE = "Could not complete offline search. Tap Retry to try again."
         const val DELETE_RECENT_ERROR_MESSAGE = "Could not delete recent search. Tap Retry to try again."
         const val CLEAR_RECENTS_ERROR_MESSAGE = "Could not clear recent searches. Tap Retry to try again."
+        const val HISTORY_TOGGLE_ERROR_MESSAGE = "Could not update search history preference. Tap Retry to try again."
+        const val SAVE_PRESET_ERROR_MESSAGE = "Could not save search preset. Tap Retry to try again."
+        const val DELETE_PRESET_ERROR_MESSAGE = "Could not delete saved search. Tap Retry to try again."
+        const val RESTORE_PRESET_ERROR_MESSAGE = "Could not restore saved search. Tap Retry to try again."
     }
 }

@@ -79,6 +79,13 @@
     <string name="offline_search_error_search">Could not complete offline search. Tap Retry to try again.</string>
     <string name="offline_search_error_delete_recent">Could not delete recent search. Tap Retry to try again.</string>
     <string name="offline_search_error_clear_recents">Could not clear recent searches. Tap Retry to try again.</string>
+    <string name="offline_search_error_history_toggle">Could not update search history preference. Tap Retry to try again.</string>
+    <string name="offline_search_error_save_preset">Could not save search preset. Tap Retry to try again.</string>
+    <string name="offline_search_error_delete_preset">Could not delete saved search. Tap Retry to try again.</string>
+    <string name="offline_search_error_restore_preset">Could not restore saved search. Tap Retry to try again.</string>
+    <string name="offline_search_undo_cta">Undo</string>
+    <string name="offline_search_preset_saved_snackbar">Saved “%1$s”</string>
+    <string name="offline_search_preset_deleted_snackbar">Deleted “%1$s”</string>
     <string name="offline_search_quick_browse_header">Browse by category</string>
     <string name="offline_search_quick_browse_cd">Browse %1$s messages</string>
     <string name="offline_search_history_toggle_label">Save search history</string>
@@ -86,7 +93,9 @@
     <string name="offline_search_history_paused_notice">Search history is paused. New searches won\u2019t be saved to recent history.</string>
     <string name="offline_search_saved_header">Saved searches</string>
     <string name="offline_search_save_preset_button">Save search</string>
-    <string name="offline_search_save_preset_cd">Save current search and filters</string>
+    <string name="offline_search_save_preset_cd">Save search and current filters</string>
+    <string name="offline_search_saved_preset_button">Saved</string>
+    <string name="offline_search_saved_preset_cd">Saved search, tap to update</string>
     <string name="offline_search_save_dialog_title">Save search</string>
     <string name="offline_search_save_dialog_name_label">Preset name</string>
     <string name="offline_search_save_dialog_name_placeholder">e.g. Unread bank links</string>

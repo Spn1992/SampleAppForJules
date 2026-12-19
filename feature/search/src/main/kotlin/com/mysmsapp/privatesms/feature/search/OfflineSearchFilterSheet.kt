@@ -744,31 +744,6 @@ internal fun toUtcDatePickerInitialMillis(
         .toInstant()
         .toEpochMilli()
 
-internal fun utcDateMillisToLocalStartMillis(
-    utcDateMillis: Long,
-    zoneId: ZoneId = ZoneId.systemDefault(),
-): Long =
-    Instant
-        .ofEpochMilli(utcDateMillis)
-        .atZone(ZoneOffset.UTC)
-        .toLocalDate()
-        .atStartOfDay(zoneId)
-        .toInstant()
-        .toEpochMilli()
-
-internal fun utcDateMillisToLocalEndMillis(
-    utcDateMillis: Long,
-    zoneId: ZoneId = ZoneId.systemDefault(),
-): Long =
-    Instant
-        .ofEpochMilli(utcDateMillis)
-        .atZone(ZoneOffset.UTC)
-        .toLocalDate()
-        .plusDays(1)
-        .atStartOfDay(zoneId)
-        .toInstant()
-        .toEpochMilli() - 1L
-
 internal fun resolvePickedCustomDateBounds(
     target: CustomDatePickerTarget,
     pickedUtcDateMillis: Long,
