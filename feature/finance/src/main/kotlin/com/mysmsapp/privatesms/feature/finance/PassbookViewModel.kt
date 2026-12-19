@@ -31,7 +31,6 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -785,7 +784,7 @@ class PassbookViewModel(
     }
 
     private fun observeLocalSummaryAdjustments() {
-        viewModelScope.launch {
+        viewModelScope.launch(defaultDispatcher) {
             val localAdjustmentsFlow =
                 combine(
                     localMetadataStore.manualCashExpenses,
@@ -796,33 +795,29 @@ class PassbookViewModel(
 
             combine(baseSummaryFlow, localAdjustmentsFlow) { base, local ->
                 base to local
-            }.map { (base, local) ->
+            }.collectLatest { (base, local) ->
                 val applied = lastAppliedAdjustmentKey
                 val key = base.generation to local
                 if (applied != null && (base.generation < applied.first || applied == key)) {
-                    null
-                } else {
-                    val (adjustedSummary, hiddenAccounts) =
-                        localAdjustmentRunner(
-                            base.summary,
-                            local.manualExpenses,
-                            local.hiddenAccountIds,
-                            base.referenceTimeMillis,
-                            base.monthLabelOverride,
-                        )
+                    return@collectLatest
+                }
+                val (adjustedSummary, hiddenAccounts) =
+                    localAdjustmentRunner(
+                        base.summary,
+                        local.manualExpenses,
+                        local.hiddenAccountIds,
+                        base.referenceTimeMillis,
+                        base.monthLabelOverride,
+                    )
+                applyAdjustedLedgerProjection(
                     AdjustedLedgerProjection(
                         base = base,
                         local = local,
                         summary = adjustedSummary,
                         hiddenAccounts = hiddenAccounts,
-                    )
-                }
-            }.flowOn(defaultDispatcher)
-                .collectLatest { projection ->
-                    if (projection != null) {
-                        applyAdjustedLedgerProjection(projection)
-                    }
-                }
+                    ),
+                )
+            }
         }
     }
 
@@ -868,7 +863,7 @@ class PassbookViewModel(
             _uiState.update { it.copy(isLoading = true, loadErrorMessage = null, loadErrorMessageRes = null) }
         }
         ledgerLoadJob =
-            viewModelScope.launch {
+            viewModelScope.launch(defaultDispatcher) {
                 val persistedFlow =
                     combine(
                         repo.observeTransactions(),
@@ -881,30 +876,29 @@ class PassbookViewModel(
                 combine(persistedFlow, timeConfigFlow) { persisted, timeConfig ->
                     val startedGeneration = baseSummaryGeneration.get()
                     startedGeneration to computeBaseLedgerState(persisted = persisted, timeConfig = timeConfig)
-                }.flowOn(defaultDispatcher)
-                    .catch { err ->
-                        if (err is CancellationException) throw err
-                        _uiState.update { current ->
-                            current.copy(
-                                isLoading = false,
-                                loadErrorMessage = LOAD_ERROR_MESSAGE,
-                                loadErrorMessageRes = R.string.passbook_error_load,
-                            )
-                        }
-                    }.collectLatest { (startedGeneration, baseState) ->
-                        if (startedGeneration == baseSummaryGeneration.get()) {
-                            val currentBase = baseSummaryFlow.value
-                            val isEquivalent =
-                                currentBase.isHydrated &&
-                                    currentBase.summary == baseState.summary &&
-                                    currentBase.referenceTimeMillis == baseState.referenceTimeMillis &&
-                                    currentBase.monthLabelOverride == baseState.monthLabelOverride &&
-                                    currentBase.overrides == baseState.overrides
-                            if (!isEquivalent) {
-                                baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
-                            }
+                }.catch { err ->
+                    if (err is CancellationException) throw err
+                    _uiState.update { current ->
+                        current.copy(
+                            isLoading = false,
+                            loadErrorMessage = LOAD_ERROR_MESSAGE,
+                            loadErrorMessageRes = R.string.passbook_error_load,
+                        )
+                    }
+                }.collectLatest { (startedGeneration, baseState) ->
+                    if (startedGeneration == baseSummaryGeneration.get()) {
+                        val currentBase = baseSummaryFlow.value
+                        val isEquivalent =
+                            currentBase.isHydrated &&
+                                currentBase.summary == baseState.summary &&
+                                currentBase.referenceTimeMillis == baseState.referenceTimeMillis &&
+                                currentBase.monthLabelOverride == baseState.monthLabelOverride &&
+                                currentBase.overrides == baseState.overrides
+                        if (!isEquivalent) {
+                            baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
                         }
                     }
+                }
             }
     }
 
