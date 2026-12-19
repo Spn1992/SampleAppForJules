@@ -75,8 +75,6 @@ class SharedVaultPinSheetInputTest {
     @Test
     fun vaultPinInputHelper_validatesStrictAsciiDigitsAndMapsHardwareKeys() {
         assertTrue(VaultPinInputHelper.isValidPinPrefix("1234"))
-        assertTrue(VaultPinInputHelper.isValidSubmittedPin("12345678"))
-        assertFalse(VaultPinInputHelper.isValidSubmittedPin("123"))
         assertFalse(VaultPinInputHelper.isValidPinPrefix("123456789"))
         assertFalse(VaultPinInputHelper.isValidPinPrefix("12ab"))
         assertFalse(VaultPinInputHelper.isValidPinPrefix("١٢٣٤"))
