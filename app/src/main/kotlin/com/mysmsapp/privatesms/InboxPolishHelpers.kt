@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms
 
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -50,27 +52,21 @@ internal fun computeInboxTabUnreadCounts(
     starredMessageIndex: StarredMessageThreadIndex = StarredMessageThreadIndex.Empty,
 ): InboxTabUnreadCounts {
     if (threads.isEmpty()) return InboxTabUnreadCounts()
-    val effectiveThreads =
-        if (starredMessageIndex == StarredMessageThreadIndex.Empty) {
-            threads
-        } else {
-            threads.map { thread ->
-                val hasStar = threadHasStarredContent(thread, starredMessageIndex)
-                if (hasStar == thread.isStarred) thread else thread.copy(isStarred = hasStar)
-            }
-        }
-    val byTab = InboxUnreadBadgeCalculator.computeUnreadCountsByTab(effectiveThreads)
-    val byFolderRaw = InboxUnreadBadgeCalculator.computeUnreadCountsByCustomFolder(effectiveThreads)
-    val byFolderLower = LinkedHashMap<String, Int>(byFolderRaw.size)
-    byFolderRaw.forEach { (folder, count) ->
-        val normalized = folder.trim().lowercase()
-        if (normalized.isNotEmpty()) {
-            byFolderLower[normalized] = (byFolderLower[normalized] ?: 0) + count
-        }
-    }
+    val hasStarredIndex = starredMessageIndex != StarredMessageThreadIndex.Empty
+    val counts =
+        InboxUnreadBadgeCalculator.computeUnreadCountsSinglePass(
+            threads = threads,
+            isThreadStarred =
+                if (hasStarredIndex) {
+                    { thread -> threadHasStarredContent(thread, starredMessageIndex) }
+                } else {
+                    { thread -> thread.isStarred }
+                },
+            normalizeFolderKey = { folder -> folder.lowercase() },
+        )
     return InboxTabUnreadCounts(
-        byTab = byTab,
-        byCustomFolderLowercase = byFolderLower,
+        byTab = counts.byTab,
+        byCustomFolderLowercase = counts.byCustomFolder,
     )
 }
 
@@ -148,6 +144,32 @@ internal fun observeUnansweredNudgesEnabled(
         .distinctUntilChanged()
         .flowOn(ioDispatcher)
 
+internal fun observeUnansweredNudgeSuppressionsByThreadKey(
+    database: PrivateSmsDatabase,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+): Flow<Map<String, UnansweredNudgeSuppression>> =
+    database
+        .appMetadataDao()
+        .observeByKeyPrefix("$UNANSWERED_NUDGE_STATE_PREFIX%")
+        .map { entities ->
+            if (entities.isEmpty()) {
+                emptyMap()
+            } else {
+                buildMap(entities.size) {
+                    for (entity in entities) {
+                        val key = entity.metadataKey.trim()
+                        if (!key.startsWith(UNANSWERED_NUDGE_STATE_PREFIX)) continue
+                        val threadKey = key.removePrefix(UNANSWERED_NUDGE_STATE_PREFIX).trim()
+                        val parsed = UnansweredNudgeSuppression.parse(entity.metadataValue) ?: continue
+                        if (threadKey.isNotEmpty()) {
+                            put(threadKey, parsed)
+                        }
+                    }
+                }
+            }
+        }.distinctUntilChanged()
+        .flowOn(ioDispatcher)
+
 internal fun loadUnansweredNudgeSuppressionsByThreadKey(database: PrivateSmsDatabase): Map<String, UnansweredNudgeSuppression> =
     runCatching {
         val db = database.openHelper.readableDatabase
@@ -180,6 +202,31 @@ internal fun isThreadCandidateForUnansweredNudge(
     val ageMillis = nowMillis - thread.timestampEpochMs
     return thread.timestampEpochMs > 0L &&
         ageMillis in UnansweredNudgeEvaluator.MIN_OVERDUE_MILLIS..UnansweredNudgeEvaluator.MAX_OVERDUE_MILLIS
+}
+
+internal fun evaluateInboxUnansweredNudgesFromSummaries(
+    threads: List<InboxThreadSummary>,
+    nudgesEnabled: Boolean,
+    nowMillis: Long,
+    suppressionsByThreadKey: Map<String, UnansweredNudgeSuppression> = emptyMap(),
+): Map<String, UnansweredNudgeResult> {
+    if (!nudgesEnabled || threads.isEmpty()) return emptyMap()
+    val results = LinkedHashMap<String, UnansweredNudgeResult>()
+    for (thread in threads) {
+        if (!isThreadCandidateForUnansweredNudge(thread, nowMillis)) continue
+        val suppression = resolveThreadMetadataValue(thread, suppressionsByThreadKey)
+        val nudge =
+            UnansweredNudgeEvaluator.evaluateForThreadSummary(
+                summary = thread,
+                nowMillis = nowMillis,
+                nudgesEnabled = true,
+                suppression = suppression,
+            )
+        if (nudge != null) {
+            results[thread.threadKey] = nudge
+        }
+    }
+    return results
 }
 
 internal suspend fun evaluateInboxUnansweredNudges(

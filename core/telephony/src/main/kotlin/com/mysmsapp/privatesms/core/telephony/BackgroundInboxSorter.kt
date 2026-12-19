@@ -2037,6 +2037,8 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
             isPinned = input.triage?.isPinned == true,
             pinnedAtMillis = if (input.triage?.isPinned == true) input.triage.pinnedAtMillis else 0L,
             isArchived = input.triage?.isArchived == true,
+            latestMessageId = input.latestMessageId.takeIf { it.isNotBlank() && !it.endsWith(":0") },
+            isLatestMessageOutbound = input.isLatestMessageOutbound,
         )
     }
 
@@ -2146,6 +2148,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                         }
                     val smsType = c.getIntOrDefault(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
                     val isDraft = smsType == Telephony.Sms.MESSAGE_TYPE_DRAFT
+                    val isOutbound = isOutboundSmsType(smsType)
                     val readFlag = if (isDraft) true else c.getIntOrDefault(Telephony.Sms.READ, 1) != 0
                     val subId = c.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1)
                     currentBatch +=
@@ -2160,6 +2163,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             isMms = false,
                             mmsDownloadState = MmsDownloadState.NOT_APPLICABLE,
                             isDraft = isDraft,
+                            isOutbound = isOutbound,
                         )
                     matchedRows += 1
                     if (currentBatch.size >= pageSize) {
@@ -2195,6 +2199,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val messageSize: Long,
         val mmsType: Int,
         val status: Int,
+        val isOutbound: Boolean = false,
     )
 
     private fun queryMmsPageSafely(
@@ -2235,6 +2240,8 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     val messageSize = c.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L)
                     val mmsType = c.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
                     val status = c.getIntOrDefault(Telephony.Mms.STATUS, 0)
+                    val msgBox = c.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
+                    val isOutbound = isOutboundMmsBox(msgBox)
 
                     currentHeaders +=
                         RawMmsHeader(
@@ -2247,6 +2254,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                             messageSize = messageSize,
                             mmsType = mmsType,
                             status = status,
+                            isOutbound = isOutbound,
                         )
                     matchedRows += 1
                     if (currentHeaders.size >= pageSize) {
@@ -2329,6 +2337,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 subId = hdr.subId,
                 isMms = true,
                 mmsDownloadState = downloadState,
+                isOutbound = hdr.isOutbound,
             )
         }
     }
@@ -2587,6 +2596,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val threadKey: String,
         val threadId: Long,
         val latestMessageId: String,
+        val isLatestMessageOutbound: Boolean? = null,
         val rawSender: String,
         val snippet: String,
         val isMms: Boolean,
@@ -2643,6 +2653,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     subId = entity.subId,
                     isMms = entity.latestMessageIsMms,
                     mmsDownloadState = parseMmsDownloadState(entity.mmsDownloadState, entity.latestMessageIsMms),
+                    isOutbound = entity.latestMessageIsOutbound,
                 )
             persistedCategory = parseSmsCategory(entity.category)
             unreadCount = entity.unreadCount.coerceAtLeast(0)
@@ -2725,6 +2736,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 hasAutoPayNotice = hasAutoPay,
                 category = resolvedCategory.name,
                 updatedAtEpochMs = nowMs,
+                latestMessageIsOutbound = latest.isOutbound,
             )
         }
 
@@ -2783,6 +2795,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 threadKey = threadKey,
                 threadId = latest.threadId,
                 latestMessageId = if (latest.isMms) "mms:${latest.rowId}" else "sms:${latest.rowId}",
+                isLatestMessageOutbound = latest.isOutbound,
                 rawSender = rawSender,
                 snippet = latest.snippet,
                 isMms = latest.isMms,
@@ -2953,6 +2966,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val isMms: Boolean,
         val mmsDownloadState: MmsDownloadState,
         val isDraft: Boolean = false,
+        val isOutbound: Boolean? = null,
     ) {
         val groupingKey: String
             get() =
@@ -2994,6 +3008,17 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         private const val MMS_STATUS_DOWNLOADING = 129 // 0x81
         private const val MMS_STATUS_TRANSIENT_FAILURE = 130 // 0x82
         private const val MMS_STATUS_PERMANENT_FAILURE = 135 // 0x87
+
+        internal fun isOutboundSmsType(smsType: Int): Boolean =
+            smsType == Telephony.Sms.MESSAGE_TYPE_SENT ||
+                smsType == Telephony.Sms.MESSAGE_TYPE_OUTBOX ||
+                smsType == Telephony.Sms.MESSAGE_TYPE_FAILED ||
+                smsType == Telephony.Sms.MESSAGE_TYPE_QUEUED
+
+        internal fun isOutboundMmsBox(messageBox: Int): Boolean =
+            messageBox == Telephony.Mms.MESSAGE_BOX_SENT ||
+                messageBox == Telephony.Mms.MESSAGE_BOX_OUTBOX ||
+                messageBox == Telephony.Mms.MESSAGE_BOX_FAILED
 
         private val SMS_PROJECTION =
             arrayOf(

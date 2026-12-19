@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,6 +68,73 @@ class WaveG4aUnreadBadgesAndPreviewDensityTest {
             "Personal, more than 99 unread conversations",
             InboxUnreadBadgeCalculator.buildTabUnreadContentDescription("Personal", 142),
         )
+    }
+
+    @Test
+    fun `computeUnreadCountsSinglePass handles all tabs starred overrides archived and case-insensitive folders`() {
+        val threads =
+            listOf(
+                sampleThread("t1", SmsCategory.PERSONAL, unreadCount = 2, customFolder = " Work "),
+                sampleThread("t2", SmsCategory.GENERAL, unreadCount = 1, customFolder = "work"),
+                sampleThread("t3", SmsCategory.TRANSACTIONS, unreadCount = 3, customFolder = "   "),
+                sampleThread("t4", SmsCategory.PROMOTIONS, unreadCount = 1, isStarred = true, customFolder = "WORK"),
+                sampleThread("t5", SmsCategory.PERSONAL, unreadCount = 0, isStarred = true, customFolder = "Work"),
+                sampleThread("t6", SmsCategory.TRANSACTIONS, unreadCount = 5, isArchived = true, isStarred = true, customFolder = "Work"),
+            )
+
+        val singlePass =
+            InboxUnreadBadgeCalculator.computeUnreadCountsSinglePass(
+                threads = threads,
+                isThreadStarred = { it.isStarred || it.threadKey == "t3" },
+                normalizeFolderKey = { it.lowercase() },
+            )
+
+        // ALL_MESSAGES includes archived unread (t1, t2, t3, t4, t6) = 5
+        assertEquals(5, singlePass.byTab[InboxFilterTab.ALL_MESSAGES])
+        // PERSONAL includes PERSONAL + GENERAL non-archived unread (t1, t2) = 2
+        assertEquals(2, singlePass.byTab[InboxFilterTab.PERSONAL])
+        // TRANSACTIONS excludes archived t6 -> only t3 = 1
+        assertEquals(1, singlePass.byTab[InboxFilterTab.TRANSACTIONS])
+        // PROMOTIONS -> t4 = 1
+        assertEquals(1, singlePass.byTab[InboxFilterTab.PROMOTIONS])
+        // STARRED includes t4 (thread.isStarred) + t3 (predicate override), excludes read t5 & archived t6 = 2
+        assertEquals(2, singlePass.byTab[InboxFilterTab.STARRED])
+        // ARCHIVED -> t6 = 1
+        assertEquals(1, singlePass.byTab[InboxFilterTab.ARCHIVED])
+        // Custom folder "work" aggregates " Work ", "work", "WORK", ignores blank & archived & read -> 3
+        assertEquals(mapOf("work" to 3), singlePass.byCustomFolder)
+    }
+
+    @Test
+    fun `computeUnreadCountsSinglePass benchmarks 5000 threads and matches per-tab counts`() {
+        val categories =
+            arrayOf(SmsCategory.PERSONAL, SmsCategory.GENERAL, SmsCategory.TRANSACTIONS, SmsCategory.PROMOTIONS)
+        val folders = arrayOf(null, "Work", "work", "Family", "  ")
+        val threads =
+            List(5_000) { i ->
+                sampleThread(
+                    key = "thread:$i",
+                    category = categories[i % categories.size],
+                    unreadCount = if (i % 2 == 0) 1 else 0,
+                    isStarred = i % 7 == 0,
+                    isArchived = i % 11 == 0,
+                    customFolder = folders[i % folders.size],
+                )
+            }
+
+        val startNs = System.nanoTime()
+        val result =
+            InboxUnreadBadgeCalculator.computeUnreadCountsSinglePass(
+                threads = threads,
+                isThreadStarred = { it.isStarred },
+                normalizeFolderKey = { it.lowercase() },
+            )
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+
+        val byTab = InboxUnreadBadgeCalculator.computeUnreadCountsByTab(threads)
+        assertEquals(byTab, result.byTab)
+        assertEquals(2_500, result.byTab[InboxFilterTab.ALL_MESSAGES])
+        assertTrue("5,000-thread single-pass unread count should stay fast, elapsedMs=$elapsedMs", elapsedMs < 250.0)
     }
 
     @Test
