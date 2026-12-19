@@ -13,12 +13,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.ContactPage
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +32,8 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
+import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenu
+import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenuTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.QuickReplyTemplateStrip
 import com.mysmsapp.privatesms.core.designsystem.component.SignaturePreviewRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -122,6 +119,13 @@ internal fun ConversationReplyExtrasSection(
     }
 }
 
+private val ConversationAttachMenuTestTags =
+    AttachmentPickerMenuTestTags(
+        media = "conversation_attach_menu_media",
+        contact = "conversation_attach_menu_contact",
+        files = "conversation_attach_menu_files",
+    )
+
 @Composable
 internal fun ConversationAttachPickerMenu(
     expanded: Boolean,
@@ -131,72 +135,15 @@ internal fun ConversationAttachPickerMenu(
     onAttachContactClick: (() -> Unit)?,
     onAttachDocumentClick: (() -> Unit)?,
 ) {
-    DropdownMenu(
+    AttachmentPickerMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-    ) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.inbox_attach_menu_media)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Image,
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onDismissRequest()
-                (onAttachVisualMediaClick ?: onFallbackAttachClick).invoke()
-            },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("conversation_attach_menu_media"),
-        )
-        if (onAttachContactClick != null) {
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.inbox_attach_menu_contact)) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.ContactPage,
-                        contentDescription = null,
-                    )
-                },
-                onClick = {
-                    onDismissRequest()
-                    onAttachContactClick()
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("conversation_attach_menu_contact"),
-            )
-        }
-        DropdownMenuItem(
-            text = {
-                Text(
-                    if (onAttachContactClick != null) {
-                        stringResource(R.string.inbox_attach_menu_files)
-                    } else {
-                        stringResource(R.string.inbox_attach_menu_audio_contact)
-                    },
-                )
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.AttachFile,
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onDismissRequest()
-                (onAttachDocumentClick ?: onFallbackAttachClick).invoke()
-            },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("conversation_attach_menu_files"),
-        )
-    }
+        onFallbackAttachClick = onFallbackAttachClick,
+        onAttachVisualMediaClick = onAttachVisualMediaClick,
+        onAttachContactClick = onAttachContactClick,
+        onAttachDocumentClick = onAttachDocumentClick,
+        testTags = ConversationAttachMenuTestTags,
+    )
 }
 
 internal suspend fun resolveInboxContactVCardUri(

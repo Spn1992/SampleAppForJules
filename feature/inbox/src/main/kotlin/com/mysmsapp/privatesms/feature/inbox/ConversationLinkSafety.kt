@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -524,7 +523,7 @@ internal fun UrlSafetyConfirmationDialog(
             )
             Surface(
                 color = colors.surfaceContainerHigh,
-                shape = RoundedCornerShape(10.dp),
+                shape = MaterialTheme.shapes.small,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Text(
@@ -546,7 +545,7 @@ internal fun UrlSafetyConfirmationDialog(
                     for (warning in allWarnings) {
                         Surface(
                             color = colors.errorContainer,
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                         ) {
                             Text(
                                 text = warning,

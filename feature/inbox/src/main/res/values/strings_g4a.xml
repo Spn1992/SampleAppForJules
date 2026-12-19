@@ -1,6 +1,5 @@
 <resources>
     <!-- Feature 1: SMS tapback reactions -->
-    <string name="inbox_reaction_bar_label">Quick reactions</string>
     <string name="inbox_reaction_quick_button_cd">React with %1$s</string>
     <plurals name="inbox_reaction_chip_cd">
         <item quantity="one">%1$s reaction, 1 person. Tap to view details</item>
@@ -31,10 +30,6 @@
         <item quantity="one">%1$s, 1 unread conversation</item>
         <item quantity="other">%1$s, %2$d unread conversations</item>
     </plurals>
-    <string name="inbox_tab_unread_overflow_cd">%1$s, more than 99 unread conversations</string>
-    <string name="inbox_preview_density_compact">Compact (1 line)</string>
-    <string name="inbox_preview_density_balanced">Balanced (2 lines)</string>
-    <string name="inbox_preview_density_comfortable">Comfortable (3 lines)</string>
 
     <!-- Feature 4: Group chat rename -->
     <string name="inbox_menu_rename_group">Rename group</string>
