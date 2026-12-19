@@ -200,6 +200,12 @@
     <string name="recent_otps_copy_cd">Copy verification code from %1$s</string>
     <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated action_copy label. -->
     <string name="recent_otps_expired_copy_cd">Copy, expired verification code from %1$s</string>
+    <string name="recent_otps_mark_read_cd">Mark OTP from %1$s as read</string>
+    <string name="recent_otps_delete_cd">Delete OTP from %1$s</string>
+    <string name="recent_otps_open_thread_label">Open conversation</string>
+    <string name="recent_otps_open_thread_cd">Open OTP conversation from %1$s</string>
+    <string name="inbox_sim_filter_all">All SIMs</string>
+    <string name="inbox_sim_filter_row_cd">Filter conversations by SIM card</string>
 
     <!-- Pre-lock Vault PIN gate -->
     <string name="vault_biometric_title">Unlock Private Vault</string>

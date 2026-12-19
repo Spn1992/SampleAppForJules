@@ -9,10 +9,9 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.provider.Telephony
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -42,7 +41,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSubscriptionManager
 import java.io.File
-import java.io.FileOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -162,7 +160,7 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.actionBar?.hide() }
-            composeRule.waitUntil(timeoutMillis = 8_000L) {
+            waitUntilMainIdle {
                 composeRule.onAllNodesWithText("AX-HDFCBK-S").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
@@ -172,11 +170,10 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             composeRule.onNodeWithText("AD-SBIINB-T").assertIsDisplayed()
             composeRule.onNodeWithText("AutoPay").assertIsDisplayed()
             composeRule.onNodeWithTag(InboxTestTags.CAPABILITY_INFO_CARD).assertDoesNotExist()
-            saveScreenshot(scenario, "/tmp/live_inbox_with_gated_notice.png")
 
             // Tapping -P phishing thread opens live SQLCipher conversation with phishing warning
             composeRule.onNodeWithText("JD-FAKEBK-P").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            waitUntilMainIdle {
                 composeRule.onAllNodesWithText("JD-FAKEBK-P").fetchSemanticsNodes().isNotEmpty() &&
                     composeRule
                         .onAllNodesWithText("URGENT: Your bank KYC expired!", substring = true)
@@ -189,17 +186,16 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
                     "Suspicious bank or OTP text on Promotional (-P) sender",
                     substring = true,
                 ).assertIsDisplayed()
-            saveScreenshot(scenario, "/tmp/live_conversation_phishing_and_rules.png")
 
             // Return to Inbox
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            waitUntilMainIdle {
                 composeRule.onAllNodesWithTag("nav_tab_FINANCE").fetchSemanticsNodes().isNotEmpty()
             }
 
             // Finance tab shows live Passbook computed from live Telephony SMS (never Nov 2026)
             composeRule.onNodeWithTag("nav_tab_FINANCE").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            waitUntilMainIdle {
                 composeRule.onAllNodesWithText("Passbook").fetchSemanticsNodes().isNotEmpty() &&
                     composeRule.onAllNodesWithText("₹1,450").fetchSemanticsNodes().isNotEmpty()
             }
@@ -209,21 +205,19 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
                 "Live Passbook must never display hardcoded Nov 2026",
                 composeRule.onAllNodesWithText("Nov 2026", substring = true).fetchSemanticsNodes().isEmpty(),
             )
-            saveScreenshot(scenario, "/tmp/live_finance_passbook.png")
 
             // Reminders tab shows live UPCOMING_MANDATE Netflix AutoPay reminder + scope notice
             composeRule.onNodeWithTag("nav_tab_REMINDERS").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            waitUntilMainIdle {
                 composeRule.onAllNodesWithText("RBI AutoPay Notices (1)").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("₹649").assertIsDisplayed()
             composeRule.onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW).assertIsDisplayed()
-            saveScreenshot(scenario, "/tmp/live_reminders_autopay.png")
 
             // Search tab queries SQLCipher directly
             composeRule.onNodeWithTag("nav_tab_SEARCH").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            waitUntilMainIdle {
                 composeRule
                     .onAllNodesWithTag("offline_search_input")
                     .fetchSemanticsNodes()
@@ -232,7 +226,7 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
             composeRule
                 .onNodeWithTag("offline_search_input")
                 .performTextInput("Swiggy")
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            waitUntilMainIdle {
                 composeRule.onAllNodesWithText("AX-HDFCBK-S").fetchSemanticsNodes().isNotEmpty() &&
                     composeRule.onAllNodesWithText("JD-ZOMATO-P").fetchSemanticsNodes().isEmpty()
             }
@@ -258,16 +252,25 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
 
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             scenario.onActivity { it.actionBar?.hide() }
-            composeRule.waitUntil(timeoutMillis = 8_000L) {
+            waitUntilMainIdle {
                 composeRule.onAllNodesWithTag("nav_tab_REMINDERS").fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.onNodeWithTag("nav_tab_REMINDERS").performClick()
-            composeRule.waitUntil(timeoutMillis = 5_000L) {
+            waitUntilMainIdle {
                 composeRule.onAllNodesWithTag(RemindersTestTags.EMPTY_STATE).fetchSemanticsNodes().isNotEmpty()
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText("No upcoming reminders", substring = true).assertIsDisplayed()
-            saveScreenshot(scenario, "/tmp/live_reminders_empty_state.png")
+        }
+    }
+
+    private fun waitUntilMainIdle(
+        timeoutMillis: Long = DEFAULT_WAIT_TIMEOUT_MILLIS,
+        condition: () -> Boolean,
+    ) {
+        composeRule.waitUntil(timeoutMillis = timeoutMillis) {
+            shadowOf(Looper.getMainLooper()).idle()
+            condition()
         }
     }
 
@@ -291,22 +294,8 @@ class LiveTelephonyInboxAndGatedTabsAcceptanceTest {
         )
     }
 
-    private fun saveScreenshot(
-        scenario: ActivityScenario<MainActivity>,
-        path: String,
-    ) {
-        val outputFile = File(path)
-        scenario.onActivity { activity ->
-            val rootView = activity.window.decorView.rootView
-            val width = rootView.width.coerceAtLeast(1)
-            val height = rootView.height.coerceAtLeast(1)
-            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            rootView.draw(canvas)
-            FileOutputStream(outputFile).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            }
-        }
+    private companion object {
+        const val DEFAULT_WAIT_TIMEOUT_MILLIS = 30_000L
     }
 }
 

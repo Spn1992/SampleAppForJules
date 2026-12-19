@@ -414,6 +414,8 @@ internal fun InboxMoveToBottomSheet(
     targetThreads: List<InboxThreadSummary>,
     onDismiss: () -> Unit,
     onConfirmMove: (destination: SmsCategory, scope: RuleScope) -> Unit,
+    customFolders: List<String> = emptyList(),
+    onConfirmMoveToCustomFolder: ((destination: SmsCategory, scope: RuleScope, customFolderName: String?) -> Unit)? = null,
 ) {
     if (targetThreads.isEmpty()) return
     val initialCategory =
@@ -424,7 +426,16 @@ internal fun InboxMoveToBottomSheet(
                 else -> SmsCategory.TRANSACTIONS
             }
         }
+    val normalizedCustomFolders =
+        remember(customFolders) {
+            val seen = LinkedHashSet<String>()
+            customFolders.mapNotNull { raw ->
+                val trimmed = raw.trim()
+                if (trimmed.isNotEmpty() && seen.add(trimmed.lowercase())) trimmed else null
+            }
+        }
     var selectedCategory by remember(targetThreads) { mutableStateOf(initialCategory) }
+    var selectedCustomFolder by remember(targetThreads) { mutableStateOf<String?>(null) }
     var selectedScope by remember(targetThreads) { mutableStateOf(RuleScope.SIMILAR_MESSAGES) }
 
     val targetLabel =
@@ -487,53 +498,30 @@ internal fun InboxMoveToBottomSheet(
                     SmsCategory.TRANSACTIONS,
                     SmsCategory.PROMOTIONS,
                 ).forEach { category ->
-                    val isSelected = selectedCategory == category
-                    Surface(
-                        modifier =
-                            Modifier
-                                .widthIn(min = 88.dp)
-                                .heightIn(min = 48.dp)
-                                .clip(MaterialTheme.shapes.medium)
-                                .selectable(
-                                    selected = isSelected,
-                                    role = Role.RadioButton,
-                                    onClick = { selectedCategory = category },
-                                ).testTag(InboxTestTags.moveToCategoryOption(category)),
-                        shape = MaterialTheme.shapes.medium,
-                        color =
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                        border =
-                            if (isSelected) {
-                                null
-                            } else {
-                                BorderStroke(1.dp, extended.controlBorder)
-                            },
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = category.displayName,
-                                style =
-                                    MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    ),
-                                color =
-                                    if (isSelected) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
+                    val isSelected = selectedCustomFolder == null && selectedCategory == category
+                    MoveToDestinationOptionChip(
+                        label = category.displayName,
+                        isSelected = isSelected,
+                        onClick = {
+                            selectedCategory = category
+                            selectedCustomFolder = null
+                        },
+                        modifier = Modifier.testTag(InboxTestTags.moveToCategoryOption(category)),
+                    )
+                }
+                normalizedCustomFolders.forEach { folderName ->
+                    val isSelected =
+                        selectedCategory == SmsCategory.CUSTOM_FOLDER &&
+                            selectedCustomFolder.equals(folderName, ignoreCase = true)
+                    MoveToDestinationOptionChip(
+                        label = folderName,
+                        isSelected = isSelected,
+                        onClick = {
+                            selectedCategory = SmsCategory.CUSTOM_FOLDER
+                            selectedCustomFolder = folderName
+                        },
+                        modifier = Modifier.testTag(InboxTestTags.moveToCustomFolderOption(folderName)),
+                    )
                 }
             }
 
@@ -588,7 +576,13 @@ internal fun InboxMoveToBottomSheet(
                     )
                 }
                 Button(
-                    onClick = { onConfirmMove(selectedCategory, selectedScope) },
+                    onClick = {
+                        if (onConfirmMoveToCustomFolder != null) {
+                            onConfirmMoveToCustomFolder(selectedCategory, selectedScope, selectedCustomFolder)
+                        } else {
+                            onConfirmMove(selectedCategory, selectedScope)
+                        }
+                    },
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
@@ -608,6 +602,62 @@ internal fun InboxMoveToBottomSheet(
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun MoveToDestinationOptionChip(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    Surface(
+        modifier =
+            modifier
+                .widthIn(min = 88.dp)
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.medium)
+                .selectable(
+                    selected = isSelected,
+                    role = Role.RadioButton,
+                    onClick = onClick,
+                ),
+        shape = MaterialTheme.shapes.medium,
+        color =
+            if (isSelected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerLow
+            },
+        border =
+            if (isSelected) {
+                null
+            } else {
+                BorderStroke(1.dp, extended.controlBorder)
+            },
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style =
+                    MaterialTheme.typography.labelMedium.copy(
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                color =
+                    if (isSelected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

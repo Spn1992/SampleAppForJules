@@ -9,9 +9,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
+import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import com.mysmsapp.privatesms.feature.settings.ChatFontSizeOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -174,3 +178,45 @@ internal fun copyConversationMessageToClipboard(
         isSensitive = isOtp,
         autoClearDelaySeconds = if (isOtp) otpClipboardAutoClearSeconds.coerceAtLeast(0) else 0,
     )
+
+/**
+ * Reconciles `vaulted_thread_rule` rows against remaining `VAULT_OWNED` messages after leaving
+ * Vault & Recycle Bin so any thread that was unvaulted (even if Android assigned a new thread ID
+ * on restore) has its stale vaulted-thread rule removed via [InboxMessagesRepository].
+ */
+internal suspend fun cleanupOrphanedVaultedThreadRules(
+    vaultTrashDao: VaultTrashDao,
+    inboxMessagesRepository: InboxMessagesRepository,
+): Int {
+    val vaultedRules = vaultTrashDao.getAllVaultedThreads()
+    if (vaultedRules.isEmpty()) return 0
+    val remainingVaultMessages = vaultTrashDao.getMessagesByState(MessageStorageState.VAULT_OWNED)
+    val activeVaultThreadIds = remainingVaultMessages.mapTo(mutableSetOf()) { it.threadId }
+    val activeVaultAddresses =
+        remainingVaultMessages
+            .mapNotNull { message ->
+                val trimmed = message.address.trim()
+                trimmed.takeIf { it.isNotEmpty() }?.let(SenderAddressNormalizer.DEFAULT::normalize)
+            }.toSet()
+    var cleanedCount = 0
+    for (rule in vaultedRules) {
+        val ruleKey = rule.normalizedAddressKey.trim()
+        val normalizedRuleKey =
+            if (ruleKey.isNotEmpty()) {
+                SenderAddressNormalizer.DEFAULT.normalize(ruleKey)
+            } else {
+                ""
+            }
+        val stillHasVaultedMessages =
+            rule.threadId in activeVaultThreadIds ||
+                (normalizedRuleKey.isNotEmpty() && normalizedRuleKey in activeVaultAddresses)
+        if (!stillHasVaultedMessages) {
+            cleanedCount +=
+                inboxMessagesRepository.cleanupVaultedThreadRulesForUnvaultedThread(
+                    originalThreadId = rule.threadId,
+                    senderAddress = ruleKey.ifEmpty { null },
+                )
+        }
+    }
+    return cleanedCount
+}

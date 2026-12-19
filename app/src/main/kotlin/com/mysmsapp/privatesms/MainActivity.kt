@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.provider.Telephony
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -100,6 +101,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -183,6 +185,7 @@ import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -199,6 +202,8 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
@@ -360,10 +365,16 @@ object InboxTestTags {
     const val DEVICE_INTEGRITY_DISMISS_BUTTON = "device_integrity_dismiss_button"
     const val MARK_ALL_READ_BUTTON = "inbox_mark_all_read_button"
     const val ARCHIVED_CHATS_ENTRY = "inbox_archived_chats_entry"
+    const val SIM_FILTER_ROW = "inbox_sim_filter_row"
+    const val SIM_FILTER_ALL = "inbox_sim_filter_all"
 
     fun filterChip(tab: InboxFilterTab): String = "inbox_filter_chip_${tab.name.lowercase()}"
 
     fun customFolderChip(folderName: String): String = "inbox_custom_folder_chip_${folderName.trim().lowercase()}"
+
+    fun simFilterChip(subscriptionId: Int): String = "inbox_sim_filter_$subscriptionId"
+
+    fun simBadge(threadKey: String): String = "inbox_sim_badge_$threadKey"
 
     fun threadRow(threadKey: String): String = "inbox_thread_$threadKey"
 
@@ -391,6 +402,8 @@ object InboxTestTags {
     fun muteIndicator(threadKey: String): String = "inbox_mute_indicator_$threadKey"
 
     fun moveToCategoryOption(category: SmsCategory): String = "inbox_move_to_category_${category.name.lowercase()}"
+
+    fun moveToCustomFolderOption(folderName: String): String = "inbox_move_to_custom_folder_${folderName.trim().lowercase()}"
 
     fun retryMmsBadge(threadKey: String): String = "inbox_retry_mms_badge_$threadKey"
 }
@@ -509,6 +522,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var otpClipboardAutoClearPreferencesStore: Lazy<OtpClipboardAutoClearPreferencesStore>
+
+    @Inject
+    lateinit var activeSimProvider: Lazy<ActiveSimProvider>
 
     private val lastScheduleReconcileEpochMs = AtomicLong(0L)
     private val resumeSyncCoordinator = ResumeSyncCoordinator(RESUME_RECONCILE_MIN_INTERVAL_MS)
@@ -995,6 +1011,26 @@ class MainActivity : FragmentActivity() {
                                             .get()
                                             .refreshContactDisplayTitlesIfNeeded(force = permChanged)
                                     }
+                                }
+                            }
+                        }
+                        onPauseOrDispose { }
+                    }
+
+                    var availableSims by remember { mutableStateOf<List<ActiveSimSlot>>(emptyList()) }
+                    var selectedSimSubscriptionId by rememberSaveable { mutableStateOf<Int?>(null) }
+                    LifecycleResumeEffect(activeSimProvider) {
+                        preLockScope.launch(Dispatchers.IO) {
+                            val sims =
+                                runCatchingNonCancellation {
+                                    activeSimProvider.get().getActiveSims()
+                                }.getOrDefault(emptyList())
+                            withContext(Dispatchers.Main) {
+                                availableSims = sims
+                                if (selectedSimSubscriptionId != null &&
+                                    sims.none { it.subscriptionId == selectedSimSubscriptionId }
+                                ) {
+                                    selectedSimSubscriptionId = null
                                 }
                             }
                         }
@@ -1495,10 +1531,33 @@ class MainActivity : FragmentActivity() {
                                             )
                                         },
                                         highlightedAllMessagesContent = { smsId ->
+                                            val movePassbookRecordsToTrash: (List<PassbookSmsRecord>) -> Unit = { records ->
+                                                val messageIds = records.map { it.smsId }.distinct()
+                                                if (messageIds.isNotEmpty()) {
+                                                    preLockScope.launch(Dispatchers.IO) {
+                                                        val movedMetaIds =
+                                                            runCatchingNonCancellation {
+                                                                moveMessagesToTrashBatch(messageIds)
+                                                                    .values
+                                                                    .flatten()
+                                                                    .distinct()
+                                                            }.getOrDefault(emptyList())
+                                                        if (movedMetaIds.isNotEmpty()) {
+                                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                            withContext(Dispatchers.Main) {
+                                                                showTrashUndoSnackbar(movedMetaIds)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
                                             HighlightedAllMessagesSection(
                                                 highlightedSmsId = smsId,
                                                 contactsResolver = contactsResolver,
+                                                availableSims = availableSims,
                                                 onBackToInbox = { highlightedSmsId = null },
+                                                onEmptySpam = movePassbookRecordsToTrash,
+                                                onBulkDeleteMessages = movePassbookRecordsToTrash,
                                                 onOpenHighlightedMessage = { sender, messageId ->
                                                     navController.navigate(
                                                         AppRoutes.conversationRoute(
@@ -1537,7 +1596,95 @@ class MainActivity : FragmentActivity() {
                                                 autoClearDelaySeconds = otpClipboardAutoClearSeconds,
                                             )
                                             showInboxStatus(getString(R.string.inbox_feedback_code_copied))
+                                            if (otpItem.isUnread && smsRoleController.isSmsRoleHeld()) {
+                                                preLockScope.launch(Dispatchers.IO) {
+                                                    runCatchingNonCancellation {
+                                                        telephonyThreadRepository.get().markThreadAsRead(
+                                                            threadId = otpItem.threadId,
+                                                            fallbackAddress = otpItem.senderAddress,
+                                                        )
+                                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                    }
+                                                }
+                                            }
                                         },
+                                        onMarkRecentOtpRead = { otpItem ->
+                                            if (!smsRoleController.isSmsRoleHeld()) {
+                                                isRoleHeld = false
+                                                showInboxStatus(
+                                                    message = getString(R.string.inbox_feedback_read_role_required),
+                                                    isError = true,
+                                                    actionLabel = getString(R.string.action_set_default_sms),
+                                                    action = ::requestDefaultSmsRoleInline,
+                                                )
+                                            } else {
+                                                preLockScope.launch(Dispatchers.IO) {
+                                                    val updated =
+                                                        runCatchingNonCancellation {
+                                                            val count =
+                                                                telephonyThreadRepository.get().markThreadAsRead(
+                                                                    threadId = otpItem.threadId,
+                                                                    fallbackAddress = otpItem.senderAddress,
+                                                                )
+                                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                            count
+                                                        }.getOrNull()
+                                                    withContext(Dispatchers.Main) {
+                                                        if (updated == null) {
+                                                            showInboxStatus(
+                                                                message = getString(R.string.inbox_feedback_update_conversations_failed),
+                                                                isError = true,
+                                                            )
+                                                        } else {
+                                                            showInboxStatus(
+                                                                resources.getQuantityString(
+                                                                    R.plurals.inbox_feedback_marked_read,
+                                                                    1,
+                                                                    1,
+                                                                ),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onDeleteRecentOtp = { otpItem ->
+                                            preLockScope.launch(Dispatchers.IO) {
+                                                val result =
+                                                    runCatchingNonCancellation {
+                                                        transitionSenderInVaultTrash(
+                                                            senderAddress = otpItem.senderAddress,
+                                                            threadId = otpItem.threadId,
+                                                            moveToTrash = true,
+                                                        )
+                                                    }
+                                                withContext(Dispatchers.Main) {
+                                                    val movedIds = result.getOrNull()
+                                                    if (movedIds == null) {
+                                                        showInboxStatus(
+                                                            message = getString(R.string.inbox_feedback_move_trash_failed),
+                                                            isError = true,
+                                                        )
+                                                    } else {
+                                                        clearInboxStatus()
+                                                        showTrashUndoSnackbar(movedIds)
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onOpenRecentOtpThread = { otpItem ->
+                                            navController.navigate(
+                                                AppRoutes.conversationRoute(
+                                                    senderAddress = otpItem.senderAddress.ifBlank { otpItem.senderTitle },
+                                                    threadId = otpItem.threadId,
+                                                ),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        },
+                                        availableSims = availableSims,
+                                        selectedSimSubscriptionId = selectedSimSubscriptionId,
+                                        onSelectSimFilter = { selectedSimSubscriptionId = it },
                                         otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                         otpExpiryMinutes = otpExpiryMinutes,
                                         onOtpExpiryMinutesChange = { minutes ->
@@ -1898,7 +2045,7 @@ class MainActivity : FragmentActivity() {
                                         onMoveThreadsToCategory = { targetThreads, destination, scope ->
                                             resumeScope.launch(Dispatchers.IO) {
                                                 val result =
-                                                    runCatching {
+                                                    runCatchingNonCancellation {
                                                         applyInboxMoveRule(
                                                             threads = targetThreads,
                                                             destination = destination,
@@ -1919,6 +2066,40 @@ class MainActivity : FragmentActivity() {
                                                                     targetThreads.size,
                                                                     targetThreads.size,
                                                                     destination.displayName,
+                                                                ),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onMoveThreadsToCustomFolder = { targetThreads, destination, scope, customFolderName ->
+                                            resumeScope.launch(Dispatchers.IO) {
+                                                val result =
+                                                    runCatchingNonCancellation {
+                                                        applyInboxMoveRule(
+                                                            threads = targetThreads,
+                                                            destination = destination,
+                                                            scope = scope,
+                                                            customFolderName = customFolderName,
+                                                        )
+                                                    }
+                                                withContext(Dispatchers.Main) {
+                                                    if (result.isFailure) {
+                                                        showInboxStatus(
+                                                            message = getString(R.string.inbox_feedback_move_rule_failed),
+                                                            isError = true,
+                                                        )
+                                                    } else {
+                                                        val destinationLabel =
+                                                            customFolderName?.trim()?.takeIf { it.isNotEmpty() }
+                                                                ?: destination.displayName
+                                                        showInboxStatus(
+                                                            message =
+                                                                resources.getQuantityString(
+                                                                    R.plurals.inbox_feedback_moved_category,
+                                                                    targetThreads.size,
+                                                                    targetThreads.size,
+                                                                    destinationLabel,
                                                                 ),
                                                         )
                                                     }
@@ -2471,6 +2652,59 @@ class MainActivity : FragmentActivity() {
                                             onCloseThreadGallery = conversationViewModel::closeThreadGallery,
                                             onJumpToMessageFromGallery = conversationViewModel::jumpToMessageFromGallery,
                                             onToggleSimpleCharacters = conversationViewModel::setSimpleCharactersEnabled,
+                                            onReportNotSpam = { conversationViewModel.reportNotSpam() },
+                                            onSnoozeChat = { preset -> conversationViewModel.snoozeChat(preset) },
+                                            onClearChatSnooze = { conversationViewModel.clearChatSnooze() },
+                                            onScheduleRemindMe = { message, preset ->
+                                                conversationViewModel.scheduleRemindMe(message, preset)
+                                            },
+                                            onEmptySpam = {
+                                                conversationViewModel.emptySpamMessages { spamMessages ->
+                                                    val messageIds = spamMessages.map { it.sms.messageId }
+                                                    val batchTrashJob =
+                                                        preLockScope.async(Dispatchers.IO) {
+                                                            moveMessagesToTrashBatch(messageIds)
+                                                        }
+                                                    spamMessages.forEach { msg ->
+                                                        trashedMetaIdsByMessageId[msg.sms.messageId] =
+                                                            preLockScope.async(Dispatchers.IO) {
+                                                                batchTrashJob.await()[msg.sms.messageId].orEmpty()
+                                                            }
+                                                    }
+                                                }
+                                            },
+                                            onSetCustomScheduleEpochMillis = { epochMillis ->
+                                                conversationViewModel.onSetCustomScheduleEpochMillis(epochMillis)
+                                            },
+                                            onEditScheduledMessage = { uuid, body, scheduledAtEpochMillis ->
+                                                conversationViewModel.onEditScheduledMessage(
+                                                    scheduleUuid = uuid,
+                                                    updatedBody = body,
+                                                    updatedEpochMillis = scheduledAtEpochMillis,
+                                                )
+                                            },
+                                            onSendScheduledMessageNow = { uuid ->
+                                                conversationViewModel.onSendScheduledMessageNow(uuid)
+                                            },
+                                            onCancelScheduledMessage = { uuid ->
+                                                conversationViewModel.onCancelScheduledMessage(uuid)
+                                            },
+                                            onToggleMuteChat = { muted -> conversationViewModel.setChatMuted(muted) },
+                                            onSelectNotificationMode = { mode ->
+                                                conversationViewModel.setChatNotificationMode(mode)
+                                            },
+                                            onOpenSystemNotificationSettings = {
+                                                runCatching {
+                                                    startActivity(
+                                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                                            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                                        },
+                                                    )
+                                                }
+                                            },
+                                            onSelectChatThemeColor = { themeColor ->
+                                                conversationViewModel.setChatThemeColor(themeColor)
+                                            },
                                             chatFontScale = effectiveChatFontScale,
                                             onChatFontScaleChanged = { scale ->
                                                 hasLocalChatFontPinch = true
@@ -2622,6 +2856,15 @@ class MainActivity : FragmentActivity() {
                                         onDispose {
                                             isVaultRouteActive = false
                                             authSessionManager.lockVaultSession()
+                                            preLockScope.launch(Dispatchers.IO) {
+                                                runCatchingNonCancellation {
+                                                    cleanupOrphanedVaultedThreadRules(
+                                                        vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
+                                                        inboxMessagesRepository = inboxMessagesRepository.get(),
+                                                    )
+                                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                }
+                                            }
                                         }
                                     }
                                     VaultAndRecycleBinStatefulRoute(
@@ -3119,6 +3362,7 @@ class MainActivity : FragmentActivity() {
         threads: List<InboxThreadSummary>,
         destination: SmsCategory,
         scope: RuleScope,
+        customFolderName: String? = null,
     ) {
         if (threads.isEmpty()) return
         val repo = scopedInboxRepository.get()
@@ -3140,6 +3384,7 @@ class MainActivity : FragmentActivity() {
                 targetCategory = destination,
                 scope = scope,
                 nowEpochMs = now,
+                customFolderName = customFolderName,
             )
         }
         backgroundInboxSorter.refreshInboxIfAuthorized()
@@ -3324,6 +3569,9 @@ internal fun HighlightedAllMessagesSection(
     onBackToInbox: () -> Unit,
     onOpenHighlightedMessage: (String, String) -> Unit = { _, _ -> },
     contactsResolver: ContactsResolver = EmptyContactsResolver,
+    availableSims: List<ActiveSimSlot> = emptyList(),
+    onEmptySpam: ((List<PassbookSmsRecord>) -> Unit)? = null,
+    onBulkDeleteMessages: ((List<PassbookSmsRecord>) -> Unit)? = null,
     passbookViewModel: PassbookViewModel = hiltViewModel(),
 ) {
     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
@@ -3424,6 +3672,9 @@ internal fun HighlightedAllMessagesSection(
                 messages = passbookState.messages,
                 highlightedSmsId = highlightedSmsId,
                 resolvedDisplayNamesByAddress = resolvedDisplayNamesByAddress,
+                availableSims = availableSims,
+                onEmptySpam = onEmptySpam,
+                onBulkDeleteMessages = onBulkDeleteMessages,
                 onMessageClick = { record ->
                     onOpenHighlightedMessage(record.senderAddress, record.smsId)
                 },
@@ -3479,9 +3730,17 @@ internal fun MainWorkspaceShell(
     onToggleReadThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onMarkAllRead: (List<InboxThreadSummary>) -> Unit = { targets -> onToggleReadThreads(targets, true) },
     onMoveThreadsToCategory: (List<InboxThreadSummary>, SmsCategory, RuleScope) -> Unit = { _, _, _ -> },
+    onMoveThreadsToCustomFolder: (List<InboxThreadSummary>, SmsCategory, RuleScope, String?) -> Unit =
+        { targets, destination, scope, _ -> onMoveThreadsToCategory(targets, destination, scope) },
     retryingMmsThreadKeys: Set<String> = emptySet(),
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
     onCopyRecentOtp: (RecentOtpItem) -> Unit = {},
+    onMarkRecentOtpRead: ((RecentOtpItem) -> Unit)? = null,
+    onDeleteRecentOtp: ((RecentOtpItem) -> Unit)? = null,
+    onOpenRecentOtpThread: ((RecentOtpItem) -> Unit)? = null,
+    availableSims: List<ActiveSimSlot> = emptyList(),
+    selectedSimSubscriptionId: Int? = null,
+    onSelectSimFilter: ((Int?) -> Unit)? = null,
     otpClipboardAutoClearSeconds: Int = 0,
     otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
@@ -3558,9 +3817,16 @@ internal fun MainWorkspaceShell(
                                 onToggleReadThreads = onToggleReadThreads,
                                 onMarkAllRead = onMarkAllRead,
                                 onMoveThreadsToCategory = onMoveThreadsToCategory,
+                                onMoveThreadsToCustomFolder = onMoveThreadsToCustomFolder,
                                 retryingMmsThreadKeys = retryingMmsThreadKeys,
                                 onRetryMmsClick = onRetryMmsClick,
                                 onCopyRecentOtp = onCopyRecentOtp,
+                                onMarkRecentOtpRead = onMarkRecentOtpRead,
+                                onDeleteRecentOtp = onDeleteRecentOtp,
+                                onOpenRecentOtpThread = onOpenRecentOtpThread,
+                                availableSims = availableSims,
+                                selectedSimSubscriptionId = selectedSimSubscriptionId,
+                                onSelectSimFilter = onSelectSimFilter,
                                 otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                 otpExpiryMinutes = otpExpiryMinutes,
                                 onOtpExpiryMinutesChange = onOtpExpiryMinutesChange,
@@ -3666,11 +3932,19 @@ fun InboxHomeScreen(
     onToggleReadThreads: (List<InboxThreadSummary>, Boolean) -> Unit = { _, _ -> },
     onMarkAllRead: (List<InboxThreadSummary>) -> Unit = { targets -> onToggleReadThreads(targets, true) },
     onMoveThreadsToCategory: (List<InboxThreadSummary>, SmsCategory, RuleScope) -> Unit = { _, _, _ -> },
+    onMoveThreadsToCustomFolder: (List<InboxThreadSummary>, SmsCategory, RuleScope, String?) -> Unit =
+        { targets, destination, scope, _ -> onMoveThreadsToCategory(targets, destination, scope) },
     retryingMmsThreadKeys: Set<String> = emptySet(),
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
     onOpenGuidedOffboarding: () -> Unit = { onOpenVaultAndRecycleBinClick?.invoke() },
     onRequestDefaultSmsRole: () -> Unit = onOpenSettingsClick,
     onCopyRecentOtp: ((RecentOtpItem) -> Unit)? = null,
+    onMarkRecentOtpRead: ((RecentOtpItem) -> Unit)? = null,
+    onDeleteRecentOtp: ((RecentOtpItem) -> Unit)? = null,
+    onOpenRecentOtpThread: ((RecentOtpItem) -> Unit)? = null,
+    availableSims: List<ActiveSimSlot> = emptyList(),
+    selectedSimSubscriptionId: Int? = null,
+    onSelectSimFilter: ((Int?) -> Unit)? = null,
     otpClipboardAutoClearSeconds: Int = 0,
     otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
@@ -3678,6 +3952,20 @@ fun InboxHomeScreen(
     modifier: Modifier = Modifier,
 ) {
     val inboxContext = LocalContext.current
+    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val subscriptionTints =
+        remember(inboxContext, availableSims) {
+            if (availableSims.size > 1) AppSimColorResolver.readSubscriptionTintMap(inboxContext) else emptyMap()
+        }
+    var localSelectedSimId by remember(availableSims) { mutableStateOf<Int?>(null) }
+    val activeSimFilterId = if (onSelectSimFilter != null) selectedSimSubscriptionId else localSelectedSimId
+    val handleSelectSimFilter: (Int?) -> Unit = { simId ->
+        if (onSelectSimFilter != null) {
+            onSelectSimFilter(simId)
+        } else {
+            localSelectedSimId = simId
+        }
+    }
     var selectedTab by rememberSaveable { mutableStateOf(defaultInboxTab) }
     var lastAppliedDefaultTab by rememberSaveable { mutableStateOf(defaultInboxTab) }
     var selectedCustomFolder by rememberSaveable { mutableStateOf<String?>(null) }
@@ -3717,41 +4005,57 @@ fun InboxHomeScreen(
     val effectiveStatusBanner = statusBannerMessage ?: localOtpCopiedBanner
 
     val tabMatchingUnreadThreads =
-        remember(threads, selectedTab, selectedCustomFolder, starredMessageIndex) {
+        remember(threads, selectedTab, selectedCustomFolder, starredMessageIndex, activeSimFilterId, availableSims) {
             val folder = selectedCustomFolder
-            if (folder != null) {
-                threads.filter { !it.isArchived && it.customFolderName.equals(folder, ignoreCase = true) && it.isUnread }
-            } else {
-                threads.filter {
-                    threadMatchesInboxFilter(
-                        thread = it,
-                        tab = selectedTab,
-                        unreadOnly = true,
-                        starredMessageIndex = starredMessageIndex,
-                    )
+            val baseMatches =
+                if (folder != null) {
+                    threads.filter { !it.isArchived && it.customFolderName.equals(folder, ignoreCase = true) && it.isUnread }
+                } else {
+                    threads.filter {
+                        threadMatchesInboxFilter(
+                            thread = it,
+                            tab = selectedTab,
+                            unreadOnly = true,
+                            starredMessageIndex = starredMessageIndex,
+                        )
+                    }
                 }
+            baseMatches.filter {
+                AppSimColorResolver.threadMatchesSimFilter(
+                    thread = it,
+                    selectedSimSubscriptionId = activeSimFilterId,
+                    availableSims = availableSims,
+                )
             }
         }
     val tabMatchingUnreadCount = tabMatchingUnreadThreads.size
     val archivedThreadCount = remember(threads) { threads.count { it.isArchived } }
     val visibleThreads =
-        remember(threads, selectedTab, selectedCustomFolder, unreadOnly, starredMessageIndex) {
+        remember(threads, selectedTab, selectedCustomFolder, unreadOnly, starredMessageIndex, activeSimFilterId, availableSims) {
             val folder = selectedCustomFolder
-            if (folder != null) {
-                threads.filter {
-                    !it.isArchived &&
-                        it.customFolderName.equals(folder, ignoreCase = true) &&
-                        (!unreadOnly || it.isUnread)
+            val baseMatches =
+                if (folder != null) {
+                    threads.filter {
+                        !it.isArchived &&
+                            it.customFolderName.equals(folder, ignoreCase = true) &&
+                            (!unreadOnly || it.isUnread)
+                    }
+                } else {
+                    threads.filter {
+                        threadMatchesInboxFilter(
+                            thread = it,
+                            tab = selectedTab,
+                            unreadOnly = unreadOnly,
+                            starredMessageIndex = starredMessageIndex,
+                        )
+                    }
                 }
-            } else {
-                threads.filter {
-                    threadMatchesInboxFilter(
-                        thread = it,
-                        tab = selectedTab,
-                        unreadOnly = unreadOnly,
-                        starredMessageIndex = starredMessageIndex,
-                    )
-                }
+            baseMatches.filter {
+                AppSimColorResolver.threadMatchesSimFilter(
+                    thread = it,
+                    selectedSimSubscriptionId = activeSimFilterId,
+                    availableSims = availableSims,
+                )
             }
         }
     val selectedThreads =
@@ -4206,6 +4510,16 @@ fun InboxHomeScreen(
                 }
             }
 
+            if (availableSims.size > 1) {
+                InboxDualSimFilterRow(
+                    availableSims = availableSims,
+                    selectedSimSubscriptionId = activeSimFilterId,
+                    subscriptionTints = subscriptionTints,
+                    isDarkTheme = isDarkTheme,
+                    onSelectSim = handleSelectSimFilter,
+                )
+            }
+
             if (!effectiveStatusBanner.isNullOrBlank()) {
                 val isErrorBanner = statusBannerIsError && !statusBannerMessage.isNullOrBlank()
                 val actionColor =
@@ -4334,6 +4648,36 @@ fun InboxHomeScreen(
                                         autoClearDelaySeconds = otpClipboardAutoClearSeconds,
                                     )
                                     localOtpCopiedBanner = otpCopiedMessage
+                                    if (otpItem.isUnread && isSmsRoleHeld) {
+                                        threads.firstOrNull { it.threadKey == otpItem.threadKey }?.let { match ->
+                                            onToggleReadThreads(listOf(match), true)
+                                        }
+                                    }
+                                }
+                            },
+                            onMarkOtpRead = { otpItem ->
+                                if (onMarkRecentOtpRead != null) {
+                                    onMarkRecentOtpRead(otpItem)
+                                } else {
+                                    threads.firstOrNull { it.threadKey == otpItem.threadKey }?.let { match ->
+                                        onToggleReadThreads(listOf(match), true)
+                                    }
+                                }
+                            },
+                            onDeleteOtp = { otpItem ->
+                                if (onDeleteRecentOtp != null) {
+                                    onDeleteRecentOtp(otpItem)
+                                } else {
+                                    threads.firstOrNull { it.threadKey == otpItem.threadKey }?.let { match ->
+                                        onMoveThreadsToTrash(listOf(match))
+                                    }
+                                }
+                            },
+                            onOpenOtpThread = { otpItem ->
+                                if (onOpenRecentOtpThread != null) {
+                                    onOpenRecentOtpThread(otpItem)
+                                } else {
+                                    threads.firstOrNull { it.threadKey == otpItem.threadKey }?.let(onOpenThreadClick)
                                 }
                             },
                             modifier = Modifier.padding(vertical = 4.dp),
@@ -4422,6 +4766,7 @@ fun InboxHomeScreen(
                                 selectedCustomFolder = null
                                 selectedTab = InboxFilterTab.ALL_MESSAGES
                                 unreadOnly = false
+                                handleSelectSimFilter(null)
                             },
                             modifier =
                                 Modifier
@@ -4467,6 +4812,8 @@ fun InboxHomeScreen(
                                 isSmsRoleHeld = isSmsRoleHeld,
                                 showOverflowMenu = !isSelectionMode,
                                 menuActions = rowMenuActions,
+                                availableSims = availableSims,
+                                subscriptionTints = subscriptionTints,
                                 onTriggerSwipeAction = { action -> triggerThreadAction(thread, action) },
                                 onClick = {
                                     if (isSelectionMode) {
@@ -4505,13 +4852,100 @@ fun InboxHomeScreen(
     if (moveToSheetThreads.isNotEmpty()) {
         InboxMoveToBottomSheet(
             targetThreads = moveToSheetThreads,
+            customFolders = effectiveCustomFolders,
             onDismiss = { moveToSheetThreads = emptyList() },
             onConfirmMove = { destination, scope ->
                 val targets = moveToSheetThreads
                 moveToSheetThreads = emptyList()
-                onMoveThreadsToCategory(targets, destination, scope)
+                onMoveThreadsToCustomFolder(targets, destination, scope, null)
+            },
+            onConfirmMoveToCustomFolder = { destination, scope, customFolderName ->
+                val targets = moveToSheetThreads
+                moveToSheetThreads = emptyList()
+                onMoveThreadsToCustomFolder(targets, destination, scope, customFolderName)
             },
         )
+    }
+}
+
+@Composable
+private fun InboxDualSimFilterRow(
+    availableSims: List<ActiveSimSlot>,
+    selectedSimSubscriptionId: Int?,
+    subscriptionTints: Map<Int, Int>,
+    isDarkTheme: Boolean,
+    onSelectSim: (Int?) -> Unit,
+) {
+    val rowDescription = stringResource(R.string.inbox_sim_filter_row_cd)
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 2.dp)
+                .selectableGroup()
+                .semantics { contentDescription = rowDescription }
+                .testTag(InboxTestTags.SIM_FILTER_ROW),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        InboxCategoryChip(
+            label = stringResource(R.string.inbox_sim_filter_all),
+            isSelected = selectedSimSubscriptionId == null,
+            onClick = { onSelectSim(null) },
+            modifier = Modifier.testTag(InboxTestTags.SIM_FILTER_ALL),
+        )
+        availableSims.forEach { sim ->
+            val isSelected = selectedSimSubscriptionId == sim.subscriptionId
+            val simColors =
+                AppSimColorResolver.resolveColorsForSim(
+                    sim = sim,
+                    subscriptionTints = subscriptionTints,
+                    isDarkTheme = isDarkTheme,
+                )
+            Surface(
+                shape = CircleShape,
+                color = if (isSelected) simColors.containerColor else MaterialTheme.colorScheme.surfaceContainerLow,
+                border =
+                    BorderStroke(
+                        width = if (isSelected) 1.5.dp else 1.dp,
+                        color = if (isSelected) simColors.borderColor else MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(CircleShape)
+                        .selectable(
+                            selected = isSelected,
+                            role = Role.RadioButton,
+                            onClick = {
+                                onSelectSim(if (isSelected) null else sim.subscriptionId)
+                            },
+                        ).testTag(InboxTestTags.simFilterChip(sim.subscriptionId)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier =
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(simColors.contentColor),
+                    )
+                    Text(
+                        text = sim.chipLabel,
+                        style =
+                            MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                        color = if (isSelected) simColors.contentColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -4741,6 +5175,8 @@ internal fun InboxThreadRow(
     isSmsRoleHeld: Boolean = true,
     showOverflowMenu: Boolean = false,
     menuActions: InboxThreadMenuActions = InboxThreadMenuActions(),
+    availableSims: List<ActiveSimSlot> = emptyList(),
+    subscriptionTints: Map<Int, Int> = emptyMap(),
     onTriggerSwipeAction: (InboxSwipeAction) -> Unit = {},
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -5150,11 +5586,19 @@ internal fun InboxThreadRow(
                         }
                     }
                     simBadgeLabel?.let { simLabel ->
+                        val simColors =
+                            AppSimColorResolver.resolveColorsForSimBadgeLabel(
+                                simBadgeLabel = simLabel,
+                                availableSims = availableSims,
+                                subscriptionTints = subscriptionTints,
+                                isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+                            )
                         InboxThreadBadge(
                             text = simLabel,
-                            backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
-                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            bold = false,
+                            backgroundColor = simColors?.containerColor ?: MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = simColors?.contentColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                            bold = simColors != null,
+                            modifier = Modifier.testTag(InboxTestTags.simBadge(thread.threadKey)),
                         )
                     }
                 }
