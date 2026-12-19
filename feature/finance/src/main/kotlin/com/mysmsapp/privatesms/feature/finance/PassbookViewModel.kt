@@ -861,10 +861,12 @@ class PassbookViewModel(
         }
     }
 
-    private fun startObservingLedger() {
+    private fun startObservingLedger(showLoading: Boolean = true) {
         val repo = repository ?: return
         ledgerLoadJob?.cancel()
-        _uiState.update { it.copy(isLoading = true, loadErrorMessage = null, loadErrorMessageRes = null) }
+        if (showLoading) {
+            _uiState.update { it.copy(isLoading = true, loadErrorMessage = null, loadErrorMessageRes = null) }
+        }
         ledgerLoadJob =
             viewModelScope.launch {
                 val persistedFlow =
@@ -891,7 +893,16 @@ class PassbookViewModel(
                         }
                     }.collectLatest { (startedGeneration, baseState) ->
                         if (startedGeneration == baseSummaryGeneration.get()) {
-                            baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
+                            val currentBase = baseSummaryFlow.value
+                            val isEquivalent =
+                                currentBase.isHydrated &&
+                                    currentBase.summary == baseState.summary &&
+                                    currentBase.referenceTimeMillis == baseState.referenceTimeMillis &&
+                                    currentBase.monthLabelOverride == baseState.monthLabelOverride &&
+                                    currentBase.overrides == baseState.overrides
+                            if (!isEquivalent) {
+                                baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
+                            }
                         }
                     }
             }
@@ -1226,7 +1237,7 @@ class PassbookViewModel(
         referenceTimeMillis: Long = timeConfigFlow.value.pinnedReferenceTimeMillis ?: System.currentTimeMillis(),
         monthLabelOverride: String? = timeConfigFlow.value.monthLabelOverride,
     ) {
-        timeConfigFlow.value =
+        val nextTimeConfig =
             LedgerTimeConfig(
                 pinnedReferenceTimeMillis = referenceTimeMillis,
                 monthLabelOverride = monthLabelOverride,
@@ -1242,6 +1253,9 @@ class PassbookViewModel(
                 )
             }
         repository?.let { repo ->
+            // Cancel any in-flight pre-ingest Room queries so stale empty snapshots cannot
+            // race ahead of or overwrite the freshly persisted ledger after ingestMessages returns.
+            ledgerLoadJob?.cancel()
             withContext(ioDispatcher) {
                 repo.persistComputedLedger(
                     messages = messages,
@@ -1258,6 +1272,7 @@ class PassbookViewModel(
                     overrides = overrides,
                 )
         }
+        timeConfigFlow.value = nextTimeConfig
         publishBaseSummaryWithLocalAdjustments(
             baseSummary = summary,
             referenceTimeMillis = referenceTimeMillis,
@@ -1265,6 +1280,9 @@ class PassbookViewModel(
             overrides = overrides,
             ingestedMessages = messages,
         )
+        if (repository != null) {
+            startObservingLedger(showLoading = false)
+        }
     }
 
     private suspend fun publishBaseSummaryWithLocalAdjustments(
