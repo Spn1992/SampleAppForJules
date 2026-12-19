@@ -73,7 +73,7 @@ class WaveENotificationsTest {
     }
 
     @Test
-    fun `unlocked SMS notification prefers senderDisplayName, attaches Block sender on non-OTP, and keeps lock-screen redacted`() {
+    fun `unlocked SMS notification prefers senderDisplayName, attaches Delete within 3-action budget, and keeps lock-screen redacted`() {
         val dispatcher = AndroidSmsNotificationDispatcher(context, privacyFilter)
         dispatcher.notifyIncomingSms(
             messageUri = Uri.parse("content://sms/inbox/42"),
@@ -104,12 +104,19 @@ class WaveENotificationsTest {
         assertEquals("+15551234567", contentIntent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
         assertEquals(19L, contentIntent.getLongExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, -1L))
 
-        val blockAction = notification.actions.firstOrNull { it.title?.toString() == "Block sender" }
-        assertNotNull("Expected Block sender action on non-OTP SMS notification", blockAction)
-        val blockShadow = shadowOf(blockAction!!.actionIntent)
-        assertTrue((blockShadow.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
-        assertEquals(NotificationActionContract.ACTION_BLOCK_SENDER, blockShadow.savedIntent.action)
-        assertEquals("+15551234567", blockShadow.savedIntent.getStringExtra(NotificationActionContract.EXTRA_SENDER))
+        val actionTitles = notification.actions.map { it.title?.toString() }
+        assertEquals(listOf("Reply", "Mark as read", "Delete"), actionTitles)
+        val deleteAction = notification.actions.first { it.title?.toString() == "Delete" }
+        assertEquals(NotificationCompat.Action.SEMANTIC_ACTION_DELETE, deleteAction.semanticAction)
+        val deleteShadow = shadowOf(deleteAction.actionIntent)
+        assertTrue((deleteShadow.flags and PendingIntent.FLAG_IMMUTABLE) != 0)
+        assertEquals(NotificationActionContract.ACTION_DELETE, deleteShadow.savedIntent.action)
+        assertEquals(
+            "content://sms/inbox/42",
+            deleteShadow.savedIntent.getStringExtra(NotificationActionContract.EXTRA_MESSAGE_URI),
+        )
+        assertEquals(19L, deleteShadow.savedIntent.getLongExtra(NotificationActionContract.EXTRA_THREAD_ID, -1L))
+        assertEquals("+15551234567", deleteShadow.savedIntent.getStringExtra(NotificationActionContract.EXTRA_SENDER))
     }
 
     @Test

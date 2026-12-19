@@ -41,6 +41,7 @@
     <!-- Notification action titles -->
     <string name="notification_action_reply">Reply</string>
     <string name="notification_action_mark_as_read">Mark as read</string>
+    <string name="notification_action_delete">Delete</string>
     <string name="notification_action_copy_otp">Copy OTP</string>
     <string name="notification_action_copy_and_delete">Copy &amp; Delete</string>
     <string name="notification_action_block_sender">Block sender</string>
