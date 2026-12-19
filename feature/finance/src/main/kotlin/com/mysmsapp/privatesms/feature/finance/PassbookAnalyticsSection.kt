@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -24,7 +23,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -222,10 +220,14 @@ private fun TopMerchantRow(
         } else {
             0f
         }
+    val merchantName =
+        item.merchantDisplayName.ifBlank {
+            stringResource(R.string.passbook_unknown_merchant)
+        }
     val rowCd =
         stringResource(
             R.string.passbook_insights_merchant_row_cd,
-            item.merchantDisplayName,
+            merchantName,
             amountText,
             item.sharePercent,
             item.transactionCount,
@@ -240,18 +242,17 @@ private fun TopMerchantRow(
                 },
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${index + 1}. ${item.merchantDisplayName} · $countText",
+                text = "${index + 1}. $merchantName · $countText",
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                modifier = Modifier.padding(end = 8.dp),
             )
             Text(
                 text = "$amountText (${item.sharePercent}%)",
@@ -336,10 +337,11 @@ internal fun PassbookSpendTrendsCard(
                                 },
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
                                 text = point.monthLabel,
@@ -355,6 +357,7 @@ internal fun PassbookSpendTrendsCard(
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant
                                     },
+                                modifier = Modifier.padding(end = 8.dp),
                             )
                             Text(
                                 text = amountText,
@@ -489,15 +492,19 @@ private fun RecurringBillRow(
         } else {
             stringResource(R.string.passbook_insights_recurring_paid_detail, dateLabel, categoryLabel)
         }
+    val merchantName =
+        item.merchantDisplayName.ifBlank {
+            stringResource(R.string.passbook_unknown_merchant)
+        }
     val rowCd =
         stringResource(
             R.string.passbook_insights_recurring_row_cd,
-            item.merchantDisplayName,
+            merchantName,
             amountText,
             statusLabel,
             detailText,
         )
-    Row(
+    FlowRow(
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -506,10 +513,11 @@ private fun RecurringBillRow(
                     contentDescription = rowCd
                 },
         horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier.weight(1f).padding(end = 8.dp),
+            modifier = Modifier.padding(end = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             FlowRow(
@@ -518,11 +526,9 @@ private fun RecurringBillRow(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = item.merchantDisplayName,
+                    text = merchantName,
                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 StateBadgePill(
                     text = statusLabel,
@@ -544,8 +550,6 @@ private fun RecurringBillRow(
                 text = detailText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         Text(

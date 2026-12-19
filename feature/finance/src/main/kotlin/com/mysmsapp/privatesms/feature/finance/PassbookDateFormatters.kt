@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import android.content.Context
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
@@ -62,17 +63,20 @@ internal object PassbookDateFormatters {
             .format(monthYearFormatter(locale))
 
     fun formatAsPerLastSms(
+        context: Context,
         epochMillis: Long,
         compactPrefix: Boolean = false,
         locale: Locale = Locale.getDefault(),
         zoneId: ZoneId = INDIA_ZONE,
     ): String {
         val dateText = formatDayMonth(epochMillis, locale = locale, zoneId = zoneId)
-        return if (compactPrefix) {
-            "as per SMS on $dateText"
-        } else {
-            "as per last SMS on $dateText"
-        }
+        val resId =
+            if (compactPrefix) {
+                R.string.passbook_as_per_sms_compact
+            } else {
+                R.string.passbook_as_per_last_sms
+            }
+        return context.getString(resId, dateText)
     }
 
     fun formatCashDate(

@@ -1,7 +1,10 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -10,17 +13,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.PrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
+import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,6 +46,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.IOException
+import java.time.YearMonth
+import java.time.ZonedDateTime
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -130,6 +149,275 @@ class PassbookCopyContrastAndReflowTest {
             )
         }
     }
+
+    @Test
+    fun manualCashDateSelectorField_reflowsWithoutClippingOrOverlapAt200PercentFontScaleOn320dpWidth() {
+        val originalLocale = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+        try {
+            val dec15Millis = ZonedDateTime.parse("2026-12-15T10:30:00+05:30").toInstant().toEpochMilli()
+            var pickerOpens = 0
+
+            composeRule.setContent {
+                val baseDensity = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                    MySmsTheme {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .width(320.dp)
+                                    .testTag("manual_cash_date_container"),
+                        ) {
+                            ManualCashDateSelectorField(
+                                selectedEpochMillis = dec15Millis,
+                                onOpenDatePicker = { pickerOpens++ },
+                            )
+                        }
+                    }
+                }
+            }
+
+            val containerBounds = composeRule.onNodeWithTag("manual_cash_date_container").getBoundsInRoot()
+            val buttonNode = composeRule.onNodeWithTag(PassbookManualCashTestTags.DATE_PICKER_BUTTON)
+            buttonNode.assertIsDisplayed()
+            val buttonBounds = buttonNode.getBoundsInRoot()
+            assertTrue(
+                "Expected date selector button height >= 48.dp, got ${buttonBounds.height}",
+                buttonBounds.height >= 48.dp,
+            )
+
+            val dateNode = composeRule.onNodeWithText("15 Dec 2026", useUnmergedTree = true)
+            val pickNode = composeRule.onNodeWithText("Pick date", useUnmergedTree = true)
+            dateNode.assertIsDisplayed()
+            pickNode.assertIsDisplayed()
+
+            val dateBounds = dateNode.getBoundsInRoot()
+            val pickBounds = pickNode.getBoundsInRoot()
+            assertFalse(
+                "Expected formatted date ($dateBounds) and Pick date ($pickBounds) not to overlap",
+                dateBounds.overlaps(pickBounds),
+            )
+            assertTrue(
+                "Expected formatted date right (${dateBounds.right}) to fit within container (${containerBounds.right})",
+                dateBounds.right <= containerBounds.right + 1.dp,
+            )
+            assertTrue(
+                "Expected Pick date right (${pickBounds.right}) to fit within container (${containerBounds.right})",
+                pickBounds.right <= containerBounds.right + 1.dp,
+            )
+
+            buttonNode.performClick()
+            assertEquals(1, pickerOpens)
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun manageAccountsSheet_reflowsCleanlyAt200PercentFontScaleOn320dpWidth() {
+        val account =
+            FinancialAccountRef(
+                accountId = "hdfc_1234",
+                institution = "HDFC Bank",
+                displayName = "HDFC Bank Savings Account ··1234",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "1234",
+                reportedBalancePaise = 42_500_00L,
+                availableCreditLimitPaise = null,
+                lastSmsTimestampMillis = ZonedDateTime.parse("2026-12-15T10:30:00+05:30").toInstant().toEpochMilli(),
+                lastSmsId = "sms_1",
+            )
+        var hideToggleCount = 0
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(
+                        modifier =
+                            Modifier
+                                .width(320.dp)
+                                .testTag("manage_accounts_container"),
+                    ) {
+                        PassbookManageAccountsSheet(
+                            visibleAccounts = listOf(account),
+                            hiddenAccounts = emptyList(),
+                            accountNicknames = emptyMap(),
+                            onSetAccountNickname = { _, _ -> },
+                            onSetAccountHidden = { _, _ -> hideToggleCount++ },
+                            onRestoreAllHiddenAccounts = {},
+                            onDismiss = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        val renameNode = composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId))
+        val toggleNode = composeRule.onNodeWithTag(PassbookAccountCardsTestTags.accountToggle(account.accountId))
+        renameNode.performScrollTo().assertIsDisplayed()
+        toggleNode.performScrollTo().assertIsDisplayed()
+
+        val renameBounds = renameNode.getBoundsInRoot()
+        val toggleBounds = toggleNode.getBoundsInRoot()
+        assertFalse(
+            "Expected Rename ($renameBounds) and Hide ($toggleBounds) buttons not to overlap",
+            renameBounds.overlaps(toggleBounds),
+        )
+        toggleNode.performClick()
+        assertEquals(1, hideToggleCount)
+    }
+
+    @Test
+    fun analyticsCards_reflowCleanlyAndLocalizeUnknownMerchantAt200PercentFontScaleOn320dpWidth() {
+        val topMerchants = sampleTopMerchantsForReflow()
+        val trend = sampleSpendTrendForReflow()
+        val recurring = sampleRecurringBillsForReflow()
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Column(
+                        modifier =
+                            Modifier
+                                .width(320.dp)
+                                .verticalScroll(rememberScrollState())
+                                .testTag("analytics_reflow_container"),
+                    ) {
+                        PassbookTopMerchantsCard(items = topMerchants, hideBalances = false)
+                        PassbookSpendTrendsCard(trend = trend, hideBalances = false)
+                        PassbookRecurringBillsCard(summary = recurring, hideBalances = false)
+                    }
+                }
+            }
+        }
+
+        val containerBounds = composeRule.onNodeWithTag("analytics_reflow_container").getBoundsInRoot()
+        val unknownMerchantRow = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.merchantRow(0))
+        unknownMerchantRow
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertContentDescriptionContains("Unknown", substring = true)
+        assertTrue(unknownMerchantRow.getBoundsInRoot().right <= containerBounds.right + 1.dp)
+
+        val longMerchantRow = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.merchantRow(1))
+        longMerchantRow.performScrollTo().assertIsDisplayed()
+        assertTrue(longMerchantRow.getBoundsInRoot().right <= containerBounds.right + 1.dp)
+
+        val trendRow = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.trendMonthRow("2026-12"))
+        trendRow.performScrollTo().assertIsDisplayed()
+        assertTrue(trendRow.getBoundsInRoot().right <= containerBounds.right + 1.dp)
+
+        val billRow = composeRule.onNodeWithTag(PassbookAnalyticsTestTags.recurringBillRow(0))
+        billRow
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertContentDescriptionContains("Unknown", substring = true)
+        assertTrue(billRow.getBoundsInRoot().right <= containerBounds.right + 1.dp)
+    }
+
+    private fun sampleTopMerchantsForReflow(): List<PassbookTopMerchantSpendItem> =
+        listOf(
+            PassbookTopMerchantSpendItem(
+                merchantKey = "unknown",
+                merchantDisplayName = "",
+                amountPaise = 12_500_00L,
+                shareFraction = 0.6f,
+                sharePercent = 60,
+                transactionCount = 3,
+            ),
+            PassbookTopMerchantSpendItem(
+                merchantKey = "supermarket",
+                merchantDisplayName = "Neighborhood Organic Supermarket & Bakery",
+                amountPaise = 8_300_00L,
+                shareFraction = 0.4f,
+                sharePercent = 40,
+                transactionCount = 2,
+            ),
+        )
+
+    private fun sampleSpendTrendForReflow(): PassbookSpendTrendComparison =
+        PassbookSpendTrendComparison(
+            points =
+                listOf(
+                    PassbookMonthlySpendTrendPoint(
+                        yearMonth = YearMonth.of(2026, 11),
+                        monthLabel = "Nov 2026",
+                        spendPaise = 18_000_00L,
+                        transactionCount = 4,
+                        isSelectedMonth = false,
+                    ),
+                    PassbookMonthlySpendTrendPoint(
+                        yearMonth = YearMonth.of(2026, 12),
+                        monthLabel = "Dec 2026",
+                        spendPaise = 20_800_00L,
+                        transactionCount = 5,
+                        isSelectedMonth = true,
+                    ),
+                ),
+            currentMonthSpendPaise = 20_800_00L,
+            previousMonthLabel = "Nov 2026",
+            previousMonthSpendPaise = 18_000_00L,
+            deltaPaise = 2_800_00L,
+            deltaPercent = 16,
+        )
+
+    private fun sampleRecurringBillsForReflow(): PassbookRecurringBillsSummary {
+        val dec15Millis = ZonedDateTime.parse("2026-12-15T10:30:00+05:30").toInstant().toEpochMilli()
+        return PassbookRecurringBillsSummary(
+            items =
+                listOf(
+                    PassbookRecurringBillItem(
+                        merchantKey = "unknown_bill",
+                        merchantDisplayName = "",
+                        amountPaise = 999_00L,
+                        category = PassbookExpenseCategory.BILLS_AND_UTILITIES,
+                        status = PassbookRecurringBillStatus.UPCOMING,
+                        dateEpochMillis = dec15Millis,
+                        accountLast4 = "4321",
+                    ),
+                ),
+            totalMonthlyPaise = 999_00L,
+            upcomingCount = 1,
+            paidCount = 0,
+        )
+    }
+
+    @Test
+    fun settledActivitySubtitle_localizesUpiRefWhenAccountLast4IsUnknown() {
+        val txn =
+            FinancialTransaction(
+                id = "txn_unknown_last4",
+                sourceSmsId = "sms_101",
+                accountId = "hdfc_unknown",
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = IndianFinancialSmsExtractor.UNKNOWN_LAST4,
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                rrn = "412345678901",
+                merchantRaw = "SWIGGY",
+                merchantNormalized = "swiggy",
+                merchantDisplayName = "Swiggy",
+                amountPaise = 450_00L,
+                occurredAtEpochMillis = 1_765_794_600_000L,
+                paymentRail = PaymentRail.UPI,
+                direction = TransactionDirection.DEBIT,
+            )
+        var resolvedSubtitle = ""
+
+        composeRule.setContent {
+            MySmsTheme {
+                resolvedSubtitle = formatActivityTransactionSubtitle(txn = txn, hideBalances = false)
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals("HDFC · UPI Ref 412345678901", resolvedSubtitle)
+    }
+
+    private fun DpRect.overlaps(other: DpRect): Boolean =
+        left < other.right && right > other.left && top < other.bottom && bottom > other.top
 
     private fun contrastRatio(
         foreground: Color,

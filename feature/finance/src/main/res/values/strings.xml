@@ -202,4 +202,16 @@
     <string name="passbook_insights_recurring_due_detail">Due %1$s · ··%2$s</string>
     <string name="passbook_insights_recurring_paid_detail">Paid %1$s · %2$s</string>
     <string name="passbook_insights_recurring_row_cd">%1$s, %2$s, %3$s, %4$s</string>
+    <string name="passbook_as_per_last_sms">as per last SMS on %1$s</string>
+    <string name="passbook_as_per_sms_compact">as per SMS on %1$s</string>
+    <string name="passbook_subtitle_upi_ref_unknown_last4">%1$s · UPI Ref %2$s</string>
+    <string name="passbook_unknown_merchant">Unknown</string>
+    <string name="passbook_bucket_autopay_settled">AutoPay Settled</string>
+    <string name="passbook_bucket_autopay_short">AutoPay</string>
+    <string name="passbook_bucket_rupay_credit_upi">RuPay Credit UPI</string>
+    <string name="passbook_bucket_rupay_short">RuPay</string>
+    <string name="passbook_bucket_direct_spend">Direct Spend</string>
+    <string name="passbook_bucket_direct_short">Direct</string>
+    <string name="passbook_state_posted_expense">Posted Expense</string>
+    <string name="passbook_state_upcoming_mandate">Upcoming AutoPay</string>
 </resources>

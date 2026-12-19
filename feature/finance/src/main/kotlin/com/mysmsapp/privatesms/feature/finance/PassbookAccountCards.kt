@@ -9,12 +9,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -174,13 +171,14 @@ private fun AccountAndCardGridHeader(
     showSwipeHint: Boolean,
     onOpenManageAccounts: (() -> Unit)?,
 ) {
-    Row(
+    FlowRow(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = stringResource(R.string.passbook_accounts_header, visibleAccountCount),
@@ -188,26 +186,34 @@ private fun AccountAndCardGridHeader(
             color = MaterialTheme.colorScheme.onSurface,
             modifier =
                 Modifier
-                    .weight(1f)
+                    .padding(end = 8.dp)
                     .semantics { heading() }
                     .testTag("accounts_and_cards_header"),
         )
-        if (showSwipeHint) {
-            Text(
-                text = stringResource(R.string.passbook_accounts_swipe_hint),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (onOpenManageAccounts != null) {
-            TextButton(
-                onClick = onOpenManageAccounts,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON),
+        if (showSwipeHint || onOpenManageAccounts != null) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(text = stringResource(R.string.passbook_accounts_manage_button))
+                if (showSwipeHint) {
+                    Text(
+                        text = stringResource(R.string.passbook_accounts_swipe_hint),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (onOpenManageAccounts != null) {
+                    TextButton(
+                        onClick = onOpenManageAccounts,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookAccountCardsTestTags.MANAGE_ACCOUNTS_BUTTON),
+                    ) {
+                        Text(text = stringResource(R.string.passbook_accounts_manage_button))
+                    }
+                }
             }
         }
     }
@@ -291,7 +297,11 @@ private fun BankAccountCarouselCard(
 ) {
     val originalDisplayLabel = formatAccountDisplayLabel(account)
     val hasCustomNickname = displayLabel != originalDisplayLabel
-    val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(account.lastSmsTimestampMillis)
+    val dateDisclosure =
+        stringResource(
+            R.string.passbook_as_per_last_sms,
+            PassbookDateFormatters.formatDayMonth(account.lastSmsTimestampMillis),
+        )
     val balanceText =
         account.reportedBalancePaise?.let { paise ->
             InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
@@ -348,7 +358,7 @@ private fun BankAccountCarouselCard(
                         text = displayLabel,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (hasCustomNickname) {
@@ -356,7 +366,7 @@ private fun BankAccountCarouselCard(
                             text = originalDisplayLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -371,7 +381,7 @@ private fun BankAccountCarouselCard(
                         text = balanceText,
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -399,7 +409,11 @@ private fun RuPayCardCarouselCard(
 ) {
     val originalDisplayLabel = formatAccountDisplayLabel(account)
     val hasCustomNickname = displayLabel != originalDisplayLabel
-    val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(account.lastSmsTimestampMillis)
+    val dateDisclosure =
+        stringResource(
+            R.string.passbook_as_per_last_sms,
+            PassbookDateFormatters.formatDayMonth(account.lastSmsTimestampMillis),
+        )
     val upiSpendText =
         InrCurrencyFormatter.formatMaskedOrValue(
             account.cycleUpiSpendPaise,
@@ -462,7 +476,7 @@ private fun RuPayCardCarouselCard(
                         text = displayLabel,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (hasCustomNickname) {
@@ -470,7 +484,7 @@ private fun RuPayCardCarouselCard(
                             text = originalDisplayLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -492,14 +506,14 @@ private fun RuPayCardCarouselCard(
                             },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = stringResource(R.string.passbook_account_avl_limit, limitText),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -523,7 +537,11 @@ private fun WalletAccountStrip(
     hideBalances: Boolean,
     onClick: () -> Unit,
 ) {
-    val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(wallet.lastSmsTimestampMillis)
+    val dateDisclosure =
+        stringResource(
+            R.string.passbook_as_per_last_sms,
+            PassbookDateFormatters.formatDayMonth(wallet.lastSmsTimestampMillis),
+        )
     val balanceText =
         wallet.reportedBalancePaise?.let { paise ->
             InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
@@ -568,20 +586,21 @@ private fun WalletAccountStrip(
                     contentDescription = cardDescription
                 }.testTag("account_card_${wallet.accountId}"),
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = "$displayLabel · $dateDisclosure",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.padding(end = 8.dp),
             )
-            Spacer(modifier = Modifier.width(8.dp))
             Text(
                 text = stringResource(R.string.passbook_account_bal_short, balanceText),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -711,29 +730,26 @@ private fun ManageAccountRow(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Column(
-                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                modifier = Modifier.padding(end = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
                     text = displayLabel,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (hasCustomNickname) {
                     Text(
                         text = stringResource(R.string.passbook_accounts_original_label, formatAccountDisplayLabel(account)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Text(
@@ -754,9 +770,10 @@ private fun ManageAccountRow(
                         },
                 )
             }
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
                     onClick = onStartEdit,

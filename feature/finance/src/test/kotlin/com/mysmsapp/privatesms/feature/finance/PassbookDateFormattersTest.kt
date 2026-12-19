@@ -1,16 +1,26 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class PassbookDateFormattersTest {
+    private val context: Context
+        get() = ApplicationProvider.getApplicationContext()
+
     private val dec15IstMillis: Long =
         ZonedDateTime.parse("2026-12-15T10:30:00+05:30").toInstant().toEpochMilli()
 
@@ -58,10 +68,13 @@ class PassbookDateFormattersTest {
 
             Locale.setDefault(Locale.US)
             assertEquals(expectedUsDayMonth, PassbookDateFormatters.formatDayMonth(dec15IstMillis))
-            assertEquals("as per last SMS on $expectedUsDayMonth", PassbookDateFormatters.formatAsPerLastSms(dec15IstMillis))
+            assertEquals(
+                "as per last SMS on $expectedUsDayMonth",
+                PassbookDateFormatters.formatAsPerLastSms(context, dec15IstMillis),
+            )
             assertEquals(
                 "as per SMS on $expectedUsDayMonth",
-                PassbookDateFormatters.formatAsPerLastSms(dec15IstMillis, compactPrefix = true),
+                PassbookDateFormatters.formatAsPerLastSms(context, dec15IstMillis, compactPrefix = true),
             )
             assertEquals("Dec 2026", PassbookDateFormatters.formatMonthYear(dec15IstMillis))
             assertEquals("15 Dec 2026", formatEpochMillisForCashDateDisplay(dec15IstMillis))
