@@ -199,7 +199,7 @@ class ScheduleNotificationHelper private constructor(
                 .apply {
                     buildDestinationLaunchPendingIntent(
                         requestCode = notificationId,
-                        destination = if (isLocked) null else NotificationActionContract.DESTINATION_REMINDERS,
+                        destination = NotificationActionContract.DESTINATION_REMINDERS,
                     )?.let { setContentIntent(it) }
                     if (!isLocked && effectiveReminderId.isNotBlank()) {
                         addAction(
@@ -276,7 +276,7 @@ class ScheduleNotificationHelper private constructor(
                 .apply {
                     buildDestinationLaunchPendingIntent(
                         requestCode = notificationId,
-                        destination = if (isLocked) null else NotificationActionContract.DESTINATION_SCHEDULER,
+                        destination = NotificationActionContract.DESTINATION_SCHEDULER,
                     )?.let { setContentIntent(it) }
                     if (!isLocked && !succeeded && scheduleUuid.isNotBlank()) {
                         addAction(

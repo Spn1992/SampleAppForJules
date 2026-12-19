@@ -2,8 +2,13 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.SimCard
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -14,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -27,10 +34,13 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 data class SimSelectorOption(
     val subscriptionId: Int,
     val chipLabel: String,
+    val iconTint: Int? = null,
+    val slotIndex: Int? = null,
 )
 
 /**
- * Shared dual-SIM selector chip with integrated dropdown menu and `READ_PHONE_STATE` click branching.
+ * Shared dual-SIM selector chip with integrated dropdown menu, optional accessible per-SIM color
+ * tinting, and `READ_PHONE_STATE` click branching.
  */
 @Composable
 fun DualSimSelectorChip(
@@ -41,11 +51,57 @@ fun DualSimSelectorChip(
     onRequestSimPermissionRationale: () -> Unit,
     chipTestTag: String,
     modifier: Modifier = Modifier,
-    borderColor: Color = LocalPrivateSmsExtendedColors.current.controlBorder,
-    contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
+    borderColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
     labelStyle: TextStyle = MaterialTheme.typography.labelMedium,
+    containerColor: Color = Color.Unspecified,
+    selectedSimSubscriptionId: Int? = null,
 ) {
     var simMenuExpanded by remember { mutableStateOf(false) }
+    val colorScheme = MaterialTheme.colorScheme
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val isDarkTheme = colorScheme.surface.luminance() < 0.5f
+    val defaultColors =
+        SimChipColors(
+            containerColor = colorScheme.secondaryContainer,
+            contentColor = colorScheme.onSecondaryContainer,
+            borderColor = extendedColors.controlBorder,
+            iconTintColor = colorScheme.onSecondaryContainer,
+        )
+    val resolvedOptionColors =
+        remember(availableSims, colorScheme.surface, isDarkTheme, defaultColors) {
+            SimColorResolver.resolveColorsForOptions(
+                options = availableSims,
+                surfaceColor = colorScheme.surface,
+                isDarkTheme = isDarkTheme,
+                fallbackColors = defaultColors,
+            )
+        }
+    val selectedOption =
+        if (selectedSimSubscriptionId != null) {
+            availableSims.firstOrNull { it.subscriptionId == selectedSimSubscriptionId }
+        } else {
+            availableSims.firstOrNull { it.chipLabel == selectedSimLabel }
+        }
+    val selectedResolvedColors = selectedOption?.let { resolvedOptionColors[it.subscriptionId] }
+    val effectiveContainerColor =
+        containerColor.takeOrElse {
+            selectedResolvedColors?.containerColor ?: defaultColors.containerColor
+        }
+    val effectiveContentColor =
+        contentColor.takeOrElse {
+            selectedResolvedColors?.contentColor ?: defaultColors.contentColor
+        }
+    val effectiveBorderColor =
+        borderColor.takeOrElse {
+            selectedResolvedColors?.borderColor ?: defaultColors.borderColor
+        }
+    val effectiveIconTintColor =
+        if (contentColor != Color.Unspecified) {
+            contentColor
+        } else {
+            selectedResolvedColors?.iconTintColor ?: effectiveContentColor
+        }
 
     Box(modifier = modifier) {
         SimSelectorChip(
@@ -62,8 +118,10 @@ fun DualSimSelectorChip(
                     availableSims.size > 1 -> simMenuExpanded = true
                 }
             },
-            borderColor = borderColor,
-            contentColor = contentColor,
+            borderColor = effectiveBorderColor,
+            contentColor = effectiveContentColor,
+            containerColor = effectiveContainerColor,
+            iconTintColor = effectiveIconTintColor,
             labelStyle = labelStyle,
             modifier =
                 Modifier
@@ -76,8 +134,29 @@ fun DualSimSelectorChip(
             onDismissRequest = { simMenuExpanded = false },
         ) {
             for (sim in availableSims) {
+                val itemColors = resolvedOptionColors[sim.subscriptionId]
+                val itemIconTint =
+                    itemColors?.let { colors ->
+                        SimColorResolver.ensureContrast(
+                            foreground = colors.iconTintColor,
+                            background = colorScheme.surfaceContainer,
+                            minContrastRatio = SimColorResolver.MIN_TEXT_CONTRAST_RATIO,
+                            fallback = colorScheme.onSurfaceVariant,
+                        )
+                    }
                 DropdownMenuItem(
                     text = { Text(sim.chipLabel) },
+                    leadingIcon =
+                        itemIconTint?.let { tint ->
+                            {
+                                Icon(
+                                    imageVector = Icons.Outlined.SimCard,
+                                    contentDescription = null,
+                                    tint = tint,
+                                    modifier = Modifier.size(AssistChipDefaults.IconSize),
+                                )
+                            }
+                        },
                     onClick = {
                         simMenuExpanded = false
                         onSelectSim(sim.subscriptionId)
