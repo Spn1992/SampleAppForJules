@@ -239,19 +239,19 @@ fun DefaultSmsRoleBanner(
             border = BorderStroke(1.dp, extended.controlBorder),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
+                FlowRow(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .padding(start = 12.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Row(
                         modifier =
                             Modifier
-                                .weight(1f)
                                 .heightIn(min = 48.dp)
                                 .clickable(
                                     role = Role.Button,
@@ -276,37 +276,43 @@ fun DefaultSmsRoleBanner(
                                 ),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                             color = extended.onSecondaryFixed,
-                            maxLines = 2,
+                            maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    TextButton(
-                        onClick = onOpenGuidedOffboarding,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("role_banner_open_offboarding_btn"),
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = stringResource(R.string.role_banner_switch_guard_action),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(
-                        onClick = { isExpanded = !isExpanded },
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("role_banner_offboarding_toggle_btn"),
-                    ) {
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                            contentDescription = toggleLabel,
-                            tint = extended.onSecondaryFixedVariant,
-                        )
+                        TextButton(
+                            onClick = onOpenGuidedOffboarding,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("role_banner_open_offboarding_btn"),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.role_banner_switch_guard_action),
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = { isExpanded = !isExpanded },
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("role_banner_offboarding_toggle_btn"),
+                        ) {
+                            Icon(
+                                imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = toggleLabel,
+                                tint = extended.onSecondaryFixedVariant,
+                            )
+                        }
                     }
                 }
                 AnimatedVisibility(visible = isExpanded) {

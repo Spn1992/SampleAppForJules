@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.res.Resources
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -126,18 +128,20 @@ object UnansweredNudgeEvaluator {
             SmsCategory.GENERAL,
         )
 
+    @Suppress("LongParameterList")
     fun evaluate(
         input: UnansweredNudgeInput,
         nowMillis: Long,
         nudgesEnabled: Boolean = true,
         suppression: UnansweredNudgeSuppression? = null,
         overdueWindowMillis: LongRange = MIN_OVERDUE_MILLIS..MAX_OVERDUE_MILLIS,
+        resources: Resources? = null,
     ): UnansweredNudgeResult? {
         if (!nudgesEnabled || !isEligibleInput(input)) return null
         val ageMillis = nowMillis - input.latestMessageTimestampMs
         if (ageMillis !in overdueWindowMillis) return null
         if (suppression?.isActiveFor(input.latestMessageId, nowMillis) == true) return null
-        return buildNudgeResult(input = input, ageMillis = ageMillis)
+        return buildNudgeResult(input = input, ageMillis = ageMillis, resources = resources)
     }
 
     private fun isEligibleInput(input: UnansweredNudgeInput): Boolean {
@@ -150,21 +154,13 @@ object UnansweredNudgeEvaluator {
     private fun buildNudgeResult(
         input: UnansweredNudgeInput,
         ageMillis: Long,
+        resources: Resources? = null,
     ): UnansweredNudgeResult {
         val days = max(1, (ageMillis / DAY_MILLIS).toInt())
-        val dayPhrase = if (days == 1) "1 day ago" else "$days days ago"
         val type =
             if (input.isLatestMessageOutbound) UnansweredNudgeType.FOLLOW_UP else UnansweredNudgeType.REPLY
-        val label =
-            when (type) {
-                UnansweredNudgeType.REPLY -> "Received $dayPhrase · Reply?"
-                UnansweredNudgeType.FOLLOW_UP -> "Sent $dayPhrase · Follow up?"
-            }
-        val cd =
-            when (type) {
-                UnansweredNudgeType.REPLY -> "Reply nudge: received $dayPhrase"
-                UnansweredNudgeType.FOLLOW_UP -> "Follow-up nudge: sent $dayPhrase"
-            }
+        val label = resolveNudgeLabel(type = type, days = days, resources = resources)
+        val cd = resolveNudgeContentDescription(type = type, days = days, resources = resources)
         return UnansweredNudgeResult(
             threadKey = input.threadKey,
             latestMessageId = input.latestMessageId,
@@ -174,6 +170,44 @@ object UnansweredNudgeEvaluator {
             label = label,
             contentDescription = cd,
         )
+    }
+
+    private fun resolveNudgeLabel(
+        type: UnansweredNudgeType,
+        days: Int,
+        resources: Resources?,
+    ): String {
+        val resId =
+            when (type) {
+                UnansweredNudgeType.REPLY -> R.plurals.inbox_nudge_reply_label
+                UnansweredNudgeType.FOLLOW_UP -> R.plurals.inbox_nudge_followup_label
+            }
+        val fromResources = resources?.let { res -> runCatching { res.getQuantityString(resId, days, days) }.getOrNull() }
+        if (fromResources != null) return fromResources
+        val dayPhrase = if (days == 1) "1 day ago" else "$days days ago"
+        return when (type) {
+            UnansweredNudgeType.REPLY -> "Received $dayPhrase · Reply?"
+            UnansweredNudgeType.FOLLOW_UP -> "Sent $dayPhrase · Follow up?"
+        }
+    }
+
+    private fun resolveNudgeContentDescription(
+        type: UnansweredNudgeType,
+        days: Int,
+        resources: Resources?,
+    ): String {
+        val resId =
+            when (type) {
+                UnansweredNudgeType.REPLY -> R.plurals.inbox_nudge_reply_cd
+                UnansweredNudgeType.FOLLOW_UP -> R.plurals.inbox_nudge_followup_cd
+            }
+        val fromResources = resources?.let { res -> runCatching { res.getQuantityString(resId, days, days) }.getOrNull() }
+        if (fromResources != null) return fromResources
+        val dayPhrase = if (days == 1) "1 day ago" else "$days days ago"
+        return when (type) {
+            UnansweredNudgeType.REPLY -> "Reply nudge: received $dayPhrase"
+            UnansweredNudgeType.FOLLOW_UP -> "Follow-up nudge: sent $dayPhrase"
+        }
     }
 
     /**
@@ -187,6 +221,7 @@ object UnansweredNudgeEvaluator {
         nowMillis: Long,
         nudgesEnabled: Boolean = true,
         suppression: UnansweredNudgeSuppression? = null,
+        resources: Resources? = null,
     ): UnansweredNudgeResult? =
         evaluate(
             input =
@@ -205,6 +240,7 @@ object UnansweredNudgeEvaluator {
             nowMillis = nowMillis,
             nudgesEnabled = nudgesEnabled,
             suppression = suppression,
+            resources = resources,
         )
 }
 
@@ -291,6 +327,34 @@ fun UnansweredNudgeBadge(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val localizedLabel =
+        if (nudge.overdueDays > 0) {
+            pluralStringResource(
+                id =
+                    when (nudge.type) {
+                        UnansweredNudgeType.REPLY -> R.plurals.inbox_nudge_reply_label
+                        UnansweredNudgeType.FOLLOW_UP -> R.plurals.inbox_nudge_followup_label
+                    },
+                count = nudge.overdueDays,
+                nudge.overdueDays,
+            )
+        } else {
+            nudge.label
+        }
+    val localizedCd =
+        if (nudge.overdueDays > 0) {
+            pluralStringResource(
+                id =
+                    when (nudge.type) {
+                        UnansweredNudgeType.REPLY -> R.plurals.inbox_nudge_reply_cd
+                        UnansweredNudgeType.FOLLOW_UP -> R.plurals.inbox_nudge_followup_cd
+                    },
+                count = nudge.overdueDays,
+                nudge.overdueDays,
+            )
+        } else {
+            nudge.contentDescription
+        }
     Surface(
         color = colors.tertiaryContainer,
         shape = CircleShape,
@@ -298,11 +362,11 @@ fun UnansweredNudgeBadge(
         modifier =
             modifier
                 .semantics(mergeDescendants = true) {
-                    contentDescription = nudge.contentDescription
+                    contentDescription = localizedCd
                 }.testTag("unanswered_nudge_badge_${nudge.threadKey}"),
     ) {
         Text(
-            text = nudge.label,
+            text = localizedLabel,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
             color = colors.onTertiaryContainer,
             maxLines = 1,
@@ -327,6 +391,20 @@ fun UnansweredNudgeBanner(
         when (nudge.type) {
             UnansweredNudgeType.REPLY -> stringResource(R.string.inbox_nudge_reply_title)
             UnansweredNudgeType.FOLLOW_UP -> stringResource(R.string.inbox_nudge_followup_title)
+        }
+    val localizedLabel =
+        if (nudge.overdueDays > 0) {
+            pluralStringResource(
+                id =
+                    when (nudge.type) {
+                        UnansweredNudgeType.REPLY -> R.plurals.inbox_nudge_reply_label
+                        UnansweredNudgeType.FOLLOW_UP -> R.plurals.inbox_nudge_followup_label
+                    },
+                count = nudge.overdueDays,
+                nudge.overdueDays,
+            )
+        } else {
+            nudge.label
         }
     Surface(
         color = colors.tertiaryContainer.copy(alpha = 0.72f),
@@ -359,7 +437,7 @@ fun UnansweredNudgeBanner(
                         color = colors.onTertiaryContainer,
                     )
                     Text(
-                        text = nudge.label,
+                        text = localizedLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onTertiaryContainer.copy(alpha = 0.9f),
                     )

@@ -38,7 +38,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -412,9 +412,10 @@ internal fun ConversationThreadGalleryDialog(
                 }
             }
 
-            PrimaryTabRow(
+            PrimaryScrollableTabRow(
                 selectedTabIndex = selectedTab.ordinal,
                 containerColor = colors.surfaceContainerLow,
+                edgePadding = 8.dp,
             ) {
                 Tab(
                     selected = selectedTab == ThreadGalleryTab.MEDIA,
@@ -427,7 +428,7 @@ internal fun ConversationThreadGalleryDialog(
                                 } else {
                                     stringResource(R.string.inbox_gallery_tab_media)
                                 },
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
@@ -447,7 +448,7 @@ internal fun ConversationThreadGalleryDialog(
                                 } else {
                                     stringResource(R.string.inbox_gallery_tab_links)
                                 },
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
@@ -467,7 +468,7 @@ internal fun ConversationThreadGalleryDialog(
                                 } else {
                                     stringResource(R.string.inbox_gallery_tab_files)
                                 },
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
@@ -487,7 +488,7 @@ internal fun ConversationThreadGalleryDialog(
                                 } else {
                                     stringResource(R.string.inbox_gallery_tab_starred)
                                 },
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     },

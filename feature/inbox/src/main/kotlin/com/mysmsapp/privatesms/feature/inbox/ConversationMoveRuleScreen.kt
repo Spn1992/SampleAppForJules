@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,7 +50,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -139,6 +139,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -1422,7 +1423,7 @@ fun ConversationMoveRuleScreen(
             toDelete.forEach(onDeleteMessage)
             if (toDelete.isNotEmpty()) {
                 val count = toDelete.size
-                val summary = if (count == 1) "Deleted 1 message" else "Deleted $count messages"
+                val summary = resources.getQuantityString(R.plurals.inbox_batch_deleted_summary, count, count)
                 localPendingUndoAction = ConversationUndoAction.BatchDelete(toDelete, summary)
             }
         }
@@ -2123,33 +2124,31 @@ fun ConversationMoveRuleScreen(
                     severity = AccessibleStatusBannerSeverity.Error,
                     modifier = Modifier.testTag("conversation_mms_status_banner"),
                     trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (state.canRetryReplySend && localMediaError == null) {
-                                TextButton(
-                                    onClick = onSendReply,
-                                    modifier =
-                                        Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("conversation_mms_status_retry_button"),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.inbox_mms_status_retry),
-                                        color = colors.primary,
-                                    )
-                                }
-                            }
+                        if (state.canRetryReplySend && localMediaError == null) {
                             TextButton(
-                                onClick = {
-                                    localMediaError = null
-                                    onDismissMmsStatus()
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
+                                onClick = onSendReply,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("conversation_mms_status_retry_button"),
                             ) {
                                 Text(
-                                    text = stringResource(R.string.inbox_mms_status_dismiss),
-                                    color = colors.error,
+                                    text = stringResource(R.string.inbox_mms_status_retry),
+                                    color = colors.primary,
                                 )
                             }
+                        }
+                        TextButton(
+                            onClick = {
+                                localMediaError = null
+                                onDismissMmsStatus()
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.inbox_mms_status_dismiss),
+                                color = colors.error,
+                            )
                         }
                     },
                 )
@@ -2161,25 +2160,23 @@ fun ConversationMoveRuleScreen(
                     severity = AccessibleStatusBannerSeverity.Info,
                     modifier = Modifier.testTag("conversation_schedule_confirmation_banner"),
                     trailingContent = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(
-                                onClick = onOpenSchedulerClick,
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("conversation_open_scheduler_button"),
-                            ) {
-                                Text(stringResource(R.string.inbox_schedule_view_queue), color = colors.primary)
-                            }
-                            TextButton(
-                                onClick = onDismissScheduleConfirmation,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) {
-                                Text(
-                                    stringResource(R.string.inbox_schedule_dismiss),
-                                    color = colors.onSecondaryContainer,
-                                )
-                            }
+                        TextButton(
+                            onClick = onOpenSchedulerClick,
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("conversation_open_scheduler_button"),
+                        ) {
+                            Text(stringResource(R.string.inbox_schedule_view_queue), color = colors.primary)
+                        }
+                        TextButton(
+                            onClick = onDismissScheduleConfirmation,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(
+                                stringResource(R.string.inbox_schedule_dismiss),
+                                color = colors.onSecondaryContainer,
+                            )
                         }
                     },
                 )
@@ -3602,6 +3599,9 @@ private fun GroupOverlappingAvatarBadge(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val fontScale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
+    val avatarSize = (28f * fontScale).dp
+    val badgeWidth = (44f * fontScale).dp
     val firstInitials = participants.getOrNull(0)?.initials ?: "G"
     val secondInitials = participants.getOrNull(1)?.initials ?: "+"
     Box(
@@ -3620,8 +3620,8 @@ private fun GroupOverlappingAvatarBadge(
         Box(
             modifier =
                 Modifier
-                    .width(44.dp)
-                    .height(28.dp),
+                    .width(badgeWidth)
+                    .height(avatarSize),
         ) {
             Surface(
                 color = colors.tertiaryContainer,
@@ -3629,7 +3629,7 @@ private fun GroupOverlappingAvatarBadge(
                 border = BorderStroke(1.5.dp, colors.surfaceContainerLow),
                 modifier =
                     Modifier
-                        .size(28.dp)
+                        .size(avatarSize)
                         .align(Alignment.CenterEnd),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -3638,6 +3638,7 @@ private fun GroupOverlappingAvatarBadge(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onTertiaryContainer,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -3647,7 +3648,7 @@ private fun GroupOverlappingAvatarBadge(
                 border = BorderStroke(1.5.dp, colors.surfaceContainerLow),
                 modifier =
                     Modifier
-                        .size(28.dp)
+                        .size(avatarSize)
                         .align(Alignment.CenterStart),
             ) {
                 Box(contentAlignment = Alignment.Center) {
@@ -3656,6 +3657,7 @@ private fun GroupOverlappingAvatarBadge(
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = colors.onSecondaryContainer,
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -3737,13 +3739,13 @@ private fun IncomingSmsBubble(
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
+    val baseBubbleShape = MaterialTheme.shapes.large
     val shape =
-        RoundedCornerShape(
-            topStart = if (isFirstInGroup) 4.dp else 18.dp,
-            topEnd = 18.dp,
-            bottomEnd = 18.dp,
-            bottomStart = 18.dp,
-        )
+        if (isFirstInGroup) {
+            baseBubbleShape.copy(topStart = MaterialTheme.shapes.extraSmall.topStart)
+        } else {
+            baseBubbleShape
+        }
 
     if (mmsMeta.isPendingOrFailedDownload() && mmsMeta != null) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -3922,13 +3924,13 @@ private fun OutboundSmsBubble(
     val colors = MaterialTheme.colorScheme
     val outboundColors = LocalPrivateSmsExtendedColors.current.prominentContainer
     val isFailed = meta.status == OutboundMessageStatus.FAILED
+    val baseBubbleShape = MaterialTheme.shapes.large
     val shape =
-        RoundedCornerShape(
-            topStart = 18.dp,
-            topEnd = if (isFirstInGroup) 4.dp else 18.dp,
-            bottomEnd = 18.dp,
-            bottomStart = 18.dp,
-        )
+        if (isFirstInGroup) {
+            baseBubbleShape.copy(topEnd = MaterialTheme.shapes.extraSmall.topEnd)
+        } else {
+            baseBubbleShape
+        }
     val resolvedOutboundContainer = chatBubblePalette?.outboundContainer ?: outboundColors.container
     val resolvedOutboundContent = chatBubblePalette?.outboundContent ?: outboundColors.content
     val bgColor = if (isFailed) colors.errorContainer else resolvedOutboundContainer
@@ -5105,7 +5107,7 @@ private fun ConversationReplySendButton(
         shape = CircleShape,
         modifier =
             Modifier
-                .size(48.dp)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .testTag("conversation_send_button")
                 .semantics {
                     if (canSchedule) {
@@ -5125,7 +5127,15 @@ private fun ConversationReplySendButton(
                     onLongClickLabel = if (canSchedule) scheduleSmsCd else null,
                 ),
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier =
+                if (isGroupMmsThread) {
+                    Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                } else {
+                    Modifier
+                },
+        ) {
             if (isGroupMmsThread) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -5146,6 +5156,8 @@ private fun ConversationReplySendButton(
                                 fontWeight = FontWeight.Bold,
                             ),
                         color = contentTint,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.testTag("conversation_send_mms_badge"),
                     )
                 }

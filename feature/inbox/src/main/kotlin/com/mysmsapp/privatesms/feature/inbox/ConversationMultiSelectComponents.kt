@@ -364,35 +364,30 @@ internal fun ConversationUndoBanner(
         severity = AccessibleStatusBannerSeverity.Info,
         modifier = modifier.testTag("conversation_undo_banner"),
         trailingContent = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            TextButton(
+                onClick = onUndo,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_undo_btn"),
             ) {
-                TextButton(
-                    onClick = onUndo,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("conversation_undo_btn"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.inbox_undo_action),
-                        color = colors.primary,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("conversation_undo_dismiss_btn"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.inbox_undo_dismiss),
-                        color = colors.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = stringResource(R.string.inbox_undo_action),
+                    color = colors.primary,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("conversation_undo_dismiss_btn"),
+            ) {
+                Text(
+                    text = stringResource(R.string.inbox_undo_dismiss),
+                    color = colors.onSurfaceVariant,
+                )
             }
         },
     )
