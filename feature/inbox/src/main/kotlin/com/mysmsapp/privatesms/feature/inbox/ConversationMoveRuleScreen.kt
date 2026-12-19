@@ -378,6 +378,7 @@ data class ConversationMoveUiState(
     val scheduleConfirmationMessage: String? = null,
     val hasMoreOlderMessages: Boolean = false,
     val isLoadingOlderMessages: Boolean = false,
+    val isInitialLoading: Boolean = false,
     val isGroupMmsThread: Boolean = false,
     val groupParticipants: List<GroupParticipantUiModel> = emptyList(),
     val senderDisplayNamesByAddress: Map<String, String> = emptyMap(),
@@ -1713,82 +1714,114 @@ fun ConversationMoveRuleScreen(
                 )
             }
 
-            val hasDatePill = !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
-            val headerCount = (if (hasDatePill) 1 else 0) + (if (hasPhishingBanner) 1 else 0)
+            val hasDatePill = state.messages.isNotEmpty() && !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
+            val reversedTimelineItems =
+                remember(messageListState.timelineItems) {
+                    messageListState.timelineItems.asReversed()
+                }
+            val reversedPendingScheduledMessages =
+                remember(state.pendingScheduledMessages) {
+                    state.pendingScheduledMessages.asReversed()
+                }
+            val scheduledCount = reversedPendingScheduledMessages.size
             val listState = rememberLazyListState()
-            var previousOldestMessageKey by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
-            var previousOldestLazyIndex by remember(state.threadHeader.rawSender) { mutableStateOf<Int?>(null) }
+            var previousNewestMessageKey by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
             var hasInitializedScroll by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+            var hasAnchoredInitialUnread by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
             var lastScrolledHighlightKey by remember(state.threadHeader.rawSender) {
                 mutableStateOf<Pair<String, Int>?>(null)
             }
 
-            val currentTimelineItems by rememberUpdatedState(messageListState.timelineItems)
-            val currentHeaderCount by rememberUpdatedState(headerCount)
+            val currentTimelineItems by rememberUpdatedState(reversedTimelineItems)
             val currentOnLoadOlderMessages by rememberUpdatedState(onLoadOlderMessages)
 
             LaunchedEffect(
                 effectiveHighlightedMessageId,
                 highlightJumpNonce,
-                messageListState.timelineItems,
-                headerCount,
+                reversedTimelineItems,
+                scheduledCount,
                 state.hasMoreOlderMessages,
                 state.isLoadingOlderMessages,
             ) {
                 val targetId = effectiveHighlightedMessageId?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
                 val targetKey = targetId to highlightJumpNonce
                 if (targetKey == lastScrolledHighlightKey) return@LaunchedEffect
-                val targetTimelineIndex =
-                    messageListState.timelineItems.indexOfFirst { item ->
+                val targetReversedIndex =
+                    reversedTimelineItems.indexOfFirst { item ->
                         item is ConversationTimelineItem.MessageItem &&
                             item.entry.item.sms.messageId == targetId
                     }
-                if (targetTimelineIndex >= 0) {
-                    listState.scrollToItem(index = (headerCount + targetTimelineIndex).coerceAtLeast(0))
+                if (targetReversedIndex >= 0) {
+                    listState.scrollToItem(index = (scheduledCount + targetReversedIndex).coerceAtLeast(0))
                     lastScrolledHighlightKey = targetKey
                 } else if (state.hasMoreOlderMessages && !state.isLoadingOlderMessages) {
                     currentOnLoadOlderMessages()
                 }
             }
 
-            LaunchedEffect(messageListState.timelineItems, headerCount) {
-                val items = messageListState.timelineItems
-                val currentOldestIndex = items.indexOfFirst { it is ConversationTimelineItem.MessageItem }
-                val currentOldestKey = items.getOrNull(currentOldestIndex)?.key
-                val currentOldestLazyIndex =
-                    if (currentOldestIndex >= 0) headerCount + currentOldestIndex else null
-                val prevKey = previousOldestMessageKey
-                val prevLazyIndex = previousOldestLazyIndex
-                val oldestKeyChanged = prevKey != null && currentOldestKey != null && prevKey != currentOldestKey
-                if (oldestKeyChanged && prevLazyIndex != null) {
-                    val shiftedTimelineIndex = items.indexOfFirst { it.key == prevKey }
-                    if (shiftedTimelineIndex >= 0) {
-                        val indexDelta = (headerCount + shiftedTimelineIndex) - prevLazyIndex
-                        if (indexDelta > 0) {
-                            listState.scrollToItem(
-                                index = (listState.firstVisibleItemIndex + indexDelta).coerceAtLeast(0),
-                                scrollOffset = listState.firstVisibleItemScrollOffset,
-                            )
-                        }
-                    }
+            LaunchedEffect(
+                state.firstUnreadMessageId,
+                effectiveHighlightedMessageId,
+                reversedTimelineItems,
+                scheduledCount,
+            ) {
+                if (hasAnchoredInitialUnread || !effectiveHighlightedMessageId.isNullOrBlank()) {
+                    return@LaunchedEffect
                 }
-                previousOldestMessageKey = currentOldestKey
-                previousOldestLazyIndex = currentOldestLazyIndex
-                if (items.isNotEmpty()) {
+                if (state.firstUnreadMessageId.isNullOrBlank() || reversedTimelineItems.isEmpty()) {
+                    return@LaunchedEffect
+                }
+                val unreadDividerIndex =
+                    reversedTimelineItems.indexOfFirst { it is ConversationTimelineItem.UnreadDivider }
+                if (unreadDividerIndex >= 0) {
+                    listState.scrollToItem(index = (scheduledCount + unreadDividerIndex).coerceAtLeast(0))
+                    hasAnchoredInitialUnread = true
+                }
+            }
+
+            LaunchedEffect(reversedTimelineItems, scheduledCount, state.isInitialLoading) {
+                val currentNewestKey =
+                    reversedTimelineItems
+                        .firstOrNull { it is ConversationTimelineItem.MessageItem }
+                        ?.key
+                val prevNewestKey = previousNewestMessageKey
+                val newestChanged = prevNewestKey != null && currentNewestKey != null && prevNewestKey != currentNewestKey
+                if (newestChanged &&
+                    listState.firstVisibleItemIndex <= scheduledCount + 1 &&
+                    !listState.isScrollInProgress
+                ) {
+                    listState.scrollToItem(0)
+                }
+                previousNewestMessageKey = currentNewestKey
+                if (reversedTimelineItems.isNotEmpty() && !state.isInitialLoading) {
                     hasInitializedScroll = true
                 }
             }
 
-            LaunchedEffect(listState, state.hasMoreOlderMessages, state.isLoadingOlderMessages, hasInitializedScroll) {
-                if (!hasInitializedScroll || !state.hasMoreOlderMessages || state.isLoadingOlderMessages) {
+            LaunchedEffect(
+                listState,
+                state.hasMoreOlderMessages,
+                state.isLoadingOlderMessages,
+                state.isInitialLoading,
+                hasInitializedScroll,
+            ) {
+                val isReadyForPagination = hasInitializedScroll && !state.isInitialLoading
+                val canLoadOlder = state.hasMoreOlderMessages && !state.isLoadingOlderMessages
+                if (!isReadyForPagination || !canLoadOlder) {
                     return@LaunchedEffect
                 }
                 snapshotFlow {
-                    listState.isScrollInProgress to listState.firstVisibleItemIndex
-                }.collect { (isScrolling, firstVisibleIndex) ->
+                    val layoutInfo = listState.layoutInfo
+                    Triple(
+                        listState.isScrollInProgress,
+                        layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,
+                        layoutInfo.totalItemsCount,
+                    )
+                }.collect { (isScrolling, lastVisibleItemIndex, totalItemsCount) ->
                     val isNearTop =
                         isScrolling &&
-                            firstVisibleIndex <= currentHeaderCount + 3 &&
+                            totalItemsCount > 0 &&
+                            lastVisibleItemIndex >= (totalItemsCount - 4).coerceAtLeast(0) &&
                             currentTimelineItems.isNotEmpty()
                     if (isNearTop) {
                         currentOnLoadOlderMessages()
@@ -1798,7 +1831,7 @@ fun ConversationMoveRuleScreen(
 
             val showJumpToLatest by remember(listState) {
                 derivedStateOf {
-                    listState.layoutInfo.totalItemsCount > 0 && listState.canScrollForward
+                    listState.layoutInfo.totalItemsCount > 0 && listState.canScrollBackward
                 }
             }
             val isDualSimThread = state.availableSims.size > 1
@@ -1828,225 +1861,244 @@ fun ConversationMoveRuleScreen(
                         .weight(1f)
                         .fillMaxWidth(),
             ) {
-                LazyColumn(
-                    state = listState,
-                    modifier =
-                        Modifier
-                            .fillMaxSize()
-                            .pointerInput(pinchToZoomEnabled) {
-                                if (!pinchToZoomEnabled) return@pointerInput
-                                awaitEachGesture {
-                                    awaitFirstDown(requireUnconsumed = false)
-                                    var gestureDidZoom = false
-                                    try {
-                                        do {
-                                            val event = awaitPointerEvent()
-                                            if (event.changes.count { it.pressed } >= 2) {
-                                                isPinchingChatFontScale = true
-                                                val zoomChange = event.calculateZoom()
-                                                if (zoomChange.isFinite() && zoomChange != 1f) {
-                                                    val nextScale = sanitizeChatFontScale(localChatFontScale * zoomChange)
-                                                    if (nextScale != localChatFontScale) {
-                                                        localChatFontScale = nextScale
-                                                        gestureDidZoom = true
-                                                    }
-                                                    event.changes.forEach { change ->
-                                                        if (change.pressed) {
-                                                            change.consume()
+                when {
+                    state.isInitialLoading && state.messages.isEmpty() -> {
+                        ConversationLoadingSkeleton(
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    !state.isInitialLoading &&
+                        state.messages.isEmpty() &&
+                        reversedPendingScheduledMessages.isEmpty() -> {
+                        ConversationEmptyState(
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            state = listState,
+                            reverseLayout = true,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .testTag("conversation_message_list")
+                                    .pointerInput(pinchToZoomEnabled) {
+                                        if (!pinchToZoomEnabled) return@pointerInput
+                                        awaitEachGesture {
+                                            awaitFirstDown(requireUnconsumed = false)
+                                            var gestureDidZoom = false
+                                            try {
+                                                do {
+                                                    val event = awaitPointerEvent()
+                                                    if (event.changes.count { it.pressed } >= 2) {
+                                                        isPinchingChatFontScale = true
+                                                        val zoomChange = event.calculateZoom()
+                                                        if (zoomChange.isFinite() && zoomChange != 1f) {
+                                                            val nextScale = sanitizeChatFontScale(localChatFontScale * zoomChange)
+                                                            if (nextScale != localChatFontScale) {
+                                                                localChatFontScale = nextScale
+                                                                gestureDidZoom = true
+                                                            }
+                                                            event.changes.forEach { change ->
+                                                                if (change.pressed) {
+                                                                    change.consume()
+                                                                }
+                                                            }
                                                         }
                                                     }
+                                                } while (event.changes.any { it.pressed })
+                                            } finally {
+                                                isPinchingChatFontScale = false
+                                                if (gestureDidZoom) {
+                                                    currentOnChatFontScaleChanged?.invoke(localChatFontScale)
                                                 }
                                             }
-                                        } while (event.changes.any { it.pressed })
-                                    } finally {
-                                        isPinchingChatFontScale = false
-                                        if (gestureDidZoom) {
-                                            currentOnChatFontScaleChanged?.invoke(localChatFontScale)
                                         }
+                                    },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            if (reversedPendingScheduledMessages.isNotEmpty()) {
+                                items(
+                                    items = reversedPendingScheduledMessages,
+                                    key = { "inline_scheduled_${it.scheduleUuid}" },
+                                ) { scheduled ->
+                                    InlineScheduledMessageCard(
+                                        scheduled = scheduled,
+                                        onEditClick = { editingScheduledMessage = scheduled },
+                                        onSendNowClick = {
+                                            resolvedOnSendScheduledMessageNow?.invoke(scheduled.scheduleUuid)
+                                        },
+                                        onCancelClick = {
+                                            resolvedOnCancelScheduledMessage?.invoke(scheduled.scheduleUuid)
+                                        },
+                                        modifier = Modifier.padding(top = 8.dp),
+                                    )
+                                }
+                            }
+
+                            items(
+                                items = reversedTimelineItems,
+                                key = { it.key },
+                            ) { timelineItem ->
+                                when (timelineItem) {
+                                    is ConversationTimelineItem.DayHeader -> {
+                                        ConversationDateSeparator(
+                                            label = timelineItem.label,
+                                            modifier =
+                                                Modifier.padding(
+                                                    top = if (timelineItem.isFirst) 2.dp else 16.dp,
+                                                    bottom = 10.dp,
+                                                ),
+                                        )
+                                    }
+
+                                    is ConversationTimelineItem.UnreadDivider -> {
+                                        ConversationUnreadDivider(
+                                            unreadCount = timelineItem.unreadCount,
+                                            modifier = Modifier.padding(vertical = 10.dp),
+                                        )
+                                    }
+
+                                    is ConversationTimelineItem.MessageItem -> {
+                                        val messageId = timelineItem.entry.item.sms.messageId
+                                        val isItemSelected = messageId in effectiveSelectedIds
+                                        val isItemHighlighted =
+                                            isItemSelected ||
+                                                messageId == effectiveHighlightedMessageId ||
+                                                (
+                                                    state.activeSheetMode != ActiveSheetMode.NONE &&
+                                                        messageId == selectedItem?.sms?.messageId
+                                                )
+                                        val isItemStarred = messageId in state.starredMessageIds
+                                        val mmsMeta = state.mmsMetaByMessageId[messageId]
+                                        val messageSubId =
+                                            timelineItem.entry.outboundMeta
+                                                ?.subscriptionId
+                                                ?.takeIf { it >= 0 }
+                                                ?: state.messageSubIdByMessageId[messageId]
+                                                ?: mmsMeta?.subscriptionId?.takeIf { it >= 0 }
+                                                ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                                        val itemResolvedSimColors =
+                                            if (messageSubId >= 0) resolvedBubbleSimColorsBySubId[messageSubId] else null
+                                        val incomingSimLabel =
+                                            if (isDualSimThread && timelineItem.entry.outboundMeta == null) {
+                                                state.messageSimLabelByMessageId[messageId]
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?: mmsMeta?.simLabel?.takeIf { it.isNotBlank() }
+                                            } else {
+                                                null
+                                            }
+                                        val senderAttributionLabel =
+                                            if (timelineItem.entry.outboundMeta == null &&
+                                                state.isGroupMmsThread &&
+                                                timelineItem.entry.isFirstInGroup
+                                            ) {
+                                                val rawSender =
+                                                    timelineItem.entry.item.sms.sender
+                                                        .trim()
+                                                val normalizedKey = ActiveSimProvider.normalizePhoneKey(rawSender)
+                                                state.senderDisplayNamesByAddress[rawSender]
+                                                    ?: state.senderDisplayNamesByAddress[normalizedKey]
+                                                    ?: rawSender.takeIf { it.isNotEmpty() }
+                                            } else {
+                                                null
+                                            }
+                                        ConversationMessageListItem(
+                                            entry = timelineItem.entry,
+                                            mmsMeta = mmsMeta,
+                                            isHighlighted = isItemHighlighted,
+                                            isSelected = isItemSelected,
+                                            isStarred = isItemStarred,
+                                            senderAttributionLabel = senderAttributionLabel,
+                                            incomingSimLabel = incomingSimLabel,
+                                            resolvedSimColors = itemResolvedSimColors,
+                                            searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
+                                            chatFontScale = localChatFontScale,
+                                            chatBubblePalette = chatBubblePalette,
+                                            onSelectMessage = { id ->
+                                                if (effectiveMultiSelectActive) {
+                                                    handleToggleSelection(id)
+                                                } else {
+                                                    onSelectMessage(id)
+                                                }
+                                            },
+                                            onLongPressMessage = onLongPressMessage,
+                                            onToggleSelectionAction = handleToggleSelection,
+                                            onCopyOtp = { otpCode ->
+                                                copyTextToClipboard(
+                                                    context = context,
+                                                    label = SensitiveClipboardCopier.OTP_CLIP_LABEL,
+                                                    text = otpCode,
+                                                    isSensitive = true,
+                                                )
+                                                onCopyOtp(otpCode)
+                                            },
+                                            onRetryFailedMessage = onRetryFailedMessage,
+                                            onRetryMmsDownload = onRetryMmsDownload,
+                                            onOpenMmsImage = { part ->
+                                                val idx = allThreadImageParts.indexOfFirst { it.partUri == part.partUri }
+                                                viewerPhotoSession =
+                                                    if (idx >= 0 && allThreadImageParts.isNotEmpty()) {
+                                                        allThreadImageParts to idx
+                                                    } else {
+                                                        listOf(part) to 0
+                                                    }
+                                            },
+                                            onOpenMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.VIEW) },
+                                            onSaveMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.SAVE) },
+                                            onUrlClick = { url ->
+                                                val isOtp = MessageLabel.OTP in timelineItem.entry.item.decision.labels
+                                                handleBubbleUrlClick(url, isOtp)
+                                            },
+                                            onPhoneClick = handleDialPhone,
+                                            onEmailClick = handleSendEmail,
+                                            onReactionClick = {
+                                                localReactionDetailMessageId = messageId
+                                            },
+                                        )
                                     }
                                 }
-                            },
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    if (hasDatePill) {
-                        item(key = "conversation_date_pill") {
-                            ConversationDateSeparator(
-                                label = state.dateLabel,
-                                modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
-                            )
-                        }
-                    }
-
-                    // Requirement 2: Phishing banner when OTP or banking text arrives on -P
-                    if (hasPhishingBanner) {
-                        item(key = "conversation_phishing_banner") {
-                            PromotionalPhishingWarningBanner(
-                                banner = checkNotNull(activePhishingBanner),
-                                onBlockSender = if (!state.isGroupMmsThread) onBlockSender else null,
-                                onReportNotSpam = handleReportNotSpam,
-                                onEmptySpam = { showEmptySpamDialog = true },
-                                modifier = Modifier.padding(bottom = 12.dp),
-                            )
-                        }
-                    }
-
-                    items(
-                        items = messageListState.timelineItems,
-                        key = { it.key },
-                    ) { timelineItem ->
-                        when (timelineItem) {
-                            is ConversationTimelineItem.DayHeader -> {
-                                ConversationDateSeparator(
-                                    label = timelineItem.label,
-                                    modifier =
-                                        Modifier.padding(
-                                            top = if (timelineItem.isFirst) 2.dp else 16.dp,
-                                            bottom = 10.dp,
-                                        ),
-                                )
                             }
 
-                            is ConversationTimelineItem.UnreadDivider -> {
-                                ConversationUnreadDivider(
-                                    unreadCount = timelineItem.unreadCount,
-                                    modifier = Modifier.padding(vertical = 10.dp),
-                                )
+                            // Requirement 2: Phishing banner when OTP or banking text arrives on -P
+                            if (hasPhishingBanner) {
+                                item(key = "conversation_phishing_banner") {
+                                    PromotionalPhishingWarningBanner(
+                                        banner = checkNotNull(activePhishingBanner),
+                                        onBlockSender = if (!state.isGroupMmsThread) onBlockSender else null,
+                                        onReportNotSpam = handleReportNotSpam,
+                                        onEmptySpam = { showEmptySpamDialog = true },
+                                        modifier = Modifier.padding(bottom = 12.dp),
+                                    )
+                                }
                             }
 
-                            is ConversationTimelineItem.MessageItem -> {
-                                val messageId = timelineItem.entry.item.sms.messageId
-                                val isItemSelected = messageId in effectiveSelectedIds
-                                val isItemHighlighted =
-                                    isItemSelected ||
-                                        messageId == effectiveHighlightedMessageId ||
-                                        (
-                                            state.activeSheetMode != ActiveSheetMode.NONE &&
-                                                messageId == selectedItem?.sms?.messageId
-                                        )
-                                val isItemStarred = messageId in state.starredMessageIds
-                                val mmsMeta = state.mmsMetaByMessageId[messageId]
-                                val messageSubId =
-                                    timelineItem.entry.outboundMeta
-                                        ?.subscriptionId
-                                        ?.takeIf { it >= 0 }
-                                        ?: state.messageSubIdByMessageId[messageId]
-                                        ?: mmsMeta?.subscriptionId?.takeIf { it >= 0 }
-                                        ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-                                val itemResolvedSimColors =
-                                    if (messageSubId >= 0) resolvedBubbleSimColorsBySubId[messageSubId] else null
-                                val incomingSimLabel =
-                                    if (isDualSimThread && timelineItem.entry.outboundMeta == null) {
-                                        state.messageSimLabelByMessageId[messageId]
-                                            ?.takeIf { it.isNotBlank() }
-                                            ?: mmsMeta?.simLabel?.takeIf { it.isNotBlank() }
-                                    } else {
-                                        null
+                            if (hasDatePill) {
+                                item(key = "conversation_date_pill") {
+                                    ConversationDateSeparator(
+                                        label = state.dateLabel,
+                                        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        if (showJumpToLatest) {
+                            ConversationJumpToLatestButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        listState.animateScrollToItem(0)
                                     }
-                                val senderAttributionLabel =
-                                    if (timelineItem.entry.outboundMeta == null &&
-                                        state.isGroupMmsThread &&
-                                        timelineItem.entry.isFirstInGroup
-                                    ) {
-                                        val rawSender =
-                                            timelineItem.entry.item.sms.sender
-                                                .trim()
-                                        val normalizedKey = ActiveSimProvider.normalizePhoneKey(rawSender)
-                                        state.senderDisplayNamesByAddress[rawSender]
-                                            ?: state.senderDisplayNamesByAddress[normalizedKey]
-                                            ?: rawSender.takeIf { it.isNotEmpty() }
-                                    } else {
-                                        null
-                                    }
-                                ConversationMessageListItem(
-                                    entry = timelineItem.entry,
-                                    mmsMeta = mmsMeta,
-                                    isHighlighted = isItemHighlighted,
-                                    isSelected = isItemSelected,
-                                    isStarred = isItemStarred,
-                                    senderAttributionLabel = senderAttributionLabel,
-                                    incomingSimLabel = incomingSimLabel,
-                                    resolvedSimColors = itemResolvedSimColors,
-                                    searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
-                                    chatFontScale = localChatFontScale,
-                                    chatBubblePalette = chatBubblePalette,
-                                    onSelectMessage = { id ->
-                                        if (effectiveMultiSelectActive) {
-                                            handleToggleSelection(id)
-                                        } else {
-                                            onSelectMessage(id)
-                                        }
-                                    },
-                                    onLongPressMessage = onLongPressMessage,
-                                    onToggleSelectionAction = handleToggleSelection,
-                                    onCopyOtp = { otpCode ->
-                                        copyTextToClipboard(
-                                            context = context,
-                                            label = SensitiveClipboardCopier.OTP_CLIP_LABEL,
-                                            text = otpCode,
-                                            isSensitive = true,
-                                        )
-                                        onCopyOtp(otpCode)
-                                    },
-                                    onRetryFailedMessage = onRetryFailedMessage,
-                                    onRetryMmsDownload = onRetryMmsDownload,
-                                    onOpenMmsImage = { part ->
-                                        val idx = allThreadImageParts.indexOfFirst { it.partUri == part.partUri }
-                                        viewerPhotoSession =
-                                            if (idx >= 0 && allThreadImageParts.isNotEmpty()) {
-                                                allThreadImageParts to idx
-                                            } else {
-                                                listOf(part) to 0
-                                            }
-                                    },
-                                    onOpenMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.VIEW) },
-                                    onSaveMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.SAVE) },
-                                    onUrlClick = { url ->
-                                        val isOtp = MessageLabel.OTP in timelineItem.entry.item.decision.labels
-                                        handleBubbleUrlClick(url, isOtp)
-                                    },
-                                    onPhoneClick = handleDialPhone,
-                                    onEmailClick = handleSendEmail,
-                                    onReactionClick = {
-                                        localReactionDetailMessageId = messageId
-                                    },
-                                )
-                            }
-                        }
-                    }
-
-                    if (state.pendingScheduledMessages.isNotEmpty()) {
-                        items(
-                            items = state.pendingScheduledMessages,
-                            key = { "inline_scheduled_${it.scheduleUuid}" },
-                        ) { scheduled ->
-                            InlineScheduledMessageCard(
-                                scheduled = scheduled,
-                                onEditClick = { editingScheduledMessage = scheduled },
-                                onSendNowClick = {
-                                    resolvedOnSendScheduledMessageNow?.invoke(scheduled.scheduleUuid)
                                 },
-                                onCancelClick = {
-                                    resolvedOnCancelScheduledMessage?.invoke(scheduled.scheduleUuid)
-                                },
-                                modifier = Modifier.padding(top = 8.dp),
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(16.dp),
                             )
                         }
                     }
-                }
-
-                if (showJumpToLatest) {
-                    ConversationJumpToLatestButton(
-                        onClick = {
-                            val targetIndex = (listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0)
-                            coroutineScope.launch {
-                                listState.animateScrollToItem(targetIndex)
-                            }
-                        },
-                        modifier =
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(16.dp),
-                    )
                 }
             }
 
@@ -2980,6 +3032,89 @@ private fun ConversationUnreadDivider(
             thickness = 1.dp,
             color = extended.controlBorder,
         )
+    }
+}
+
+@Composable
+private fun ConversationLoadingSkeleton(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val loadingCd = stringResource(R.string.inbox_conversation_loading_cd)
+    val bubbleSpecs =
+        listOf(
+            Triple(false, 220.dp, 52.dp),
+            Triple(true, 172.dp, 44.dp),
+            Triple(false, 248.dp, 64.dp),
+            Triple(true, 196.dp, 48.dp),
+        )
+    Column(
+        modifier =
+            modifier
+                .padding(horizontal = 16.dp, vertical = 20.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = loadingCd
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag("conversation_loading_skeleton"),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
+    ) {
+        bubbleSpecs.forEach { (isOutbound, widthDp, heightDp) ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (isOutbound) Arrangement.End else Arrangement.Start,
+            ) {
+                Surface(
+                    color = if (isOutbound) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.large,
+                    modifier =
+                        Modifier
+                            .width(widthDp)
+                            .height(heightDp),
+                ) {}
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationEmptyState(modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier =
+            modifier
+                .padding(horizontal = 32.dp, vertical = 24.dp)
+                .testTag("conversation_empty_state"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Surface(
+                color = colors.surfaceContainerHigh,
+                shape = CircleShape,
+                modifier = Modifier.size(56.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.ChatBubbleOutline,
+                        contentDescription = null,
+                        tint = colors.onSurfaceVariant,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+            Text(
+                text = stringResource(R.string.inbox_conversation_empty_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = stringResource(R.string.inbox_conversation_empty_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
     }
 }
 
