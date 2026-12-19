@@ -3,8 +3,14 @@ package com.mysmsapp.privatesms.feature.backup
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.OkHttpGoogleDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
+import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
+import com.mysmsapp.privatesms.feature.backup.ui.BackupRetryOperation
+import com.mysmsapp.privatesms.feature.backup.ui.formatBackupExecutionOutcome
+import com.mysmsapp.privatesms.feature.backup.worker.BackupExecutionReport
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
@@ -217,6 +223,119 @@ class StandardDriveResumableUploadTest {
                 assertEquals("HTTP $code must not be misclassified as auth or network error", DriveOAuthErrorType.NONE, failure.errorType)
                 assertTrue("Expected non-null diagnosticCode for HTTP $code", !failure.diagnosticCode.isNullOrBlank())
             }
+        }
+
+    @Test
+    fun oauthClassification_http400ScopeError_isInsufficientScope_andNonAuthRejectionRetriesLocalBackup() {
+        val scopeErr =
+            DriveOAuthTokenTracker.classifyOAuthErrorPayload(
+                httpStatus = 400,
+                responseBody = """{"error": "insufficient_scope", "error_description": "Missing scope"}""",
+            )
+        assertEquals(DriveOAuthErrorType.INSUFFICIENT_SCOPE, scopeErr)
+
+        val status =
+            formatBackupExecutionOutcome(
+                BackupExecutionReport(
+                    safResult =
+                        SafWriteAndVerifyResult(
+                            writtenEntry =
+                                SafArchiveEntry(
+                                    name = "backup.psmsbak",
+                                    uriString = "content://test/backup.psmsbak",
+                                    sizeBytes = 1024L,
+                                    lastModifiedEpochMs = 1_765_000_000_000L,
+                                ),
+                            verifiedPayloadSha256 = "a".repeat(64),
+                            rotatedOutCount = 0,
+                            retainedArchiveCount = 1,
+                        ),
+                    driveMirrored = false,
+                    driveError = DriveOAuthErrorType.NONE,
+                    driveErrorDiagnosticCode = "drive_upload_413",
+                    messageCount = 5,
+                ),
+            )
+        assertEquals(BackupRetryOperation.LocalBackup, status.failedOperation)
+    }
+
+    @Test
+    fun resumableUpload_unexpectedEofAndStalled308_failWithExplicitDiagnostics() =
+        runTest {
+            val sessionPath = "/upload/session/edge-cases"
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            path.startsWith("/upload/drive/v3/files") && path.contains("uploadType=resumable") ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .addHeader("Location", server.url(sessionPath).toString())
+                            path == sessionPath && request.method == "PUT" ->
+                                MockResponse().setResponseCode(308)
+                            path.contains("root_edge") ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"files": [{"id": "blobs_edge", "name": "blobs"}]}""")
+                            else ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"files": [{"id": "root_edge", "name": "PrivateSMS Backups"}]}""")
+                        }
+                    }
+                }
+
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                    uploadChunkSizeBytes = 256 * 1024,
+                )
+
+            val eofFailure =
+                client.uploadEncryptedBlobStream(
+                    accessToken = "ya29.eof-token",
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    sha256Hex = "c".repeat(64),
+                    encryptedSizeBytes = 1024L,
+                    openBlobStream = { ByteArrayInputStream(ByteArray(0)) },
+                ) as DriveUploadOutcome.Failure
+            assertEquals("blob_http_unexpected_eof", eofFailure.diagnosticCode)
+
+            val stalledSessionPath = "/upload/session/stalled-308"
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            path.startsWith("/upload/drive/v3/files") && path.contains("uploadType=resumable") ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .addHeader("Location", server.url(stalledSessionPath).toString())
+                            path == stalledSessionPath && request.method == "PUT" ->
+                                MockResponse()
+                                    .setResponseCode(308)
+                                    .addHeader("Range", "bytes=0-10")
+                            else ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"files": [{"id": "blobs_edge", "name": "blobs"}]}""")
+                        }
+                    }
+                }
+
+            val payload = ByteArray(512 * 1024) { 1 }
+            val stalledFailure =
+                client.uploadEncryptedBlobStream(
+                    accessToken = "ya29.stalled-token",
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    sha256Hex = "d".repeat(64),
+                    encryptedSizeBytes = payload.size.toLong(),
+                    openBlobStream = { ByteArrayInputStream(payload) },
+                ) as DriveUploadOutcome.Failure
+            assertEquals("blob_http_stalled_308", stalledFailure.diagnosticCode)
         }
 }
 

@@ -206,6 +206,10 @@ internal suspend fun pruneRemoteDriveBlobsFailClosed(
     }
 
     val retainedArchives = listRetainedRemoteArchivesForPruning(driveSyncClient, logger, token, scopeMode) ?: return 0
+    if (retainedArchives.none { it.fileId == uploadedArchiveFileId }) {
+        logger.warn("drive_blob_gc_skipped_uploaded_archive_missing")
+        return 0
+    }
     val verifiedReferencedShas =
         collectVerifiedRemoteArchiveBlobShas(
             accessToken = token,

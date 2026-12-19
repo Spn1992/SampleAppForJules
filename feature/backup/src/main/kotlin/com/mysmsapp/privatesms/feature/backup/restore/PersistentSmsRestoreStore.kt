@@ -720,10 +720,14 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         resolveSmsProviderId: (String) -> Long?,
     ): Long? {
         val fp = fingerprint?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return if (protocol.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true)) {
-            mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
-        } else {
-            resolveSmsProviderId(fp) ?: mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
+        return when {
+            protocol.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true) ->
+                mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
+            protocol.equals(CanonicalMessageIdCodec.PROTOCOL_SMS, ignoreCase = true) ->
+                resolveSmsProviderId(fp)
+            protocol.isNullOrBlank() ->
+                resolveSmsProviderId(fp) ?: mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
+            else -> null
         }
     }
 

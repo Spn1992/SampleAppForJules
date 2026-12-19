@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import com.mysmsapp.privatesms.feature.backup.worker.pruneRemoteDriveBlobsFailClosed
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -199,6 +200,35 @@ class BackupOrchestratorDrivePruningTest {
             assertEquals(1, report2.driveBlobsPruned)
             assertTrue("sha1 referenced by retained archive 1 must be preserved", fakeDrive.blobs.containsKey(sha1))
             assertFalse("orphanSha must be pruned even on an empty-blob backup run", fakeDrive.blobs.containsKey(orphanSha))
+        }
+
+    @Test
+    fun driveBlobPruning_whenUploadedArchiveMissingFromRemoteList_failsClosedWithoutPruning() =
+        runBlocking {
+            val logger = PrivacySafeLogger()
+            val fakeDrive = InMemoryDriveSyncClient(rotateRemoteArchives = false)
+            val currentSha = "a".repeat(64)
+            val orphanSha = "b".repeat(64)
+            fakeDrive.blobs[currentSha] = "current-blob".toByteArray()
+            fakeDrive.blobs[orphanSha] = "orphan-blob".toByteArray()
+
+            val pruned =
+                pruneRemoteDriveBlobsFailClosed(
+                    driveSyncClient = fakeDrive,
+                    logger = logger,
+                    token = "test-token",
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    uploadedArchiveFileId = "just_uploaded_arc_not_yet_listed",
+                    currentArchiveBlobShas = setOf(currentSha),
+                    knownRemoteBlobs = setOf(currentSha, orphanSha),
+                    passphrase = "pass".toCharArray(),
+                    recoveryKey = RecoveryKey.generate(),
+                )
+
+            assertEquals(0, pruned)
+            assertEquals(0, fakeDrive.pruneCalls.get())
+            assertTrue(fakeDrive.blobs.containsKey(currentSha))
+            assertTrue(fakeDrive.blobs.containsKey(orphanSha))
         }
 
     private fun sampleMmsSource(

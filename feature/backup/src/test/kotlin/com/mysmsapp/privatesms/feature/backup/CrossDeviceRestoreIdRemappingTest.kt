@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentMmsAndVaultRestoreHelper
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentSmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.restore.syntheticVaultedThreadId
+import com.mysmsapp.privatesms.feature.backup.worker.resolveFingerprintAndProtocol
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -27,6 +28,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.InputStream
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Provider
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -436,5 +439,98 @@ class CrossDeviceRestoreIdRemappingTest {
             assertEquals("REF-123", persisted.getValue("rem-1").referenceCode)
             assertEquals(null, persisted.getValue("rem-legacy").sourceMessageId)
             assertEquals("LEGACY-99", persisted.getValue("rem-legacy").referenceCode)
+        }
+
+    @Test
+    fun resolveFingerprintAndProtocol_explicitSmsPrefixNeverFallsBackToMms_ambiguousDoes() {
+        val mmsMap = mapOf(42L to "mms-fp-42")
+        val smsMap = emptyMap<Long, String>()
+
+        val explicitSms =
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parse("sms:42"),
+                existingProtocol = null,
+                smsFingerprintsByProviderId = smsMap,
+                mmsFingerprintsByProviderId = mmsMap,
+            )
+        assertEquals(null to CanonicalMessageIdCodec.PROTOCOL_SMS, explicitSms)
+
+        val explicitTxnSms =
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parseTransactionId("txn_sms:42"),
+                existingProtocol = null,
+                smsFingerprintsByProviderId = smsMap,
+                mmsFingerprintsByProviderId = mmsMap,
+            )
+        assertEquals(null to CanonicalMessageIdCodec.PROTOCOL_SMS, explicitTxnSms)
+
+        val ambiguousRaw =
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parse("42"),
+                existingProtocol = null,
+                smsFingerprintsByProviderId = smsMap,
+                mmsFingerprintsByProviderId = mmsMap,
+            )
+        assertEquals("mms-fp-42" to CanonicalMessageIdCodec.PROTOCOL_MMS, ambiguousRaw)
+
+        val ambiguousTxn =
+            resolveFingerprintAndProtocol(
+                parsed = CanonicalMessageIdCodec.parseTransactionId("txn_42"),
+                existingProtocol = null,
+                smsFingerprintsByProviderId = smsMap,
+                mmsFingerprintsByProviderId = mmsMap,
+            )
+        assertEquals("mms-fp-42" to CanonicalMessageIdCodec.PROTOCOL_MMS, ambiguousTxn)
+    }
+
+    @Test
+    fun unmatchedExplicitSmsOverride_doesNotTriggerMmsBinaryHashingFallback() =
+        runBlocking {
+            val openPartCalls = AtomicInteger(0)
+            val gateway =
+                object : FakeTelephonyProviderGateway() {
+                    override fun openMmsPartInputStream(partId: Long): InputStream {
+                        openPartCalls.incrementAndGet()
+                        return super.openMmsPartInputStream(partId)
+                    }
+                }
+            gateway.seedMms(
+                SeedMmsSpec(
+                    dateSeconds = 1_765_000_000L,
+                    sender = "+15551112222",
+                    text = "Existing MMS",
+                    fileName = "photo.jpg",
+                    contentType = "image/jpeg",
+                    binaryBytes = "mms-binary-bytes".toByteArray(),
+                ),
+            )
+            val store =
+                PersistentSmsRestoreStore(
+                    context = application,
+                    databaseProvider = Provider { database },
+                    smsRoleController = AlwaysDefaultSmsRoleController,
+                    logger = PrivacySafeLogger(),
+                    dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher()),
+                    providerGateway = gateway,
+                )
+
+            val restored =
+                store.restorePassbookTransactionOverridesBatch(
+                    overrides =
+                        listOf(
+                            PassbookTransactionOverrideBackupRecord(
+                                "txn_sms:99",
+                                null,
+                                "Unmatched SMS",
+                                1_765_000_000_000L,
+                                "unmatched-sms-fp",
+                                CanonicalMessageIdCodec.PROTOCOL_SMS,
+                            ),
+                        ),
+                    resolveSmsProviderId = { null },
+                )
+
+            assertEquals(0, restored)
+            assertEquals("Explicit SMS lookup must not trigger MMS binary part hashing", 0, openPartCalls.get())
         }
 }

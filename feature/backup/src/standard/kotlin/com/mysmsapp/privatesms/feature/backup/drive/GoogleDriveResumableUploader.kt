@@ -210,6 +210,18 @@ internal class GoogleDriveResumableUploader(
                 currentCoroutineContext().ensureActive()
                 activeStream = ensurePositionedStream(activeStream, offset, openStream)
                 val bytesRead = activeStream.readChunk(chunkBuffer, chunkBuffer.size)
+                if (bytesRead == 0 && totalSizeBytes >= 0L && offset < totalSizeBytes) {
+                    logger.warn(
+                        event = logFailureEvent,
+                        attributes = mapOf("reason" to "unexpected_eof"),
+                    )
+                    return SessionUploadOutcome.Failed(
+                        DriveUploadOutcome.Failure(
+                            errorType = DriveOAuthErrorType.NONE,
+                            diagnosticCode = "${diagnosticPrefix}_unexpected_eof",
+                        ),
+                    )
+                }
                 val isFinalChunk =
                     if (totalSizeBytes >= 0L) {
                         bytesRead == 0 || (offset + bytesRead >= totalSizeBytes)
@@ -217,7 +229,12 @@ internal class GoogleDriveResumableUploader(
                         bytesRead < chunkBuffer.size || activeStream.isAtEof()
                     }
 
-                val contentRange = formatChunkContentRange(offset, bytesRead, totalSizeBytes, isFinalChunk)
+                val contentRange =
+                    if (bytesRead == 0) {
+                        "bytes */$offset"
+                    } else {
+                        formatChunkContentRange(offset, bytesRead, totalSizeBytes, isFinalChunk)
+                    }
                 val body =
                     if (bytesRead == 0) {
                         ByteArray(0).toRequestBody(null)
@@ -247,9 +264,11 @@ internal class GoogleDriveResumableUploader(
                     when (putResult) {
                         is ChunkPutOutcome.Completed -> SessionUploadOutcome.Completed(putResult.value)
                         is ChunkPutOutcome.AdvanceOffset -> {
-                            transientRetries = 0
+                            val stalled = putResult.nextOffset <= offset
+                            transientRetries = nextTransientRetryCount(stalled, transientRetries)
                             offset = putResult.nextOffset
-                            null
+                            checkStalled308(logger, stalled, transientRetries, diagnosticPrefix, logFailureEvent)
+                                ?.let(SessionUploadOutcome<T>::Failed)
                         }
                         is ChunkPutOutcome.RestartSession -> SessionUploadOutcome.RestartSession
                         is ChunkPutOutcome.FatalFailure -> SessionUploadOutcome.Failed(putResult.failure)
@@ -575,7 +594,31 @@ internal class GoogleDriveResumableUploader(
 }
 
 private const val SKIP_BUFFER_BYTES = 16 * 1024
+private const val MAX_STALLED_308_RETRIES = 3
 private val RANGE_HEADER_REGEX = Regex("""bytes=0-(\d+)""", RegexOption.IGNORE_CASE)
+
+private fun nextTransientRetryCount(
+    stalled: Boolean,
+    currentRetries: Int,
+): Int = if (stalled) currentRetries + 1 else 0
+
+private fun checkStalled308(
+    logger: PrivacySafeLogger,
+    stalled: Boolean,
+    transientRetries: Int,
+    diagnosticPrefix: String,
+    logFailureEvent: String,
+): DriveUploadOutcome.Failure? {
+    if (!stalled || transientRetries <= MAX_STALLED_308_RETRIES) return null
+    logger.warn(
+        event = logFailureEvent,
+        attributes = mapOf("reason" to "stalled_308"),
+    )
+    return DriveUploadOutcome.Failure(
+        errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+        diagnosticCode = "${diagnosticPrefix}_stalled_308",
+    )
+}
 
 private fun validateSessionLocation(
     locationHeader: String?,

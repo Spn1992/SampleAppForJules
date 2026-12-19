@@ -450,16 +450,32 @@ internal suspend fun streamSidecarBlobToTinkAttachment(
                 activeEncryptedIn = activeEncryptedIn,
             )
         try {
-            withContext(bridgeDispatcher) {
-                try {
-                    metadata =
-                        attachmentCrypto.encryptAndVerifyAttachment(
-                            plaintextSource = pipedIn,
-                            associatedData = associatedData,
-                        )
-                } finally {
-                    runCatching { pipedIn.close() }
+            try {
+                withContext(bridgeDispatcher) {
+                    try {
+                        metadata =
+                            attachmentCrypto.encryptAndVerifyAttachment(
+                                plaintextSource = pipedIn,
+                                associatedData = associatedData,
+                            )
+                    } finally {
+                        runCatching { pipedIn.close() }
+                    }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val upstreamBeforeClose = producerError.get()
+                cleanupPipeAndProducer(activeEncryptedIn, pipedIn, pipedOut, producerJob, attachmentCrypto, metadata)
+                if (!coroutineContext.isActive) {
+                    coroutineContext.ensureActive()
+                }
+                val upstream = upstreamBeforeClose ?: producerError.get()
+                if (upstream != null) {
+                    upstream.addSuppressed(t)
+                    throw IOException("Failed to decrypt sidecar blob during Vault/Trash restore", upstream)
+                }
+                throw t
             }
             currentCoroutineContext().ensureActive()
             producerJob.join()
@@ -472,18 +488,6 @@ internal suspend fun streamSidecarBlobToTinkAttachment(
         } catch (e: CancellationException) {
             cleanupPipeAndProducer(activeEncryptedIn, pipedIn, pipedOut, producerJob, attachmentCrypto, metadata)
             throw e
-        } catch (t: Throwable) {
-            val upstreamBeforeClose = producerError.get()
-            cleanupPipeAndProducer(activeEncryptedIn, pipedIn, pipedOut, producerJob, attachmentCrypto, metadata)
-            if (!coroutineContext.isActive) {
-                coroutineContext.ensureActive()
-            }
-            val upstream = upstreamBeforeClose ?: producerError.get()
-            if (upstream != null) {
-                upstream.addSuppressed(t)
-                throw IOException("Failed to decrypt sidecar blob during Vault/Trash restore", upstream)
-            }
-            throw t
         } finally {
             cancelWatcher.cancel()
         }

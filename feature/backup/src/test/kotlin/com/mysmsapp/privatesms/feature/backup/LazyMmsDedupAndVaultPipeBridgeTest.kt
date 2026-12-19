@@ -390,4 +390,61 @@ class LazyMmsDedupAndVaultPipeBridgeTest {
             val leakedTinkFiles = attachmentDir.walkTopDown().filter { it.isFile && it.name.endsWith(".tink") }.toList()
             assertEquals("No partial .tink files should remain after cancellation: $leakedTinkFiles", 0, leakedTinkFiles.size)
         }
+
+    @Test
+    fun streamSidecarBlobToTinkAttachment_producerIntegrityFailure_doesNotCreateCircularSuppressedRef() =
+        runBlocking {
+            val attachmentDir = tempFolder.newFolder("vault_tink_integrity")
+            val crypto = TinkStreamingAttachmentCrypto(attachmentDir, PassThroughMasterKeyWrapper())
+            val plaintext = "valid-ciphertext-but-wrong-sha".toByteArray()
+            val realSha = PartPayloadHasher.sha256Hex(plaintext)
+            val wrongSha = "0".repeat(64)
+            val backupId = UUID.randomUUID()
+            val encryptedOut = ByteArrayOutputStream()
+            val encMeta =
+                SidecarBlobCipher.encryptBlob(
+                    plaintextInput = ByteArrayInputStream(plaintext),
+                    ciphertextOutput = encryptedOut,
+                    expectedSha256Hex = realSha,
+                    backupId = backupId,
+                )
+            val ciphertext = encryptedOut.toByteArray()
+            val blobSource =
+                object : SidecarBlobSource {
+                    override fun blobExists(sha256Hex: String): Boolean = true
+
+                    override fun openBlobInputStream(sha256Hex: String): InputStream = ByteArrayInputStream(ciphertext)
+                }
+            val blobRef =
+                SidecarBlobReference(
+                    sha256Hex = wrongSha,
+                    keyBase64 = encMeta.keyBase64,
+                    plaintextSizeBytes = plaintext.size.toLong(),
+                    originBackupId = backupId.toString(),
+                )
+
+            var caught: IOException? = null
+            try {
+                streamSidecarBlobToTinkAttachment(
+                    blobSource = blobSource,
+                    blobRef = blobRef,
+                    blobSha256 = wrongSha,
+                    attachmentCrypto = crypto,
+                    associatedData = "vault-part-integrity",
+                    ioDispatcher = Dispatchers.IO,
+                )
+            } catch (e: IOException) {
+                caught = e
+            }
+
+            assertNotNull("Expected IOException on integrity mismatch", caught)
+            val cause = caught!!.cause
+            assertNotNull("Expected upstream cause", cause)
+            assertFalse(
+                "Upstream cause must not suppress the outer IOException circularly",
+                cause!!.suppressed.any { it === caught },
+            )
+            val leakedTinkFiles = attachmentDir.walkTopDown().filter { it.isFile && it.name.endsWith(".tink") }.toList()
+            assertEquals("No partial .tink files should remain after integrity failure", 0, leakedTinkFiles.size)
+        }
 }

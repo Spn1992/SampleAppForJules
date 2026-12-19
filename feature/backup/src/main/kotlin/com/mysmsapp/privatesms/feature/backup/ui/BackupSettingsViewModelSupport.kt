@@ -83,7 +83,7 @@ internal fun formatBackupExecutionOutcome(report: BackupExecutionReport): Backup
         report.driveError == DriveOAuthErrorType.NONE && report.driveErrorDiagnosticCode != null ->
             BackupExecutionOutcomeStatus(
                 "$baseMessage · ${DriveOAuthTokenTracker.formatNonAuthDriveRejectionMessage(report.driveErrorDiagnosticCode)}",
-                BackupRetryOperation.DriveSync,
+                BackupRetryOperation.LocalBackup,
             )
         else -> BackupExecutionOutcomeStatus(baseMessage)
     }

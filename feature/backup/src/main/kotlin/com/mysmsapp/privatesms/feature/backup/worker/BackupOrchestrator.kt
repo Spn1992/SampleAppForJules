@@ -688,29 +688,26 @@ private fun collectReferencedProviderId(
     }
 }
 
-private fun resolveFingerprintAndProtocol(
+internal fun resolveFingerprintAndProtocol(
     parsed: ParsedCanonicalMessageId?,
     existingProtocol: String?,
     smsFingerprintsByProviderId: Map<Long, String>,
     mmsFingerprintsByProviderId: Map<Long, String>,
 ): Pair<String?, String?> {
-    val resolvedFingerprint =
-        when (parsed?.protocol) {
-            CanonicalMessageIdCodec.PROTOCOL_MMS -> mmsFingerprintsByProviderId[parsed.providerId]
-            CanonicalMessageIdCodec.PROTOCOL_SMS ->
-                smsFingerprintsByProviderId[parsed.providerId]
-                    ?: mmsFingerprintsByProviderId[parsed.providerId]
-            else -> null
+    if (parsed == null) return null to existingProtocol
+    if (parsed.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS) {
+        return mmsFingerprintsByProviderId[parsed.providerId] to CanonicalMessageIdCodec.PROTOCOL_MMS
+    }
+    val smsFingerprint = smsFingerprintsByProviderId[parsed.providerId]
+    if (smsFingerprint != null) {
+        return smsFingerprint to CanonicalMessageIdCodec.PROTOCOL_SMS
+    }
+    val isProtocolAmbiguous = parsed.prefix.isEmpty() || parsed.prefix.equals("txn_", ignoreCase = true)
+    if (isProtocolAmbiguous) {
+        val mmsFingerprint = mmsFingerprintsByProviderId[parsed.providerId]
+        if (mmsFingerprint != null) {
+            return mmsFingerprint to CanonicalMessageIdCodec.PROTOCOL_MMS
         }
-    val resolvedProtocol =
-        when {
-            parsed?.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS ->
-                CanonicalMessageIdCodec.PROTOCOL_MMS
-            parsed != null && smsFingerprintsByProviderId.containsKey(parsed.providerId) ->
-                CanonicalMessageIdCodec.PROTOCOL_SMS
-            parsed != null && mmsFingerprintsByProviderId.containsKey(parsed.providerId) ->
-                CanonicalMessageIdCodec.PROTOCOL_MMS
-            else -> existingProtocol ?: parsed?.protocol
-        }
-    return resolvedFingerprint to resolvedProtocol
+    }
+    return null to (existingProtocol ?: parsed.protocol)
 }

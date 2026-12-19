@@ -103,7 +103,7 @@ object DriveOAuthTokenTracker {
         return when {
             lower.contains("invalid_grant") -> DriveOAuthErrorType.INVALID_GRANT
             isClientMismatchPayload(httpStatus, lower) -> DriveOAuthErrorType.CLIENT_USER_MISMATCH
-            isQuotaOrUploadRejectionPayload(httpStatus, lower) -> DriveOAuthErrorType.NONE
+            QUOTA_REJECTION_MARKERS.any { lower.contains(it) } -> DriveOAuthErrorType.NONE
             isInsufficientScopePayload(httpStatus, lower) -> DriveOAuthErrorType.INSUFFICIENT_SCOPE
             httpStatus == HTTP_UNAUTHORIZED -> DriveOAuthErrorType.INVALID_GRANT
             httpStatus in HTTP_CLIENT_ERROR_MIN..HTTP_CLIENT_ERROR_MAX &&
@@ -130,14 +130,6 @@ object DriveOAuthTokenTracker {
         }
     }
 
-    private fun isQuotaOrUploadRejectionPayload(
-        httpStatus: Int,
-        lowerBody: String,
-    ): Boolean =
-        httpStatus == HTTP_BAD_REQUEST ||
-            httpStatus == HTTP_PAYLOAD_TOO_LARGE ||
-            QUOTA_REJECTION_MARKERS.any { lowerBody.contains(it) }
-
     private fun isClientMismatchPayload(
         httpStatus: Int,
         lowerBody: String,
@@ -152,11 +144,9 @@ object DriveOAuthTokenTracker {
         INSUFFICIENT_SCOPE_MARKERS.any { lowerBody.contains(it) } ||
             (httpStatus == HTTP_FORBIDDEN && HTTP_403_SCOPE_MARKERS.any { lowerBody.contains(it) })
 
-    private const val HTTP_BAD_REQUEST = 400
     private const val HTTP_UNAUTHORIZED = 401
     private const val HTTP_FORBIDDEN = 403
     private const val HTTP_REQUEST_TIMEOUT = 408
-    private const val HTTP_PAYLOAD_TOO_LARGE = 413
     private const val HTTP_TOO_MANY_REQUESTS = 429
     private const val HTTP_CLIENT_ERROR_MIN = 400
     private const val HTTP_CLIENT_ERROR_MAX = 499
