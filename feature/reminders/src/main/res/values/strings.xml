@@ -85,6 +85,7 @@
     <string name="reminders_deleted_snackbar">Deleted \"%1$s\"</string>
     <string name="reminders_reopen_action">Reopen</string>
     <string name="reminders_delete_action">Delete</string>
+    <string name="reminders_more_actions_cd">More actions, %1$s</string>
     <string name="reminders_delete_confirm_title">Delete reminder?</string>
     <string name="reminders_delete_confirm_body">Delete \"%1$s\" and cancel its alert?</string>
     <string name="reminders_delete_confirm_cta">Delete</string>

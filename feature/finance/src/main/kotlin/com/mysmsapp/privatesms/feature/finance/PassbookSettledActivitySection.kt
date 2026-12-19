@@ -50,7 +50,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
-import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
@@ -496,7 +495,7 @@ internal fun formatActivityTransactionSubtitle(
     if (isManualCashTransaction(txn)) {
         return stringResource(
             R.string.passbook_subtitle_manual_cash,
-            SmsDateFormatter.formatDayMonth(txn.occurredAtEpochMillis),
+            PassbookDateFormatters.formatDayMonth(txn.occurredAtEpochMillis),
         )
     }
     val shortInst =

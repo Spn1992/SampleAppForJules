@@ -55,7 +55,6 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 object PassbookManualCashTestTags {
@@ -82,10 +81,11 @@ object PassbookManualCashTestTags {
 }
 
 private val CASH_DATE_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
-private val CASH_DATE_DISPLAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)
 
-internal fun formatEpochMillisForCashDateDisplay(epochMillis: Long): String =
-    Instant.ofEpochMilli(epochMillis).atZone(CASH_DATE_ZONE).format(CASH_DATE_DISPLAY_FMT)
+internal fun formatEpochMillisForCashDateDisplay(
+    epochMillis: Long,
+    locale: Locale = Locale.getDefault(),
+): String = PassbookDateFormatters.formatCashDate(epochMillis, locale = locale, zoneId = CASH_DATE_ZONE)
 
 internal fun toUtcCashDatePickerInitialMillis(epochMillis: Long): Long =
     Instant
@@ -372,7 +372,11 @@ private fun ManualCashDateSelectorField(
     selectedEpochMillis: Long,
     onOpenDatePicker: () -> Unit,
 ) {
-    val formattedDate = remember(selectedEpochMillis) { formatEpochMillisForCashDateDisplay(selectedEpochMillis) }
+    val locale = Locale.getDefault()
+    val formattedDate =
+        remember(selectedEpochMillis, locale) {
+            formatEpochMillisForCashDateDisplay(selectedEpochMillis, locale = locale)
+        }
     val dateButtonCd = stringResource(R.string.passbook_cash_date_button_cd, formattedDate)
     val buttonBorder = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -27,10 +27,14 @@ interface BoundedMessageQueryDao {
     suspend fun searchProviderBackedFtsPage(
         ftsQuery: String,
         minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
         attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
         category: String? = null,
         starredOnly: Boolean = false,
         cursorTimestampMillis: Long? = null,
@@ -38,58 +42,18 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<MessageMetaEntity>
 
-    @Query(
-        """
-        SELECT m.* FROM message_meta AS m
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
-          AND (
-              :simSlot IS NULL
-              OR m.sim_slot = :simSlot
-              OR (
-                  :hasFallbackSubIds = 1
-                  AND (m.sim_slot IS NULL OR m.sim_slot <= 0)
-                  AND m.subscription_id IN (:fallbackSubIds)
-              )
-          )
-          AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
-          AND (
-              :category IS NULL OR EXISTS (
-                  SELECT 1 FROM classification_audit_records AS a
-                  WHERE a.category = :category
-                    AND a.messageId = CASE m.protocol
-                        WHEN 'SMS' THEN 'sms:' || m.provider_message_id
-                        WHEN 'MMS' THEN 'mms:' || m.provider_message_id
-                        ELSE ''
-                    END
-              )
-          )
-          AND (
-              :starredOnly = 0 OR EXISTS (
-                  SELECT 1 FROM starred_messages AS s
-                  WHERE s.message_id = CASE m.protocol
-                      WHEN 'SMS' THEN 'sms:' || m.provider_message_id
-                      WHEN 'MMS' THEN 'mms:' || m.provider_message_id
-                      ELSE ''
-                  END
-              )
-          )
-          AND (
-              :cursorTimestampMillis IS NULL
-              OR m.timestamp_millis < :cursorTimestampMillis
-              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
-          )
-        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
-        LIMIT :limit
-        """,
-    )
+    @Query(QUERY_PROVIDER_BACKED_FILTERED_PAGE_SQL)
     @Suppress("LongParameterList")
     suspend fun queryProviderBackedFilteredPage(
         minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
         attachmentsOnly: Boolean = false,
+        imagesOnly: Boolean = false,
+        unreadOnly: Boolean = false,
+        contactFilterPattern: String? = null,
         category: String? = null,
         starredOnly: Boolean = false,
         cursorTimestampMillis: Long? = null,
@@ -102,6 +66,7 @@ interface BoundedMessageQueryDao {
     suspend fun searchProviderBackedFtsWithBodyPage(
         ftsQuery: String,
         minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
@@ -122,6 +87,7 @@ interface BoundedMessageQueryDao {
     @Suppress("LongParameterList")
     suspend fun queryProviderBackedFilteredWithBodyPage(
         minTimestampMillis: Long? = null,
+        maxTimestampMillis: Long? = null,
         simSlot: Int? = null,
         hasFallbackSubIds: Boolean = false,
         fallbackSubIds: List<Int> = EMPTY_SUB_ID_SENTINEL,
@@ -277,6 +243,7 @@ interface BoundedMessageQueryDao {
         WHERE message_search_fts MATCH :ftsQuery
           AND m.storage_state = 'PROVIDER_BACKED'
           AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
+          AND (:maxTimestampMillis IS NULL OR m.timestamp_millis <= :maxTimestampMillis)
           AND (
               :simSlot IS NULL
               OR m.sim_slot = :simSlot
@@ -287,6 +254,66 @@ interface BoundedMessageQueryDao {
               )
           )
           AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
+          AND (:imagesOnly = 0 OR m.mms_photo_count > 0)
+          AND (:unreadOnly = 0 OR m.is_read = 0)
+          AND (
+              :contactFilterPattern IS NULL
+              OR m.display_title LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
+              OR m.address LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
+          )
+          AND (
+              :category IS NULL OR EXISTS (
+                  SELECT 1 FROM classification_audit_records AS a
+                  WHERE a.category = :category
+                    AND a.messageId = CASE m.protocol
+                        WHEN 'SMS' THEN 'sms:' || m.provider_message_id
+                        WHEN 'MMS' THEN 'mms:' || m.provider_message_id
+                        ELSE ''
+                    END
+              )
+          )
+          AND (
+              :starredOnly = 0 OR EXISTS (
+                  SELECT 1 FROM starred_messages AS s
+                  WHERE s.message_id = CASE m.protocol
+                      WHEN 'SMS' THEN 'sms:' || m.provider_message_id
+                      WHEN 'MMS' THEN 'mms:' || m.provider_message_id
+                      ELSE ''
+                  END
+              )
+          )
+          AND (
+              :cursorTimestampMillis IS NULL
+              OR m.timestamp_millis < :cursorTimestampMillis
+              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
+          )
+        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+        """
+
+        internal const val QUERY_PROVIDER_BACKED_FILTERED_PAGE_SQL =
+            """
+        SELECT m.* FROM message_meta AS m
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
+          AND (:maxTimestampMillis IS NULL OR m.timestamp_millis <= :maxTimestampMillis)
+          AND (
+              :simSlot IS NULL
+              OR m.sim_slot = :simSlot
+              OR (
+                  :hasFallbackSubIds = 1
+                  AND (m.sim_slot IS NULL OR m.sim_slot <= 0)
+                  AND m.subscription_id IN (:fallbackSubIds)
+              )
+          )
+          AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
+          AND (:imagesOnly = 0 OR m.mms_photo_count > 0)
+          AND (:unreadOnly = 0 OR m.is_read = 0)
+          AND (
+              :contactFilterPattern IS NULL
+              OR m.display_title LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
+              OR m.address LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
+          )
           AND (
               :category IS NULL OR EXISTS (
                   SELECT 1 FROM classification_audit_records AS a
@@ -325,6 +352,7 @@ interface BoundedMessageQueryDao {
         WHERE message_search_fts MATCH :ftsQuery
           AND m.storage_state = 'PROVIDER_BACKED'
           AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
+          AND (:maxTimestampMillis IS NULL OR m.timestamp_millis <= :maxTimestampMillis)
           AND (
               :simSlot IS NULL
               OR m.sim_slot = :simSlot
@@ -402,6 +430,7 @@ interface BoundedMessageQueryDao {
         LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
         WHERE m.storage_state = 'PROVIDER_BACKED'
           AND (:minTimestampMillis IS NULL OR m.timestamp_millis >= :minTimestampMillis)
+          AND (:maxTimestampMillis IS NULL OR m.timestamp_millis <= :maxTimestampMillis)
           AND (
               :simSlot IS NULL
               OR m.sim_slot = :simSlot

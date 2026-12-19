@@ -1,17 +1,36 @@
 package com.mysmsapp.privatesms.feature.search
 
+import android.Manifest
+import android.app.Application
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -29,6 +48,7 @@ import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -49,8 +69,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
+import java.util.Locale
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -72,12 +95,12 @@ class OfflineSearchSheetAndNewFiltersTest {
         }
 
     @get:Rule(order = 1)
-    val composeRule = createComposeRule()
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     private lateinit var db: PrivateSmsDatabase
 
     private class FakeContactsResolver(
-        private val permissionGranted: Boolean,
+        var permissionGranted: Boolean,
         private val savedNumbers: Set<String> = emptySet(),
     ) : ContactsResolver {
         override fun hasReadContactsPermission(): Boolean = permissionGranted
@@ -345,9 +368,10 @@ class OfflineSearchSheetAndNewFiltersTest {
         var selectedMedia = SearchMediaFilter.ANY
         var selectedSenderType = SearchSenderTypeFilter.ANY
         var selectedDateRange = SearchDateRange.ANY
-        var selectedCustomRange: Pair<Long?, Long?>? = null
+        var selectedCustomRange by mutableStateOf<Pair<Long?, Long?>>(null to null)
         var selectedSim = SearchSimFilter.ANY
         var removedCategory = false
+        var permissionClicks = 0
 
         composeRule.setContent {
             MySmsTheme {
@@ -358,7 +382,13 @@ class OfflineSearchSheetAndNewFiltersTest {
                     onOpenConversation = {},
                     isDualSimAvailable = true,
                     isContactsPermissionGranted = false,
-                    filters = SearchFilterCriteria(category = SmsCategory.TRANSACTIONS),
+                    onRequestContactsPermission = { permissionClicks++ },
+                    filters =
+                        SearchFilterCriteria(
+                            SmsCategory.TRANSACTIONS,
+                            customStartMillis = selectedCustomRange.first,
+                            customEndMillis = selectedCustomRange.second,
+                        ),
                     onToggleCategoryFilter = { removedCategory = true },
                     onSetMediaFilter = { selectedMedia = it },
                     onSetSenderTypeFilter = { selectedSenderType = it },
@@ -377,37 +407,258 @@ class OfflineSearchSheetAndNewFiltersTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("search_filters_trigger").assertIsDisplayed()
         composeRule.onNodeWithText("Filters (1)").assertIsDisplayed()
-        val categoryChip = composeRule.onNodeWithTag("search_active_filter_category")
-        categoryChip.assertIsDisplayed().assertIsSelected().performClick()
+        composeRule
+            .onNodeWithTag("search_active_filter_category")
+            .assertIsDisplayed()
+            .assertIsSelected()
+            .performClick()
         assertTrue(removedCategory)
 
-        composeRule.onNodeWithTag("search_filters_trigger").performClick()
-        composeRule.waitForIdle()
         interactWithFilterSheetControls()
 
         assertEquals(SearchMediaFilter.VIDEOS, selectedMedia)
         assertEquals(SearchSenderTypeFilter.KNOWN, selectedSenderType)
         assertEquals(SearchDateRange.LAST_90_DAYS, selectedDateRange)
         assertEquals(SearchSimFilter.SIM_2, selectedSim)
-        assertNotNull(selectedCustomRange?.first)
-        assertNotNull(selectedCustomRange?.second)
+        assertEquals(1, permissionClicks)
+        assertNotNull(selectedCustomRange.first)
+        assertNotNull(selectedCustomRange.second)
+        composeRule.onNodeWithTag("search_active_filter_date").assertIsDisplayed()
+    }
+
+    private fun interactWithFilterSheetControls() {
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("offline_search_filters_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_filter_media_videos").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_filter_sender_type_known").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_sender_type_permission_guidance").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("search_sender_type_grant_contacts_button").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_filter_date_90d").performScrollTo().performClick()
+        composeRule.onNodeWithTag("search_filter_sim_2").performScrollTo().performClick()
+
+        // Pick Start date via Material 3 DatePickerDialog -> applies immediately
+        composeRule.onNodeWithTag("search_custom_date_start_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertIsDisplayed()
+        composeRule.onAllNodes(hasText(" 10,", substring = true) and hasClickAction()).onFirst().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_confirm").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertDoesNotExist()
+
+        // Pick End date via Material 3 DatePickerDialog -> applies immediately
+        composeRule.onNodeWithTag("search_custom_date_end_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertIsDisplayed()
+        composeRule.onAllNodes(hasText(" 20,", substring = true) and hasClickAction()).onFirst().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_confirm").assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertDoesNotExist()
 
         composeRule.onNodeWithTag("search_sheet_done_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("offline_search_filters_sheet").assertDoesNotExist()
     }
 
-    private fun interactWithFilterSheetControls() {
-        composeRule.onNodeWithTag("offline_search_filters_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("search_filter_media_videos").performScrollTo().performClick()
-        composeRule.onNodeWithTag("search_filter_sender_type_known").performScrollTo().performClick()
-        composeRule.onNodeWithTag("search_sender_type_permission_guidance").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("search_filter_date_90d").performScrollTo().performClick()
-        composeRule.onNodeWithTag("search_filter_sim_2").performScrollTo().performClick()
-        composeRule.onNodeWithTag("search_custom_date_start_input").performScrollTo().performTextInput("2026-01-10")
-        composeRule.onNodeWithTag("search_custom_date_end_input").performScrollTo().performTextInput("2026-01-20")
-        composeRule.onNodeWithTag("search_custom_date_apply").performScrollTo().performClick()
+    @Test
+    fun datePicker_clearDatesResetsBoundsAndTimezoneConversionPreservesCalendarDay() {
+        val zone = ZoneId.of("America/Los_Angeles")
+        val utcJan10 =
+            LocalDate
+                .of(2026, 1, 10)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+        val utcJan20 =
+            LocalDate
+                .of(2026, 1, 20)
+                .atStartOfDay(ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+
+        val localStart = utcDateMillisToLocalStartMillis(utcJan10, zone)
+        val localEnd = utcDateMillisToLocalEndMillis(utcJan20, zone)
+        assertEquals(LocalDate.of(2026, 1, 10), Instant.ofEpochMilli(localStart).atZone(zone).toLocalDate())
+        assertEquals(LocalDate.of(2026, 1, 20), Instant.ofEpochMilli(localEnd).atZone(zone).toLocalDate())
+        assertEquals(utcJan10, toUtcDatePickerInitialMillis(localStart, zone))
+        assertEquals(utcJan20, toUtcDatePickerInitialMillis(localEnd, zone))
+
+        // Single-bound and inverted-bound resolution
+        val (onlyStart, noEnd) =
+            resolvePickedCustomDateBounds(CustomDatePickerTarget.START, utcJan10, null, null, zone)
+        assertEquals(localStart, onlyStart)
+        assertNull(noEnd)
+
+        val (invStart, invEnd) =
+            resolvePickedCustomDateBounds(CustomDatePickerTarget.END, utcJan10, utcDateMillisToLocalStartMillis(utcJan20, zone), null, zone)
+        assertEquals(localStart, invStart)
+        assertEquals(localEnd, invEnd)
+
+        // Locale-aware formatting does not emit raw ISO YYYY-MM-DD
+        val formattedUs = formatLocalizedDate(localStart, zoneId = zone, locale = Locale.US)
+        assertFalse("Expected locale date instead of ISO format, got: $formattedUs", formattedUs == "2026-01-10")
+
+        // Clear dates action in sheet invokes onSetCustomDateRange(null, null) immediately
+        var customBounds by mutableStateOf<Pair<Long?, Long?>>(localStart to localEnd)
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchTab(
+                    results = emptyList(),
+                    query = "",
+                    onQueryChange = {},
+                    onOpenConversation = {},
+                    filters =
+                        SearchFilterCriteria(
+                            customStartMillis = customBounds.first,
+                            customEndMillis = customBounds.second,
+                        ),
+                    onSetCustomDateRange = { s, e -> customBounds = s to e },
+                )
+            }
+        }
+        composeRule.onNodeWithTag("search_filters_trigger").performClick()
         composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("search_custom_date_clear")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        assertNull(customBounds.first)
+        assertNull(customBounds.second)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun offlineSearchRoute_requestsContactsPermissionFallsBackToSettingsAndRefreshesOnResume() {
+        val unconfined = UnconfinedTestDispatcher()
+        Dispatchers.setMain(unconfined)
+        try {
+            val contacts = FakeContactsResolver(permissionGranted = false, savedNumbers = setOf("+15551234567"))
+            runTest(unconfined) {
+                insertMessage(51L, "+15551234567", "Dinner at 8pm")
+                insertMessage(52L, "+15559876543", "Package arriving")
+            }
+            val repo = createBoundedRepository(contacts)
+            val viewModel =
+                OfflineSearchViewModel(
+                    repository = repo,
+                    activeSimProvider = EmptyActiveSimProvider,
+                    ioDispatcher = unconfined,
+                    debounceMillis = 0L,
+                    contactsResolver = contacts,
+                )
+            viewModel.setSenderTypeFilter(SearchSenderTypeFilter.KNOWN)
+
+            val requestedPermissions = mutableListOf<String>()
+            var nextGrantResult = false
+            val fakeRegistryOwner =
+                object : ActivityResultRegistryOwner {
+                    override val activityResultRegistry =
+                        object : ActivityResultRegistry() {
+                            override fun <I, O> onLaunch(
+                                requestCode: Int,
+                                contract: ActivityResultContract<I, O>,
+                                input: I,
+                                options: ActivityOptionsCompat?,
+                            ) {
+                                if (input is String) {
+                                    requestedPermissions += input
+                                }
+                                @Suppress("UNCHECKED_CAST")
+                                dispatchResult(requestCode, nextGrantResult as O)
+                            }
+                        }
+                }
+            val lifecycleRegistry = LifecycleRegistry(composeRule.activity).apply { currentState = Lifecycle.State.RESUMED }
+            val fakeLifecycleOwner =
+                object : LifecycleOwner {
+                    override val lifecycle: Lifecycle
+                        get() = lifecycleRegistry
+                }
+
+            composeRule.setContent {
+                CompositionLocalProvider(
+                    LocalActivityResultRegistryOwner provides fakeRegistryOwner,
+                    LocalLifecycleOwner provides fakeLifecycleOwner,
+                ) {
+                    MySmsTheme {
+                        OfflineSearchRoute(
+                            onOpenConversation = { _, _, _ -> },
+                            viewModel = viewModel,
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            // Initial denied state shows guidance + Grant CTA and empty results (fail-closed)
+            assertTrue(
+                viewModel.uiState.value.results
+                    .isEmpty(),
+            )
+            composeRule.onNodeWithTag("search_sender_type_permission_guidance").assertIsDisplayed()
+            composeRule.onNodeWithText("Grant Contacts access").assertIsDisplayed()
+
+            // First tap requests READ_CONTACTS; denial marks permanently denied and switches CTA to Open App Settings
+            composeRule.onNodeWithTag("search_sender_type_grant_contacts_button").performClick()
+            composeRule.waitForIdle()
+            assertEquals(listOf(Manifest.permission.READ_CONTACTS), requestedPermissions)
+            assertTrue(viewModel.uiState.value.isContactsPermissionPermanentlyDenied)
+            composeRule.onNodeWithText("Open App Settings").assertIsDisplayed()
+
+            // Next tap launches Android App Info settings
+            composeRule.onNodeWithTag("search_sender_type_grant_contacts_button").performClick()
+            composeRule.waitForIdle()
+            val startedIntent = shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity
+            assertNotNull(startedIntent)
+            assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, startedIntent?.action)
+
+            // Grant permission in system settings and return -> ON_RESUME hides banner and populates Known results
+            contacts.permissionGranted = true
+            composeRule.runOnUiThread {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            }
+            composeRule.waitForIdle()
+            assertTrue(viewModel.uiState.value.isContactsPermissionGranted)
+            assertEquals(
+                listOf(51L),
+                viewModel.uiState.value.results
+                    .map { it.providerMessageId },
+            )
+            composeRule.onNodeWithTag("search_sender_type_permission_guidance").assertDoesNotExist()
+
+            // Revoke permission in system settings and return -> ON_RESUME clears protected results and re-shows banner
+            contacts.permissionGranted = false
+            composeRule.runOnUiThread {
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            }
+            composeRule.waitForIdle()
+            assertFalse(viewModel.uiState.value.isContactsPermissionGranted)
+            assertTrue(
+                viewModel.uiState.value.results
+                    .isEmpty(),
+            )
+            composeRule.onNodeWithTag("search_sender_type_permission_guidance").assertIsDisplayed()
+
+            // Runtime grant directly updates permission and populates results
+            nextGrantResult = true
+            contacts.permissionGranted = true
+            viewModel.onContactsPermissionResult(granted = true, permanentlyDenied = false)
+            composeRule.waitForIdle()
+            assertTrue(viewModel.uiState.value.isContactsPermissionGranted)
+            assertEquals(
+                listOf(51L),
+                viewModel.uiState.value.results
+                    .map { it.providerMessageId },
+            )
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     private fun createBoundedRepository(

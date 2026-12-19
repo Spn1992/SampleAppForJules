@@ -775,11 +775,17 @@ class ScheduledSmsRadioDispatcher(
             )
 
         // Persist SENDING + DISPATCHED_TO_RADIO on disk BEFORE invoking SmsManager
-        dao.markPartsDispatchedBeforeSend(
-            scheduleUuid = canonicalUuid,
-            partIndices = queuedParts.map { it.partIndex },
-            dispatchedAtEpochMillis = nowEpochMillis,
-        )
+        val claimed =
+            dao.markPartsDispatchedBeforeSend(
+                scheduleUuid = canonicalUuid,
+                partIndices = queuedParts.map { it.partIndex },
+                expectedMessageState = ScheduledMessageState.SCHEDULED.name,
+                expectedPartState = ScheduledMessagePartState.QUEUED.name,
+                dispatchedAtEpochMillis = nowEpochMillis,
+            )
+        if (!claimed) {
+            return false
+        }
         val remainingCount =
             directBootIndexStore.removeEntry(
                 itemType = DirectBootItemType.SCHEDULED_SMS,
@@ -920,11 +926,17 @@ class ScheduledSmsRadioDispatcher(
             )
 
         // Persist SENDING + DISPATCHED_TO_RADIO strictly for FAILED part indices before radio call
-        dao.markPartsDispatchedBeforeSend(
-            scheduleUuid = canonicalUuid,
-            partIndices = failedParts.map { it.partIndex },
-            dispatchedAtEpochMillis = nowEpochMillis,
-        )
+        val claimed =
+            dao.markPartsDispatchedBeforeSend(
+                scheduleUuid = canonicalUuid,
+                partIndices = failedParts.map { it.partIndex },
+                expectedMessageState = current.message.state,
+                expectedPartState = ScheduledMessagePartState.FAILED.name,
+                dispatchedAtEpochMillis = nowEpochMillis,
+            )
+        if (!claimed) {
+            return 0
+        }
         providerStore.refreshInboxIfAuthorized()
 
         var dispatchedCount = 0

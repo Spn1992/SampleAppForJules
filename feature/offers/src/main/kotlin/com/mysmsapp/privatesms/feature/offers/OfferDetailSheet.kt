@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.LocalOffer
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +55,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
+@Suppress("LongParameterList")
 internal fun OfferDetailSheet(
     offer: OfferCardItem,
     onDismissSheet: () -> Unit,
@@ -60,6 +64,11 @@ internal fun OfferDetailSheet(
     onToggleUsed: () -> Unit,
     onDismissOffer: () -> Unit,
     onToggleBookmark: () -> Unit = {},
+    onShareOffer: () -> Unit = {},
+    canScheduleReminder: Boolean = false,
+    isSchedulingReminder: Boolean = false,
+    reminderErrorMessage: String? = null,
+    onRemindBeforeExpiry: () -> Unit = {},
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
@@ -184,12 +193,66 @@ internal fun OfferDetailSheet(
                 Text(text = stringResource(R.string.offers_detail_view_source_sms))
             }
 
+            if (canScheduleReminder) {
+                val remindCd = stringResource(R.string.offers_remind_before_expiry_cd, offer.merchantDisplayName)
+                OutlinedButton(
+                    onClick = onRemindBeforeExpiry,
+                    enabled = !isSchedulingReminder,
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = remindCd
+                            }.testTag(OffersTestTags.SHEET_REMIND_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.NotificationsActive,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = stringResource(R.string.offers_detail_remind_before_expiry))
+                }
+            }
+
+            if (!reminderErrorMessage.isNullOrBlank()) {
+                AccessibleStatusBanner(
+                    message = reminderErrorMessage,
+                    severity = AccessibleStatusBannerSeverity.Error,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(OffersTestTags.SHEET_REMINDER_ERROR),
+                )
+            }
+
             val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+            val shareCd = stringResource(R.string.offers_share_cd, offer.merchantDisplayName)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                OutlinedButton(
+                    onClick = onShareOffer,
+                    border = BorderStroke(1.dp, controlBorder),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = shareCd
+                            }.testTag(OffersTestTags.SHEET_SHARE_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = stringResource(R.string.offers_detail_share))
+                }
                 OutlinedButton(
                     onClick = onToggleUsed,
                     border = BorderStroke(1.dp, controlBorder),

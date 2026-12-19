@@ -9,7 +9,7 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 import java.time.Instant
-import java.util.Locale
+import kotlin.math.abs
 
 enum class PassbookCsvExportScope(
     val label: String,
@@ -66,7 +66,7 @@ object PassbookCsvExporter {
         val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName)
         val category = PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id]).label
         val direction = txn.direction.name
-        val amountInr = String.format(Locale.ROOT, "%.2f", txn.amountPaise / 100.0)
+        val amountInr = formatPaiseAsDecimalRupees(txn.amountPaise)
         val institution = AccountMaskValidator.redactAccountRuns(txn.institution)
         val accountKind = txn.accountKind.name
         val maskedLast4 = "····${AccountMaskValidator.requireMaskedLast4(txn.last4)}"
@@ -87,5 +87,17 @@ object PassbookCsvExporter {
             state,
             rrn,
         )
+    }
+
+    internal fun formatPaiseAsDecimalRupees(amountPaise: Long): String {
+        val sign = if (amountPaise < 0L) "-" else ""
+        val absPaise = abs(amountPaise)
+        val whole = absPaise / 100L
+        val fraction = absPaise % 100L
+        return if (fraction < 10L) {
+            "$sign$whole.0$fraction"
+        } else {
+            "$sign$whole.$fraction"
+        }
     }
 }
