@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -163,6 +164,7 @@ class BlockingViewModel(
     private val repository: BlockingRepository,
     private val report1909Dispatcher: Report1909Dispatcher,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val previewDebounceMillis: Long = DEFAULT_PREVIEW_DEBOUNCE_MILLIS,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -172,6 +174,7 @@ class BlockingViewModel(
         repository = repository,
         report1909Dispatcher = report1909Dispatcher,
         ioDispatcher = Dispatchers.IO,
+        previewDebounceMillis = DEFAULT_PREVIEW_DEBOUNCE_MILLIS,
     )
 
     private val _uiState = MutableStateFlow(BlockingUiState())
@@ -182,6 +185,8 @@ class BlockingViewModel(
     private var observeUnknownSenderPolicyJob: Job? = null
     private var observeTrustedSendersJob: Job? = null
     private var previewJob: Job? = null
+    private var activePreviewSnapshot: DraftRulePreviewSnapshot? = null
+    private var previewSnapshotGeneration: Long = 0L
     private var allRules: List<BlockRuleItem> = emptyList()
     private var allQuarantinedMessages: List<QuarantinedMessageItem> = emptyList()
     private var pendingEnableUnknownSenderQuarantine: Boolean = false
@@ -204,7 +209,19 @@ class BlockingViewModel(
                     .observeTrustedSenders()
                     .catch { /* keep last known allowlist */ }
                     .collect { senders ->
+                        val changed = _uiState.value.trustedSenders != senders
                         _uiState.update { it.copy(trustedSenders = senders) }
+                        if (changed) {
+                            invalidateDraftPreviewSnapshot()
+                            val activeAddRule = _uiState.value.activeOverlay as? BlockingOverlayState.AddRule
+                            if (activeAddRule != null) {
+                                refreshDraftRulePreview(
+                                    kind = activeAddRule.draftRuleKind,
+                                    rawPattern = activeAddRule.draftPattern,
+                                    debounce = false,
+                                )
+                            }
+                        }
                     }
             }
     }
@@ -239,6 +256,7 @@ class BlockingViewModel(
                     }
                 }.getOrDefault(false)
             if (added) {
+                invalidateDraftPreviewSnapshot()
                 _uiState.update {
                     it.copy(
                         trustedSenderInput = "",
@@ -271,6 +289,7 @@ class BlockingViewModel(
                     }
                 }.getOrDefault(false)
             if (removed) {
+                invalidateDraftPreviewSnapshot()
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Removed $sender from trusted senders.",
@@ -465,6 +484,7 @@ class BlockingViewModel(
                     BlockRuleType.SENDER
                 }
             val inferredKind = BlockingRuleKind.fromBlockRuleType(inferredType)
+            invalidateDraftPreviewSnapshot()
             _uiState.update {
                 it.copy(
                     selectedTab = BlockingTab.BLOCK_RULES,
@@ -477,7 +497,7 @@ class BlockingViewModel(
                         ),
                 )
             }
-            refreshDraftRulePreview(inferredKind, cleanSender)
+            refreshDraftRulePreview(inferredKind, cleanSender, debounce = false)
         }
     }
 
@@ -766,6 +786,7 @@ class BlockingViewModel(
         initialKind: BlockingRuleKind,
         initialPattern: String = "",
     ) {
+        invalidateDraftPreviewSnapshot()
         _uiState.update {
             it.copy(
                 activeOverlay =
@@ -777,12 +798,13 @@ class BlockingViewModel(
                     ),
             )
         }
-        refreshDraftRulePreview(initialKind, initialPattern)
+        refreshDraftRulePreview(initialKind, initialPattern, debounce = false)
     }
 
     fun dismissAddRuleOverlay() {
         previewJob?.cancel()
         previewJob = null
+        invalidateDraftPreviewSnapshot()
         _uiState.update { current ->
             if (current.activeOverlay is BlockingOverlayState.AddRule) {
                 current.copy(activeOverlay = BlockingOverlayState.None)
@@ -812,7 +834,7 @@ class BlockingViewModel(
             )
         }
         currentPattern?.let { pattern ->
-            refreshDraftRulePreview(kind, pattern)
+            refreshDraftRulePreview(kind, pattern, debounce = false)
         }
     }
 
@@ -826,13 +848,19 @@ class BlockingViewModel(
             )
         }
         currentKind?.let { kind ->
-            refreshDraftRulePreview(kind, pattern)
+            refreshDraftRulePreview(kind, pattern, debounce = true)
         }
+    }
+
+    private fun invalidateDraftPreviewSnapshot() {
+        activePreviewSnapshot = null
+        previewSnapshotGeneration += 1L
     }
 
     private fun refreshDraftRulePreview(
         kind: BlockingRuleKind,
         rawPattern: String,
+        debounce: Boolean,
     ) {
         previewJob?.cancel()
         previewJob = null
@@ -856,24 +884,55 @@ class BlockingViewModel(
 
             is DraftPreviewValidation.Ready -> Unit
         }
-        updateDraftRulePreviewState(kind, rawPattern, DraftRulePreviewState.Loading)
+        val shouldDebounce = debounce && previewDebounceMillis > 0L
+        if (!shouldDebounce) {
+            updateDraftRulePreviewState(kind, rawPattern, DraftRulePreviewState.Loading)
+        }
         previewJob =
             viewModelScope.launch {
-                val preview =
-                    runCatching {
-                        withContext(ioDispatcher) {
-                            repository.previewDraftRuleMatches(kind, rawPattern)
-                        }
-                    }.getOrElse { error ->
-                        if (error is CancellationException) throw error
-                        DraftRulePreviewState.Matches(
-                            totalMatchCount = 0,
-                            sampleMessages = emptyList(),
-                            scannedMessageCount = 0,
-                        )
-                    }
+                if (shouldDebounce) {
+                    delay(previewDebounceMillis)
+                    updateDraftRulePreviewState(kind, rawPattern, DraftRulePreviewState.Loading)
+                }
+                val preview = evaluateDraftPreviewWithSnapshot(kind, rawPattern)
                 updateDraftRulePreviewState(kind, rawPattern, preview)
             }
+    }
+
+    private suspend fun evaluateDraftPreviewWithSnapshot(
+        kind: BlockingRuleKind,
+        rawPattern: String,
+    ): DraftRulePreviewState {
+        val snapshotGeneration = previewSnapshotGeneration
+        val cachedSnapshot = activePreviewSnapshot
+        val (resolvedSnapshot, preview) =
+            runCatching {
+                withContext(ioDispatcher) {
+                    val snapshot = cachedSnapshot ?: repository.loadDraftRulePreviewSnapshot()
+                    val result =
+                        repository.previewDraftRuleMatches(
+                            kind = kind,
+                            rawPattern = rawPattern,
+                            snapshot = snapshot,
+                        )
+                    snapshot to result
+                }
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                null to
+                    DraftRulePreviewState.Matches(
+                        totalMatchCount = 0,
+                        sampleMessages = emptyList(),
+                        scannedMessageCount = 0,
+                    )
+            }
+        if (resolvedSnapshot != null &&
+            snapshotGeneration == previewSnapshotGeneration &&
+            _uiState.value.activeOverlay is BlockingOverlayState.AddRule
+        ) {
+            activePreviewSnapshot = resolvedSnapshot
+        }
+        return preview
     }
 
     private fun updateDraftRulePreviewState(
@@ -902,6 +961,7 @@ class BlockingViewModel(
             }.onSuccess {
                 previewJob?.cancel()
                 previewJob = null
+                invalidateDraftPreviewSnapshot()
                 _uiState.update {
                     it.copy(
                         activeOverlay = BlockingOverlayState.None,
@@ -1158,5 +1218,9 @@ class BlockingViewModel(
                 spamStats = nextStats,
             )
         }
+    }
+
+    companion object {
+        const val DEFAULT_PREVIEW_DEBOUNCE_MILLIS = 250L
     }
 }
