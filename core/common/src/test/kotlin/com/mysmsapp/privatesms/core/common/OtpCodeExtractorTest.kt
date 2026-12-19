@@ -139,4 +139,29 @@ class OtpCodeExtractorTest {
             OtpCodeExtractor.extractOtpCode("Your OTP on 14-Jun-2026 is 482915. Valid for 5 mins."),
         )
     }
+
+    @Test
+    fun `extracts valid OTP codes adjacent to commas or periods in natural prose`() {
+        assertEquals("123456", OtpCodeExtractor.extractOtpCode("Your OTP is 123456, do not share it"))
+        assertEquals("482910", OtpCodeExtractor.extractOtpCode("Use verification code 482910, valid for 5 mins"))
+        assertEquals("123456", OtpCodeExtractor.extractOtpCode("Your verification code is, 123456."))
+        assertEquals("123456", OtpCodeExtractor.extractOtpCode("Alert,123456 is your OTP."))
+        assertEquals("482910", OtpCodeExtractor.extractOtpCode("Notice.482910 is your verification code."))
+        assertEquals("A7B9C2", OtpCodeExtractor.extractOtpCode("Your OTP is A7B9C2, valid for 10 mins."))
+        assertEquals("123456", OtpCodeExtractor.extractOtpCode("OTP: 123456,"))
+        assertEquals("123456", OtpCodeExtractor.extractOtpCode(",123456 is your OTP"))
+    }
+
+    @Test
+    fun `rejects comma-grouped and decimal numeric amounts with adjacent digits across punctuation`() {
+        assertNull(OtpCodeExtractor.extractOtpCode("Your OTP request for 12,3456 failed."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Do not share OTP. Amount 1234,567 debited."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Your verification code for 1,2345 was cancelled."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Do not share OTP. Balance 1250.00 updated."))
+        assertNull(OtpCodeExtractor.extractOtpCode("Your verification code alert: 12.3456 units."))
+        assertEquals(
+            "482910",
+            OtpCodeExtractor.extractOtpCode("OTP for transfer of 1,2345.00 is 482910, valid for 5 mins."),
+        )
+    }
 }

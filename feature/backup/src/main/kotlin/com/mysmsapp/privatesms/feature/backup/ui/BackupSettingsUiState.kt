@@ -19,6 +19,13 @@ enum class RestoreUnlockMode {
     RECOVERY_KEY,
 }
 
+enum class BackupStatusKind {
+    INFO,
+    SUCCESS,
+    CONTENT_UPDATED,
+    ERROR,
+}
+
 sealed interface RestoreArchiveSource {
     data class DocumentUri(
         val uriString: String,
@@ -124,6 +131,7 @@ data class BackupSettingsUiState(
     val lastRestoreSummary: RestoreSummary? = null,
     val lastRestoreOrganizationCounts: RestoredOrganizationCounts? = null,
     val statusMessage: String? = null,
+    val statusKind: BackupStatusKind = BackupStatusKind.INFO,
     val failedOperation: BackupRetryOperation? = null,
 ) {
     companion object {
@@ -132,6 +140,7 @@ data class BackupSettingsUiState(
                 DriveBannerAlert(
                     healthState = com.mysmsapp.privatesms.core.model.DriveTokenHealthState.EXPIRING_SOON,
                     message = "Google Drive sign-in expires in 2 days. Reconnect soon to keep cloud sync active.",
+                    remainingDays = 2,
                 ),
             showAppDataKeystoreWarningDialog: Boolean = false,
             pendingRestoreUnlock: PendingRestoreUnlock? = null,

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.offers
 
 import android.app.Application
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -284,11 +285,7 @@ class OfferShareAndExpiryReminderTest {
             }
         }
 
-        val remindNode = composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_BUTTON)
-        remindNode
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-            .assertContentDescriptionEquals("Set expiry reminder for Zomato offer")
+        val remindNode = assertRemindButtonAccessibleName(expectedCd = "Remind before expiry for Zomato offer")
 
         // Tap twice -> same deterministic reminderId & scheduleId
         remindNode.performClick()
@@ -305,6 +302,81 @@ class OfferShareAndExpiryReminderTest {
         shouldFail = true
         remindNode.performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_ERROR).assertIsDisplayed()
+    }
+
+    private fun assertRemindButtonAccessibleName(expectedCd: String) =
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_BUTTON).also { remindNode ->
+            val visibleLabel =
+                ApplicationProvider
+                    .getApplicationContext<Application>()
+                    .getString(R.string.offers_detail_remind_before_expiry)
+            remindNode
+                .assertIsDisplayed()
+                .assertHeightIsAtLeast(48.dp)
+                .assertContentDescriptionEquals(expectedCd)
+            val actualRemindCd =
+                remindNode
+                    .fetchSemanticsNode()
+                    .config[SemanticsProperties.ContentDescription]
+                    .single()
+            assertTrue(
+                "Expected contentDescription '$actualRemindCd' to contain visible label '$visibleLabel'",
+                actualRemindCd.contains(visibleLabel),
+            )
+        }
+
+    @Test
+    fun detailSheet_remindBeforeExpiry_rendersInlineConfirmationBannerInsideSheet_andClearsOnError() {
+        val offer =
+            sampleOffer(
+                offerId = "offer-remind-inline",
+                merchantDisplayName = "Swiggy",
+                discountSummary = "Flat Rs.150 OFF",
+                couponCode = "SWIGGY150",
+                expiryEpochMillis = anchorNowMillis + 48L * 3_600_000L,
+                expiryLabel = "2 days left",
+            )
+        var shouldFail = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            visibleOffers = listOf(offer),
+                            activeCount = 1,
+                            selectedOffer = offer,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onOpenSourceSms = { _, _ -> },
+                    onScheduleExpiryReminder = {
+                        if (shouldFail) throw IllegalStateException("Scheduler unavailable")
+                    },
+                    nowEpochMillisProvider = { anchorNowMillis },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_SUCCESS).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_SUCCESS).assertIsDisplayed()
+        composeRule.onNodeWithText("Reminder set for Swiggy offer").assertIsDisplayed()
+
+        shouldFail = true
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_SUCCESS).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_ERROR).assertIsDisplayed()
     }
 

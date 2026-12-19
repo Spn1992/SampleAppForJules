@@ -114,6 +114,8 @@ object OffersTestTags {
     const val ERROR_BANNER = "offers_error_banner"
     const val ERROR_RETRY_BUTTON = "offers_error_retry_button"
     const val ERROR_DISMISS_BUTTON = "offers_error_dismiss_button"
+    const val LOAD_ERROR_STATE = "offers_load_error_state"
+    const val LOAD_ERROR_RETRY_BUTTON = "offers_load_error_retry_button"
     const val EXPIRING_BANNER = "offers_expiring_tonight_banner"
     const val COUPONS_GRID = "offers_coupons_grid"
     const val EMPTY_STATE = "offers_empty_state"
@@ -121,7 +123,15 @@ object OffersTestTags {
     const val SHEET_BOOKMARK_BUTTON = "offer_sheet_bookmark"
     const val SHEET_SHARE_BUTTON = "offer_sheet_share"
     const val SHEET_REMIND_BUTTON = "offer_sheet_remind"
+    const val SHEET_REMINDER_SUCCESS = "offer_sheet_reminder_success"
     const val SHEET_REMINDER_ERROR = "offer_sheet_reminder_error"
+    const val SHEET_OPEN_DEAL_BUTTON = "offer_sheet_open_deal"
+    const val SHEET_DEAL_LINK_ERROR = "offer_sheet_deal_link_error"
+    const val DEAL_LINK_CONFIRM_DIALOG = "offer_deal_link_confirm_dialog"
+    const val DEAL_LINK_CONFIRM_URL = "offer_deal_link_confirm_url"
+    const val DEAL_LINK_CONFIRM_OPEN = "offer_deal_link_confirm_open"
+    const val DEAL_LINK_CONFIRM_OPEN_ONLY = "offer_deal_link_confirm_open_only"
+    const val DEAL_LINK_CONFIRM_CANCEL = "offer_deal_link_confirm_cancel"
 
     fun brandFilterChip(normalizedKey: String): String = "offers_brand_chip_$normalizedKey"
 
@@ -315,7 +325,10 @@ fun OffersScreen(
                 }
 
                 state.hasLoadError -> {
-                    Spacer(modifier = Modifier.weight(1f))
+                    OffersLoadErrorState(
+                        onRetry = onRetryError,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
 
                 state.expiringTonightFeatured == null && state.visibleOffers.isEmpty() -> {
@@ -363,7 +376,6 @@ fun OffersScreen(
             onShareOffer = triggerShareOffer,
             onScheduleExpiryReminder = onScheduleExpiryReminder,
             nowEpochMillisProvider = nowEpochMillisProvider,
-            onShowSnackbar = showTransientSnackbar,
         )
     }
 
@@ -381,7 +393,7 @@ fun OffersScreen(
 }
 
 @Composable
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 private fun OfferDetailSheetHost(
     selectedOffer: OfferCardItem,
     onSelectOffer: (String?) -> Unit,
@@ -394,16 +406,33 @@ private fun OfferDetailSheetHost(
     onShareOffer: (OfferCardItem) -> Unit,
     onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)?,
     nowEpochMillisProvider: () -> Long,
-    onShowSnackbar: (String) -> Unit,
 ) {
+    val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var isSchedulingReminder by remember { mutableStateOf(false) }
+    var reminderSuccessMessage by remember { mutableStateOf<String?>(null) }
     var reminderErrorMessage by remember { mutableStateOf<String?>(null) }
+    var pendingDealUrl by remember { mutableStateOf<String?>(null) }
+    var dealLinkErrorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(selectedOffer.offerId) {
+        reminderSuccessMessage = null
         reminderErrorMessage = null
         isSchedulingReminder = false
+        pendingDealUrl = null
+        dealLinkErrorMessage = null
+    }
+
+    val openVerifiedDealUrl: (String) -> Unit = { url ->
+        pendingDealUrl = null
+        val launched = OfferDealLinkHelper.launchDealUrlIntent(context, url)
+        dealLinkErrorMessage =
+            if (launched) {
+                null
+            } else {
+                resources.getString(R.string.offers_deal_link_unavailable_error)
+            }
     }
 
     val canScheduleReminder =
@@ -437,6 +466,7 @@ private fun OfferDetailSheetHost(
         onShareOffer = { onShareOffer(selectedOffer) },
         canScheduleReminder = canScheduleReminder,
         isSchedulingReminder = isSchedulingReminder,
+        reminderSuccessMessage = reminderSuccessMessage,
         reminderErrorMessage = reminderErrorMessage,
         onRemindBeforeExpiry = {
             val scheduler = onScheduleExpiryReminder ?: return@OfferDetailSheet
@@ -446,9 +476,11 @@ private fun OfferDetailSheetHost(
                     nowEpochMillis = nowEpochMillisProvider(),
                 )
             if (request == null) {
+                reminderSuccessMessage = null
                 reminderErrorMessage = resources.getString(R.string.offers_reminder_schedule_error)
                 return@OfferDetailSheet
             }
+            reminderSuccessMessage = null
             reminderErrorMessage = null
             isSchedulingReminder = true
             scope.launch {
@@ -456,23 +488,49 @@ private fun OfferDetailSheetHost(
                 isSchedulingReminder = false
                 result
                     .onSuccess {
-                        onShowSnackbar(
+                        reminderSuccessMessage =
                             resources.getString(
                                 R.string.offers_reminder_scheduled_snackbar,
                                 selectedOffer.merchantDisplayName,
-                            ),
-                        )
+                            )
                     }.onFailure { throwable ->
                         if (throwable is CancellationException) throw throwable
+                        reminderSuccessMessage = null
                         reminderErrorMessage = resources.getString(R.string.offers_reminder_schedule_error)
                     }
             }
         },
+        dealLinkErrorMessage = dealLinkErrorMessage,
+        onRequestOpenDealUrl = { candidateUrl ->
+            val safeUrl = OfferDealLinkHelper.normalizeSafeDealUrl(candidateUrl)
+            if (safeUrl != null) {
+                dealLinkErrorMessage = null
+                pendingDealUrl = safeUrl
+            }
+        },
     )
+
+    val urlToConfirm = pendingDealUrl
+    if (urlToConfirm != null) {
+        OfferDealLinkConfirmationDialog(
+            url = urlToConfirm,
+            couponCode = selectedOffer.couponCode,
+            onOpenLink = { openVerifiedDealUrl(urlToConfirm) },
+            onCopyCodeAndOpen = {
+                selectedOffer.couponCode?.takeIf { it.isNotBlank() }?.let(onCopyCode)
+                openVerifiedDealUrl(urlToConfirm)
+            },
+            onDismiss = { pendingDealUrl = null },
+        )
+    }
 }
 
 @Composable
-private fun OffersTopBar(onBackClick: () -> Unit) {
+internal fun OffersTopBar(
+    onBackClick: () -> Unit,
+    title: String = stringResource(R.string.offers_title),
+    subtitle: String = stringResource(R.string.offers_subtitle),
+) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     Row(
         modifier =
@@ -499,18 +557,14 @@ private fun OffersTopBar(onBackClick: () -> Unit) {
         Spacer(modifier = Modifier.width(4.dp))
         Column(modifier = Modifier.weight(1f)) {
             SectionHeader(
-                title = stringResource(R.string.offers_title),
+                title = title,
                 style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = stringResource(R.string.offers_subtitle),
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = extendedColors.subtleText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }

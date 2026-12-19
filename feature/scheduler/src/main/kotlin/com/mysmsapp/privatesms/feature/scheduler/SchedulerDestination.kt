@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -231,6 +232,11 @@ fun SchedulerRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val exactAlarmSettingsError = stringResource(R.string.scheduler_error_exact_alarm_settings)
+
+    LifecycleResumeEffect(viewModel) {
+        viewModel.onForegroundResume()
+        onPauseOrDispose { }
+    }
 
     var pendingCancelUuid by remember { mutableStateOf<String?>(null) }
     var needsAttentionSheetUuid by remember { mutableStateOf<String?>(null) }

@@ -5,26 +5,34 @@ import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
+import com.mysmsapp.privatesms.core.database.FinancialTransactionSmsIdPairProjection
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.SmartReminderEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,9 +43,11 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LargeClass")
 class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
     private lateinit var passbookDb: PrivateSmsDatabase
     private lateinit var countingDao: SyncCountingPassbookDao
+    private lateinit var countingTriageDao: CountingThreadTriageStateDao
     private lateinit var spyLedgerEngine: SyncRecordingPassbookLedgerEngine
     private lateinit var offlinePassbookRepository: OfflinePassbookRepository
     private lateinit var scopedInboxRepository: ScopedInboxRepository
@@ -48,6 +58,7 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         passbookDb = PrivateSmsDatabase.buildInMemoryForTest(context)
         countingDao = SyncCountingPassbookDao(passbookDb.passbookDao())
+        countingTriageDao = CountingThreadTriageStateDao(passbookDb.threadTriageStateDao())
         spyLedgerEngine = SyncRecordingPassbookLedgerEngine()
         offlinePassbookRepository = OfflinePassbookRepository(countingDao)
         scopedInboxRepository =
@@ -60,6 +71,7 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
                 scopedInboxRepository = scopedInboxRepository,
                 offlinePassbookRepository = offlinePassbookRepository,
                 ledgerEngine = spyLedgerEngine,
+                threadTriageStateDao = countingTriageDao,
             )
     }
 
@@ -400,6 +412,358 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
             assertDerivedParityWithFullCorpus()
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `demotion detects pairedSourceSmsId smart_reminders and sms_message_meta category without full-table scans`() =
+        runTest {
+            val baseTime = 1_793_800_000_000L
+            val rawDao = passbookDb.passbookDao()
+            rawDao.upsertSmsMessages(
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "sms:pair-src",
+                        senderAddress = "AX-HDFCBK-S",
+                        previewBody = "Primary debit",
+                        timestampEpochMillis = baseTime,
+                        simSlot = 0,
+                        category = SmsCategory.PERSONAL.name,
+                        createdAt = baseTime,
+                        updatedAt = baseTime,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:pair-dst",
+                        senderAddress = "+919876543210",
+                        previewBody = "Paired receipt",
+                        timestampEpochMillis = baseTime + 1_000L,
+                        simSlot = 0,
+                        category = SmsCategory.PERSONAL.name,
+                        createdAt = baseTime,
+                        updatedAt = baseTime,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:rem-only",
+                        senderAddress = "+919876543210",
+                        previewBody = "Reminder only",
+                        timestampEpochMillis = baseTime + 2_000L,
+                        simSlot = 0,
+                        category = SmsCategory.PERSONAL.name,
+                        createdAt = baseTime,
+                        updatedAt = baseTime,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:meta-only",
+                        senderAddress = "+919876543210",
+                        previewBody = "Meta transactions only",
+                        timestampEpochMillis = baseTime + 3_000L,
+                        simSlot = 0,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        createdAt = baseTime,
+                        updatedAt = baseTime,
+                    ),
+                ),
+            )
+            rawDao.upsertTransactions(
+                listOf(
+                    FinancialTransactionEntity(
+                        id = "txn_pair",
+                        sourceSmsId = "sms:pair-src",
+                        pairedSourceSmsId = "sms:pair-dst",
+                        accountId = "bank_hdfc_4821",
+                        counterpartyAccountId = null,
+                        institution = "HDFC Bank",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "4821",
+                        counterpartyLast4 = null,
+                        state = FinancialTransactionState.INTERNAL_TRANSFER,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        supersededByTransactionId = null,
+                        matchedMandateId = null,
+                        umnOrMandateRef = null,
+                        rrn = "634011229999",
+                        merchantRaw = "HDFC Card",
+                        merchantNormalized = "hdfccard",
+                        merchantDisplayName = "HDFC Card",
+                        amountPaise = 500_000L,
+                        maxMandateCapPaise = null,
+                        scheduledDebitEpochMillis = null,
+                        occurredAtEpochMillis = baseTime,
+                        paymentRail = PaymentRail.UPI,
+                        direction = TransactionDirection.DEBIT,
+                        reportedBalanceAfterPaise = null,
+                        availableLimitAfterPaise = null,
+                        confidence = 0.95f,
+                        userOverridden = false,
+                        createdAt = baseTime,
+                        updatedAt = baseTime,
+                    ),
+                ),
+            )
+            // 1. Demotion via pairedSourceSmsId
+            countingDao.resetSyncCounters()
+            ingestor.ingestBatch(
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:pair-dst",
+                        threadId = 601L,
+                        senderAddress = "+919876543210",
+                        body = "See you for coffee later",
+                        timestampEpochMs = baseTime + 10_000L,
+                        formattedTime = "5 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                ),
+            )
+            assertEquals(0, countingDao.observeTransactionsCalls.get())
+            assertEquals(0, countingDao.observeRemindersCalls.get())
+            assertEquals(0, countingDao.getSmsByIdCalls.get())
+            ingestor.finalizePassbookSnapshot()
+            assertEquals("Demotion of sms:pair-dst must trigger full rebuild", 1, countingDao.fullFinancialSnapshotCalls.get())
+
+            // 2. Demotion via smart_reminders.sourceSmsId (re-seed after previous full rebuild cleared derived rows)
+            rawDao.upsertReminders(
+                listOf(
+                    SmartReminderEntity(
+                        reminderId = "rem_only",
+                        sourceSmsId = "sms:rem-only",
+                        linkedTransactionId = "txn_other",
+                        title = "AutoPay",
+                        provider = "HDFC Bank",
+                        amountPaise = 49_900L,
+                        dueAtEpochMillis = baseTime + 86_400_000L,
+                        umnOrMandateRef = null,
+                        accountLast4 = "4821",
+                        state = ReminderLifecycleState.ACTIVE,
+                        createdAt = baseTime,
+                        updatedAt = baseTime,
+                    ),
+                ),
+            )
+            countingDao.resetSyncCounters()
+            ingestor.ingestBatch(
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:rem-only",
+                        threadId = 601L,
+                        senderAddress = "+919876543210",
+                        body = "See you for coffee later",
+                        timestampEpochMs = baseTime + 11_000L,
+                        formattedTime = "5 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                ),
+            )
+            assertEquals(0, countingDao.observeTransactionsCalls.get())
+            assertEquals(0, countingDao.observeRemindersCalls.get())
+            assertEquals(0, countingDao.getSmsByIdCalls.get())
+            ingestor.finalizePassbookSnapshot()
+            assertEquals("Demotion of sms:rem-only must trigger full rebuild", 1, countingDao.fullFinancialSnapshotCalls.get())
+
+            // 3. Demotion via sms_message_meta TRANSACTIONS category
+            countingDao.resetSyncCounters()
+            ingestor.ingestBatch(
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:meta-only",
+                        threadId = 601L,
+                        senderAddress = "+919876543210",
+                        body = "See you for coffee later",
+                        timestampEpochMs = baseTime + 12_000L,
+                        formattedTime = "5 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                ),
+            )
+            assertEquals(0, countingDao.observeTransactionsCalls.get())
+            assertEquals(0, countingDao.observeRemindersCalls.get())
+            assertEquals(0, countingDao.getSmsByIdCalls.get())
+            ingestor.finalizePassbookSnapshot()
+            assertEquals("Demotion of sms:meta-only must trigger full rebuild", 1, countingDao.fullFinancialSnapshotCalls.get())
+        }
+
+    @Test
+    fun `autoUnarchiveThreadsForNewMessages uses scoped getByThreadKeysMap without full-table getAll scan`() =
+        runTest {
+            val baseTime = 1_793_900_000_000L
+            passbookDb.threadTriageStateDao().upsertAll(
+                listOf(
+                    ThreadTriageStateEntity(
+                        threadKey = "thread:701",
+                        isArchived = true,
+                        updatedAtMillis = baseTime,
+                    ),
+                    ThreadTriageStateEntity(
+                        threadKey = "thread:702",
+                        isArchived = true,
+                        updatedAtMillis = baseTime + 10_000L,
+                    ),
+                    ThreadTriageStateEntity(
+                        threadKey = "thread:703",
+                        isArchived = false,
+                        updatedAtMillis = baseTime,
+                    ),
+                ),
+            )
+            countingTriageDao.resetCounters()
+
+            ingestor.ingestBatch(emptyList())
+            assertEquals(0, countingTriageDao.getAllCalls.get())
+            assertEquals(0, countingTriageDao.getByThreadKeysMapCalls.get())
+
+            ingestor.ingestBatch(
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:unarchive-701",
+                        threadId = 701L,
+                        senderAddress = "+919876543210",
+                        body = "New message after archive",
+                        timestampEpochMs = baseTime + 5_000L,
+                        formattedTime = "5 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                    IngestedTelephonyMessage(
+                        smsId = "sms:keep-archived-702",
+                        threadId = 702L,
+                        senderAddress = "+919876543211",
+                        body = "Message at archive timestamp",
+                        timestampEpochMs = baseTime + 10_000L,
+                        formattedTime = "5 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                ),
+            )
+
+            assertEquals(0, countingTriageDao.getAllCalls.get())
+            assertEquals(1, countingTriageDao.getByThreadKeysMapCalls.get())
+            assertFalse(passbookDb.threadTriageStateDao().getByThreadKey("thread:701")!!.isArchived)
+            assertTrue(passbookDb.threadTriageStateDao().getByThreadKey("thread:702")!!.isArchived)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `multi-batch backfill over 1000 historical rows avoids full-table scans and scales with batch size`() =
+        runTest {
+            val baseTime = 1_794_000_000_000L
+            val historicalCount = 1_050
+            val rawDao = passbookDb.passbookDao()
+            val historicalMessages =
+                (0 until historicalCount).map { idx ->
+                    SmsMessageMetaEntity(
+                        smsId = "sms:hist-$idx",
+                        senderAddress = "AX-HDFCBK-S",
+                        previewBody = "Historical message #$idx",
+                        timestampEpochMillis = baseTime + idx,
+                        simSlot = 0,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        createdAt = baseTime,
+                        updatedAt = baseTime,
+                    )
+                }
+            val historicalTransactions =
+                (0 until historicalCount).map { idx ->
+                    FinancialTransactionEntity(
+                        id = "txn_hist_$idx",
+                        sourceSmsId = "sms:hist-$idx",
+                        pairedSourceSmsId = null,
+                        accountId = "bank_hdfc_4821",
+                        counterpartyAccountId = null,
+                        institution = "HDFC Bank",
+                        accountKind = AccountKind.BANK_ACCOUNT,
+                        last4 = "4821",
+                        counterpartyLast4 = null,
+                        state = FinancialTransactionState.POSTED_EXPENSE,
+                        mandateStatus = MandateLifecycleStatus.NONE,
+                        supersededByTransactionId = null,
+                        matchedMandateId = null,
+                        umnOrMandateRef = null,
+                        rrn = null,
+                        merchantRaw = "Merchant $idx",
+                        merchantNormalized = "merchant$idx",
+                        merchantDisplayName = "Merchant $idx",
+                        amountPaise = 10_000L,
+                        maxMandateCapPaise = null,
+                        scheduledDebitEpochMillis = null,
+                        occurredAtEpochMillis = baseTime + idx,
+                        paymentRail = PaymentRail.UPI,
+                        direction = TransactionDirection.DEBIT,
+                        reportedBalanceAfterPaise = null,
+                        availableLimitAfterPaise = null,
+                        confidence = 0.9f,
+                        userOverridden = false,
+                        createdAt = baseTime,
+                        updatedAt = baseTime,
+                    )
+                }
+            val historicalReminders =
+                (0 until historicalCount).map { idx ->
+                    SmartReminderEntity(
+                        reminderId = "rem_hist_$idx",
+                        sourceSmsId = "sms:hist-$idx",
+                        linkedTransactionId = "txn_hist_$idx",
+                        title = "Reminder $idx",
+                        provider = "HDFC Bank",
+                        amountPaise = 10_000L,
+                        dueAtEpochMillis = baseTime + idx + 86_400_000L,
+                        umnOrMandateRef = null,
+                        accountLast4 = "4821",
+                        state = ReminderLifecycleState.ACTIVE,
+                        createdAt = baseTime,
+                        updatedAt = baseTime,
+                    )
+                }
+            val historicalTriage =
+                (0 until historicalCount).map { idx ->
+                    ThreadTriageStateEntity(
+                        threadKey = "thread:${10_000 + idx}",
+                        isArchived = idx % 2 == 0,
+                        updatedAtMillis = baseTime,
+                    )
+                }
+            rawDao.upsertSmsMessages(historicalMessages)
+            rawDao.upsertTransactions(historicalTransactions)
+            rawDao.upsertReminders(historicalReminders)
+            passbookDb.threadTriageStateDao().upsertAll(historicalTriage)
+
+            countingDao.resetSyncCounters()
+            countingTriageDao.resetCounters()
+
+            val batchCount = 10
+            val batchSize = 50
+            val startNanos = System.nanoTime()
+            for (batchIndex in 0 until batchCount) {
+                val batch =
+                    (0 until batchSize).map { offset ->
+                        val seq = batchIndex * batchSize + offset
+                        IngestedTelephonyMessage(
+                            smsId = "sms:backfill-$seq",
+                            threadId = 20_000L + seq,
+                            senderAddress = "+91987654${String.format(java.util.Locale.ROOT, "%04d", seq)}",
+                            body = "Backfill message #$seq",
+                            timestampEpochMs = baseTime + 100_000L + seq,
+                            formattedTime = "6 Nov",
+                            simSlot = 0,
+                            isMms = false,
+                        )
+                    }
+                ingestor.ingestBatch(batch)
+            }
+            val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+
+            assertEquals("ingestBatch must never call observeTransactions()", 0, countingDao.observeTransactionsCalls.get())
+            assertEquals("ingestBatch must never call observeReminders()", 0, countingDao.observeRemindersCalls.get())
+            assertEquals("ingestBatch must never call per-ID getSmsById()", 0, countingDao.getSmsByIdCalls.get())
+            assertEquals("autoUnarchiveThreadsForNewMessages must never call getAll()", 0, countingTriageDao.getAllCalls.get())
+            assertEquals(batchCount, countingDao.txnPairsLookupCalls.get())
+            assertEquals(batchCount, countingDao.reminderIdsLookupCalls.get())
+            assertEquals(batchCount, countingDao.smsIdsByCategoryLookupCalls.get())
+            assertEquals(batchCount, countingTriageDao.getByThreadKeysMapCalls.get())
+            assertTrue("Multi-batch backfill took ${elapsedMs}ms", elapsedMs < 30_000L)
+        }
+
     private suspend fun assertDerivedParityWithFullCorpus() {
         val persistedTransactions = passbookDb.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
         val persistedAccounts = passbookDb.passbookDao().getAccountsSnapshot().map { it.toDomain() }
@@ -454,11 +818,56 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
         val fullFinancialSnapshotCalls = AtomicInteger(0)
         val syncDerivedSnapshotCalls = AtomicInteger(0)
         val syncDerivedDeltaCalls = AtomicInteger(0)
+        val observeTransactionsCalls = AtomicInteger(0)
+        val observeRemindersCalls = AtomicInteger(0)
+        val getSmsByIdCalls = AtomicInteger(0)
+        val txnPairsLookupCalls = AtomicInteger(0)
+        val reminderIdsLookupCalls = AtomicInteger(0)
+        val smsIdsByCategoryLookupCalls = AtomicInteger(0)
 
         fun resetSyncCounters() {
             fullFinancialSnapshotCalls.set(0)
             syncDerivedSnapshotCalls.set(0)
             syncDerivedDeltaCalls.set(0)
+            observeTransactionsCalls.set(0)
+            observeRemindersCalls.set(0)
+            getSmsByIdCalls.set(0)
+            txnPairsLookupCalls.set(0)
+            reminderIdsLookupCalls.set(0)
+            smsIdsByCategoryLookupCalls.set(0)
+        }
+
+        override fun observeTransactions(): Flow<List<FinancialTransactionEntity>> {
+            observeTransactionsCalls.incrementAndGet()
+            return delegate.observeTransactions()
+        }
+
+        override fun observeReminders(): Flow<List<SmartReminderEntity>> {
+            observeRemindersCalls.incrementAndGet()
+            return delegate.observeReminders()
+        }
+
+        override suspend fun getSmsById(smsId: String): SmsMessageMetaEntity? {
+            getSmsByIdCalls.incrementAndGet()
+            return delegate.getSmsById(smsId)
+        }
+
+        override suspend fun getTransactionSourceSmsIdPairsBySmsIds(smsIds: List<String>): List<FinancialTransactionSmsIdPairProjection> {
+            txnPairsLookupCalls.incrementAndGet()
+            return delegate.getTransactionSourceSmsIdPairsBySmsIds(smsIds)
+        }
+
+        override suspend fun getReminderSourceSmsIdsBySmsIds(smsIds: List<String>): List<String> {
+            reminderIdsLookupCalls.incrementAndGet()
+            return delegate.getReminderSourceSmsIdsBySmsIds(smsIds)
+        }
+
+        override suspend fun getSmsIdsByIdsAndCategory(
+            smsIds: List<String>,
+            category: String,
+        ): List<String> {
+            smsIdsByCategoryLookupCalls.incrementAndGet()
+            return delegate.getSmsIdsByIdsAndCategory(smsIds, category)
         }
 
         override suspend fun getFinancialEligibleMessagesSnapshot(): List<SmsMessageMetaEntity> {
@@ -506,6 +915,28 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
                 obsoleteReminderLinkedTransactionIds = obsoleteReminderLinkedTransactionIds,
                 pruneHiddenSuppressed = pruneHiddenSuppressed,
             )
+        }
+    }
+
+    private class CountingThreadTriageStateDao(
+        private val delegate: ThreadTriageStateDao,
+    ) : ThreadTriageStateDao by delegate {
+        val getAllCalls = AtomicInteger(0)
+        val getByThreadKeysMapCalls = AtomicInteger(0)
+
+        fun resetCounters() {
+            getAllCalls.set(0)
+            getByThreadKeysMapCalls.set(0)
+        }
+
+        override suspend fun getAll(): List<ThreadTriageStateEntity> {
+            getAllCalls.incrementAndGet()
+            return delegate.getAll()
+        }
+
+        override suspend fun getByThreadKeysMap(threadKeys: List<String>): Map<String, ThreadTriageStateEntity> {
+            getByThreadKeysMapCalls.incrementAndGet()
+            return delegate.getByThreadKeysMap(threadKeys)
         }
     }
 }

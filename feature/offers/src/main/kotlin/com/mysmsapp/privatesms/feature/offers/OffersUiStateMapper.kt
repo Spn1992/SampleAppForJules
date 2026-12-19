@@ -399,6 +399,11 @@ internal object OffersUiStateMapper : OffersStateMapper {
                 ),
             isBookmarked = false,
             expiryDisplay = expiryDisplay,
+            dealUrl =
+                OfferDealLinkHelper.resolveDealUrl(
+                    persistedDealUrl = dealUrl,
+                    sourceBodyPreview = sourceBodyPreview,
+                ),
         )
     }
 

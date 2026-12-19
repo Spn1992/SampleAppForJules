@@ -230,9 +230,10 @@ class SettingsWaveU2Test {
             viewModel.onEraseAllAppManagedDataConfirmed()
             advanceUntilIdle()
             assertTrue(fakeMaintenance.fullErasureCalled)
-            assertNotNull(viewModel.uiState.value.statusAnnouncement)
+            assertNotNull(viewModel.uiState.value.snackbarEvent)
             assertTrue(
-                viewModel.uiState.value.statusAnnouncement!!
+                viewModel.uiState.value.snackbarEvent!!
+                    .message
                     .contains("TelephonyProvider", ignoreCase = true),
             )
         }

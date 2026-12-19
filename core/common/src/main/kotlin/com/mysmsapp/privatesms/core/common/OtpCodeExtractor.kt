@@ -186,14 +186,16 @@ object OtpCodeExtractor {
     private fun isCurrencyAmount(ctx: CandidateContext): Boolean {
         if (currencyPrefixRegex.containsMatchIn(ctx.prefix)) return true
         if (currencySuffixRegex.containsMatchIn(ctx.suffix)) return true
+        val prevChar = ctx.body.getOrNull(ctx.start - 1)
         val nextChar = ctx.body.getOrNull(ctx.endExclusive)
-        // Reject comma-grouped or decimal amounts such as 1,250 or 1250.00
-        val hasDecimalDigit = nextChar == '.' && ctx.body.getOrNull(ctx.endExclusive + 1)?.isDigit() == true
-        if (nextChar == ',' || hasDecimalDigit) {
-            return true
-        }
-        val prevNonDigit = ctx.prefix.lastOrNull()
-        return prevNonDigit == ',' || prevNonDigit == '.'
+        // Reject comma-grouped or decimal amounts such as 1,250, 12,3456, or 1250.00
+        val hasGroupedOrDecimalSuffix =
+            (nextChar == ',' || nextChar == '.') &&
+                ctx.body.getOrNull(ctx.endExclusive + 1)?.isDigit() == true
+        val hasGroupedOrDecimalPrefix =
+            (prevChar == ',' || prevChar == '.') &&
+                ctx.body.getOrNull(ctx.start - 2)?.isDigit() == true
+        return hasGroupedOrDecimalSuffix || hasGroupedOrDecimalPrefix
     }
 
     private fun isDateOrTimeToken(ctx: CandidateContext): Boolean {

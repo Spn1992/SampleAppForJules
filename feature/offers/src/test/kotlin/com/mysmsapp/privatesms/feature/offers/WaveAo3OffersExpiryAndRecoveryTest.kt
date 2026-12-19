@@ -414,6 +414,71 @@ class WaveAo3OffersExpiryAndRecoveryTest {
         composeRule.onNodeWithText("Zomato").assertIsDisplayed()
     }
 
+    @Test
+    fun loadStreamFailure_dismissingErrorBanner_keepsInBodyRetryState_andRetryRecovers() {
+        val flakyDao = FlakyLoadOfferDao(database.extractedOfferDao())
+        val viewModel =
+            OffersViewModel(
+                extractedOfferDao = flakyDao,
+                clockMillis = { baseNowMillis },
+                zoneId = { pacificZone },
+            )
+        var capturedView: View? = null
+
+        composeRule.setContent {
+            MySmsTheme {
+                capturedView = LocalView.current
+                Box(
+                    modifier =
+                        Modifier
+                            .width(390.dp)
+                            .height(844.dp)
+                            .background(MaterialTheme.colorScheme.surface),
+                ) {
+                    OffersRoute(
+                        onBackClick = {},
+                        onOpenSourceSms = { _, _ -> },
+                        viewModel = viewModel,
+                    )
+                }
+            }
+        }
+        waitUntilState {
+            !viewModel.uiState.value.isLoading && viewModel.uiState.value.hasLoadError
+        }
+        composeRule.waitForIdle()
+
+        // Dismiss the top error banner
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_DISMISS_BUTTON).performClick()
+        waitUntilState { viewModel.uiState.value.errorMessage == null && viewModel.uiState.value.hasLoadError }
+        composeRule.waitForIdle()
+
+        captureViewScreenshot(capturedView, "/tmp/offers_load_error_after_dismiss.png")
+
+        // Top banner is gone, but user is NOT stranded on a blank screen
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.EMPTY_STATE).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_STATE).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_RETRY_BUTTON).assertIsDisplayed()
+
+        // Tapping in-body Try again recovers even after banner was dismissed
+        flakyDao.shouldFailLoad = false
+        composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_RETRY_BUTTON).performClick()
+        composeRule.waitForIdle()
+        waitUntilState {
+            !viewModel.uiState.value.isLoading &&
+                !viewModel.uiState.value.hasLoadError &&
+                viewModel.uiState.value.activeCount == 3
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(2, flakyDao.observeCount.get())
+        composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_STATE).assertDoesNotExist()
+        composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
+        composeRule.onNodeWithText("Myntra").assertIsDisplayed()
+        composeRule.onNodeWithText("Zomato").assertIsDisplayed()
+    }
+
     private fun captureViewScreenshot(
         view: View?,
         outputPath: String,

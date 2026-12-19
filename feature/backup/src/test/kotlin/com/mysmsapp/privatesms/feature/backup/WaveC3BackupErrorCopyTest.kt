@@ -23,14 +23,21 @@ class WaveC3BackupErrorCopyTest {
         assertEquals(fallback, sanitizeBackupErrorMessage("Google Drive authorization failed (HTTP 500).", fallback))
         assertEquals(fallback, sanitizeBackupErrorMessage("OAuth invalid_grant during PKCE exchange", fallback))
         assertEquals(fallback, sanitizeBackupErrorMessage("SQLiteDiskIOException", fallback))
+        assertEquals(fallback, sanitizeBackupErrorMessage("Missing persisted read/write SAF permission for selected folder", fallback))
+        assertEquals(fallback, sanitizeBackupErrorMessage("Unable to resolve SAF tree root", fallback))
+        assertEquals(fallback, sanitizeBackupErrorMessage("DocumentsProvider refused to create sms-backup.psmsbak", fallback))
+        assertEquals(fallback, sanitizeBackupErrorMessage("Failed to open output stream for archive", fallback))
+        assertEquals(fallback, sanitizeBackupErrorMessage("Sidecar blob not found in blobs/ directory", fallback))
     }
 
     @Test
     fun sanitizeBackupErrorMessage_preservesPlainHumanReadableMessage() {
         val fallback = "Backup could not be completed. Please try again."
         val plain = "Selected folder is read-only. Please choose another folder."
+        val plainWithSafeWord = "Cloud attachments were kept safely in your backup folder."
 
         assertEquals(plain, sanitizeBackupErrorMessage(plain, fallback))
+        assertEquals(plainWithSafeWord, sanitizeBackupErrorMessage(plainWithSafeWord, fallback))
     }
 
     @Test

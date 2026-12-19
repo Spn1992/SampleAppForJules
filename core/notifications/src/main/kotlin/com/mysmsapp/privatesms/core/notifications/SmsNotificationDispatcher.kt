@@ -299,6 +299,23 @@ interface SmsNotificationDispatcher {
         senderDisplayName: String? = null,
     ) = Unit
 
+    @Suppress("LongParameterList")
+    suspend fun appendInlineReplySuspend(
+        notificationId: Int,
+        sender: String,
+        replyText: String,
+        threadId: Long? = null,
+        subId: Int = -1,
+        senderDisplayName: String? = null,
+    ) = appendInlineReply(
+        notificationId = notificationId,
+        sender = sender,
+        replyText = replyText,
+        threadId = threadId,
+        subId = subId,
+        senderDisplayName = senderDisplayName,
+    )
+
     fun cancelThreadNotification(notificationId: Int) = Unit
 
     fun cancelAllActiveNotifications() = Unit
@@ -757,6 +774,12 @@ class AndroidSmsNotificationDispatcher private constructor(
                 allowSystemGeneratedContextualActions = isPersonalReplyEligible,
                 previewPrivacyMode = previewPrivacyMode,
                 preResolvedClipboardDelaySeconds = configuredClipboardDelaySeconds,
+                clipboardDelayAlreadyResolved = true,
+                allowBubble =
+                    otpCode == null &&
+                        !scamOrPhishing &&
+                        effectiveCategory != SmsCategory.SPAM &&
+                        sender.isNotBlank(),
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -965,6 +988,15 @@ class AndroidSmsNotificationDispatcher private constructor(
             }
         val otpCode = subject?.let(NotificationChannelRouter::extractOtpCode)
         val displayPreview = maskTextIfNeeded(preview, otpCode, previewPrivacyMode)
+        val configuredClipboardDelaySeconds =
+            if (otpCode != null && !otpMetadata.clipboardAutoClearExplicitlyConfigured) {
+                OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySecondsSuspend(
+                    context = context,
+                    stores = stores,
+                )
+            } else {
+                null
+            }
         val nowEpochMs = clockMillis()
 
         val entries =
@@ -1006,6 +1038,13 @@ class AndroidSmsNotificationDispatcher private constructor(
                     routingOptions.isGroupThread || scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
                 allowSystemGeneratedContextualActions = false,
                 previewPrivacyMode = previewPrivacyMode,
+                preResolvedClipboardDelaySeconds = configuredClipboardDelaySeconds,
+                clipboardDelayAlreadyResolved = true,
+                allowBubble =
+                    otpCode == null &&
+                        !scamOrPhishing &&
+                        effectiveCategory != SmsCategory.SPAM &&
+                        normalizedSender.isNotBlank(),
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -1023,11 +1062,54 @@ class AndroidSmsNotificationDispatcher private constructor(
         if (replyText.isBlank()) return
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
+        val previewPrivacyMode = resolveEffectivePreviewPrivacyMode()
+        postInlineReplyNotification(
+            notificationId = notificationId,
+            sender = sender,
+            replyText = replyText,
+            threadId = threadId,
+            subId = subId,
+            senderDisplayName = senderDisplayName,
+            previewPrivacyMode = previewPrivacyMode,
+        )
+    }
 
+    override suspend fun appendInlineReplySuspend(
+        notificationId: Int,
+        sender: String,
+        replyText: String,
+        threadId: Long?,
+        subId: Int,
+        senderDisplayName: String?,
+    ) {
+        if (replyText.isBlank()) return
+        ensureChannelsRegistered()
+        if (!NotificationChannelSupport.canPostNotifications(context)) return
+        val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
+        postInlineReplyNotification(
+            notificationId = notificationId,
+            sender = sender,
+            replyText = replyText,
+            threadId = threadId,
+            subId = subId,
+            senderDisplayName = senderDisplayName,
+            previewPrivacyMode = previewPrivacyMode,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun postInlineReplyNotification(
+        notificationId: Int,
+        sender: String,
+        replyText: String,
+        threadId: Long?,
+        subId: Int,
+        senderDisplayName: String?,
+        previewPrivacyMode: NotificationPreviewPrivacyMode,
+    ) {
         val existing = threadStates[notificationId]
         val channelId = existing?.channelId ?: NotificationChannelRouter.CHANNEL_PERSONAL
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
-        val previewPrivacyMode = resolveEffectivePreviewPrivacyMode()
         if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
             threadStates.remove(notificationId)
             postSafely(
@@ -1076,6 +1158,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 silentOverride = true,
                 suppressReplyAction = existing?.isScamOrPhishing == true || existing?.isGroupThread == true,
                 previewPrivacyMode = previewPrivacyMode,
+                allowBubble = existing?.isScamOrPhishing != true && effectiveSender.isNotBlank(),
             )
 
         postSafely(notificationId, notification)
@@ -1340,6 +1423,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         allowSystemGeneratedContextualActions: Boolean = allowGeneratedReplies,
         previewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
         preResolvedClipboardDelaySeconds: Int? = null,
+        clipboardDelayAlreadyResolved: Boolean = false,
+        allowBubble: Boolean = false,
     ): Notification {
         val publicRedacted =
             buildRedactedPublicNotification(
@@ -1397,21 +1482,33 @@ class AndroidSmsNotificationDispatcher private constructor(
             threadId = threadId,
         )?.let { builder.setContentIntent(it) }
 
+        attachConversationBubbleIfEligible(
+            builder = builder,
+            allowBubble = allowBubble,
+            otpCode = otpCode,
+            sender = sender,
+            displayTitle = displayTitle,
+            threadId = threadId,
+            notificationId = notificationId,
+            previewPrivacyMode = previewPrivacyMode,
+        )
+
         if (otpCode != null) {
             val effectiveReceivedAt = otpMetadata.receivedAtEpochMs ?: receivedAtEpochMs
             val expiresAtEpochMs = otpMetadata.resolveExpiresAtEpochMs(effectiveReceivedAt)
+            val resolvedClipboardDelaySeconds =
+                when {
+                    clipboardDelayAlreadyResolved -> preResolvedClipboardDelaySeconds
+                    preResolvedClipboardDelaySeconds != null -> preResolvedClipboardDelaySeconds
+                    !otpMetadata.clipboardAutoClearExplicitlyConfigured ->
+                        OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySeconds(
+                            context = context,
+                            stores = resolveRoutingStores(),
+                        )
+                    else -> null
+                }
             val effectiveAutoClearSeconds =
-                otpMetadata.resolveClipboardAutoClearSeconds(
-                    preResolvedClipboardDelaySeconds
-                        ?: if (!otpMetadata.clipboardAutoClearExplicitlyConfigured) {
-                            OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySeconds(
-                                context = context,
-                                stores = resolveRoutingStores(),
-                            )
-                        } else {
-                            null
-                        },
-                )
+                otpMetadata.resolveClipboardAutoClearSeconds(resolvedClipboardDelaySeconds)
             val otpExtras =
                 Bundle().apply {
                     putInt(
@@ -1510,6 +1607,49 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
 
         return builder.build()
+    }
+
+    @Suppress("LongParameterList")
+    private fun attachConversationBubbleIfEligible(
+        builder: NotificationCompat.Builder,
+        allowBubble: Boolean,
+        otpCode: String?,
+        sender: String,
+        displayTitle: String,
+        threadId: Long?,
+        notificationId: Int,
+        previewPrivacyMode: NotificationPreviewPrivacyMode,
+    ) {
+        if (!allowBubble || otpCode != null || sender.isBlank()) return
+        if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) return
+        val shortcutId =
+            ConversationBubbleSupport.shortcutIdForConversation(
+                threadId = threadId,
+                sender = sender,
+            ) ?: return
+        val conversationPerson =
+            Person
+                .Builder()
+                .setName(displayTitle)
+                .setKey(sender.ifBlank { displayTitle })
+                .build()
+        ConversationBubbleSupport.publishConversationShortcut(
+            context = context,
+            shortcutId = shortcutId,
+            sender = sender,
+            displayTitle = displayTitle,
+            senderPerson = conversationPerson,
+            threadId = threadId,
+        )
+        builder.setShortcutId(shortcutId)
+        builder.setBubbleMetadata(
+            ConversationBubbleSupport.buildBubbleMetadata(
+                context = context,
+                notificationId = notificationId,
+                sender = sender,
+                threadId = threadId,
+            ),
+        )
     }
 
     private fun postGroupSummaryNotification(channelId: String) {
@@ -2003,6 +2143,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             val manager = context.getSystemService(NotificationManager::class.java)
             runCatching { manager?.cancelAll() }
             PerThreadNotificationChannelManager.deleteAllPerThreadChannels(context)
+            ConversationBubbleSupport.clearConversationShortcuts(context)
             runCatching {
                 val prefs =
                     context.getSharedPreferences(

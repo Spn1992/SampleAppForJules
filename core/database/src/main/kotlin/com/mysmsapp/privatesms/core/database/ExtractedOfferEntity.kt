@@ -119,6 +119,8 @@ data class ExtractedOfferEntity(
     val isSaved: Boolean = false,
     @ColumnInfo(name = "saved_at_epoch_millis")
     val savedAtEpochMillis: Long? = null,
+    @ColumnInfo(name = "deal_url")
+    val dealUrl: String? = null,
 ) {
     companion object {
         fun deterministicOfferId(
@@ -134,6 +136,7 @@ data class ExtractedOfferEntity(
             sourceBodyPreview: String,
             receivedAtEpochMillis: Long,
             nowEpochMillis: Long,
+            dealUrl: String? = null,
         ): ExtractedOfferEntity =
             ExtractedOfferEntity(
                 offerId = deterministicOfferId(coupon.sourceSmsId, coupon.couponCode),
@@ -153,6 +156,7 @@ data class ExtractedOfferEntity(
                 category = ExtractedOfferCategory.forMerchant(coupon.merchantNormalized),
                 isSaved = false,
                 savedAtEpochMillis = null,
+                dealUrl = dealUrl,
             )
     }
 }

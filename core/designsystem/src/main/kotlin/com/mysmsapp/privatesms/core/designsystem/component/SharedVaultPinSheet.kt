@@ -126,9 +126,6 @@ internal object VaultPinInputHelper {
         return true
     }
 
-    fun isValidSubmittedPin(text: CharSequence): Boolean =
-        text.length in SHARED_MIN_PIN_LENGTH..SHARED_MAX_PIN_LENGTH && isValidPinPrefix(text)
-
     fun copyDigitsIntoBuffer(
         source: CharSequence,
         destination: CharArray,

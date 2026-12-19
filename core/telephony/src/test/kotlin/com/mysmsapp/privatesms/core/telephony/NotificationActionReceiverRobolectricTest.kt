@@ -624,6 +624,145 @@ class NotificationActionReceiverRobolectricTest {
         }
     }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `inline Reply invokes suspending appendInlineReplySuspend instead of blocking appendInlineReply`() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            var syncReplyCalls = 0
+            var suspendReplyCalls = 0
+            var capturedReplyText: String? = null
+            val spyDispatcher =
+                object : com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher {
+                    override fun ensureChannelsRegistered() = Unit
+
+                    override fun notifyIncomingSms(
+                        messageUri: Uri?,
+                        sender: String,
+                        body: String,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyIncomingMms(
+                        mmsUri: Uri?,
+                        sender: String?,
+                        subject: String?,
+                        retryableDownloadPending: Boolean,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyFailedMessage(
+                        messageUri: Uri?,
+                        recipient: String,
+                    ) = Unit
+
+                    override fun appendInlineReply(
+                        notificationId: Int,
+                        sender: String,
+                        replyText: String,
+                        threadId: Long?,
+                        subId: Int,
+                        senderDisplayName: String?,
+                    ) {
+                        syncReplyCalls++
+                    }
+
+                    override suspend fun appendInlineReplySuspend(
+                        notificationId: Int,
+                        sender: String,
+                        replyText: String,
+                        threadId: Long?,
+                        subId: Int,
+                        senderDisplayName: String?,
+                    ) {
+                        suspendReplyCalls++
+                        capturedReplyText = replyText
+                    }
+                }
+            val fakeGateway =
+                object : SmsTransportGateway {
+                    override fun sendTextSms(
+                        subId: Int,
+                        destinationAddress: String,
+                        body: String,
+                        sentIntent: PendingIntent?,
+                    ) = Unit
+
+                    override fun sendTextSms(
+                        subId: Int,
+                        destinationAddress: String,
+                        body: String,
+                        sentIntentFactory: (partIndex: Int, totalParts: Int) -> PendingIntent?,
+                    ) = Unit
+
+                    override fun downloadMultimediaMessage(
+                        subId: Int,
+                        contentLocation: String,
+                        destinationContentUri: Uri,
+                        downloadedIntent: PendingIntent?,
+                    ) = Unit
+                }
+            val store = CompletedOnboardingStoreStub()
+            val roleController = RoleHeldControllerStub()
+            val guard = TelephonyAccessGuard(store, roleController)
+            val sorter =
+                DefaultBackgroundInboxSorter(
+                    onboardingStateStore = store,
+                    smsRoleController = roleController,
+                    accessGuard = guard,
+                    inboxCounter = ContentResolverTelephonyInboxCounter(context, guard),
+                    ioDispatcher = dispatcher,
+                )
+            val outboundHandler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = fakeGateway,
+                    notificationDispatcher = spyDispatcher,
+                    backgroundInboxSorter = sorter,
+                )
+            val threadRepo =
+                AndroidTelephonyThreadRepository(
+                    context = context,
+                    accessGuard = guard,
+                    backgroundInboxSorter = sorter,
+                    ioDispatcher = dispatcher,
+                )
+
+            val replyIntent =
+                Intent(NotificationActionContract.ACTION_REPLY).apply {
+                    putExtra(NotificationActionContract.EXTRA_SENDER, "+919876543210")
+                    putExtra(NotificationActionContract.EXTRA_THREAD_ID, 22L)
+                    putExtra(NotificationActionContract.EXTRA_SUB_ID, 1)
+                    putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, 2201)
+                }
+            val remoteInputBundle =
+                Bundle().apply {
+                    putCharSequence(NotificationActionContract.KEY_TEXT_REPLY, "Sounds good!")
+                }
+            RemoteInput.addResultsToIntent(
+                arrayOf(RemoteInput.Builder(NotificationActionContract.KEY_TEXT_REPLY).build()),
+                replyIntent,
+                remoteInputBundle,
+            )
+
+            val receiver =
+                NotificationActionReceiver(
+                    outboundSmsHandlerOverride = outboundHandler,
+                    threadRepositoryOverride = threadRepo,
+                    notificationDispatcherOverride = spyDispatcher,
+                    contactsResolverOverride = EmptyContactsResolver,
+                    asyncDispatcher = dispatcher,
+                )
+            receiver.onReceive(context, replyIntent)
+            receiver.lastAsyncJob?.join()
+
+            assertEquals("Expected NotificationActionReceiver to call appendInlineReplySuspend", 1, suspendReplyCalls)
+            assertEquals("Expected synchronous appendInlineReply not to be called", 0, syncReplyCalls)
+            assertEquals("Sounds good!", capturedReplyText)
+        }
+
     private class RoleHeldControllerStub : SmsRoleController {
         override val packageName: String = "com.mysmsapp.privatesms"
         override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
