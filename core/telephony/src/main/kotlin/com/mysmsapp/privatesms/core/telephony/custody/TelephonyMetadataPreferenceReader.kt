@@ -74,11 +74,6 @@ class TelephonyMetadataPreferenceReader private constructor(
             runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
         } ?: readBooleanSuspend(KEY_SMS_SIMPLE_CHARACTERS_ENABLED, DEFAULT_ENABLED)
 
-    fun isQuarantineUnknownSendersEnabled(): Boolean =
-        quarantineUnknownSendersOverride?.let { override ->
-            runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
-        } ?: readBooleanBlocking(KEY_QUARANTINE_UNKNOWN_SENDERS, DEFAULT_ENABLED)
-
     suspend fun isQuarantineUnknownSendersEnabledSuspend(): Boolean =
         quarantineUnknownSendersOverride?.let { override ->
             runCatching { override() }.getOrDefault(DEFAULT_ENABLED)
@@ -132,16 +127,6 @@ class TelephonyMetadataPreferenceReader private constructor(
             isMmsAutoDownloadEnabledSuspend()
         }
 
-    fun getOtpClipboardAutoClearSeconds(): Int =
-        otpClipboardAutoClearSecondsOverride?.let { override ->
-            runCatching { override() }
-                .getOrDefault(DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
-                .coerceAtLeast(0)
-        } ?: readIntBlocking(
-            key = KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
-            defaultValue = DEFAULT_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
-        )
-
     suspend fun getOtpClipboardAutoClearSecondsSuspend(): Int =
         otpClipboardAutoClearSecondsOverride?.let { override ->
             runCatching { override() }
@@ -175,20 +160,6 @@ class TelephonyMetadataPreferenceReader private constructor(
         return runCatching {
             val dao = provider() ?: return defaultValue
             parseBooleanMetadata(dao.getByKey(key)?.metadataValue, defaultValue)
-        }.getOrDefault(defaultValue)
-    }
-
-    private fun readIntBlocking(
-        key: String,
-        defaultValue: Int,
-    ): Int {
-        if (!isUserUnlockedSafely()) return defaultValue
-        val provider = appMetadataDaoProvider ?: return defaultValue
-        return runCatching {
-            val dao = provider() ?: return defaultValue
-            runBlocking(Dispatchers.IO) {
-                parseNonNegativeIntMetadata(dao.getByKey(key)?.metadataValue, defaultValue)
-            }
         }.getOrDefault(defaultValue)
     }
 

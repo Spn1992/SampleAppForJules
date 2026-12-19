@@ -69,11 +69,13 @@ class WaveN3RemindersEnhancementsTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("reminder_more_$billId").performClick()
         composeRule.onNodeWithTag("reminder_edit_$billId").performClick()
         composeRule.onNodeWithTag("new_reminder_save_button").performClick()
         composeRule.waitForIdle()
         assertEquals(originalTrigger, savedTrigger)
 
+        composeRule.onNodeWithTag("reminder_more_$billId").performClick()
         composeRule.onNodeWithTag("reminder_edit_$billId").performClick()
         composeRule.onNodeWithTag("new_reminder_preset_CUSTOM").performClick()
         composeRule.waitForIdle()
@@ -101,6 +103,7 @@ class WaveN3RemindersEnhancementsTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("reminder_more_$billId").performClick()
         composeRule.onNodeWithTag("reminder_edit_$billId").performClick()
         composeRule.onNodeWithTag("new_reminder_preset_CUSTOM").performClick()
         composeRule.waitForIdle()

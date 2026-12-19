@@ -193,6 +193,7 @@ class WaveAm2RecurringRemindersTest {
         saveAllRootViewsScreenshot(File("/tmp/reminders_recurring_card.png"))
 
         // Edit existing reminder: MONTHLY chip is pre-selected and preserved on save
+        composeRule.onNodeWithTag("reminder_more_$billId").performClick()
         composeRule.onNodeWithTag("reminder_edit_$billId").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_repeat_MONTHLY").performScrollTo().assertIsSelected()

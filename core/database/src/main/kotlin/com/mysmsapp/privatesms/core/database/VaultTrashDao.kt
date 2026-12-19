@@ -130,37 +130,6 @@ interface VaultTrashDao {
 
     @Query(
         """
-        SELECT EXISTS(
-            SELECT 1 FROM message_meta
-            WHERE storage_state = 'VAULT_OWNED'
-            LIMIT 1
-        ) OR EXISTS(
-            SELECT 1 FROM message_meta
-            WHERE storage_state = 'TRASH_OWNED'
-              AND origin_before_trash = 'VAULT_OWNED'
-            LIMIT 1
-        )
-        """,
-    )
-    fun observeHasProtectedVaultItems(): Flow<Boolean>
-
-    @Query(
-        """
-        SELECT
-            COALESCE(SUM(CASE WHEN storage_state = 'VAULT_OWNED' THEN 1 ELSE 0 END), 0) AS vault_count,
-            COALESCE(SUM(CASE WHEN storage_state = 'TRASH_OWNED' THEN 1 ELSE 0 END), 0) AS trash_count,
-            COALESCE(
-                SUM(CASE WHEN storage_state = 'TRASH_OWNED' AND origin_before_trash = 'VAULT_OWNED' THEN 1 ELSE 0 END),
-                0
-            ) AS vault_originated_trash_count
-        FROM message_meta
-        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-        """,
-    )
-    fun observeHiddenMessageSummaryCounts(): Flow<HiddenMessageSummaryCounts>
-
-    @Query(
-        """
         SELECT
             COALESCE(SUM(CASE WHEN storage_state = 'VAULT_OWNED' THEN 1 ELSE 0 END), 0) AS vault_count,
             COALESCE(SUM(CASE WHEN storage_state = 'TRASH_OWNED' THEN 1 ELSE 0 END), 0) AS trash_count,

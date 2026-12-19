@@ -83,7 +83,7 @@ class ExtractedOffersPipelineTest {
                 nowEpochMs = anchorMillis,
             )
 
-            val offers = database.extractedOfferDao().observeAllOffers().first()
+            val offers = database.extractedOfferDao().getAllOffersSnapshot()
             assertEquals(1, offers.size)
             val swiggyOffer = offers.single()
             assertEquals("sms:501", swiggyOffer.sourceSmsId)
@@ -222,7 +222,7 @@ class ExtractedOffersPipelineTest {
         }
 
     @Test
-    fun `setOfferSaved, observeSavedOffers, category classification, and re-ingestion preserve saved state`() =
+    fun `category classification and re-ingestion preserve offer metadata`() =
         runTest {
             val promoSms =
                 IncomingSms(
@@ -240,22 +240,12 @@ class ExtractedOffersPipelineTest {
             assertEquals(false, offer.isSaved)
             assertEquals(null, offer.savedAtEpochMillis)
 
-            assertEquals(1, dao.setOfferSaved(offer.offerId, isSaved = true, nowEpochMillis = anchorMillis + 5_000L))
-            val saved = dao.observeSavedOffers().first()
-            assertEquals(1, saved.size)
-            assertEquals(true, saved.single().isSaved)
-            assertEquals(anchorMillis + 5_000L, saved.single().savedAtEpochMillis)
-
-            // Re-ingestion uses insertAllIgnore, so saved state & savedAtEpochMillis survive
+            // Re-ingestion uses insertAllIgnore, so existing offer metadata survives unchanged
             scopedInboxRepository.evaluateAndPersistBatch(listOf(promoSms), nowEpochMs = anchorMillis + 10_000L)
             val afterReingest = dao.getById(offer.offerId)!!
-            assertEquals(true, afterReingest.isSaved)
-            assertEquals(anchorMillis + 5_000L, afterReingest.savedAtEpochMillis)
-
-            // Dismissing hides from observeSavedOffers; unsaving clears savedAtEpochMillis
-            assertEquals(1, dao.setOfferSaved(offer.offerId, isSaved = false, nowEpochMillis = anchorMillis + 15_000L))
-            assertTrue(dao.observeSavedOffers().first().isEmpty())
-            assertEquals(null, dao.getById(offer.offerId)?.savedAtEpochMillis)
+            assertEquals(ExtractedOfferCategory.FOOD, afterReingest.category)
+            assertEquals(false, afterReingest.isSaved)
+            assertEquals(null, afterReingest.savedAtEpochMillis)
         }
 
     private fun sampleOffer(

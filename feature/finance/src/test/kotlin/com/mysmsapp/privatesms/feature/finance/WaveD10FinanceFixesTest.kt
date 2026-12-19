@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -112,8 +113,9 @@ class WaveD10FinanceFixesTest {
     }
 
     @Test
-    fun sharedPreferencesStore_persistsOffCallerThreadAndRestoresStateCategoryAndHiddenAccounts() {
+    fun roomMetadataStore_persistsOffCallerThreadAndRestoresStateCategoryAndHiddenAccounts() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
         val prefsName = "test_wave_d10_async_${System.nanoTime()}"
         val writerThreadName = AtomicReference<String>()
         val executor =
@@ -126,10 +128,11 @@ class WaveD10FinanceFixesTest {
         val ioDispatcher = executor.asCoroutineDispatcher()
         try {
             val store1 =
-                SharedPreferencesPassbookLocalMetadataStore(
+                RoomPassbookLocalMetadataStore(
                     context = context,
-                    prefsName = prefsName,
+                    appMetadataDao = database.appMetadataDao(),
                     ioDispatcher = ioDispatcher,
+                    legacyPrefsName = prefsName,
                 )
             store1.upsertManualCashExpense(
                 ManualCashExpense(
@@ -149,11 +152,13 @@ class WaveD10FinanceFixesTest {
             assertEquals("wave-d10-io-test-thread", writerThreadName.get())
 
             val store2 =
-                SharedPreferencesPassbookLocalMetadataStore(
+                RoomPassbookLocalMetadataStore(
                     context = context,
-                    prefsName = prefsName,
+                    appMetadataDao = database.appMetadataDao(),
                     ioDispatcher = ioDispatcher,
+                    legacyPrefsName = prefsName,
                 )
+            runBlocking { store2.awaitPendingWrites() }
             val restored = store2.manualCashExpenses.value.single()
             assertEquals("cash_transfer_1", restored.id)
             assertNull(restored.category)
@@ -161,6 +166,7 @@ class WaveD10FinanceFixesTest {
             assertEquals(setOf("HDFC-1234"), store2.hiddenAccountIds.value)
         } finally {
             executor.shutdownNow()
+            database.close()
         }
     }
 

@@ -6,10 +6,14 @@ import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.DatabaseMigrations
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
+import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
 import com.mysmsapp.privatesms.core.security.KeystoreDirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import com.mysmsapp.privatesms.core.telephony.TelephonyDataErasureCleaner
+import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMmsTransferJournal
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -66,211 +70,335 @@ interface SettingsDataMaintenanceGateway {
     suspend fun eraseAllAppManagedData(): String
 }
 
+internal data class SettingsErasureHooks(
+    val eraseTelephonyState: (() -> Unit)? = null,
+    val clearDirectBootIndexFallback: (() -> Unit)? = null,
+    val notifyAllAppDataErased: (() -> Unit)? = null,
+    val appLogger: AppLogger? = null,
+)
+
 @Singleton
-class SettingsDataMaintenanceController
+class SettingsDataMaintenanceController internal constructor(
+    private val context: Context,
+    private val database: PrivateSmsDatabase,
+    private val contactsResolver: ContactsResolver,
+    private val scopedMoveRuleDao: ScopedMoveRuleDao,
+    private val customFolderDao: CustomFolderDao,
+    private val erasureHooks: SettingsErasureHooks = SettingsErasureHooks(),
+) : SettingsDataMaintenanceGateway {
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
-        private val database: PrivateSmsDatabase,
-        private val contactsResolver: ContactsResolver,
-        private val scopedMoveRuleDao: ScopedMoveRuleDao,
-        private val customFolderDao: CustomFolderDao,
-    ) : SettingsDataMaintenanceGateway {
-        override suspend fun computeStorageBreakdown(): LocalStorageBreakdown =
-            withContext(Dispatchers.IO) {
-                val dbDir = context.getDatabasePath(DatabaseMigrations.DATABASE_NAME).parentFile
-                val vaultDir = File(context.filesDir, VAULT_ATTACHMENTS_DIR)
-                val cacheDir = context.cacheDir
-                val codeCacheDir = context.codeCacheDir
+        @ApplicationContext context: Context,
+        database: PrivateSmsDatabase,
+        contactsResolver: ContactsResolver,
+        telephonyDataErasureCleaner: TelephonyDataErasureCleaner,
+        appLogger: AppLogger,
+    ) : this(
+        context = context,
+        database = database,
+        contactsResolver = contactsResolver,
+        scopedMoveRuleDao = database.scopedMoveRuleDao(),
+        customFolderDao = database.customFolderDao(),
+        erasureHooks =
+            SettingsErasureHooks(
+                eraseTelephonyState = { telephonyDataErasureCleaner.eraseAllTelephonyState() },
+                appLogger = appLogger,
+            ),
+    )
 
-                LocalStorageBreakdown(
-                    databaseBytes = computeDirectoryBytes(dbDir),
-                    vaultAttachmentsBytes = computeDirectoryBytes(vaultDir),
-                    cacheBytes = computeDirectoryBytes(cacheDir) + computeDirectoryBytes(codeCacheDir),
+    override suspend fun computeStorageBreakdown(): LocalStorageBreakdown =
+        withContext(Dispatchers.IO) {
+            val dbDir = context.getDatabasePath(DatabaseMigrations.DATABASE_NAME).parentFile
+            val vaultDir = File(context.filesDir, VAULT_ATTACHMENTS_DIR)
+            val cacheDir = context.cacheDir
+            val codeCacheDir = context.codeCacheDir
+
+            LocalStorageBreakdown(
+                databaseBytes = computeDirectoryBytes(dbDir),
+                vaultAttachmentsBytes = computeDirectoryBytes(vaultDir),
+                cacheBytes = computeDirectoryBytes(cacheDir) + computeDirectoryBytes(codeCacheDir),
+            )
+        }
+
+    override suspend fun runIntegrityCheck(): DbMaintenanceResult =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val results = mutableListOf<String>()
+                database.openHelper.writableDatabase.query("PRAGMA integrity_check").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        results += cursor.getString(0).orEmpty().trim()
+                    }
+                }
+                when {
+                    results.size == 1 && results.first().equals("ok", ignoreCase = true) ->
+                        DbMaintenanceResult(
+                            status = DbMaintenanceStatus.PASS,
+                            message = "Encrypted database integrity check passed.",
+                        )
+
+                    results.isEmpty() ->
+                        DbMaintenanceResult(
+                            status = DbMaintenanceStatus.WARNING,
+                            message = "Integrity check could not verify the database.",
+                        )
+
+                    else ->
+                        DbMaintenanceResult(
+                            status = DbMaintenanceStatus.WARNING,
+                            message = "Integrity check reported ${results.size} issue(s). Consider creating an encrypted backup.",
+                        )
+                }
+            }.getOrElse {
+                DbMaintenanceResult(
+                    status = DbMaintenanceStatus.ERROR,
+                    message = "Integrity check failed to run on encrypted database.",
                 )
             }
+        }
 
-        override suspend fun runIntegrityCheck(): DbMaintenanceResult =
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val results = mutableListOf<String>()
-                    database.openHelper.writableDatabase.query("PRAGMA integrity_check").use { cursor ->
-                        while (cursor.moveToNext()) {
-                            results += cursor.getString(0).orEmpty().trim()
-                        }
-                    }
-                    when {
-                        results.size == 1 && results.first().equals("ok", ignoreCase = true) ->
-                            DbMaintenanceResult(
-                                status = DbMaintenanceStatus.PASS,
-                                message = "Encrypted database integrity check passed.",
-                            )
-
-                        results.isEmpty() ->
-                            DbMaintenanceResult(
-                                status = DbMaintenanceStatus.WARNING,
-                                message = "Integrity check could not verify the database.",
-                            )
-
-                        else ->
-                            DbMaintenanceResult(
-                                status = DbMaintenanceStatus.WARNING,
-                                message = "Integrity check reported ${results.size} issue(s). Consider creating an encrypted backup.",
-                            )
-                    }
-                }.getOrElse {
-                    DbMaintenanceResult(
-                        status = DbMaintenanceStatus.ERROR,
-                        message = "Integrity check failed to run on encrypted database.",
-                    )
-                }
+    override suspend fun runVacuum(): DbMaintenanceResult =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val beforeBytes = computeStorageBreakdown().databaseBytes
+                database.openHelper.writableDatabase.execSQL("VACUUM")
+                val afterBytes = computeStorageBreakdown().databaseBytes
+                val reclaimed = (beforeBytes - afterBytes).coerceAtLeast(0L)
+                DbMaintenanceResult(
+                    status = DbMaintenanceStatus.PASS,
+                    message =
+                        if (reclaimed > 0L) {
+                            "Database compacted. Reclaimed ${formatStorageSize(reclaimed)}."
+                        } else {
+                            "Database compacted. Storage is already optimal."
+                        },
+                )
+            }.getOrElse {
+                DbMaintenanceResult(
+                    status = DbMaintenanceStatus.ERROR,
+                    message = "Database compaction failed.",
+                )
             }
+        }
 
-        override suspend fun runVacuum(): DbMaintenanceResult =
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    val beforeBytes = computeStorageBreakdown().databaseBytes
-                    database.openHelper.writableDatabase.execSQL("VACUUM")
-                    val afterBytes = computeStorageBreakdown().databaseBytes
-                    val reclaimed = (beforeBytes - afterBytes).coerceAtLeast(0L)
-                    DbMaintenanceResult(
-                        status = DbMaintenanceStatus.PASS,
-                        message =
-                            if (reclaimed > 0L) {
-                                "Database compacted. Reclaimed ${formatStorageSize(reclaimed)}."
-                            } else {
-                                "Database compacted. Storage is already optimal."
-                            },
-                    )
-                }.getOrElse {
-                    DbMaintenanceResult(
-                        status = DbMaintenanceStatus.ERROR,
-                        message = "Database compaction failed.",
-                    )
-                }
+    override suspend fun clearCaches(): String =
+        withContext(Dispatchers.IO) {
+            contactsResolver.clearCache()
+            val deletedCacheBytes = clearDirectoryContents(context.cacheDir)
+            val deletedTempAttachments =
+                clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
+            val totalFreed = deletedCacheBytes + deletedTempAttachments
+            "Cleared contact, image, and temporary attachment caches (${formatStorageSize(totalFreed)} freed)."
+        }
+
+    override suspend fun clearSelectiveData(targets: Set<SelectiveClearTarget>): String =
+        withContext(Dispatchers.IO) {
+            if (targets.isEmpty()) {
+                return@withContext "No data categories selected."
             }
-
-        override suspend fun clearCaches(): String =
-            withContext(Dispatchers.IO) {
+            val clearedLabels = mutableListOf<String>()
+            if (SelectiveClearTarget.CACHES in targets) {
                 contactsResolver.clearCache()
-                val deletedCacheBytes = clearDirectoryContents(context.cacheDir)
-                val deletedTempAttachments =
-                    clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
-                val totalFreed = deletedCacheBytes + deletedTempAttachments
-                "Cleared contact, image, and temporary attachment caches (${formatStorageSize(totalFreed)} freed)."
+                clearDirectoryContents(context.cacheDir)
+                clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
+                clearedLabels += "caches"
             }
-
-        override suspend fun clearSelectiveData(targets: Set<SelectiveClearTarget>): String =
-            withContext(Dispatchers.IO) {
-                if (targets.isEmpty()) {
-                    return@withContext "No data categories selected."
+            if (SelectiveClearTarget.SAVED_MOVE_RULES in targets) {
+                scopedMoveRuleDao.getAllRules().forEach { rule ->
+                    scopedMoveRuleDao.deleteRuleById(rule.ruleId)
                 }
-                val clearedLabels = mutableListOf<String>()
-                if (SelectiveClearTarget.CACHES in targets) {
-                    contactsResolver.clearCache()
-                    clearDirectoryContents(context.cacheDir)
-                    clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
-                    clearedLabels += "caches"
-                }
-                if (SelectiveClearTarget.SAVED_MOVE_RULES in targets) {
-                    scopedMoveRuleDao.getAllRules().forEach { rule ->
-                        scopedMoveRuleDao.deleteRuleById(rule.ruleId)
-                    }
-                    database.keywordSortingRuleDao().clearAll()
-                    clearedLabels += "saved move rules"
-                }
-                if (SelectiveClearTarget.CUSTOM_FOLDERS in targets) {
-                    customFolderDao.getAllFolders().forEach { folder ->
-                        customFolderDao.deleteFolderById(folder.folderId)
-                    }
-                    clearedLabels += "custom folders"
-                }
-                "Cleared ${clearedLabels.joinToString(", ")}. Android system SMS/MMS messages remain intact."
+                database.keywordSortingRuleDao().clearAll()
+                clearedLabels += "saved move rules"
             }
+            if (SelectiveClearTarget.CUSTOM_FOLDERS in targets) {
+                customFolderDao.getAllFolders().forEach { folder ->
+                    customFolderDao.deleteFolderById(folder.folderId)
+                }
+                clearedLabels += "custom folders"
+            }
+            "Cleared ${clearedLabels.joinToString(", ")}. Android system SMS/MMS messages remain intact."
+        }
 
-        override suspend fun eraseAllAppManagedData(): String =
-            withContext(Dispatchers.IO) {
-                contactsResolver.clearCache()
-                database.clearAllTables()
-                deleteSharedPreferencesFile(LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS)
-                deleteSharedPreferencesFile(BACKUP_CONFIG_PREFS)
-                deleteSharedPreferencesFile(DRIVE_OAUTH_REDIRECT_PREFS)
-                runCatching { KeystoreBackupCredentialStore(context).clearAll() }
-                runCatching {
+    override suspend fun eraseAllAppManagedData(): String =
+        withContext(Dispatchers.IO) {
+            runErasureStep("contacts_cache") { contactsResolver.clearCache() }
+            // Run TelephonyDataErasureCleaner BEFORE any fallback DirectBootTriggerIndexStore.clear()
+            // so DirectBootScheduleCoordinator reads the live index and cancels every armed alarm
+            // and WorkManager fallback job while entries are still present.
+            runErasureStep("telephony_state") {
+                val customCleaner = erasureHooks.eraseTelephonyState
+                if (customCleaner != null) {
+                    customCleaner()
+                } else {
+                    TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)
+                }
+            }
+            runErasureStep("database_tables") { database.clearAllTables() }
+            deletePersistedSharedPreferences()
+            deleteOfferBookmarkFiles()
+            runErasureStep("backup_credentials") { KeystoreBackupCredentialStore(context).clearAll() }
+            runErasureStep("vault_attachments") {
+                clearDirectoryContents(File(context.filesDir, VAULT_ATTACHMENTS_DIR))
+            }
+            runErasureStep("attachment_temp") {
+                clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
+            }
+            runErasureStep("cache_dir") { clearDirectoryContents(context.cacheDir) }
+            runErasureStep("code_cache_dir") { clearDirectoryContents(context.codeCacheDir) }
+            // Notify in-memory listeners BEFORE the fallback DirectBootTriggerIndexStore.clear()
+            // so registered coordinators/stores observe consistent state and cancel any remaining
+            // alarms or reset in-memory caches.
+            runErasureStep("erasure_notifier") {
+                val customNotifier = erasureHooks.notifyAllAppDataErased
+                if (customNotifier != null) {
+                    customNotifier()
+                } else {
+                    DatabaseDataErasureNotifier.notifyAllAppDataErased()
+                }
+            }
+            // Fallback clear at the end of the sequence so encrypted Direct Boot index files are
+            // still removed even if TelephonyDataErasureCleaner failed.
+            runErasureStep("direct_boot_index_fallback") {
+                val customFallback = erasureHooks.clearDirectBootIndexFallback
+                if (customFallback != null) {
+                    customFallback()
+                } else {
                     DirectBootTriggerIndexStore(
                         context = context,
                         wrappingKeyProvider = KeystoreDirectBootWrappingKeyProvider(context),
                     ).clear()
                 }
-                clearDirectoryContents(File(context.filesDir, VAULT_ATTACHMENTS_DIR))
-                clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
-                clearDirectoryContents(context.cacheDir)
-                clearDirectoryContents(context.codeCacheDir)
-                DatabaseDataErasureNotifier.notifyAllAppDataErased()
-                "Erased all app-managed data, vault attachments, and caches. Android system SMS/MMS messages remain intact."
             }
-
-        private fun deleteSharedPreferencesFile(prefsName: String) {
-            runCatching {
-                context
-                    .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-                    .edit()
-                    .clear()
-                    .commit()
-            }
-            runCatching {
-                context.deleteSharedPreferences(prefsName)
-            }
-            runCatching {
-                val prefsFile =
-                    File(
-                        File(context.applicationInfo.dataDir, "shared_prefs"),
-                        "$prefsName.xml",
-                    )
-                if (prefsFile.exists()) {
-                    prefsFile.delete()
-                }
-            }
+            "Erased all app-managed data, vault attachments, and caches. Android system SMS/MMS messages remain intact."
         }
 
-        companion object {
-            const val VAULT_ATTACHMENTS_DIR = "vault_attachments"
-            const val ATTACHMENT_TEMP_DIR = "attachment_temp"
-            const val LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS = "passbook_category_overrides"
-            const val BACKUP_CONFIG_PREFS = "privatesms_backup_prefs"
-            const val DRIVE_OAUTH_REDIRECT_PREFS = "privatesms_drive_oauth_redirect"
-
-            internal fun computeDirectoryBytes(dir: File?): Long {
-                if (dir == null || !dir.exists()) return 0L
-                if (dir.isFile) return dir.length().coerceAtLeast(0L)
-                var total = 0L
-                val stack = ArrayDeque<File>()
-                stack.add(dir)
-                while (stack.isNotEmpty()) {
-                    val current = stack.removeLast()
-                    val children = current.listFiles() ?: continue
-                    for (child in children) {
-                        if (child.isDirectory) {
-                            stack.add(child)
-                        } else if (child.isFile) {
-                            total += child.length().coerceAtLeast(0L)
-                        }
-                    }
-                }
-                return total
-            }
-
-            internal fun clearDirectoryContents(dir: File?): Long {
-                if (dir == null || !dir.exists() || !dir.isDirectory) return 0L
-                var freed = 0L
-                dir.listFiles()?.forEach { child ->
-                    freed += computeDirectoryBytes(child)
-                    child.deleteRecursively()
-                }
-                return freed
+    private fun deletePersistedSharedPreferences() {
+        for (prefsName in PERSISTED_PREFS_TO_DELETE) {
+            runErasureStep("shared_prefs_$prefsName") {
+                deleteSharedPreferencesFile(prefsName)
             }
         }
     }
+
+    private fun deleteOfferBookmarkFiles() {
+        runErasureStep("offer_bookmarks_file") {
+            val bookmarksFile = File(context.filesDir, OFFER_BOOKMARKS_FILE_NAME)
+            if (bookmarksFile.exists()) {
+                bookmarksFile.delete()
+            }
+        }
+        runErasureStep("offer_bookmarks_temp_file") {
+            val bookmarksTempFile = File(context.filesDir, OFFER_BOOKMARKS_TEMP_FILE_NAME)
+            if (bookmarksTempFile.exists()) {
+                bookmarksTempFile.delete()
+            }
+        }
+    }
+
+    private inline fun runErasureStep(
+        stepName: String,
+        block: () -> Unit,
+    ) {
+        runCatching(block).onFailure { throwable ->
+            val errorType = throwable::class.simpleName ?: "Throwable"
+            erasureHooks.appLogger?.warn(
+                TAG,
+                "erase_step_failed step=$stepName error=$errorType",
+            )
+        }
+    }
+
+    private fun deleteSharedPreferencesFile(prefsName: String) {
+        runCatching {
+            context
+                .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+        }
+        runCatching {
+            context.deleteSharedPreferences(prefsName)
+        }
+        runCatching {
+            val sharedPrefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
+            val prefsFile = File(sharedPrefsDir, "$prefsName.xml")
+            if (prefsFile.exists()) {
+                prefsFile.delete()
+            }
+            val backupPrefsFile = File(sharedPrefsDir, "$prefsName.xml.bak")
+            if (backupPrefsFile.exists()) {
+                backupPrefsFile.delete()
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "SettingsDataMaintenance"
+        const val VAULT_ATTACHMENTS_DIR = "vault_attachments"
+        const val ATTACHMENT_TEMP_DIR = "attachment_temp"
+        const val LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS = "passbook_category_overrides"
+
+        // Mirrors SharedPreferencesPassbookLocalMetadataStore.DEFAULT_PREFS_NAME in :feature:finance
+        // so cold-start erasure deletes passbook_local_metadata.xml without adding a module dependency.
+        const val PASSBOOK_LOCAL_METADATA_PREFS = "passbook_local_metadata"
+        const val BACKUP_CONFIG_PREFS = "privatesms_backup_prefs"
+        const val DRIVE_OAUTH_REDIRECT_PREFS = "privatesms_drive_oauth_redirect"
+
+        // Mirrors internal SharedPreferencesReconcilerWatermarkStore.PREFS_NAME in :core:telephony
+        // so XML files left behind after clear().commit() are removed cleanly from disk.
+        const val TELEPHONY_RECONCILER_WATERMARKS_PREFS = "mysms_reconciler_collection_watermarks"
+
+        // Mirrors internal SharedPreferencesTelephonySyncWatermarkStore.PREFS_NAME in :core:telephony
+        // so XML files left behind after clear().commit() are removed cleanly from disk.
+        const val TELEPHONY_SYNC_WATERMARKS_PREFS = "mysms_telephony_sync_watermarks"
+
+        // Mirrors FileOfferBookmarkStore.BOOKMARKS_FILE_NAME and its .tmp staging file in :feature:offers
+        // so cold-start erasure deletes bookmarks without adding a module dependency.
+        const val OFFER_BOOKMARKS_FILE_NAME = "private_sms_offer_bookmarks.txt"
+        const val OFFER_BOOKMARKS_TEMP_FILE_NAME = "private_sms_offer_bookmarks.txt.tmp"
+
+        private val PERSISTED_PREFS_TO_DELETE =
+            listOf(
+                LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS,
+                PASSBOOK_LOCAL_METADATA_PREFS,
+                BACKUP_CONFIG_PREFS,
+                DRIVE_OAUTH_REDIRECT_PREFS,
+                TELEPHONY_RECONCILER_WATERMARKS_PREFS,
+                TELEPHONY_SYNC_WATERMARKS_PREFS,
+                SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
+                SharedPreferencesMmsTransferJournal.PREFS_NAME,
+            )
+
+        internal fun computeDirectoryBytes(dir: File?): Long {
+            if (dir == null || !dir.exists()) return 0L
+            if (dir.isFile) return dir.length().coerceAtLeast(0L)
+            var total = 0L
+            val stack = ArrayDeque<File>()
+            stack.add(dir)
+            while (stack.isNotEmpty()) {
+                val current = stack.removeLast()
+                val children = current.listFiles() ?: continue
+                for (child in children) {
+                    if (child.isDirectory) {
+                        stack.add(child)
+                    } else if (child.isFile) {
+                        total += child.length().coerceAtLeast(0L)
+                    }
+                }
+            }
+            return total
+        }
+
+        internal fun clearDirectoryContents(dir: File?): Long {
+            if (dir == null || !dir.exists() || !dir.isDirectory) return 0L
+            var freed = 0L
+            dir.listFiles()?.forEach { child ->
+                freed += computeDirectoryBytes(child)
+                child.deleteRecursively()
+            }
+            return freed
+        }
+    }
+}
 
 @Module
 @InstallIn(SingletonComponent::class)
