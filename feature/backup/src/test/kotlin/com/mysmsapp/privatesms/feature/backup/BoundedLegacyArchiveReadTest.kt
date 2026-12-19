@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
+import com.mysmsapp.privatesms.feature.backup.ui.BackupStatusKind
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -261,10 +262,12 @@ class BoundedLegacyArchiveReadTest {
 
                 assertFalse(viewModel.uiState.value.isRestoring)
                 assertNull(viewModel.uiState.value.pendingRestoreConfirmation)
-                assertTrue(
+                assertEquals(BackupStatusKind.ERROR, viewModel.uiState.value.statusKind)
+                assertEquals("Restore failed", viewModel.uiState.value.statusMessage)
+                assertFalse(
                     viewModel.uiState.value.statusMessage
                         .orEmpty()
-                        .contains("SAF read permission revoked"),
+                        .contains("SAF", ignoreCase = true),
                 )
             } finally {
                 Dispatchers.resetMain()
