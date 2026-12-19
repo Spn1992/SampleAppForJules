@@ -106,24 +106,25 @@ subprojects {
     }
 }
 
-val nativeAlignmentAudit: Configuration by configurations.creating {
-    isCanBeConsumed = false
-    isCanBeResolved = true
-    attributes {
-        attribute(
-            Usage.USAGE_ATTRIBUTE,
-            objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
-        )
-        attribute(
-            TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
-            objects.named(TargetJvmEnvironment::class.java, TargetJvmEnvironment.ANDROID),
-        )
-        attribute(
-            Attribute.of("com.android.build.api.attributes.BuildTypeAttr", String::class.java),
-            "release",
-        )
+val nativeAlignmentAudit: Configuration =
+    configurations.create("nativeAlignmentAudit") {
+        isCanBeConsumed = false
+        isCanBeResolved = true
+        attributes {
+            attribute(
+                Usage.USAGE_ATTRIBUTE,
+                objects.named(Usage::class.java, Usage.JAVA_RUNTIME),
+            )
+            attribute(
+                TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                objects.named(TargetJvmEnvironment::class.java, TargetJvmEnvironment.ANDROID),
+            )
+            attribute(
+                Attribute.of("com.android.build.api.attributes.BuildTypeAttr", String::class.java),
+                "release",
+            )
+        }
     }
-}
 
 dependencies {
     nativeAlignmentAudit(libs.sqlcipher.android)
@@ -562,32 +563,34 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
     }
 }
 
-val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask::class) {
-    group = "verification"
-    description =
-        "Verifies 16 KB (0x4000) ELF PT_LOAD alignment and uncompressed 16 KB APK ZIP offsets across release APKs and native AARs."
-    dependsOn(":app:assembleStandardRelease", ":app:assembleOfflineRelease")
-    aarFiles.from(nativeAlignmentAudit)
-    releaseApkDirs.from(
-        file("app/build/outputs/apk/standard/release"),
-        file("app/build/outputs/apk/offline/release"),
-    )
-    expectedApkCount.set(2)
-    reportFile.set(layout.buildDirectory.file("reports/native-alignment/16kb-alignment-report.txt"))
-}
+val verifyNative16KbAlignment =
+    tasks.register<VerifyNative16KbAlignmentTask>("verifyNative16KbAlignment") {
+        group = "verification"
+        description =
+            "Verifies 16 KB (0x4000) ELF PT_LOAD alignment and uncompressed 16 KB APK ZIP offsets across release APKs and native AARs."
+        dependsOn(":app:assembleStandardRelease", ":app:assembleOfflineRelease")
+        aarFiles.from(nativeAlignmentAudit)
+        releaseApkDirs.from(
+            file("app/build/outputs/apk/standard/release"),
+            file("app/build/outputs/apk/offline/release"),
+        )
+        expectedApkCount.set(2)
+        reportFile.set(layout.buildDirectory.file("reports/native-alignment/16kb-alignment-report.txt"))
+    }
 
-val verifyStandardNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask::class) {
-    group = "verification"
-    description =
-        "Verifies 16 KB (0x4000) ELF PT_LOAD alignment and uncompressed 16 KB APK ZIP offsets across standardRelease APK and native AARs."
-    dependsOn(":app:assembleStandardRelease")
-    aarFiles.from(nativeAlignmentAudit)
-    releaseApkDirs.from(
-        file("app/build/outputs/apk/standard/release"),
-    )
-    expectedApkCount.set(1)
-    reportFile.set(layout.buildDirectory.file("reports/native-alignment/standard-16kb-alignment-report.txt"))
-}
+val verifyStandardNative16KbAlignment =
+    tasks.register<VerifyNative16KbAlignmentTask>("verifyStandardNative16KbAlignment") {
+        group = "verification"
+        description =
+            "Verifies 16 KB (0x4000) ELF PT_LOAD alignment and uncompressed 16 KB APK ZIP offsets across standardRelease APK and native AARs."
+        dependsOn(":app:assembleStandardRelease")
+        aarFiles.from(nativeAlignmentAudit)
+        releaseApkDirs.from(
+            file("app/build/outputs/apk/standard/release"),
+        )
+        expectedApkCount.set(1)
+        reportFile.set(layout.buildDirectory.file("reports/native-alignment/standard-16kb-alignment-report.txt"))
+    }
 
 @CacheableTask
 abstract class VerifyLoggingGuardrailsTask : DefaultTask() {
@@ -685,39 +688,42 @@ abstract class VerifyLoggingGuardrailsTask : DefaultTask() {
     }
 }
 
-val verifyLoggingGuardrails by tasks.registering(VerifyLoggingGuardrailsTask::class) {
-    group = "verification"
-    description =
-        "Verifies production sources do not use raw android.util.Log outside :core:logging, stdout/stderr prints, or sensitive printableCode/body logging."
-    sourceFiles.from(
-        subprojects.map { sub ->
-            sub.fileTree("src") {
-                include("**/*.kt", "**/*.java")
-                exclude("test/**", "test*/**", "androidTest/**", "androidTest*/**")
-            }
-        },
-    )
-    rootDirectory.set(layout.projectDirectory)
-    reportFile.set(layout.buildDirectory.file("reports/guardrails/logging-guardrails-report.txt"))
-}
+val verifyLoggingGuardrails =
+    tasks.register<VerifyLoggingGuardrailsTask>("verifyLoggingGuardrails") {
+        group = "verification"
+        description =
+            "Verifies production sources do not use raw android.util.Log outside :core:logging, stdout/stderr prints, or sensitive printableCode/body logging."
+        sourceFiles.from(
+            subprojects.map { sub ->
+                sub.fileTree("src") {
+                    include("**/*.kt", "**/*.java")
+                    exclude("test/**", "test*/**", "androidTest/**", "androidTest*/**")
+                }
+            },
+        )
+        rootDirectory.set(layout.projectDirectory)
+        reportFile.set(layout.buildDirectory.file("reports/guardrails/logging-guardrails-report.txt"))
+    }
 
-val verifyNetworkIsolation by tasks.registering {
-    group = "verification"
-    description =
-        "Verifies only :feature:backup (standard flavor) uses HTTP clients, network bytecode APIs, or INTERNET permission, zero banned SDKs exist, and logging guardrails hold."
-    dependsOn(
-        "verifyResolvedDependencies",
-        "verifyBytecodeIsolation",
-        "verifyManifestPermissionsAndIsolation",
-        verifyLoggingGuardrails,
-    )
-}
+val verifyNetworkIsolation =
+    tasks.register("verifyNetworkIsolation") {
+        group = "verification"
+        description =
+            "Verifies only :feature:backup (standard flavor) uses HTTP clients, network bytecode APIs, or INTERNET permission, zero banned SDKs exist, and logging guardrails hold."
+        dependsOn(
+            "verifyResolvedDependencies",
+            "verifyBytecodeIsolation",
+            "verifyManifestPermissionsAndIsolation",
+            verifyLoggingGuardrails,
+        )
+    }
 
-val verifyOfflineManifestNoInternet by tasks.registering {
-    group = "verification"
-    description = "Delegates to verifyManifestPermissionsAndIsolation to validate all four :app merged manifests via XML DOM."
-    dependsOn("verifyManifestPermissionsAndIsolation")
-}
+val verifyOfflineManifestNoInternet =
+    tasks.register("verifyOfflineManifestNoInternet") {
+        group = "verification"
+        description = "Delegates to verifyManifestPermissionsAndIsolation to validate all four :app merged manifests via XML DOM."
+        dependsOn("verifyManifestPermissionsAndIsolation")
+    }
 
 @CacheableTask
 abstract class GenerateReleaseCycloneDxSbomTask : DefaultTask() {
@@ -995,23 +1001,24 @@ abstract class GenerateReleaseCycloneDxSbomTask : DefaultTask() {
     }
 }
 
-val generateReleaseCycloneDxSbom by tasks.registering(GenerateReleaseCycloneDxSbomTask::class) {
-    group = "verification"
-    description = "Generates CycloneDX 1.5 SBOM files for standardRelease and offlineRelease runtime dependency graphs."
-    dependsOn(":app:licensee")
-    standardLicenseeReport.set(layout.projectDirectory.file("app/build/reports/licensee/androidStandardRelease/artifacts.json"))
-    offlineLicenseeReport.set(layout.projectDirectory.file("app/build/reports/licensee/androidOfflineRelease/artifacts.json"))
-    verificationMetadataFile.set(layout.projectDirectory.file("gradle/verification-metadata.xml"))
-    appName.set(providers.gradleProperty("appName"))
-    applicationId.set(providers.gradleProperty("applicationId"))
-    companyName.set(providers.gradleProperty("companyName"))
-    versionName.set(providers.gradleProperty("versionName"))
-    versionCode.set(providers.gradleProperty("versionCode"))
-    sourceDateEpoch.set(providers.environmentVariable("SOURCE_DATE_EPOCH"))
-    standardSbomOutput.set(layout.projectDirectory.file("app/build/reports/sbom/standardRelease.cdx.json"))
-    offlineSbomOutput.set(layout.projectDirectory.file("app/build/reports/sbom/offlineRelease.cdx.json"))
-    rootDirectory.set(layout.projectDirectory)
-}
+val generateReleaseCycloneDxSbom =
+    tasks.register<GenerateReleaseCycloneDxSbomTask>("generateReleaseCycloneDxSbom") {
+        group = "verification"
+        description = "Generates CycloneDX 1.5 SBOM files for standardRelease and offlineRelease runtime dependency graphs."
+        dependsOn(":app:licensee")
+        standardLicenseeReport.set(layout.projectDirectory.file("app/build/reports/licensee/androidStandardRelease/artifacts.json"))
+        offlineLicenseeReport.set(layout.projectDirectory.file("app/build/reports/licensee/androidOfflineRelease/artifacts.json"))
+        verificationMetadataFile.set(layout.projectDirectory.file("gradle/verification-metadata.xml"))
+        appName.set(providers.gradleProperty("appName"))
+        applicationId.set(providers.gradleProperty("applicationId"))
+        companyName.set(providers.gradleProperty("companyName"))
+        versionName.set(providers.gradleProperty("versionName"))
+        versionCode.set(providers.gradleProperty("versionCode"))
+        sourceDateEpoch.set(providers.environmentVariable("SOURCE_DATE_EPOCH"))
+        standardSbomOutput.set(layout.projectDirectory.file("app/build/reports/sbom/standardRelease.cdx.json"))
+        offlineSbomOutput.set(layout.projectDirectory.file("app/build/reports/sbom/offlineRelease.cdx.json"))
+        rootDirectory.set(layout.projectDirectory)
+    }
 
 @CacheableTask
 abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
@@ -1161,15 +1168,16 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
     }
 }
 
-val verifyArchitectureBoundaries by tasks.registering(VerifyArchitectureBoundariesTask::class) {
-    group = "verification"
-    description =
-        "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, and consolidated theme/logger boundaries."
-    subprojectSourceDirs.from(subprojects.map { it.file("src") }.filter { it.exists() })
-    schemaDirectory.set(layout.projectDirectory.dir("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase"))
-    rootDirectory.set(layout.projectDirectory)
-    reportFile.set(layout.buildDirectory.file("reports/guardrails/architecture-boundaries-report.txt"))
-}
+val verifyArchitectureBoundaries =
+    tasks.register<VerifyArchitectureBoundariesTask>("verifyArchitectureBoundaries") {
+        group = "verification"
+        description =
+            "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, and consolidated theme/logger boundaries."
+        subprojectSourceDirs.from(subprojects.map { it.file("src") }.filter { it.exists() })
+        schemaDirectory.set(layout.projectDirectory.dir("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase"))
+        rootDirectory.set(layout.projectDirectory)
+        reportFile.set(layout.buildDirectory.file("reports/guardrails/architecture-boundaries-report.txt"))
+    }
 
 abstract class InstallGitHooksTask : DefaultTask() {
     @get:InputFile
@@ -1223,12 +1231,13 @@ abstract class InstallGitHooksTask : DefaultTask() {
     }
 }
 
-val installGitHooks by tasks.registering(InstallGitHooksTask::class) {
-    group = "setup"
-    description = "Configures local Git core.hooksPath to .githooks and verifies .githooks/pre-commit is executable."
-    preCommitHookFile.set(layout.projectDirectory.file(".githooks/pre-commit"))
-    repoRootDirectory.set(layout.projectDirectory)
-}
+val installGitHooks =
+    tasks.register<InstallGitHooksTask>("installGitHooks") {
+        group = "setup"
+        description = "Configures local Git core.hooksPath to .githooks and verifies .githooks/pre-commit is executable."
+        preCommitHookFile.set(layout.projectDirectory.file(".githooks/pre-commit"))
+        repoRootDirectory.set(layout.projectDirectory)
+    }
 
 tasks.named("check") {
     dependsOn(

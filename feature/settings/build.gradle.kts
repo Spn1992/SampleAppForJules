@@ -1,4 +1,5 @@
 import com.mysmsapp.privatesms.convention.configureDistributionFlavors
+import com.mysmsapp.privatesms.convention.configureRoborazziTestScoping
 
 plugins {
     alias(libs.plugins.privatesms.android.feature)
@@ -23,6 +24,11 @@ android {
         }
     }
 }
+
+configureRoborazziTestScoping(
+    "com.mysmsapp.privatesms.feature.settings.VaultAndRecycleBinComposeUiAndScreenshotTest",
+    "com.mysmsapp.privatesms.feature.settings.VaultPinGateAndRecoveryUiTest",
+)
 
 dependencies {
     api(project(":core:telephony"))

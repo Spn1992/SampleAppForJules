@@ -5,11 +5,47 @@ import org.gradle.api.JavaVersion
 import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalog
 import org.gradle.api.artifacts.VersionCatalogsExtension
+import org.gradle.api.tasks.testing.Test
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.withType
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
+
+internal const val DEFAULT_UNIT_TEST_FORK_EVERY: Long = 15L
+internal const val UNIT_TEST_FORK_EVERY_PROPERTY: String = "privatesms.unitTest.forkEvery"
+internal const val ROBORAZZI_ONLY_ENV_VAR: String = "ROBORAZZI_ONLY"
+internal const val ROBORAZZI_ONLY_PROPERTY: String = "roborazziOnly"
+
+internal fun resolveUnitTestForkEvery(rawProperty: String?): Long =
+    rawProperty
+        ?.trim()
+        ?.toLongOrNull()
+        ?.takeIf { it > 0L }
+        ?: DEFAULT_UNIT_TEST_FORK_EVERY
+
+fun Project.configureRoborazziTestScoping(vararg screenshotTestClasses: String) {
+    val isRoborazziOnlyEnv =
+        providers
+            .environmentVariable(ROBORAZZI_ONLY_ENV_VAR)
+            .map { it.trim().equals("true", ignoreCase = true) }
+            .getOrElse(false)
+    val isRoborazziOnlyProp =
+        providers
+            .gradleProperty(ROBORAZZI_ONLY_PROPERTY)
+            .map { it.trim().equals("true", ignoreCase = true) }
+            .getOrElse(false)
+
+    if (isRoborazziOnlyEnv || isRoborazziOnlyProp) {
+        val patterns = screenshotTestClasses.toList()
+        tasks.withType<Test>().configureEach {
+            filter {
+                isFailOnNoMatchingTests = false
+                patterns.forEach { includeTestsMatching(it) }
+            }
+        }
+    }
+}
 
 internal val Project.libs: VersionCatalog
     get() = extensions.getByType<VersionCatalogsExtension>().named("libs")
@@ -58,6 +94,10 @@ internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension<*, 
             .get()
             .requiredVersion
             .toInt()
+    val unitTestForkEvery =
+        resolveUnitTestForkEvery(
+            providers.gradleProperty(UNIT_TEST_FORK_EVERY_PROPERTY).orNull,
+        )
 
     commonExtension.apply {
         compileSdk = compileSdkVal
@@ -102,6 +142,7 @@ internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension<*, 
                 isIncludeAndroidResources = true
                 all { testTask ->
                     testTask.useJUnitPlatform()
+                    testTask.forkEvery = unitTestForkEvery
                     testTask.systemProperty("robolectric.graphicsMode", "NATIVE")
                     testTask.systemProperty(
                         "robolectric.dependency.repo.url",
