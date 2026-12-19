@@ -1,8 +1,5 @@
 package com.mysmsapp.privatesms.feature.blocking
 
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -53,17 +50,12 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -76,11 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.app.ActivityCompat
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
@@ -92,6 +80,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -104,61 +93,12 @@ fun BlockingRoute(
     viewModel: BlockingViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    var hasRequestedContactsOnce by rememberSaveable { mutableStateOf(false) }
-
-    val contactsPermissionLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.RequestPermission(),
-        ) { granted ->
-            val activity = context.findActivity()
-            val permanentlyDenied =
-                !granted &&
-                    hasRequestedContactsOnce &&
-                    activity != null &&
-                    !ActivityCompat.shouldShowRequestPermissionRationale(
-                        activity,
-                        Manifest.permission.READ_CONTACTS,
-                    )
-            viewModel.onContactsPermissionResult(
-                granted = granted,
-                permanentlyDenied = permanentlyDenied,
-            )
-        }
-
-    val launchContactsPermissionOrSettings: () -> Unit = {
-        val activity = context.findActivity()
-        val shouldOpenSettings =
-            state.isContactsPermissionPermanentlyDenied ||
-                (
-                    hasRequestedContactsOnce &&
-                        activity != null &&
-                        !ActivityCompat.shouldShowRequestPermissionRationale(
-                            activity,
-                            Manifest.permission.READ_CONTACTS,
-                        )
-                )
-        if (shouldOpenSettings) {
-            openAppDetailsSettings(context)
-        } else {
-            hasRequestedContactsOnce = true
-            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-        }
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        val observer =
-            LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    viewModel.refreshContactsPermission()
-                }
-            }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
+    val launchContactsPermissionOrSettings =
+        rememberContactsPermissionState(
+            isPermanentlyDenied = state.isContactsPermissionPermanentlyDenied,
+            onPermissionResult = viewModel::onContactsPermissionResult,
+            onResumeRefresh = viewModel::refreshContactsPermission,
+        )
 
     LaunchedEffect(initialSender, initialReportBody, openReportOnLaunch) {
         viewModel.applyInitialContext(
