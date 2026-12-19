@@ -89,7 +89,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
-import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -1336,8 +1335,8 @@ private fun UpcomingAutoPayBanner(
             displayedNotices.forEach { notice ->
                 val scheduledText =
                     notice.scheduledDebitEpochMillis
-                        ?.let { SmsDateFormatter.formatDayMonth(it) }
-                        ?: SmsDateFormatter.formatDayMonth(notice.occurredAtEpochMillis)
+                        ?.let { PassbookDateFormatters.formatDayMonth(it) }
+                        ?: PassbookDateFormatters.formatDayMonth(notice.occurredAtEpochMillis)
                 val shortBank = notice.institution.substringBefore(" Bank")
                 val umnLabel = notice.umnOrMandateRef?.substringBefore("@") ?: defaultMandateRef
                 val statusDetail =
@@ -1598,7 +1597,7 @@ private fun TransactionDetailOverlay(
                         if (isManualCashTransaction(transaction)) {
                             "${stringResource(
                                 R.string.passbook_subtitle_manual_cash,
-                                SmsDateFormatter.formatDayMonth(transaction.occurredAtEpochMillis),
+                                PassbookDateFormatters.formatDayMonth(transaction.occurredAtEpochMillis),
                             )} · ${InrCurrencyFormatter.formatRupeesFromPaise(transaction.amountPaise)}"
                         } else {
                             "${transaction.institution} ··${transaction.last4} · ${InrCurrencyFormatter.formatRupeesFromPaise(

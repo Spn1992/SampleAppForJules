@@ -17,16 +17,22 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -39,6 +45,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowLooper
+import java.io.File
 import java.time.ZonedDateTime
 
 @RunWith(RobolectricTestRunner::class)
@@ -66,54 +73,307 @@ class PassbookManualCashAndNotesTest {
     private val nov20Millis = ZonedDateTime.parse("2026-11-20T12:00:00+05:30").toInstant().toEpochMilli()
 
     @Test
-    fun sharedPreferencesStore_persistsManualCashAndAnnotationsAcrossRestartsAndClearsOnErasure() {
+    fun roomMetadataStore_persistsManualCashAndAnnotationsAcrossRestartsAndClearsOnErasure() {
         val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
         val prefsName = "test_passbook_local_meta_${System.nanoTime()}"
+        try {
+            val store1 = createRoomStore(context, database, prefsName)
+            store1.upsertManualCashExpense(sampleKiranaExpense())
+            store1.setAnnotation("sms-txn-1", "Client lunch receipt", parseTransactionTags("work, #reimburse, Work"))
+            runBlocking { store1.awaitPendingWrites() }
 
-        val store1 = SharedPreferencesPassbookLocalMetadataStore(context, prefsName = prefsName)
-        val expense =
+            val store2 = createRoomStore(context, database, prefsName)
+            runBlocking { store2.awaitPendingWrites() }
+            val restoredExpense = store2.manualCashExpenses.value.single()
+            assertEquals("cash_kirana_1", restoredExpense.id)
+            assertEquals("Local Kirana", restoredExpense.merchantName)
+            assertEquals(45_000L, restoredExpense.amountPaise)
+            assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, restoredExpense.category)
+            assertEquals("Monthly rice and pulses", restoredExpense.note)
+            assertEquals(listOf("groceries", "Home"), restoredExpense.tags)
+            assertEquals("Client lunch receipt", store2.annotations.value["sms-txn-1"]?.note)
+            assertEquals(listOf("work", "reimburse"), store2.annotations.value["sms-txn-1"]?.tags)
+
+            DatabaseDataErasureNotifier.notifyAllAppDataErased()
+            runBlocking { store2.awaitPendingWrites() }
+            assertTrue(store2.manualCashExpenses.value.isEmpty())
+            assertTrue(store2.annotations.value.isEmpty())
+
+            val store3 = createRoomStore(context, database, prefsName)
+            runBlocking { store3.awaitPendingWrites() }
+            assertTrue(store3.manualCashExpenses.value.isEmpty())
+            assertTrue(store3.annotations.value.isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun productionModuleProvider_persistsInRoomAndWritesZeroPlaintextCanariesToSharedPrefs() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val canaries = listOf("CANARY_MERCHANT_9981", "CANARY_SECRET_NOTE_7742", "canary_tag_5531")
+            val store =
+                PassbookLocalMetadataModule.providePassbookLocalMetadataStore(
+                    context = context,
+                    appMetadataDao = database.appMetadataDao(),
+                )
+            assertTrue(store is RoomPassbookLocalMetadataStore)
+            val roomStore = store as RoomPassbookLocalMetadataStore
+
+            roomStore.upsertManualCashExpense(
+                ManualCashExpense(
+                    id = "cash_canary_1",
+                    merchantName = canaries[0],
+                    amountPaise = 12_300L,
+                    category = PassbookExpenseCategory.FOOD_AND_DINING,
+                    occurredAtEpochMillis = nov18Millis,
+                    note = canaries[1],
+                    tags = listOf(canaries[2]),
+                ),
+            )
+            roomStore.setAnnotation("sms-canary-1", canaries[1], listOf(canaries[2]))
+            runBlocking { roomStore.awaitPendingWrites() }
+
+            val persistedExpenses =
+                runBlocking {
+                    database.appMetadataDao().getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES)
+                }
+            val persistedAnnotations =
+                runBlocking {
+                    database.appMetadataDao().getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS)
+                }
+            assertNotNull(persistedExpenses)
+            assertNotNull(persistedAnnotations)
+            assertTrue(persistedExpenses!!.metadataValue.contains(canaries[0]))
+            assertTrue(persistedAnnotations!!.metadataValue.contains(canaries[1]))
+            assertNoPlaintextCanariesInSharedPrefs(context, canaries)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun roomMetadataStore_migratesLegacyPrefsIdempotentlyAndDeletesXmlAndBakFiles() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val legacyPrefsName = "test_legacy_passbook_local_${System.nanoTime()}"
+        try {
+            val (xmlFile, bakFile) = seedLegacySharedPreferencesFiles(context, legacyPrefsName)
+            val store = createRoomStore(context, database, legacyPrefsName)
+            runBlocking {
+                store.migrateLegacySharedPreferencesIfNeeded()
+                store.migrateLegacySharedPreferencesIfNeeded()
+            }
+
+            assertEquals(
+                "Legacy Chai Stall",
+                store.manualCashExpenses.value
+                    .single()
+                    .merchantName,
+            )
+            assertEquals("Split bill", store.annotations.value["sms-legacy-1"]?.note)
+            assertEquals(setOf("HDFC-9999"), store.hiddenAccountIds.value)
+            assertTrue(context.getSharedPreferences(legacyPrefsName, Context.MODE_PRIVATE).all.isEmpty())
+            assertFalse(xmlFile.exists())
+            assertFalse(bakFile.exists())
+
+            store.clearAll()
+            runBlocking { store.awaitPendingWrites() }
+            assertTrue(store.manualCashExpenses.value.isEmpty())
+            assertTrue(store.annotations.value.isEmpty())
+            assertTrue(store.hiddenAccountIds.value.isEmpty())
+            assertAppMetadataKeysCleared(database)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun roomMetadataStore_handlesMalformedLegacyJsonGracefully() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        val corruptPrefsName = "test_corrupt_passbook_local_${System.nanoTime()}"
+        try {
+            context
+                .getSharedPreferences(corruptPrefsName, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .putString(RoomPassbookLocalMetadataStore.LEGACY_KEY_MANUAL_EXPENSES, "{corrupt-json")
+                .putString(RoomPassbookLocalMetadataStore.LEGACY_KEY_ANNOTATIONS, "not-an-array")
+                .putString(
+                    RoomPassbookLocalMetadataStore.LEGACY_KEY_HIDDEN_ACCOUNTS,
+                    PassbookLocalMetadataCodec.encodeHiddenAccountIds(setOf("AXIS-1111")),
+                ).commit()
+
+            val store = createRoomStore(context, database, corruptPrefsName)
+            runBlocking { store.migrateLegacySharedPreferencesIfNeeded() }
+            assertTrue(store.manualCashExpenses.value.isEmpty())
+            assertTrue(store.annotations.value.isEmpty())
+            assertEquals(setOf("AXIS-1111"), store.hiddenAccountIds.value)
+            assertTrue(context.getSharedPreferences(corruptPrefsName, Context.MODE_PRIVATE).all.isEmpty())
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun roomMetadataStore_preservesLegacyFilesWhenEncryptedWriteFails() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val failingPrefsName = "test_failing_passbook_local_${System.nanoTime()}"
+        context
+            .getSharedPreferences(failingPrefsName, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .putString(
+                RoomPassbookLocalMetadataStore.LEGACY_KEY_HIDDEN_ACCOUNTS,
+                PassbookLocalMetadataCodec.encodeHiddenAccountIds(setOf("SBI-4321")),
+            ).commit()
+        val failingXml = RoomPassbookLocalMetadataStore.resolveSharedPrefsFile(context, failingPrefsName)
+        failingXml.parentFile?.mkdirs()
+        failingXml.writeText("<map/>")
+        val failingBak = File("${failingXml.absolutePath}.bak")
+        failingBak.writeText("<map/>")
+        try {
+            val failingStore =
+                RoomPassbookLocalMetadataStore(
+                    context = context,
+                    appMetadataDao = failingAppMetadataDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    legacyPrefsName = failingPrefsName,
+                )
+            runBlocking { failingStore.awaitPendingWrites() }
+            assertTrue("Legacy XML must remain intact when encrypted write fails", failingXml.exists())
+            assertTrue("Legacy BAK must remain intact when encrypted write fails", failingBak.exists())
+            assertFalse(context.getSharedPreferences(failingPrefsName, Context.MODE_PRIVATE).all.isEmpty())
+        } finally {
+            RoomPassbookLocalMetadataStore.deleteLegacySharedPreferencesFile(context, failingPrefsName)
+        }
+    }
+
+    private fun createRoomStore(
+        context: Context,
+        database: PrivateSmsDatabase,
+        legacyPrefsName: String,
+    ): RoomPassbookLocalMetadataStore =
+        RoomPassbookLocalMetadataStore(
+            context = context,
+            appMetadataDao = database.appMetadataDao(),
+            ioDispatcher = Dispatchers.Unconfined,
+            legacyPrefsName = legacyPrefsName,
+        )
+
+    private fun sampleKiranaExpense(): ManualCashExpense =
+        ManualCashExpense(
+            id = "cash_kirana_1",
+            merchantName = "Local Kirana",
+            amountPaise = 45_000L,
+            category = PassbookExpenseCategory.FOOD_AND_DINING,
+            occurredAtEpochMillis = nov18Millis,
+            note = "Monthly rice and pulses",
+            tags = listOf("groceries", "Home", "home"),
+        )
+
+    private fun seedLegacySharedPreferencesFiles(
+        context: Context,
+        legacyPrefsName: String,
+    ): Pair<File, File> {
+        val legacyExpense =
             ManualCashExpense(
-                id = "cash_kirana_1",
-                merchantName = "Local Kirana",
-                amountPaise = 45_000L,
+                id = "cash_legacy_1",
+                merchantName = "Legacy Chai Stall",
+                amountPaise = 8_000L,
                 category = PassbookExpenseCategory.FOOD_AND_DINING,
                 occurredAtEpochMillis = nov18Millis,
-                note = "Monthly rice and pulses",
-                tags = listOf("groceries", "Home", "home"),
+                note = "Morning chai",
+                tags = listOf("daily"),
             )
-        store1.upsertManualCashExpense(expense)
-        store1.setAnnotation(
-            transactionId = "sms-txn-1",
-            note = "Client lunch receipt",
-            tags = parseTransactionTags("work, #reimburse, Work"),
-        )
-        runBlocking { store1.awaitPendingWrites() }
-
-        // Re-instantiate store against the same SharedPreferences
-        val store2 = SharedPreferencesPassbookLocalMetadataStore(context, prefsName = prefsName)
-        assertEquals(1, store2.manualCashExpenses.value.size)
-        val restoredExpense = store2.manualCashExpenses.value.first()
-        assertEquals("cash_kirana_1", restoredExpense.id)
-        assertEquals("Local Kirana", restoredExpense.merchantName)
-        assertEquals(45_000L, restoredExpense.amountPaise)
-        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, restoredExpense.category)
-        assertEquals("Monthly rice and pulses", restoredExpense.note)
-        assertEquals(listOf("groceries", "Home"), restoredExpense.tags)
-
-        val restoredAnnotation = store2.annotations.value["sms-txn-1"]
-        assertEquals("Client lunch receipt", restoredAnnotation?.note)
-        assertEquals(listOf("work", "reimburse"), restoredAnnotation?.tags)
-
-        // Full erasure wipes persisted store
-        DatabaseDataErasureNotifier.notifyAllAppDataErased()
-        runBlocking { store2.awaitPendingWrites() }
-        assertTrue(store2.manualCashExpenses.value.isEmpty())
-        assertTrue(store2.annotations.value.isEmpty())
-
-        val store3 = SharedPreferencesPassbookLocalMetadataStore(context, prefsName = prefsName)
-        assertTrue(store3.manualCashExpenses.value.isEmpty())
-        assertTrue(store3.annotations.value.isEmpty())
+        val legacyAnnotation =
+            TransactionAnnotation(
+                transactionId = "sms-legacy-1",
+                note = "Split bill",
+                tags = listOf("friends"),
+                updatedAtEpochMillis = nov18Millis,
+            )
+        context
+            .getSharedPreferences(legacyPrefsName, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .putString(
+                RoomPassbookLocalMetadataStore.LEGACY_KEY_MANUAL_EXPENSES,
+                PassbookLocalMetadataCodec.encodeManualExpenses(listOf(legacyExpense)),
+            ).putString(
+                RoomPassbookLocalMetadataStore.LEGACY_KEY_ANNOTATIONS,
+                PassbookLocalMetadataCodec.encodeAnnotations(mapOf("sms-legacy-1" to legacyAnnotation)),
+            ).putString(
+                RoomPassbookLocalMetadataStore.LEGACY_KEY_HIDDEN_ACCOUNTS,
+                PassbookLocalMetadataCodec.encodeHiddenAccountIds(setOf("HDFC-9999")),
+            ).commit()
+        val xmlFile = RoomPassbookLocalMetadataStore.resolveSharedPrefsFile(context, legacyPrefsName)
+        xmlFile.parentFile?.mkdirs()
+        if (!xmlFile.exists()) xmlFile.writeText("<map/>")
+        val bakFile = File("${xmlFile.absolutePath}.bak")
+        bakFile.writeText("<map/>")
+        assertTrue(xmlFile.exists())
+        assertTrue(bakFile.exists())
+        return xmlFile to bakFile
     }
+
+    private fun assertNoPlaintextCanariesInSharedPrefs(
+        context: Context,
+        canaries: List<String>,
+    ) {
+        val legacyXml =
+            RoomPassbookLocalMetadataStore.resolveSharedPrefsFile(
+                context,
+                RoomPassbookLocalMetadataStore.LEGACY_PREFS_NAME,
+            )
+        assertFalse(legacyXml.exists())
+        assertTrue(
+            context
+                .getSharedPreferences(RoomPassbookLocalMetadataStore.LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+                .all
+                .isEmpty(),
+        )
+        val files =
+            legacyXml.parentFile
+                ?.listFiles()
+                .orEmpty()
+                .filter { it.isFile }
+        for (file in files) {
+            val text = file.readText()
+            canaries.forEach { canary ->
+                assertFalse("Found plaintext canary $canary in ${file.name}", text.contains(canary))
+            }
+        }
+    }
+
+    private fun assertAppMetadataKeysCleared(database: PrivateSmsDatabase) {
+        runBlocking {
+            assertNull(
+                database.appMetadataDao().getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES),
+            )
+            assertNull(
+                database.appMetadataDao().getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS),
+            )
+            assertNull(
+                database.appMetadataDao().getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS),
+            )
+        }
+    }
+
+    private fun failingAppMetadataDao(): AppMetadataDao =
+        object : AppMetadataDao {
+            override fun observeByKey(key: String): Flow<AppMetadataEntity?> = flowOf(null)
+
+            override suspend fun getByKey(key: String): AppMetadataEntity? = null
+
+            override suspend fun upsert(entity: AppMetadataEntity): Unit = throw IllegalStateException("Simulated SQLCipher write failure")
+
+            override suspend fun deleteByKey(key: String) = Unit
+        }
 
     @Test
     fun passbookViewModel_mergesManualCashIntoSpendCategoriesBudgetsAndSearchesNotesAndTags() {
