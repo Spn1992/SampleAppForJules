@@ -1614,6 +1614,7 @@ class LiveConversationViewModel(
                     OutboundDeliveryState.SENT -> OutboundMessageStatus.SENT
                     OutboundDeliveryState.FAILED -> OutboundMessageStatus.FAILED
                 }
+            val matchedSim = activeSims.firstOrNull { it.subscriptionId == rec.subId }
             result[rec.stableMessageId] =
                 OutboundMessageMeta(
                     providerUri = rec.providerUri.toString(),
@@ -1621,6 +1622,8 @@ class LiveConversationViewModel(
                     simLabel = resolveSimLabel(rec.subId, activeSims),
                     subscriptionId = rec.subId,
                     deliveryReportStatus = rec.deliveryReportStatus,
+                    simIconTint = matchedSim?.iconTintArgb,
+                    simSlotIndex = matchedSim?.simSlotIndex,
                 )
         }
         return result
@@ -1748,7 +1751,12 @@ class LiveConversationViewModel(
         val resolvedSubId = simState.selectedSubscriptionId
         val updatedOutboundMeta =
             current.outboundMetaByMessageId.mapValues { (_, meta) ->
-                meta.copy(simLabel = resolveSimLabel(meta.subscriptionId, sims))
+                val matchedSim = sims.firstOrNull { it.subscriptionId == meta.subscriptionId }
+                meta.copy(
+                    simLabel = resolveSimLabel(meta.subscriptionId, sims),
+                    simIconTint = matchedSim?.iconTintArgb,
+                    simSlotIndex = matchedSim?.simSlotIndex,
+                )
             }
         val updatedMmsMeta =
             current.mmsMetaByMessageId.mapValues { (_, meta) ->
