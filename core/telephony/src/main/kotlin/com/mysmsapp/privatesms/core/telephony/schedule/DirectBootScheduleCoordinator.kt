@@ -1694,7 +1694,7 @@ class DirectBootScheduleCoordinator(
             buildList {
                 reminder.providerName?.takeIf { it.isNotBlank() }?.let { add(it) }
                 reminder.referenceCode?.takeIf { it.isNotBlank() }?.let { add("Ref $it") }
-                if (firedInDirectBoot) add("Hydrated after Direct Boot unlock")
+                if (firedInDirectBoot) add("Delivered after device unlock")
             }
         val subtitle =
             if (subtitleParts.isEmpty()) {

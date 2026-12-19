@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.search
 
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.ProviderBackedSearchRow
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
@@ -381,11 +382,21 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         pageSize: Int,
     ): SearchQueryResults {
-        val rawEntities =
-            if (ftsMatchExpression != null) {
-                dao.searchProviderBackedMessages(ftsMatchExpression)
+        val preloadedStarredIds =
+            if (filters.starredOnly) {
+                starredMessageDao?.getStarredMessageIds()?.toHashSet().orEmpty()
             } else {
-                dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                emptySet()
+            }
+        if (filters.starredOnly && preloadedStarredIds.isEmpty()) {
+            return SearchQueryResults(emptyList())
+        }
+
+        val rawEntities =
+            when {
+                ftsMatchExpression != null -> dao.searchProviderBackedMessages(ftsMatchExpression)
+                filters.starredOnly -> fetchUnboundedStarredEntities(preloadedStarredIds)
+                else -> dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
             }
         val baseResults =
             rawEntities
@@ -398,12 +409,6 @@ class MessageSearchRepository private constructor(
         }
 
         val categoriesByMetaId = loadCategoriesByMetaId(baseResults)
-        val starredMessageIds =
-            if (filters.starredOnly) {
-                starredMessageDao?.getStarredMessageIds()?.toHashSet().orEmpty()
-            } else {
-                emptySet()
-            }
         val fullBodiesByMetaId = loadFullBodiesIfNeeded(baseResults, filters)
         val savedStatusByAddress =
             resolveSavedContactStatusIfNeeded(
@@ -422,7 +427,7 @@ class MessageSearchRepository private constructor(
                         maxTimestampMillis = maxTimestampMillis,
                         categoriesByMetaId = categoriesByMetaId,
                         slotBySubId = slotBySubId,
-                        starredMessageIds = starredMessageIds,
+                        starredMessageIds = preloadedStarredIds,
                         savedStatusByAddress = savedStatusByAddress,
                     )
                 }.map { record -> enrichResolvedSimSlot(record, slotBySubId) }
@@ -434,6 +439,43 @@ class MessageSearchRepository private constructor(
             records = matchedRecords,
             categoriesByMetaId = categoriesByMetaId.filterKeys { it in matchedIds },
         )
+    }
+
+    private suspend fun fetchUnboundedStarredEntities(starredCanonicalIds: Set<String>): List<MessageMetaEntity> {
+        val (smsIds, mmsIds) = parseCanonicalStarredIds(starredCanonicalIds)
+        if (smsIds.isEmpty() && mmsIds.isEmpty()) return emptyList()
+        val entities = ArrayList<MessageMetaEntity>(smsIds.size + mmsIds.size)
+        for (smsId in smsIds) {
+            val entity = dao.findByProviderMessage(MessageProtocol.SMS, smsId)
+            if (entity != null && entity.storageState == MessageStorageState.PROVIDER_BACKED) {
+                entities += entity
+            }
+        }
+        for (mmsId in mmsIds) {
+            val entity = dao.findByProviderMessage(MessageProtocol.MMS, mmsId)
+            if (entity != null && entity.storageState == MessageStorageState.PROVIDER_BACKED) {
+                entities += entity
+            }
+        }
+        entities.sortWith(
+            compareByDescending<MessageMetaEntity> { it.timestampMillis }
+                .thenByDescending { it.messageMetaId },
+        )
+        return entities
+    }
+
+    private fun parseCanonicalStarredIds(canonicalIds: Collection<String>): Pair<List<Long>, List<Long>> {
+        val smsIds = LinkedHashSet<Long>()
+        val mmsIds = LinkedHashSet<Long>()
+        for (canonicalId in canonicalIds) {
+            when {
+                canonicalId.startsWith(SMS_CANONICAL_PREFIX) ->
+                    canonicalId.removePrefix(SMS_CANONICAL_PREFIX).toLongOrNull()?.let { smsIds += it }
+                canonicalId.startsWith(MMS_CANONICAL_PREFIX) ->
+                    canonicalId.removePrefix(MMS_CANONICAL_PREFIX).toLongOrNull()?.let { mmsIds += it }
+            }
+        }
+        return smsIds.toList() to mmsIds.toList()
     }
 
     private fun requiresFullBody(filters: SearchFilterCriteria): Boolean =
@@ -652,6 +694,16 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         pageSize: Int,
     ): SearchQueryResults {
+        if (ftsMatchExpression == null && filters.starredOnly) {
+            return executeBoundedStarredSearch(
+                boundedDao = boundedDao,
+                filters = filters,
+                minTimestampMillis = minTimestampMillis,
+                maxTimestampMillis = maxTimestampMillis,
+                slotBySubId = slotBySubId,
+                pageSize = pageSize,
+            )
+        }
         val params = buildBoundedSqlFilterParams(filters, minTimestampMillis, maxTimestampMillis, slotBySubId)
         val useFullBody = requiresFullBody(filters)
         val collected = ArrayList<MessageMetaRecord>(pageSize)
@@ -699,6 +751,99 @@ class MessageSearchRepository private constructor(
             records = collected,
             categoriesByMetaId = categoriesByMetaId,
         )
+    }
+
+    private suspend fun executeBoundedStarredSearch(
+        boundedDao: BoundedMessageQueryDao,
+        filters: SearchFilterCriteria,
+        minTimestampMillis: Long?,
+        maxTimestampMillis: Long?,
+        slotBySubId: Map<Int, Int>,
+        pageSize: Int,
+    ): SearchQueryResults {
+        val starredCanonicalIds =
+            starredMessageDao?.getStarredMessageIds()
+                ?: boundedDao.getStarredCanonicalMessageIds()
+        if (starredCanonicalIds.isEmpty()) {
+            return SearchQueryResults(emptyList())
+        }
+        val starredIdSet = starredCanonicalIds.toHashSet()
+        val (smsIds, mmsIds) = parseCanonicalStarredIds(starredCanonicalIds)
+        if (smsIds.isEmpty() && mmsIds.isEmpty()) {
+            return SearchQueryResults(emptyList())
+        }
+
+        val rows = fetchBoundedStarredRows(boundedDao, smsIds, mmsIds, requiresFullBody(filters))
+        if (rows.isEmpty()) {
+            return SearchQueryResults(emptyList())
+        }
+
+        val domainRecords = rows.map { it.meta.toDomainModel() }
+        val categoriesByMetaId = loadCategoriesByMetaId(domainRecords)
+        val savedStatusByAddress =
+            resolveSavedContactStatusIfNeeded(
+                addresses = domainRecords.map { it.address },
+                senderTypeFilter = filters.senderTypeFilter,
+            )
+
+        val matchedRecords = ArrayList<MessageMetaRecord>(minOf(rows.size, pageSize))
+        for (index in rows.indices) {
+            val row = rows[index]
+            val record = domainRecords[index]
+            val candidateBody = row.searchableBody ?: record.previewSummary
+            val matched =
+                matchesAllFilters(
+                    record = record,
+                    candidateBody = candidateBody,
+                    filters = filters,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    categoriesByMetaId = categoriesByMetaId,
+                    slotBySubId = slotBySubId,
+                    starredMessageIds = starredIdSet,
+                    savedStatusByAddress = savedStatusByAddress,
+                )
+            if (!matched) continue
+            matchedRecords += enrichResolvedSimSlot(record, slotBySubId)
+            if (matchedRecords.size >= pageSize) break
+        }
+        val matchedIds = matchedRecords.mapTo(HashSet(matchedRecords.size)) { it.messageMetaId }
+        return SearchQueryResults(
+            records = matchedRecords,
+            categoriesByMetaId = categoriesByMetaId.filterKeys { it in matchedIds },
+        )
+    }
+
+    private suspend fun fetchBoundedStarredRows(
+        boundedDao: BoundedMessageQueryDao,
+        smsIds: List<Long>,
+        mmsIds: List<Long>,
+        useFullBody: Boolean,
+    ): List<ProviderBackedSearchRow> {
+        val rows = ArrayList<ProviderBackedSearchRow>(smsIds.size + mmsIds.size)
+        if (smsIds.isNotEmpty()) {
+            if (useFullBody) {
+                rows += boundedDao.getProviderBackedWithBodyByProtocolAndProviderIds(MessageProtocol.SMS, smsIds)
+            } else {
+                boundedDao
+                    .getProviderBackedByProtocolAndProviderIds(MessageProtocol.SMS, smsIds)
+                    .mapTo(rows) { ProviderBackedSearchRow(meta = it, searchableBody = null) }
+            }
+        }
+        if (mmsIds.isNotEmpty()) {
+            if (useFullBody) {
+                rows += boundedDao.getProviderBackedWithBodyByProtocolAndProviderIds(MessageProtocol.MMS, mmsIds)
+            } else {
+                boundedDao
+                    .getProviderBackedByProtocolAndProviderIds(MessageProtocol.MMS, mmsIds)
+                    .mapTo(rows) { ProviderBackedSearchRow(meta = it, searchableBody = null) }
+            }
+        }
+        rows.sortWith(
+            compareByDescending<ProviderBackedSearchRow> { it.meta.timestampMillis }
+                .thenByDescending { it.meta.messageMetaId },
+        )
+        return rows
     }
 
     private fun collectMatchingRows(
@@ -1027,6 +1172,8 @@ class MessageSearchRepository private constructor(
         const val MAX_RECENT_QUERIES = 10
         const val MMS_VIDEO_MARKER = "mms video"
         const val VIDEO_MIME_PREFIX = "video/"
+        const val SMS_CANONICAL_PREFIX = "sms:"
+        const val MMS_CANONICAL_PREFIX = "mms:"
         val FTS_WHITESPACE_REGEX = Regex("\\s+")
         val FTS_DISALLOWED_TOKEN_CHARS_REGEX = Regex("[^\\p{L}\\p{N}_+-]")
         val VIDEO_FILE_EXTENSION_REGEX = Regex("""(?i)\b\S+\.(?:mp4|mov|mkv|webm|3gp|m4v)\b""")

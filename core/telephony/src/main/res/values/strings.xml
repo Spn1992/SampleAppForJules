@@ -29,7 +29,7 @@
     <!-- Plain-language MMS error messages -->
     <string name="mms_error_no_cellular_data_message">Turn on mobile data for the selected SIM (carrier multimedia messages cannot be sent over Wi-Fi alone) and tap Retry.</string>
     <string name="mms_error_mobile_data_disabled_message">Turn on mobile data on this SIM to send or download multimedia messages, then tap Retry.</string>
-    <string name="mms_error_invalid_apn_message">Check your SIM Access Point Name (APN) settings so multimedia messaging is configured for your carrier.</string>
+    <string name="mms_error_invalid_apn_message">Check your SIM mobile network settings so multimedia messaging is configured for your carrier.</string>
     <string name="mms_error_unable_to_connect_message">Check your signal, mobile data, and SIM network settings, then tap Retry.</string>
     <string name="mms_error_sim_inactive_message">The selected SIM card is inactive or removed. Switch to an active SIM and try again.</string>
     <string name="mms_error_disabled_by_carrier_message">Your mobile carrier has disabled multimedia messaging on this plan. Send a regular text or share the file directly instead.</string>

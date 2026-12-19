@@ -4,6 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Embedded
 import androidx.room.Query
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 
 data class ProviderBackedSearchRow(
     @Embedded
@@ -103,6 +104,72 @@ interface BoundedMessageQueryDao {
         cursorMessageMetaId: Long = Long.MAX_VALUE,
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<ProviderBackedSearchRow>
+
+    @Query("SELECT message_id FROM starred_messages ORDER BY starred_at_epoch_millis DESC")
+    suspend fun getStarredCanonicalMessageIds(): List<String>
+
+    @Query(
+        """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND protocol = :protocol
+          AND provider_message_id IN (:providerIds)
+        ORDER BY timestamp_millis DESC, message_meta_id DESC
+        """,
+    )
+    suspend fun getProviderBackedByProtocolAndProviderIdsChunk(
+        protocol: MessageProtocol,
+        providerIds: List<Long>,
+    ): List<MessageMetaEntity>
+
+    suspend fun getProviderBackedByProtocolAndProviderIds(
+        protocol: MessageProtocol,
+        providerIds: List<Long>,
+    ): List<MessageMetaEntity> {
+        if (providerIds.isEmpty()) return emptyList()
+        val distinctIds = providerIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getProviderBackedByProtocolAndProviderIdsChunk(protocol, distinctIds)
+        }
+        return distinctIds
+            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { chunk -> getProviderBackedByProtocolAndProviderIdsChunk(protocol, chunk) }
+            .sortedWith(compareByDescending<MessageMetaEntity> { it.timestampMillis }.thenByDescending { it.messageMetaId })
+    }
+
+    @Query(
+        """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.protocol = :protocol
+          AND m.provider_message_id IN (:providerIds)
+        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
+        """,
+    )
+    suspend fun getProviderBackedWithBodyByProtocolAndProviderIdsChunk(
+        protocol: MessageProtocol,
+        providerIds: List<Long>,
+    ): List<ProviderBackedSearchRow>
+
+    suspend fun getProviderBackedWithBodyByProtocolAndProviderIds(
+        protocol: MessageProtocol,
+        providerIds: List<Long>,
+    ): List<ProviderBackedSearchRow> {
+        if (providerIds.isEmpty()) return emptyList()
+        val distinctIds = providerIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getProviderBackedWithBodyByProtocolAndProviderIdsChunk(protocol, distinctIds)
+        }
+        return distinctIds
+            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { chunk -> getProviderBackedWithBodyByProtocolAndProviderIdsChunk(protocol, chunk) }
+            .sortedWith(
+                compareByDescending<ProviderBackedSearchRow> { it.meta.timestampMillis }
+                    .thenByDescending { it.meta.messageMetaId },
+            )
+    }
 
     @Query(
         """

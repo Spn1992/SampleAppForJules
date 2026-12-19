@@ -61,6 +61,21 @@ interface ThreadTriageStateDao {
     @Query("SELECT * FROM thread_triage_state WHERE thread_key = :threadKey LIMIT 1")
     suspend fun getByThreadKey(threadKey: String): ThreadTriageStateEntity?
 
+    @Query("SELECT * FROM thread_triage_state WHERE thread_key IN (:threadKeys)")
+    suspend fun getByThreadKeysChunk(threadKeys: List<String>): List<ThreadTriageStateEntity>
+
+    suspend fun getByThreadKeys(threadKeys: List<String>): List<ThreadTriageStateEntity> {
+        if (threadKeys.isEmpty()) return emptyList()
+        val distinctKeys = threadKeys.distinct()
+        if (distinctKeys.size <= BATCH_CHUNK_SIZE) {
+            return getByThreadKeysChunk(distinctKeys)
+        }
+        return distinctKeys.chunked(BATCH_CHUNK_SIZE).flatMap { chunk -> getByThreadKeysChunk(chunk) }
+    }
+
+    suspend fun getByThreadKeysMap(threadKeys: List<String>): Map<String, ThreadTriageStateEntity> =
+        getByThreadKeys(threadKeys).associateBy { it.threadKey }
+
     @Query(
         """
         SELECT * FROM thread_triage_state
