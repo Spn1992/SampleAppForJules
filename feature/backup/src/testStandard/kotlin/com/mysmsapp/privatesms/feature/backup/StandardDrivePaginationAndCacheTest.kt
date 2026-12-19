@@ -293,7 +293,7 @@ class StandardDrivePaginationAndCacheTest {
             server.enqueue(MockResponse().setResponseCode(500).setBody("internal error"))
 
             try {
-                client.listRemoteBlobs("ya29.inc-blobs", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                client.listRemoteBlobs("test-token", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
                 fail("Expected IOException when blob listing is incomplete")
             } catch (_: IOException) {
                 // expected
@@ -314,7 +314,7 @@ class StandardDrivePaginationAndCacheTest {
             )
             val pruned =
                 client.pruneUnreferencedBlobs(
-                    accessToken = "ya29.inc-blobs",
+                    accessToken = "test-token",
                     scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
                     referencedBlobShas = emptySet(),
                 )
@@ -333,7 +333,7 @@ class StandardDrivePaginationAndCacheTest {
             server.enqueue(MockResponse().setResponseCode(503).setBody("unavailable"))
 
             val deleteAllOutcome =
-                client.deleteAllRemoteBackups("ya29.inc-blobs", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                client.deleteAllRemoteBackups("test-token", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
             assertTrue(deleteAllOutcome is DriveDeleteAllOutcome.Failure)
             val failure = deleteAllOutcome as DriveDeleteAllOutcome.Failure
             assertEquals(DriveOAuthErrorType.NETWORK_UNAVAILABLE, failure.errorType)
