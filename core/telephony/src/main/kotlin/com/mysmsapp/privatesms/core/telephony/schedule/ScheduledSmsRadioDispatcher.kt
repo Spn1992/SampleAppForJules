@@ -36,8 +36,11 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.ArrayList
 import java.util.UUID
@@ -387,6 +390,35 @@ class ScheduledSmsRadioDispatcher(
         activeSimProvider = activeSimProvider,
     )
 
+    private class RefCountedMutex {
+        val mutex = Mutex()
+        var refCount = 0
+    }
+
+    private val dispatchLocks = HashMap<String, RefCountedMutex>()
+
+    private suspend fun <T> withMessageDispatchLock(
+        canonicalUuid: String,
+        block: suspend () -> T,
+    ): T {
+        val entry =
+            synchronized(dispatchLocks) {
+                dispatchLocks.getOrPut(canonicalUuid) { RefCountedMutex() }.also { it.refCount++ }
+            }
+        return try {
+            entry.mutex.withLock {
+                block()
+            }
+        } finally {
+            synchronized(dispatchLocks) {
+                entry.refCount--
+                if (entry.refCount <= 0) {
+                    dispatchLocks.remove(canonicalUuid, entry)
+                }
+            }
+        }
+    }
+
     suspend fun scheduleMessage(
         scheduleUuid: String = UUID.randomUUID().toString(),
         conversationId: Long,
@@ -568,102 +600,104 @@ class ScheduledSmsRadioDispatcher(
                     UUID.fromString(scheduleUuid).toString().lowercase()
                 }.getOrNull() ?: return@withContext null
 
-            val dao = ledgerDaoProvider.get()
-            val existing = dao.getWithParts(canonicalUuid) ?: return@withContext null
-            val existingState =
-                runCatching { ScheduledMessageState.valueOf(existing.message.state) }
-                    .getOrDefault(ScheduledMessageState.SCHEDULED)
-            if (existingState == ScheduledMessageState.SENT || existingState == ScheduledMessageState.SENDING) {
-                return@withContext null
-            }
-
-            val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
-            val resolvedSubId = if (updateSubId) subId else existing.message.subId
-            val resolvedSimLabel = if (updateSubId) simLabel else (simLabel ?: existing.message.simLabel)
-
-            val hasImmutableParts =
-                existing.orderedParts.any { part ->
-                    part.state == ScheduledMessagePartState.SENT.name ||
-                        part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
+            withMessageDispatchLock(canonicalUuid) {
+                val dao = ledgerDaoProvider.get()
+                val existing = dao.getWithParts(canonicalUuid) ?: return@withMessageDispatchLock null
+                val existingState =
+                    runCatching { ScheduledMessageState.valueOf(existing.message.state) }
+                        .getOrDefault(ScheduledMessageState.SCHEDULED)
+                if (existingState == ScheduledMessageState.SENT || existingState == ScheduledMessageState.SENDING) {
+                    return@withMessageDispatchLock null
                 }
 
-            val updatedMessage: ScheduledMessageEntity
-            val updatedParts: List<ScheduledMessagePartEntity>
+                val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
+                val resolvedSubId = if (updateSubId) subId else existing.message.subId
+                val resolvedSimLabel = if (updateSubId) simLabel else (simLabel ?: existing.message.simLabel)
 
-            if (hasImmutableParts) {
-                // Preserve bodyText and SENT / DISPATCHED_TO_RADIO parts; only re-queue FAILED parts.
-                updatedMessage =
-                    existing.message.copy(
-                        subId = resolvedSubId,
-                        simLabel = resolvedSimLabel,
-                        scheduledForEpochMillis = scheduledForEpochMillis,
-                        exactAlarmGranted = exactGranted,
-                        state = ScheduledMessageState.SCHEDULED.name,
-                        updatedAtEpochMillis = nowEpochMillis,
-                    )
-                updatedParts =
-                    existing.orderedParts.map { part ->
-                        if (part.state == ScheduledMessagePartState.FAILED.name) {
-                            part.copy(
-                                state = ScheduledMessagePartState.QUEUED.name,
-                                completedAtEpochMillis = null,
-                                radioResultCode = null,
-                                failureReason = null,
-                                updatedAtEpochMillis = nowEpochMillis,
-                            )
-                        } else {
-                            part
-                        }
+                val hasImmutableParts =
+                    existing.orderedParts.any { part ->
+                        part.state == ScheduledMessagePartState.SENT.name ||
+                            part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
                     }
-                dao.insertScheduledMessageWithParts(updatedMessage, updatedParts)
-            } else {
-                val resolvedBody = bodyText?.takeIf { it.isNotBlank() } ?: existing.message.bodyText
-                val slices = SmsSegmentSplitter.split(resolvedBody)
-                updatedMessage =
-                    existing.message.copy(
-                        bodyText = resolvedBody,
-                        subId = resolvedSubId,
-                        simLabel = resolvedSimLabel,
-                        scheduledForEpochMillis = scheduledForEpochMillis,
-                        exactAlarmGranted = exactGranted,
-                        state = ScheduledMessageState.SCHEDULED.name,
-                        updatedAtEpochMillis = nowEpochMillis,
-                    )
-                updatedParts =
-                    slices.map { slice ->
-                        ScheduledMessagePartEntity(
-                            scheduleUuid = canonicalUuid,
-                            partIndex = slice.partIndex,
-                            totalParts = slice.totalParts,
-                            charStartOffset = slice.charStartOffset,
-                            charEndOffset = slice.charEndOffset,
-                            state = ScheduledMessagePartState.QUEUED.name,
-                            requestCode = PendingIntentRequestCodes.forSmsSegment(canonicalUuid, slice.partIndex),
-                            attemptCount = 0,
-                            createdAtEpochMillis = nowEpochMillis,
+
+                val updatedMessage: ScheduledMessageEntity
+                val updatedParts: List<ScheduledMessagePartEntity>
+
+                if (hasImmutableParts) {
+                    // Preserve bodyText and SENT / DISPATCHED_TO_RADIO parts; only re-queue FAILED parts.
+                    updatedMessage =
+                        existing.message.copy(
+                            subId = resolvedSubId,
+                            simLabel = resolvedSimLabel,
+                            scheduledForEpochMillis = scheduledForEpochMillis,
+                            exactAlarmGranted = exactGranted,
+                            state = ScheduledMessageState.SCHEDULED.name,
                             updatedAtEpochMillis = nowEpochMillis,
                         )
-                    }
-                dao.replaceScheduledMessageWithParts(updatedMessage, updatedParts)
-            }
+                    updatedParts =
+                        existing.orderedParts.map { part ->
+                            if (part.state == ScheduledMessagePartState.FAILED.name) {
+                                part.copy(
+                                    state = ScheduledMessagePartState.QUEUED.name,
+                                    completedAtEpochMillis = null,
+                                    radioResultCode = null,
+                                    failureReason = null,
+                                    updatedAtEpochMillis = nowEpochMillis,
+                                )
+                            } else {
+                                part
+                            }
+                        }
+                    dao.insertScheduledMessageWithParts(updatedMessage, updatedParts)
+                } else {
+                    val resolvedBody = bodyText?.takeIf { it.isNotBlank() } ?: existing.message.bodyText
+                    val slices = SmsSegmentSplitter.split(resolvedBody)
+                    updatedMessage =
+                        existing.message.copy(
+                            bodyText = resolvedBody,
+                            subId = resolvedSubId,
+                            simLabel = resolvedSimLabel,
+                            scheduledForEpochMillis = scheduledForEpochMillis,
+                            exactAlarmGranted = exactGranted,
+                            state = ScheduledMessageState.SCHEDULED.name,
+                            updatedAtEpochMillis = nowEpochMillis,
+                        )
+                    updatedParts =
+                        slices.map { slice ->
+                            ScheduledMessagePartEntity(
+                                scheduleUuid = canonicalUuid,
+                                partIndex = slice.partIndex,
+                                totalParts = slice.totalParts,
+                                charStartOffset = slice.charStartOffset,
+                                charEndOffset = slice.charEndOffset,
+                                state = ScheduledMessagePartState.QUEUED.name,
+                                requestCode = PendingIntentRequestCodes.forSmsSegment(canonicalUuid, slice.partIndex),
+                                attemptCount = 0,
+                                createdAtEpochMillis = nowEpochMillis,
+                                updatedAtEpochMillis = nowEpochMillis,
+                            )
+                        }
+                    dao.replaceScheduledMessageWithParts(updatedMessage, updatedParts)
+                }
 
-            val armedCount =
-                directBootIndexStore.upsertEntry(
-                    entry =
-                        DirectBootTriggerEntry(
-                            scheduleUuid = canonicalUuid,
-                            triggerEpochMillis = scheduledForEpochMillis,
-                            itemType = DirectBootItemType.SCHEDULED_SMS,
-                        ),
+                val armedCount =
+                    directBootIndexStore.upsertEntry(
+                        entry =
+                            DirectBootTriggerEntry(
+                                scheduleUuid = canonicalUuid,
+                                triggerEpochMillis = scheduledForEpochMillis,
+                                itemType = DirectBootItemType.SCHEDULED_SMS,
+                            ),
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                coordinatorProvider.get().armScheduledSmsTrigger(
+                    scheduleUuid = canonicalUuid,
+                    triggerEpochMillis = scheduledForEpochMillis,
                     nowEpochMillis = nowEpochMillis,
+                    armedDirectBootCount = armedCount,
                 )
-            coordinatorProvider.get().armScheduledSmsTrigger(
-                scheduleUuid = canonicalUuid,
-                triggerEpochMillis = scheduledForEpochMillis,
-                nowEpochMillis = nowEpochMillis,
-                armedDirectBootCount = armedCount,
-            )
-            ScheduledMessageWithParts(message = updatedMessage, parts = updatedParts)
+                ScheduledMessageWithParts(message = updatedMessage, parts = updatedParts)
+            }
         }
 
     /**
@@ -671,143 +705,158 @@ class ScheduledSmsRadioDispatcher(
      * `QUEUED` segments — never re-sends messages already in `SENDING`, `SENT`, or `NEEDS_ATTENTION`.
      * Gates strictly on [SmsRoleController.isSmsRoleHeld] before touching `Telephony.Sms` or radio.
      */
+    @Suppress("LongMethod")
     suspend fun dispatchDueMessage(
         scheduleUuid: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ): Boolean =
         withContext(ioDispatcher) {
             val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
-            val dao = ledgerDaoProvider.get()
-            val current = dao.getWithParts(canonicalUuid) ?: return@withContext false
-            if (current.message.state != ScheduledMessageState.SCHEDULED.name) {
-                return@withContext false
-            }
-
-            val queuedParts =
-                current.orderedParts.filter {
-                    it.state == ScheduledMessagePartState.QUEUED.name
-                }
-            if (queuedParts.isEmpty()) {
-                return@withContext false
-            }
-
-            if (!smsRoleController.isSmsRoleHeld()) {
-                failDueMessageBeforeDispatch(
-                    dao = dao,
+            withMessageDispatchLock(canonicalUuid) {
+                dispatchDueMessageLocked(
                     canonicalUuid = canonicalUuid,
-                    queuedParts = queuedParts,
-                    radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
-                    failureReason = "Default SMS role required",
                     nowEpochMillis = nowEpochMillis,
                 )
-                return@withContext false
-            }
-
-            if (isStoredSubIdInactive(current.message.subId)) {
-                failDueMessageBeforeDispatch(
-                    dao = dao,
-                    canonicalUuid = canonicalUuid,
-                    queuedParts = queuedParts,
-                    radioResultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
-                    failureReason = FAILURE_REASON_INACTIVE_SIM,
-                    nowEpochMillis = nowEpochMillis,
-                )
-                return@withContext false
-            }
-
-            val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
-            val transliterateSimpleChars = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
-            val effectiveSubId = current.message.subId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
-            val outboxUri =
-                prepareDueOutboxRow(
-                    canonicalUuid = canonicalUuid,
-                    message = current.message,
-                    nowEpochMillis = nowEpochMillis,
-                    requestDeliveryReport = requestDeliveryReport,
-                    transliterateSimpleChars = transliterateSimpleChars,
-                )
-
-            // Persist SENDING + DISPATCHED_TO_RADIO on disk BEFORE invoking SmsManager
-            dao.markPartsDispatchedBeforeSend(
-                scheduleUuid = canonicalUuid,
-                partIndices = queuedParts.map { it.partIndex },
-                dispatchedAtEpochMillis = nowEpochMillis,
-            )
-            val remainingCount =
-                directBootIndexStore.removeEntry(
-                    itemType = DirectBootItemType.SCHEDULED_SMS,
-                    scheduleUuid = canonicalUuid,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            coordinatorProvider.get().updateArmedDirectBootCount(remainingCount)
-            providerStore.refreshInboxIfAuthorized()
-
-            val partTexts =
-                queuedParts.map { part ->
-                    val rawPartText = current.slicePartText(part)
-                    if (transliterateSimpleChars) {
-                        SmsSimpleCharacterTransliterator.transliterate(rawPartText)
-                    } else {
-                        rawPartText
-                    }
-                }
-            val sentIntents =
-                queuedParts.map { part ->
-                    SmsSegmentSentIntentFactory.createSentPendingIntent(
-                        context = context,
-                        scheduleUuid = canonicalUuid,
-                        partIndex = part.partIndex,
-                    )
-                }
-            val deliveryIntents =
-                if (requestDeliveryReport && outboxUri != null) {
-                    queuedParts.mapIndexed { dispatchIndex, part ->
-                        context.buildScheduledDeliveryPendingIntent(
-                            smsUri = outboxUri,
-                            scheduleUuid = canonicalUuid,
-                            segmentPartIndex = part.partIndex,
-                            deliveryPartIndex = dispatchIndex,
-                            deliveryTotalParts = queuedParts.size,
-                        )
-                    }
-                } else {
-                    null
-                }
-
-            try {
-                if (queuedParts.size == 1) {
-                    smsRadioTransport.sendSinglePart(
-                        subId = current.message.subId,
-                        recipientAddress = current.message.recipientAddress,
-                        text = partTexts.single(),
-                        sentIntent = sentIntents.single(),
-                        deliveryIntent = deliveryIntents?.singleOrNull(),
-                    )
-                } else {
-                    smsRadioTransport.sendMultipart(
-                        subId = current.message.subId,
-                        recipientAddress = current.message.recipientAddress,
-                        parts = partTexts,
-                        sentIntents = sentIntents,
-                        deliveryIntents = deliveryIntents,
-                    )
-                }
-                true
-            } catch (t: Throwable) {
-                queuedParts.forEach { part ->
-                    dao.updatePartRadioOutcome(
-                        scheduleUuid = canonicalUuid,
-                        partIndex = part.partIndex,
-                        state = ScheduledMessagePartState.FAILED.name,
-                        completedAtEpochMillis = nowEpochMillis,
-                        radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
-                        failureReason = describeImmediateDispatchError(t),
-                    )
-                }
-                recomputeAggregateMessageState(canonicalUuid, nowEpochMillis)
-                false
             }
         }
+
+    @Suppress("LongMethod")
+    private suspend fun dispatchDueMessageLocked(
+        canonicalUuid: String,
+        nowEpochMillis: Long,
+    ): Boolean {
+        val dao = ledgerDaoProvider.get()
+        val current = dao.getWithParts(canonicalUuid) ?: return false
+        if (current.message.state != ScheduledMessageState.SCHEDULED.name) {
+            return false
+        }
+
+        val queuedParts =
+            current.orderedParts.filter {
+                it.state == ScheduledMessagePartState.QUEUED.name
+            }
+        if (queuedParts.isEmpty()) {
+            return false
+        }
+
+        if (!smsRoleController.isSmsRoleHeld()) {
+            failDueMessageBeforeDispatch(
+                dao = dao,
+                canonicalUuid = canonicalUuid,
+                queuedParts = queuedParts,
+                radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                failureReason = "Default SMS role required",
+                nowEpochMillis = nowEpochMillis,
+            )
+            return false
+        }
+
+        if (isStoredSubIdInactive(current.message.subId)) {
+            failDueMessageBeforeDispatch(
+                dao = dao,
+                canonicalUuid = canonicalUuid,
+                queuedParts = queuedParts,
+                radioResultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
+                failureReason = FAILURE_REASON_INACTIVE_SIM,
+                nowEpochMillis = nowEpochMillis,
+            )
+            return false
+        }
+
+        val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+        val transliterateSimpleChars = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
+        val outboxUri =
+            prepareDueOutboxRow(
+                canonicalUuid = canonicalUuid,
+                message = current.message,
+                nowEpochMillis = nowEpochMillis,
+                requestDeliveryReport = requestDeliveryReport,
+                transliterateSimpleChars = transliterateSimpleChars,
+            )
+
+        // Persist SENDING + DISPATCHED_TO_RADIO on disk BEFORE invoking SmsManager
+        dao.markPartsDispatchedBeforeSend(
+            scheduleUuid = canonicalUuid,
+            partIndices = queuedParts.map { it.partIndex },
+            dispatchedAtEpochMillis = nowEpochMillis,
+        )
+        val remainingCount =
+            directBootIndexStore.removeEntry(
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+                scheduleUuid = canonicalUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
+        coordinatorProvider.get().updateArmedDirectBootCount(remainingCount)
+        providerStore.refreshInboxIfAuthorized()
+
+        val partTexts =
+            queuedParts.map { part ->
+                val rawPartText = current.slicePartText(part)
+                if (transliterateSimpleChars) {
+                    SmsSimpleCharacterTransliterator.transliterate(rawPartText)
+                } else {
+                    rawPartText
+                }
+            }
+        val sentIntents =
+            queuedParts.map { part ->
+                SmsSegmentSentIntentFactory.createSentPendingIntent(
+                    context = context,
+                    scheduleUuid = canonicalUuid,
+                    partIndex = part.partIndex,
+                )
+            }
+        val deliveryIntents =
+            if (requestDeliveryReport && outboxUri != null) {
+                queuedParts.mapIndexed { dispatchIndex, part ->
+                    context.buildScheduledDeliveryPendingIntent(
+                        smsUri = outboxUri,
+                        scheduleUuid = canonicalUuid,
+                        segmentPartIndex = part.partIndex,
+                        deliveryPartIndex = dispatchIndex,
+                        deliveryTotalParts = queuedParts.size,
+                    )
+                }
+            } else {
+                null
+            }
+
+        return try {
+            if (queuedParts.size == 1) {
+                smsRadioTransport.sendSinglePart(
+                    subId = current.message.subId,
+                    recipientAddress = current.message.recipientAddress,
+                    text = partTexts.single(),
+                    sentIntent = sentIntents.single(),
+                    deliveryIntent = deliveryIntents?.singleOrNull(),
+                )
+            } else {
+                smsRadioTransport.sendMultipart(
+                    subId = current.message.subId,
+                    recipientAddress = current.message.recipientAddress,
+                    parts = partTexts,
+                    sentIntents = sentIntents,
+                    deliveryIntents = deliveryIntents,
+                )
+            }
+            true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            queuedParts.forEach { part ->
+                dao.updatePartRadioOutcome(
+                    scheduleUuid = canonicalUuid,
+                    partIndex = part.partIndex,
+                    state = ScheduledMessagePartState.FAILED.name,
+                    completedAtEpochMillis = nowEpochMillis,
+                    radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                    failureReason = describeImmediateDispatchError(t),
+                )
+            }
+            recomputeAggregateMessageState(canonicalUuid, nowEpochMillis)
+            false
+        }
+    }
 
     /**
      * Retries ONLY `FAILED` segments of a scheduled message, guaranteeing zero duplicate sends of
@@ -824,99 +873,114 @@ class ScheduledSmsRadioDispatcher(
                 return@withContext 0
             }
             val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
-            val dao = ledgerDaoProvider.get()
-            val current = dao.getWithParts(canonicalUuid) ?: return@withContext 0
-
-            val failedParts =
-                current.orderedParts.filter {
-                    it.state == ScheduledMessagePartState.FAILED.name
-                }
-            if (failedParts.isEmpty()) {
-                return@withContext 0
-            }
-
-            if (isStoredSubIdInactive(current.message.subId)) {
-                handleInactiveSimOnRetry(
-                    dao = dao,
+            withMessageDispatchLock(canonicalUuid) {
+                retryFailedPartsLocked(
                     canonicalUuid = canonicalUuid,
-                    current = current,
-                    failedParts = failedParts,
                     nowEpochMillis = nowEpochMillis,
                 )
-                return@withContext 0
             }
-
-            val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
-            val transliterateSimpleChars = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
-            val outboxUri =
-                prepareDueOutboxRow(
-                    canonicalUuid = canonicalUuid,
-                    message = current.message,
-                    nowEpochMillis = nowEpochMillis,
-                    requestDeliveryReport = requestDeliveryReport,
-                    transliterateSimpleChars = transliterateSimpleChars,
-                )
-
-            // Persist SENDING + DISPATCHED_TO_RADIO strictly for FAILED part indices before radio call
-            dao.markPartsDispatchedBeforeSend(
-                scheduleUuid = canonicalUuid,
-                partIndices = failedParts.map { it.partIndex },
-                dispatchedAtEpochMillis = nowEpochMillis,
-            )
-            providerStore.refreshInboxIfAuthorized()
-
-            var dispatchedCount = 0
-            for ((retryIndex, part) in failedParts.withIndex()) {
-                val sentIntent =
-                    SmsSegmentSentIntentFactory.createSentPendingIntent(
-                        context = context,
-                        scheduleUuid = canonicalUuid,
-                        partIndex = part.partIndex,
-                    )
-                val deliveryIntent =
-                    if (requestDeliveryReport && outboxUri != null) {
-                        context.buildScheduledDeliveryPendingIntent(
-                            smsUri = outboxUri,
-                            scheduleUuid = canonicalUuid,
-                            segmentPartIndex = part.partIndex,
-                            deliveryPartIndex = retryIndex,
-                            deliveryTotalParts = failedParts.size,
-                        )
-                    } else {
-                        null
-                    }
-                val rawRetryText = current.slicePartText(part)
-                val effectiveRetryText =
-                    if (transliterateSimpleChars) {
-                        SmsSimpleCharacterTransliterator.transliterate(rawRetryText)
-                    } else {
-                        rawRetryText
-                    }
-                try {
-                    smsRadioTransport.sendSinglePart(
-                        subId = current.message.subId,
-                        recipientAddress = current.message.recipientAddress,
-                        text = effectiveRetryText,
-                        sentIntent = sentIntent,
-                        deliveryIntent = deliveryIntent,
-                    )
-                    dispatchedCount++
-                } catch (t: Throwable) {
-                    dao.updatePartRadioOutcome(
-                        scheduleUuid = canonicalUuid,
-                        partIndex = part.partIndex,
-                        state = ScheduledMessagePartState.FAILED.name,
-                        completedAtEpochMillis = nowEpochMillis,
-                        radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
-                        failureReason = describeImmediateDispatchError(t),
-                    )
-                }
-            }
-            if (dispatchedCount < failedParts.size) {
-                recomputeAggregateMessageState(canonicalUuid, nowEpochMillis)
-            }
-            dispatchedCount
         }
+
+    @Suppress("LongMethod")
+    private suspend fun retryFailedPartsLocked(
+        canonicalUuid: String,
+        nowEpochMillis: Long,
+    ): Int {
+        val dao = ledgerDaoProvider.get()
+        val current = dao.getWithParts(canonicalUuid) ?: return 0
+
+        val failedParts =
+            current.orderedParts.filter {
+                it.state == ScheduledMessagePartState.FAILED.name
+            }
+        if (failedParts.isEmpty()) {
+            return 0
+        }
+
+        if (isStoredSubIdInactive(current.message.subId)) {
+            handleInactiveSimOnRetry(
+                dao = dao,
+                canonicalUuid = canonicalUuid,
+                current = current,
+                failedParts = failedParts,
+                nowEpochMillis = nowEpochMillis,
+            )
+            return 0
+        }
+
+        val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+        val transliterateSimpleChars = preferenceReader.isSmsSimpleCharactersEnabledSuspend()
+        val outboxUri =
+            prepareDueOutboxRow(
+                canonicalUuid = canonicalUuid,
+                message = current.message,
+                nowEpochMillis = nowEpochMillis,
+                requestDeliveryReport = requestDeliveryReport,
+                transliterateSimpleChars = transliterateSimpleChars,
+            )
+
+        // Persist SENDING + DISPATCHED_TO_RADIO strictly for FAILED part indices before radio call
+        dao.markPartsDispatchedBeforeSend(
+            scheduleUuid = canonicalUuid,
+            partIndices = failedParts.map { it.partIndex },
+            dispatchedAtEpochMillis = nowEpochMillis,
+        )
+        providerStore.refreshInboxIfAuthorized()
+
+        var dispatchedCount = 0
+        for ((retryIndex, part) in failedParts.withIndex()) {
+            val sentIntent =
+                SmsSegmentSentIntentFactory.createSentPendingIntent(
+                    context = context,
+                    scheduleUuid = canonicalUuid,
+                    partIndex = part.partIndex,
+                )
+            val deliveryIntent =
+                if (requestDeliveryReport && outboxUri != null) {
+                    context.buildScheduledDeliveryPendingIntent(
+                        smsUri = outboxUri,
+                        scheduleUuid = canonicalUuid,
+                        segmentPartIndex = part.partIndex,
+                        deliveryPartIndex = retryIndex,
+                        deliveryTotalParts = failedParts.size,
+                    )
+                } else {
+                    null
+                }
+            val rawRetryText = current.slicePartText(part)
+            val effectiveRetryText =
+                if (transliterateSimpleChars) {
+                    SmsSimpleCharacterTransliterator.transliterate(rawRetryText)
+                } else {
+                    rawRetryText
+                }
+            try {
+                smsRadioTransport.sendSinglePart(
+                    subId = current.message.subId,
+                    recipientAddress = current.message.recipientAddress,
+                    text = effectiveRetryText,
+                    sentIntent = sentIntent,
+                    deliveryIntent = deliveryIntent,
+                )
+                dispatchedCount++
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                dao.updatePartRadioOutcome(
+                    scheduleUuid = canonicalUuid,
+                    partIndex = part.partIndex,
+                    state = ScheduledMessagePartState.FAILED.name,
+                    completedAtEpochMillis = nowEpochMillis,
+                    radioResultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                    failureReason = describeImmediateDispatchError(t),
+                )
+            }
+        }
+        if (dispatchedCount < failedParts.size) {
+            recomputeAggregateMessageState(canonicalUuid, nowEpochMillis)
+        }
+        return dispatchedCount
+    }
 
     /**
      * Processes a deterministic `(schedule_uuid, part_index)` radio callback from `SmsManager`,
@@ -971,17 +1035,19 @@ class ScheduledSmsRadioDispatcher(
             runCatching {
                 UUID.fromString(scheduleUuid).toString().lowercase()
             }.getOrNull() ?: return@withContext
-        val armedCount =
-            directBootIndexStore.removeEntry(
-                itemType = DirectBootItemType.SCHEDULED_SMS,
+        withMessageDispatchLock(canonicalUuid) {
+            val armedCount =
+                directBootIndexStore.removeEntry(
+                    itemType = DirectBootItemType.SCHEDULED_SMS,
+                    scheduleUuid = canonicalUuid,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            coordinatorProvider.get().cancelScheduledSmsTrigger(
                 scheduleUuid = canonicalUuid,
-                nowEpochMillis = nowEpochMillis,
+                armedDirectBootCount = armedCount,
             )
-        coordinatorProvider.get().cancelScheduledSmsTrigger(
-            scheduleUuid = canonicalUuid,
-            armedDirectBootCount = armedCount,
-        )
-        ledgerDaoProvider.get().deleteScheduledMessage(canonicalUuid)
+            ledgerDaoProvider.get().deleteScheduledMessage(canonicalUuid)
+        }
     }
 
     suspend fun recomputeAggregateMessageState(

@@ -140,6 +140,17 @@ interface MmsTransportCoordinator {
         autoDownload: Boolean = true,
     ): InboundWapPushOutcome
 
+    suspend fun handleInboundWapPushSuspend(
+        rawPduBytes: ByteArray,
+        subscriptionId: Int = SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
+        autoDownload: Boolean = true,
+    ): InboundWapPushOutcome =
+        handleInboundWapPush(
+            rawPduBytes = rawPduBytes,
+            subscriptionId = subscriptionId,
+            autoDownload = autoDownload,
+        )
+
     fun retryDownloadNotification(
         notificationMmsId: Long,
         contentLocation: String,
@@ -172,6 +183,31 @@ interface MmsTransportCoordinator {
             responseData = responseData,
             httpStatusCode = httpStatusCode,
         )
+    }
+
+    suspend fun onPendingIntentResultSuspend(
+        transferId: String,
+        resultCode: Int,
+        responseData: ByteArray? = null,
+        httpStatusCode: Int = 0,
+        transferMetadata: MmsTransferMetadata? = null,
+    ) {
+        if (transferMetadata != null) {
+            onPendingIntentResult(
+                transferId = transferId,
+                resultCode = resultCode,
+                responseData = responseData,
+                httpStatusCode = httpStatusCode,
+                transferMetadata = transferMetadata,
+            )
+        } else {
+            onPendingIntentResult(
+                transferId = transferId,
+                resultCode = resultCode,
+                responseData = responseData,
+                httpStatusCode = httpStatusCode,
+            )
+        }
     }
 }
 
@@ -376,6 +412,42 @@ class DefaultMmsTransportCoordinator(
         subscriptionId: Int,
         autoDownload: Boolean,
     ): InboundWapPushOutcome {
+        val pendingHook = mutableListOf<PendingHookAction>()
+        val outcome =
+            handleInboundWapPushCore(
+                rawPduBytes = rawPduBytes,
+                subscriptionId = subscriptionId,
+                autoDownload = autoDownload,
+                onHook = pendingHook::add,
+            )
+        pendingHook.forEach { it.dispatchSync(persistenceAdapter, lifecycleHooks) }
+        return outcome
+    }
+
+    override suspend fun handleInboundWapPushSuspend(
+        rawPduBytes: ByteArray,
+        subscriptionId: Int,
+        autoDownload: Boolean,
+    ): InboundWapPushOutcome {
+        val pendingHook = mutableListOf<PendingHookAction>()
+        val outcome =
+            handleInboundWapPushCore(
+                rawPduBytes = rawPduBytes,
+                subscriptionId = subscriptionId,
+                autoDownload = autoDownload,
+                onHook = pendingHook::add,
+            )
+        pendingHook.forEach { it.dispatchSuspend(persistenceAdapter, lifecycleHooks) }
+        return outcome
+    }
+
+    @Suppress("LongMethod")
+    private fun handleInboundWapPushCore(
+        rawPduBytes: ByteArray,
+        subscriptionId: Int,
+        autoDownload: Boolean,
+        onHook: (PendingHookAction) -> Unit,
+    ): InboundWapPushOutcome {
         if (!accessGuard.canAcceptInboundCustody()) {
             return InboundWapPushOutcome.Rejected(MmsErrorMapper.defaultSmsRoleRequired())
         }
@@ -403,13 +475,13 @@ class DefaultMmsTransportCoordinator(
                             )
                         if (!autoDownload) {
                             sendQuietNotifyResp(pdu.transactionId, MmsDeliveryStatus.DEFERRED, subscriptionId)
-                            MmsTransferHookDispatcher.dispatchInboundDeferred(
-                                persistenceAdapter = persistenceAdapter,
-                                lifecycleHooks = lifecycleHooks,
-                                notificationMmsId = notifMmsId,
-                                notificationInd = pdu,
-                                subscriptionId = subscriptionId,
-                                receivedAtEpochMs = now.value,
+                            onHook(
+                                PendingHookAction.InboundDeferred(
+                                    notificationMmsId = notifMmsId,
+                                    notificationInd = pdu,
+                                    subscriptionId = subscriptionId,
+                                    receivedAtEpochMs = now.value,
+                                ),
                             )
                             return InboundWapPushOutcome.DownloadStarted(
                                 transferId = "",
@@ -426,6 +498,7 @@ class DefaultMmsTransportCoordinator(
                                     transactionId = pdu.transactionId,
                                     subscriptionId = subscriptionId,
                                     sendAckOnDownload = true,
+                                    onHook = onHook,
                                 )
                         ) {
                             is MmsSubmissionResult.InFlight ->
@@ -513,6 +586,46 @@ class DefaultMmsTransportCoordinator(
         httpStatusCode: Int,
         transferMetadata: MmsTransferMetadata?,
     ) {
+        val pendingHooks = mutableListOf<PendingHookAction>()
+        processPendingIntentResultCore(
+            transferId = transferId,
+            resultCode = resultCode,
+            responseData = responseData,
+            httpStatusCode = httpStatusCode,
+            transferMetadata = transferMetadata,
+            onHook = pendingHooks::add,
+        )
+        pendingHooks.forEach { it.dispatchSync(persistenceAdapter, lifecycleHooks) }
+    }
+
+    override suspend fun onPendingIntentResultSuspend(
+        transferId: String,
+        resultCode: Int,
+        responseData: ByteArray?,
+        httpStatusCode: Int,
+        transferMetadata: MmsTransferMetadata?,
+    ) {
+        val pendingHooks = mutableListOf<PendingHookAction>()
+        processPendingIntentResultCore(
+            transferId = transferId,
+            resultCode = resultCode,
+            responseData = responseData,
+            httpStatusCode = httpStatusCode,
+            transferMetadata = transferMetadata,
+            onHook = pendingHooks::add,
+        )
+        pendingHooks.forEach { it.dispatchSuspend(persistenceAdapter, lifecycleHooks) }
+    }
+
+    @Suppress("LongParameterList")
+    private fun processPendingIntentResultCore(
+        transferId: String,
+        resultCode: Int,
+        responseData: ByteArray?,
+        httpStatusCode: Int,
+        transferMetadata: MmsTransferMetadata?,
+        onHook: (PendingHookAction) -> Unit,
+    ) {
         val transfer =
             activeTransfers.remove(transferId)
                 ?: reconstructTransferOnColdStart(transferId, transferMetadata)
@@ -544,6 +657,7 @@ class DefaultMmsTransportCoordinator(
                         transfer = transfer,
                         resultCode = resultCode,
                         httpStatusCode = httpStatusCode,
+                        onHook = onHook,
                     )
             }
         } finally {
@@ -570,12 +684,14 @@ class DefaultMmsTransportCoordinator(
         )
     }
 
+    @Suppress("LongParameterList")
     private fun startDownloadInternal(
         notificationMmsId: Long,
         contentLocation: String,
         transactionId: String,
         subscriptionId: Int,
         sendAckOnDownload: Boolean,
+        onHook: ((PendingHookAction) -> Unit)? = null,
     ): MmsSubmissionResult {
         val downloadSlot = stagingStore.createInboundDownloadSlot()
         pruneScheduler.scheduleOrphanPrune()
@@ -610,15 +726,19 @@ class DefaultMmsTransportCoordinator(
             persistenceAdapter.markInboundDownloadFailed(notificationMmsId, retryable = true)
             val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_UNSPECIFIED)
             recordFailureState(metadata.transferId, notificationMmsId, subscriptionId, error)
-            MmsTransferHookDispatcher.dispatchInboundDownloadFailed(
-                persistenceAdapter,
-                lifecycleHooks,
-                clockEpochMs(),
-                notificationMmsId,
-                subscriptionId,
-                error,
-                notificationRow = null,
-            )
+            val hookAction =
+                PendingHookAction.InboundDownloadFailed(
+                    occurredAtEpochMs = clockEpochMs(),
+                    notificationMmsId = notificationMmsId,
+                    subscriptionId = subscriptionId,
+                    error = error,
+                    notificationRow = null,
+                )
+            if (onHook != null) {
+                onHook(hookAction)
+            } else {
+                hookAction.dispatchSync(persistenceAdapter, lifecycleHooks)
+            }
             logger.error(LOG_TAG, LogEvent.INBOUND_MMS_DOWNLOAD_FAILED, throwable = t)
             MmsSubmissionResult.Rejected(error)
         }
@@ -692,6 +812,7 @@ class DefaultMmsTransportCoordinator(
         transfer: ActiveTransfer,
         resultCode: Int,
         httpStatusCode: Int,
+        onHook: (PendingHookAction) -> Unit,
     ) {
         val notificationRow =
             if (transfer.mmsId > 0L) {
@@ -701,7 +822,7 @@ class DefaultMmsTransportCoordinator(
             }
         if (resultCode != Activity.RESULT_OK) {
             val error = MmsErrorMapper.mapSmsManagerError(resultCode, httpStatusCode)
-            recordInboundDownloadFailure(transfer, error, notificationRow)
+            recordInboundDownloadFailure(transfer, error, notificationRow, onHook)
             logger.warn(
                 LOG_TAG,
                 LogEvent.INBOUND_MMS_DOWNLOAD_FAILED,
@@ -718,7 +839,7 @@ class DefaultMmsTransportCoordinator(
                 stagingStore.readStagedPduBytes(transfer.slotId, decoderLimits.maxPduBytes)
             }.getOrElse { t ->
                 val error = MmsErrorMapper.mapSmsManagerError(SmsManager.MMS_ERROR_IO_ERROR)
-                recordInboundDownloadFailure(transfer, error, notificationRow)
+                recordInboundDownloadFailure(transfer, error, notificationRow, onHook)
                 logger.error(LOG_TAG, LogEvent.INBOUND_MMS_DOWNLOAD_FAILED, throwable = t)
                 return
             }
@@ -726,7 +847,7 @@ class DefaultMmsTransportCoordinator(
         when (val decoded = MmsPduCodec.decode(downloadedBytes, decoderLimits)) {
             is MmsDecodeResult.Rejected -> {
                 val error = MmsErrorMapper.corruptPayload(decoded.reason, canRetryDownload = true)
-                recordInboundDownloadFailure(transfer, error, notificationRow)
+                recordInboundDownloadFailure(transfer, error, notificationRow, onHook)
                 logger.warn(
                     LOG_TAG,
                     LogEvent.INBOUND_MMS_DOWNLOAD_FAILED,
@@ -734,85 +855,100 @@ class DefaultMmsTransportCoordinator(
                 )
             }
             is MmsDecodeResult.Success -> {
-                val retrieveConf = decoded.pdu as? RetrieveConfPdu
-                if (retrieveConf == null) {
-                    val error =
-                        MmsErrorMapper.corruptPayload(
-                            reason =
-                                com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeFailureReason
-                                    .UNSUPPORTED_OR_MISSING_MESSAGE_TYPE,
-                            canRetryDownload = true,
-                        )
-                    recordInboundDownloadFailure(transfer, error, notificationRow)
-                    return
-                }
-                if (!retrieveConf.retrieveStatus.isSuccess) {
-                    val error = MmsErrorMapper.mapRetrieveConfFailure(retrieveConf.retrieveStatus)
-                    recordInboundDownloadFailure(transfer, error, notificationRow)
-                    logger.warn(
-                        LOG_TAG,
-                        LogEvent.INBOUND_MMS_DOWNLOAD_FAILED,
-                        mapOf("status" to LogAttributeValue.of(retrieveConf.retrieveStatus)),
-                    )
-                    return
-                }
-
-                val receivedAt = EpochMillis(clockEpochMs())
-                val persistedId =
-                    persistenceAdapter.persistRetrievedMms(
-                        pdu = retrieveConf,
-                        subscriptionId = transfer.subscriptionId,
-                        receivedAt = receivedAt,
-                        supersededNotificationMmsId = transfer.mmsId,
-                    )
-                _transferStates.update { current ->
-                    current + (transfer.transferId to MmsTransferState.Downloaded(persistedId, transfer.subscriptionId))
-                }
-                logger.info(
-                    LOG_TAG,
-                    LogEvent.INBOUND_MMS_PERSISTED,
-                    mapOf("parts" to LogAttributeValue.of(retrieveConf.parts.size)),
-                )
-
-                if (transfer.sendAckOnDownload) {
-                    val ackTxId =
-                        retrieveConf.transactionId?.takeIf { it.isNotBlank() }
-                            ?: transfer.transactionId?.takeIf { it.isNotBlank() }
-                            ?: notificationRow?.transactionId
-                    val ackLocation = transfer.contentLocation ?: notificationRow?.contentLocation
-                    if (!ackTxId.isNullOrBlank()) {
-                        sendQuietAcknowledgeInd(ackTxId, transfer.subscriptionId, ackLocation)
-                    }
-                }
-                MmsTransferHookDispatcher.dispatchInboundCompleted(
-                    persistenceAdapter,
-                    lifecycleHooks,
-                    persistedId,
-                    retrieveConf,
-                    transfer.subscriptionId,
-                    receivedAt.value,
+                persistDecodedRetrieveConf(
+                    transfer = transfer,
+                    notificationRow = notificationRow,
+                    decodedPdu = decoded.pdu,
+                    onHook = onHook,
                 )
             }
         }
+    }
+
+    private fun persistDecodedRetrieveConf(
+        transfer: ActiveTransfer,
+        notificationRow: PersistedMmsTransferRow?,
+        decodedPdu: com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPdu,
+        onHook: (PendingHookAction) -> Unit,
+    ) {
+        val retrieveConf = decodedPdu as? RetrieveConfPdu
+        if (retrieveConf == null) {
+            val error =
+                MmsErrorMapper.corruptPayload(
+                    reason =
+                        com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeFailureReason
+                            .UNSUPPORTED_OR_MISSING_MESSAGE_TYPE,
+                    canRetryDownload = true,
+                )
+            recordInboundDownloadFailure(transfer, error, notificationRow, onHook)
+            return
+        }
+        if (!retrieveConf.retrieveStatus.isSuccess) {
+            val error = MmsErrorMapper.mapRetrieveConfFailure(retrieveConf.retrieveStatus)
+            recordInboundDownloadFailure(transfer, error, notificationRow, onHook)
+            logger.warn(
+                LOG_TAG,
+                LogEvent.INBOUND_MMS_DOWNLOAD_FAILED,
+                mapOf("status" to LogAttributeValue.of(retrieveConf.retrieveStatus)),
+            )
+            return
+        }
+
+        val receivedAt = EpochMillis(clockEpochMs())
+        val persistedId =
+            persistenceAdapter.persistRetrievedMms(
+                pdu = retrieveConf,
+                subscriptionId = transfer.subscriptionId,
+                receivedAt = receivedAt,
+                supersededNotificationMmsId = transfer.mmsId,
+            )
+        _transferStates.update { current ->
+            current + (transfer.transferId to MmsTransferState.Downloaded(persistedId, transfer.subscriptionId))
+        }
+        logger.info(
+            LOG_TAG,
+            LogEvent.INBOUND_MMS_PERSISTED,
+            mapOf("parts" to LogAttributeValue.of(retrieveConf.parts.size)),
+        )
+
+        if (transfer.sendAckOnDownload) {
+            val ackTxId =
+                retrieveConf.transactionId?.takeIf { it.isNotBlank() }
+                    ?: transfer.transactionId?.takeIf { it.isNotBlank() }
+                    ?: notificationRow?.transactionId
+            val ackLocation = transfer.contentLocation ?: notificationRow?.contentLocation
+            if (!ackTxId.isNullOrBlank()) {
+                sendQuietAcknowledgeInd(ackTxId, transfer.subscriptionId, ackLocation)
+            }
+        }
+        onHook(
+            PendingHookAction.InboundCompleted(
+                persistedMmsId = persistedId,
+                retrieveConf = retrieveConf,
+                subscriptionId = transfer.subscriptionId,
+                receivedAtEpochMs = receivedAt.value,
+            ),
+        )
     }
 
     private fun recordInboundDownloadFailure(
         transfer: ActiveTransfer,
         error: MmsUiErrorState,
         notificationRow: PersistedMmsTransferRow?,
+        onHook: (PendingHookAction) -> Unit,
     ) {
         if (transfer.mmsId > 0L) {
             persistenceAdapter.markInboundDownloadFailed(transfer.mmsId, retryable = error.canRetry)
         }
         recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-        MmsTransferHookDispatcher.dispatchInboundDownloadFailed(
-            persistenceAdapter,
-            lifecycleHooks,
-            clockEpochMs(),
-            transfer.mmsId,
-            transfer.subscriptionId,
-            error,
-            notificationRow,
+        onHook(
+            PendingHookAction.InboundDownloadFailed(
+                occurredAtEpochMs = clockEpochMs(),
+                notificationMmsId = transfer.mmsId,
+                subscriptionId = transfer.subscriptionId,
+                error = error,
+                notificationRow = notificationRow,
+            ),
         )
     }
 
@@ -929,6 +1065,126 @@ class DefaultMmsTransportCoordinator(
 
     companion object {
         internal const val LOG_TAG: String = "MmsTransport"
+    }
+}
+
+private sealed interface PendingHookAction {
+    fun dispatchSync(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+    )
+
+    suspend fun dispatchSuspend(
+        persistenceAdapter: MmsProviderPersistenceAdapter,
+        lifecycleHooks: MmsTransferLifecycleHooks,
+    )
+
+    data class InboundCompleted(
+        val persistedMmsId: Long,
+        val retrieveConf: RetrieveConfPdu,
+        val subscriptionId: Int,
+        val receivedAtEpochMs: Long,
+    ) : PendingHookAction {
+        override fun dispatchSync(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchInboundCompleted(
+                persistenceAdapter,
+                lifecycleHooks,
+                persistedMmsId,
+                retrieveConf,
+                subscriptionId,
+                receivedAtEpochMs,
+            )
+        }
+
+        override suspend fun dispatchSuspend(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchInboundCompletedSuspend(
+                persistenceAdapter,
+                lifecycleHooks,
+                persistedMmsId,
+                retrieveConf,
+                subscriptionId,
+                receivedAtEpochMs,
+            )
+        }
+    }
+
+    data class InboundDeferred(
+        val notificationMmsId: Long,
+        val notificationInd: NotificationIndPdu,
+        val subscriptionId: Int,
+        val receivedAtEpochMs: Long,
+    ) : PendingHookAction {
+        override fun dispatchSync(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchInboundDeferred(
+                persistenceAdapter,
+                lifecycleHooks,
+                notificationMmsId,
+                notificationInd,
+                subscriptionId,
+                receivedAtEpochMs,
+            )
+        }
+
+        override suspend fun dispatchSuspend(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchInboundDeferredSuspend(
+                persistenceAdapter,
+                lifecycleHooks,
+                notificationMmsId,
+                notificationInd,
+                subscriptionId,
+                receivedAtEpochMs,
+            )
+        }
+    }
+
+    data class InboundDownloadFailed(
+        val occurredAtEpochMs: Long,
+        val notificationMmsId: Long,
+        val subscriptionId: Int,
+        val error: MmsUiErrorState,
+        val notificationRow: PersistedMmsTransferRow?,
+    ) : PendingHookAction {
+        override fun dispatchSync(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchInboundDownloadFailed(
+                persistenceAdapter,
+                lifecycleHooks,
+                occurredAtEpochMs,
+                notificationMmsId,
+                subscriptionId,
+                error,
+                notificationRow,
+            )
+        }
+
+        override suspend fun dispatchSuspend(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchInboundDownloadFailedSuspend(
+                persistenceAdapter,
+                lifecycleHooks,
+                occurredAtEpochMs,
+                notificationMmsId,
+                subscriptionId,
+                error,
+                notificationRow,
+            )
+        }
     }
 }
 

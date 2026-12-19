@@ -8,6 +8,10 @@ import android.content.res.Resources
 import android.database.ContentObserver
 import android.database.Cursor
 import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.Process
 import android.provider.ContactsContract
 import android.util.LruCache
 import androidx.core.content.ContextCompat
@@ -156,577 +160,677 @@ object EmptyContactsResolver : ContactsResolver {
 
 @Singleton
 @Suppress("TooManyFunctions")
-class AndroidContactsResolver
+class AndroidContactsResolver internal constructor(
+    private val context: Context,
+    observerHandlerOverride: Handler?,
+    changeDebounceMs: Long = DEFAULT_CHANGE_DEBOUNCE_MS,
+) : ContactsResolver {
+    private val changeDebounceMs: Long = changeDebounceMs.coerceAtLeast(0L)
+
     @Inject
     constructor(
-        @ApplicationContext private val context: Context,
-    ) : ContactsResolver {
-        private data class CachedLookup(
-            val summary: ContactSummary?,
-        )
+        @ApplicationContext context: Context,
+    ) : this(
+        context = context,
+        observerHandlerOverride = null,
+        changeDebounceMs = DEFAULT_CHANGE_DEBOUNCE_MS,
+    )
 
-        private val lookupCache = LruCache<String, CachedLookup>(MAX_CACHE_ENTRIES)
-        private val cacheKeysByLookupKey = HashMap<String, MutableSet<String>>()
-        private val negativeCacheKeys = HashSet<String>()
-        private val cacheGenerationCounter = AtomicLong(0L)
-        private val _contactsChangeFlow = MutableStateFlow(0L)
-        override val contactsChangeFlow: Flow<Long> = _contactsChangeFlow.asStateFlow()
-        private val lastContactsDeltaTimestampMs = AtomicLong(System.currentTimeMillis())
-        private val observerRegistered = AtomicBoolean(false)
-        private val contactsObserver =
-            object : ContentObserver(null) {
-                override fun onChange(selfChange: Boolean) {
-                    handleContactsChanged(null)
-                }
+    private data class CachedLookup(
+        val summary: ContactSummary?,
+    )
 
-                override fun onChange(
-                    selfChange: Boolean,
-                    uri: Uri?,
-                ) {
-                    handleContactsChanged(uri)
-                }
+    private val lookupCache = LruCache<String, CachedLookup>(MAX_CACHE_ENTRIES)
+    private val cacheKeysByLookupKey = HashMap<String, MutableSet<String>>()
+    private val negativeCacheKeys = HashSet<String>()
+    private val cacheGenerationCounter = AtomicLong(0L)
+    private val _contactsChangeFlow = MutableStateFlow(0L)
+    override val contactsChangeFlow: Flow<Long> = _contactsChangeFlow.asStateFlow()
+    private val lastContactsDeltaTimestampMs = AtomicLong(System.currentTimeMillis())
+    private val observerRegistered = AtomicBoolean(false)
+    private val observerHandler: Handler = observerHandlerOverride ?: Handler(sharedObserverLooper())
+    private val pendingChangeLock = Any()
+    private val pendingChangedUris = LinkedHashSet<Uri>()
+    private var pendingFullDelta = false
+    private val debouncedChangeRunnable =
+        Runnable {
+            processDebouncedContactsChanges()
+        }
+    private val contactsObserver =
+        object : ContentObserver(observerHandler) {
+            override fun onChange(selfChange: Boolean) {
+                enqueueContactsChange(null)
             }
 
-        val cacheGeneration: Long
-            get() = cacheGenerationCounter.get()
-
-        init {
-            ensureContactsObserverRegistered()
+            override fun onChange(
+                selfChange: Boolean,
+                uri: Uri?,
+            ) {
+                enqueueContactsChange(uri)
+            }
         }
 
-        override fun hasReadContactsPermission(): Boolean =
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_CONTACTS,
-            ) == PackageManager.PERMISSION_GRANTED
+    internal val observerLooper: Looper
+        get() = observerHandler.looper
 
-        override fun lookupByPhoneNumber(address: String): ContactSummary? {
-            if (!hasReadContactsPermission()) {
-                return null
+    val cacheGeneration: Long
+        get() = cacheGenerationCounter.get()
+
+    init {
+        ensureContactsObserverRegistered()
+    }
+
+    override fun hasReadContactsPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS,
+        ) == PackageManager.PERMISSION_GRANTED
+
+    override fun lookupByPhoneNumber(address: String): ContactSummary? {
+        if (!hasReadContactsPermission()) {
+            return null
+        }
+        ensureContactsObserverRegistered()
+        val trimmed = address.trim()
+        if (!isPhoneLookupCandidate(trimmed)) {
+            return null
+        }
+        val cacheKey = normalizeLookupKey(trimmed)
+        val generationBeforeQuery = cacheGenerationCounter.get()
+        synchronized(lookupCache) {
+            lookupCache.get(cacheKey)?.let { cached ->
+                return cached.summary
             }
-            ensureContactsObserverRegistered()
-            val trimmed = address.trim()
-            if (!isPhoneLookupCandidate(trimmed)) {
-                return null
+        }
+
+        val resolved = queryPhoneLookupSafely(trimmed)
+        synchronized(lookupCache) {
+            if (cacheGenerationCounter.get() == generationBeforeQuery) {
+                cacheLookupLocked(cacheKey, resolved)
             }
-            val cacheKey = normalizeLookupKey(trimmed)
-            val generationBeforeQuery = cacheGenerationCounter.get()
-            synchronized(lookupCache) {
-                lookupCache.get(cacheKey)?.let { cached ->
-                    return cached.summary
+        }
+        return resolved
+    }
+
+    override fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary?> {
+        if (addresses.isEmpty()) return emptyMap()
+        if (!hasReadContactsPermission()) {
+            return LinkedHashMap<String, ContactSummary?>(addresses.size).apply {
+                for (address in addresses) {
+                    put(address, null)
                 }
             }
+        }
+        ensureContactsObserverRegistered()
 
-            val resolved = queryPhoneLookupSafely(trimmed)
+        val results = LinkedHashMap<String, ContactSummary?>(addresses.size)
+        val candidateKeysByAddress = LinkedHashMap<String, String>()
+        val missedByKey = LinkedHashMap<String, String>()
+        val resolvedByKey = HashMap<String, ContactSummary?>()
+        val generationBeforeQuery = cacheGenerationCounter.get()
+
+        synchronized(lookupCache) {
+            for (address in addresses) {
+                val trimmed = address.trim()
+                if (!isPhoneLookupCandidate(trimmed)) {
+                    results[address] = null
+                    continue
+                }
+                val cacheKey = normalizeLookupKey(trimmed)
+                candidateKeysByAddress[address] = cacheKey
+                val cached = lookupCache.get(cacheKey)
+                if (cached != null) {
+                    resolvedByKey[cacheKey] = cached.summary
+                } else if (!missedByKey.containsKey(cacheKey)) {
+                    missedByKey[cacheKey] = trimmed
+                }
+            }
+        }
+
+        if (missedByKey.isNotEmpty()) {
+            val bulkResolved = queryPhoneNumbersBatchSafely(missedByKey)
+            resolvedByKey.putAll(bulkResolved)
             synchronized(lookupCache) {
                 if (cacheGenerationCounter.get() == generationBeforeQuery) {
-                    cacheLookupLocked(cacheKey, resolved)
+                    for ((key, summary) in bulkResolved) {
+                        cacheLookupLocked(key, summary)
+                    }
                 }
             }
-            return resolved
         }
 
-        override fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary?> {
-            if (addresses.isEmpty()) return emptyMap()
-            if (!hasReadContactsPermission()) {
-                return LinkedHashMap<String, ContactSummary?>(addresses.size).apply {
-                    for (address in addresses) {
-                        put(address, null)
-                    }
-                }
-            }
-            ensureContactsObserverRegistered()
+        for ((address, key) in candidateKeysByAddress) {
+            results[address] = resolvedByKey[key]
+        }
+        return results
+    }
 
-            val results = LinkedHashMap<String, ContactSummary?>(addresses.size)
-            val candidateKeysByAddress = LinkedHashMap<String, String>()
-            val missedByKey = LinkedHashMap<String, String>()
-            val resolvedByKey = HashMap<String, ContactSummary?>()
-            val generationBeforeQuery = cacheGenerationCounter.get()
+    @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
+    override fun searchContacts(
+        query: String,
+        limit: Int,
+    ): List<ContactSummary> {
+        if (!hasReadContactsPermission()) {
+            return emptyList()
+        }
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || limit <= 0) {
+            return emptyList()
+        }
+        val queryDigits = trimmed.filter { it.isDigit() }
 
-            synchronized(lookupCache) {
-                for (address in addresses) {
-                    val trimmed = address.trim()
-                    if (!isPhoneLookupCandidate(trimmed)) {
-                        results[address] = null
-                        continue
-                    }
-                    val cacheKey = normalizeLookupKey(trimmed)
-                    candidateKeysByAddress[address] = cacheKey
-                    val cached = lookupCache.get(cacheKey)
-                    if (cached != null) {
-                        resolvedByKey[cacheKey] = cached.summary
-                    } else if (!missedByKey.containsKey(cacheKey)) {
-                        missedByKey[cacheKey] = trimmed
-                    }
-                }
-            }
+        return try {
+            val selection =
+                "(${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR " +
+                    "${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?)"
+            val likePattern = "%$trimmed%"
+            context.contentResolver
+                .query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    PHONE_SEARCH_PROJECTION,
+                    selection,
+                    arrayOf(likePattern, likePattern),
+                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
+                )?.use { cursor ->
+                    cursor.collectSearchMatches(context.resources, trimmed, queryDigits, limit)
+                }.orEmpty()
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        } catch (_: RuntimeException) {
+            emptyList()
+        }
+    }
 
-            if (missedByKey.isNotEmpty()) {
-                val bulkResolved = queryPhoneNumbersBatchSafely(missedByKey)
-                resolvedByKey.putAll(bulkResolved)
-                synchronized(lookupCache) {
-                    if (cacheGenerationCounter.get() == generationBeforeQuery) {
-                        for ((key, summary) in bulkResolved) {
-                            cacheLookupLocked(key, summary)
-                        }
-                    }
-                }
-            }
-
-            for ((address, key) in candidateKeysByAddress) {
-                results[address] = resolvedByKey[key]
-            }
-            return results
+    override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> {
+        val directMatches = queryDirectPhoneDataUri(contactUri)
+        if (directMatches.isNotEmpty()) {
+            return directMatches
         }
 
-        @Suppress("LongMethod", "CyclomaticComplexMethod", "NestedBlockDepth")
-        override fun searchContacts(
-            query: String,
-            limit: Int,
-        ): List<ContactSummary> {
-            if (!hasReadContactsPermission()) {
-                return emptyList()
-            }
-            val trimmed = query.trim()
-            if (trimmed.isEmpty() || limit <= 0) {
-                return emptyList()
-            }
-            val queryDigits = trimmed.filter { it.isDigit() }
+        var contactId: String? = null
+        var displayName = ""
+        var photoUri: String? = null
+        var lookupKey: String? = null
 
-            return try {
-                val selection =
-                    "(${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ? OR " +
-                        "${ContactsContract.CommonDataKinds.Phone.NUMBER} LIKE ?)"
-                val likePattern = "%$trimmed%"
-                context.contentResolver
-                    .query(
-                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                        PHONE_SEARCH_PROJECTION,
-                        selection,
-                        arrayOf(likePattern, likePattern),
-                        "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC",
-                    )?.use { cursor ->
-                        cursor.collectSearchMatches(context.resources, trimmed, queryDigits, limit)
-                    }.orEmpty()
+        val cursor =
+            try {
+                context.contentResolver.query(
+                    contactUri,
+                    CONTACT_URI_PROJECTION,
+                    null,
+                    null,
+                    null,
+                )
             } catch (_: SecurityException) {
-                emptyList()
+                null
             } catch (_: IllegalArgumentException) {
-                emptyList()
+                null
             } catch (_: RuntimeException) {
-                emptyList()
+                null
+            } ?: return emptyList()
+
+        cursor.use { c ->
+            if (c.moveToFirst()) {
+                contactId =
+                    c
+                        .readStringOrEmpty(ContactsContract.Contacts._ID)
+                        .takeIf { it.isNotBlank() }
+                displayName = c.readStringOrEmpty(ContactsContract.Contacts.DISPLAY_NAME).trim()
+                photoUri =
+                    c
+                        .readStringOrEmpty(ContactsContract.Contacts.PHOTO_THUMBNAIL_URI)
+                        .takeIf { it.isNotBlank() }
+                lookupKey =
+                    c
+                        .readStringOrEmpty(ContactsContract.Contacts.LOOKUP_KEY)
+                        .takeIf { it.isNotBlank() }
             }
         }
 
-        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> {
-            val directMatches = queryDirectPhoneDataUri(contactUri)
-            if (directMatches.isNotEmpty()) {
-                return directMatches
-            }
-
-            var contactId: String? = null
-            var displayName = ""
-            var photoUri: String? = null
-            var lookupKey: String? = null
-
-            val cursor =
-                try {
-                    context.contentResolver.query(
-                        contactUri,
-                        CONTACT_URI_PROJECTION,
-                        null,
-                        null,
-                        null,
-                    )
-                } catch (_: SecurityException) {
-                    null
-                } catch (_: IllegalArgumentException) {
-                    null
-                } catch (_: RuntimeException) {
-                    null
-                } ?: return emptyList()
-
-            cursor.use { c ->
-                if (c.moveToFirst()) {
-                    contactId =
-                        c
-                            .readStringOrEmpty(ContactsContract.Contacts._ID)
-                            .takeIf { it.isNotBlank() }
-                    displayName = c.readStringOrEmpty(ContactsContract.Contacts.DISPLAY_NAME).trim()
-                    photoUri =
-                        c
-                            .readStringOrEmpty(ContactsContract.Contacts.PHOTO_THUMBNAIL_URI)
-                            .takeIf { it.isNotBlank() }
-                    lookupKey =
-                        c
-                            .readStringOrEmpty(ContactsContract.Contacts.LOOKUP_KEY)
-                            .takeIf { it.isNotBlank() }
-                }
-            }
-
-            val resolvedId = contactId ?: return emptyList()
-            if (!hasReadContactsPermission()) {
-                return emptyList()
-            }
-
-            return queryPhonesByContactId(
-                contactId = resolvedId,
-                fallbackDisplayName = displayName,
-                fallbackPhotoUri = photoUri,
-                fallbackLookupKey = lookupKey,
-            )
+        val resolvedId = contactId ?: return emptyList()
+        if (!hasReadContactsPermission()) {
+            return emptyList()
         }
 
-        override fun clearCache() {
-            synchronized(lookupCache) {
-                lookupCache.evictAll()
-                cacheKeysByLookupKey.clear()
-                negativeCacheKeys.clear()
-            }
-            lastContactsDeltaTimestampMs.set(System.currentTimeMillis())
-            _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
-        }
+        return queryPhonesByContactId(
+            contactId = resolvedId,
+            fallbackDisplayName = displayName,
+            fallbackPhotoUri = photoUri,
+            fallbackLookupKey = lookupKey,
+        )
+    }
 
-        private fun cacheLookupLocked(
-            cacheKey: String,
-            summary: ContactSummary?,
-        ) {
-            lookupCache.put(cacheKey, CachedLookup(summary))
-            if (summary == null) {
-                negativeCacheKeys.add(cacheKey)
+    override fun clearCache() {
+        synchronized(lookupCache) {
+            lookupCache.evictAll()
+            cacheKeysByLookupKey.clear()
+            negativeCacheKeys.clear()
+        }
+        lastContactsDeltaTimestampMs.set(System.currentTimeMillis())
+        _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
+    }
+
+    private fun cacheLookupLocked(
+        cacheKey: String,
+        summary: ContactSummary?,
+    ) {
+        lookupCache.put(cacheKey, CachedLookup(summary))
+        if (summary == null) {
+            negativeCacheKeys.add(cacheKey)
+        } else {
+            negativeCacheKeys.remove(cacheKey)
+            val contactKey = summary.lookupKey?.takeIf { it.isNotBlank() } ?: summary.displayName
+            cacheKeysByLookupKey.getOrPut(contactKey) { HashSet() }.add(cacheKey)
+        }
+    }
+
+    private fun enqueueContactsChange(changedUri: Uri?) {
+        synchronized(pendingChangeLock) {
+            if (changedUri == null || pendingFullDelta) {
+                pendingFullDelta = true
+                pendingChangedUris.clear()
+            } else if (pendingChangedUris.size >= MAX_PENDING_CHANGED_URIS) {
+                pendingFullDelta = true
+                pendingChangedUris.clear()
             } else {
-                negativeCacheKeys.remove(cacheKey)
-                val contactKey = summary.lookupKey?.takeIf { it.isNotBlank() } ?: summary.displayName
-                cacheKeysByLookupKey.getOrPut(contactKey) { HashSet() }.add(cacheKey)
+                pendingChangedUris.add(changedUri)
             }
         }
+        observerHandler.removeCallbacks(debouncedChangeRunnable)
+        if (changeDebounceMs > 0L) {
+            observerHandler.postDelayed(debouncedChangeRunnable, changeDebounceMs)
+        } else {
+            observerHandler.post(debouncedChangeRunnable)
+        }
+    }
 
-        private fun handleContactsChanged(changedUri: Uri?) {
-            val nowMs = System.currentTimeMillis()
-            val cacheEmpty = synchronized(lookupCache) { lookupCache.size() == 0 }
-            if (cacheEmpty || !hasReadContactsPermission()) {
-                lastContactsDeltaTimestampMs.set(nowMs)
-                _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
-                return
-            }
+    private fun processDebouncedContactsChanges() {
+        val urisToProcess: List<Uri>
+        val runFullDelta: Boolean
+        synchronized(pendingChangeLock) {
+            runFullDelta = pendingFullDelta || pendingChangedUris.isEmpty()
+            urisToProcess = if (runFullDelta) emptyList() else pendingChangedUris.toList()
+            pendingFullDelta = false
+            pendingChangedUris.clear()
+        }
+        if (runFullDelta) {
+            handleContactsChanged(null)
+        } else {
+            handleContactsChangedBatch(urisToProcess)
+        }
+    }
 
-            val changedLookupKeys = resolveChangedLookupKeys(changedUri)
-            if (changedLookupKeys == null) {
+    private fun handleContactsChangedBatch(changedUris: List<Uri>) {
+        if (changedUris.size == 1) {
+            handleContactsChanged(changedUris.single())
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        val cacheEmpty = synchronized(lookupCache) { lookupCache.size() == 0 }
+        if (cacheEmpty || !hasReadContactsPermission()) {
+            lastContactsDeltaTimestampMs.set(nowMs)
+            _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
+            return
+        }
+
+        val mergedKeys = HashSet<String>()
+        for (uri in changedUris) {
+            val keys = resolveChangedLookupKeys(uri)
+            if (keys == null) {
                 clearCache()
                 return
             }
+            mergedKeys.addAll(keys)
+        }
+        evictChangedLookupKeys(changedLookupKeys = mergedKeys, nowMs = nowMs)
+    }
 
-            var evictedAny = false
-            synchronized(lookupCache) {
-                for (lookupKey in changedLookupKeys) {
-                    val keys = cacheKeysByLookupKey.remove(lookupKey) ?: continue
-                    for (cacheKey in keys) {
-                        if (lookupCache.remove(cacheKey) != null) {
-                            evictedAny = true
-                        }
-                    }
-                }
-                if (negativeCacheKeys.isNotEmpty()) {
-                    for (negKey in negativeCacheKeys) {
-                        lookupCache.remove(negKey)
-                    }
-                    negativeCacheKeys.clear()
-                    evictedAny = true
-                }
-            }
+    private fun handleContactsChanged(changedUri: Uri?) {
+        val nowMs = System.currentTimeMillis()
+        val cacheEmpty = synchronized(lookupCache) { lookupCache.size() == 0 }
+        if (cacheEmpty || !hasReadContactsPermission()) {
             lastContactsDeltaTimestampMs.set(nowMs)
-            if (evictedAny || changedLookupKeys.isNotEmpty()) {
-                _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
-            }
+            _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
+            return
         }
 
-        private fun resolveChangedLookupKeys(changedUri: Uri?): Set<String>? {
-            val specificId = changedUri?.let { runCatching { ContentUris.parseId(it) }.getOrNull() }
-            if (specificId != null && specificId >= 0L) {
-                return queryContactLookupKeys(
-                    selection = "${ContactsContract.Contacts._ID} = ?",
-                    selectionArgs = arrayOf(specificId.toString()),
-                )
-            }
-            val sinceMs = lastContactsDeltaTimestampMs.get()
-            val updatedKeys =
-                queryContactLookupKeys(
-                    selection = "${ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP} >= ?",
-                    selectionArgs = arrayOf(sinceMs.toString()),
-                ) ?: return null
-            if (hasDeletedContactsSince(sinceMs)) {
-                return null
-            }
-            return updatedKeys
+        val changedLookupKeys = resolveChangedLookupKeys(changedUri)
+        if (changedLookupKeys == null) {
+            clearCache()
+            return
         }
+        evictChangedLookupKeys(changedLookupKeys = changedLookupKeys, nowMs = nowMs)
+    }
 
-        @Suppress("NestedBlockDepth")
-        private fun queryContactLookupKeys(
-            selection: String,
-            selectionArgs: Array<String>,
-        ): Set<String>? =
-            try {
-                context.contentResolver
-                    .query(
-                        ContactsContract.Contacts.CONTENT_URI,
-                        DELTA_LOOKUP_KEY_PROJECTION,
-                        selection,
-                        selectionArgs,
-                        null,
-                    )?.use { cursor ->
-                        val keys = HashSet<String>()
-                        while (cursor.moveToNext()) {
-                            val key =
-                                cursor
-                                    .readStringOrEmpty(ContactsContract.Contacts.LOOKUP_KEY)
-                                    .trim()
-                                    .ifEmpty { cursor.readStringOrEmpty(ContactsContract.Contacts.DISPLAY_NAME).trim() }
-                            if (key.isNotEmpty()) {
-                                keys += key
-                            }
+    private fun evictChangedLookupKeys(
+        changedLookupKeys: Set<String>,
+        nowMs: Long,
+    ) {
+        var evictedAny = false
+        synchronized(lookupCache) {
+            for (lookupKey in changedLookupKeys) {
+                val keys = cacheKeysByLookupKey.remove(lookupKey) ?: continue
+                for (cacheKey in keys) {
+                    if (lookupCache.remove(cacheKey) != null) {
+                        evictedAny = true
+                    }
+                }
+            }
+            if (negativeCacheKeys.isNotEmpty()) {
+                for (negKey in negativeCacheKeys) {
+                    lookupCache.remove(negKey)
+                }
+                negativeCacheKeys.clear()
+                evictedAny = true
+            }
+        }
+        lastContactsDeltaTimestampMs.set(nowMs)
+        if (evictedAny || changedLookupKeys.isNotEmpty()) {
+            _contactsChangeFlow.value = cacheGenerationCounter.incrementAndGet()
+        }
+    }
+
+    private fun resolveChangedLookupKeys(changedUri: Uri?): Set<String>? {
+        val specificId = changedUri?.let { runCatching { ContentUris.parseId(it) }.getOrNull() }
+        if (specificId != null && specificId >= 0L) {
+            return queryContactLookupKeys(
+                selection = "${ContactsContract.Contacts._ID} = ?",
+                selectionArgs = arrayOf(specificId.toString()),
+            )
+        }
+        val sinceMs = lastContactsDeltaTimestampMs.get()
+        val updatedKeys =
+            queryContactLookupKeys(
+                selection = "${ContactsContract.Contacts.CONTACT_LAST_UPDATED_TIMESTAMP} >= ?",
+                selectionArgs = arrayOf(sinceMs.toString()),
+            ) ?: return null
+        if (hasDeletedContactsSince(sinceMs)) {
+            return null
+        }
+        return updatedKeys
+    }
+
+    @Suppress("NestedBlockDepth")
+    private fun queryContactLookupKeys(
+        selection: String,
+        selectionArgs: Array<String>,
+    ): Set<String>? =
+        try {
+            context.contentResolver
+                .query(
+                    ContactsContract.Contacts.CONTENT_URI,
+                    DELTA_LOOKUP_KEY_PROJECTION,
+                    selection,
+                    selectionArgs,
+                    null,
+                )?.use { cursor ->
+                    val keys = HashSet<String>()
+                    while (cursor.moveToNext()) {
+                        val key =
+                            cursor
+                                .readStringOrEmpty(ContactsContract.Contacts.LOOKUP_KEY)
+                                .trim()
+                                .ifEmpty { cursor.readStringOrEmpty(ContactsContract.Contacts.DISPLAY_NAME).trim() }
+                        if (key.isNotEmpty()) {
+                            keys += key
                         }
-                        keys
                     }
-            } catch (_: SecurityException) {
-                null
-            } catch (_: IllegalArgumentException) {
-                null
-            } catch (_: RuntimeException) {
-                null
-            }
+                    keys
+                }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
 
-        private fun hasDeletedContactsSince(sinceMs: Long): Boolean =
+    private fun hasDeletedContactsSince(sinceMs: Long): Boolean =
+        try {
+            context.contentResolver
+                .query(
+                    ContactsContract.DeletedContacts.CONTENT_URI,
+                    arrayOf(ContactsContract.DeletedContacts.CONTACT_ID),
+                    "${ContactsContract.DeletedContacts.CONTACT_DELETED_TIMESTAMP} > ?",
+                    arrayOf(sinceMs.toString()),
+                    null,
+                )?.use { cursor -> cursor.moveToFirst() } == true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+
+    private fun queryPhoneNumbersBatchSafely(missedByKey: Map<String, String>): Map<String, ContactSummary?> {
+        val resolved = HashMap<String, ContactSummary?>(missedByKey.size)
+        val entries = missedByKey.entries.toList()
+        for (chunk in entries.chunked(BATCH_QUERY_CHUNK_SIZE)) {
+            val chunkMatches = queryPhoneChunkSafely(chunk)
+            if (chunkMatches == null) {
+                for ((key, rawAddress) in chunk) {
+                    resolved[key] = queryPhoneLookupSafely(rawAddress)
+                }
+            } else {
+                for ((key, _) in chunk) {
+                    resolved[key] = chunkMatches[key]
+                }
+            }
+        }
+        return resolved
+    }
+
+    private fun queryPhoneChunkSafely(chunk: List<Map.Entry<String, String>>): Map<String, ContactSummary>? {
+        val queryValues = LinkedHashSet<String>()
+        val wantedKeys = HashSet<String>(chunk.size)
+        for ((key, raw) in chunk) {
+            wantedKeys += key
+            queryValues += raw
+            queryValues += key
+            val digits = raw.filter { it.isDigit() }
+            if (digits.isNotEmpty()) {
+                queryValues += digits
+                queryValues += "+$digits"
+            }
+        }
+        val argsList = queryValues.toList()
+        val placeholders = argsList.joinToString(",") { "?" }
+        val selection =
+            "(${ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER} IN ($placeholders) OR " +
+                "${ContactsContract.CommonDataKinds.Phone.NUMBER} IN ($placeholders))"
+        val selectionArgs = (argsList + argsList).toTypedArray()
+        return try {
+            context.contentResolver
+                .query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    PHONE_SEARCH_PROJECTION,
+                    selection,
+                    selectionArgs,
+                    null,
+                )?.use { cursor -> cursor.collectBatchPhoneMatches(context.resources, wantedKeys) }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    private fun ensureContactsObserverRegistered() {
+        if (observerRegistered.get() || !hasReadContactsPermission()) {
+            return
+        }
+        if (observerRegistered.compareAndSet(false, true)) {
             try {
-                context.contentResolver
-                    .query(
-                        ContactsContract.DeletedContacts.CONTENT_URI,
-                        arrayOf(ContactsContract.DeletedContacts.CONTACT_ID),
-                        "${ContactsContract.DeletedContacts.CONTACT_DELETED_TIMESTAMP} > ?",
-                        arrayOf(sinceMs.toString()),
-                        null,
-                    )?.use { cursor -> cursor.moveToFirst() } == true
+                context.contentResolver.registerContentObserver(
+                    ContactsContract.Contacts.CONTENT_URI,
+                    true,
+                    contactsObserver,
+                )
             } catch (_: SecurityException) {
-                false
+                observerRegistered.set(false)
             } catch (_: IllegalArgumentException) {
-                false
+                observerRegistered.set(false)
             } catch (_: RuntimeException) {
-                false
-            }
-
-        private fun queryPhoneNumbersBatchSafely(missedByKey: Map<String, String>): Map<String, ContactSummary?> {
-            val resolved = HashMap<String, ContactSummary?>(missedByKey.size)
-            val entries = missedByKey.entries.toList()
-            for (chunk in entries.chunked(BATCH_QUERY_CHUNK_SIZE)) {
-                val chunkMatches = queryPhoneChunkSafely(chunk)
-                if (chunkMatches == null) {
-                    for ((key, rawAddress) in chunk) {
-                        resolved[key] = queryPhoneLookupSafely(rawAddress)
-                    }
-                } else {
-                    for ((key, _) in chunk) {
-                        resolved[key] = chunkMatches[key]
-                    }
-                }
-            }
-            return resolved
-        }
-
-        private fun queryPhoneChunkSafely(chunk: List<Map.Entry<String, String>>): Map<String, ContactSummary>? {
-            val queryValues = LinkedHashSet<String>()
-            val wantedKeys = HashSet<String>(chunk.size)
-            for ((key, raw) in chunk) {
-                wantedKeys += key
-                queryValues += raw
-                queryValues += key
-                val digits = raw.filter { it.isDigit() }
-                if (digits.isNotEmpty()) {
-                    queryValues += digits
-                    queryValues += "+$digits"
-                }
-            }
-            val argsList = queryValues.toList()
-            val placeholders = argsList.joinToString(",") { "?" }
-            val selection =
-                "(${ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER} IN ($placeholders) OR " +
-                    "${ContactsContract.CommonDataKinds.Phone.NUMBER} IN ($placeholders))"
-            val selectionArgs = (argsList + argsList).toTypedArray()
-            return try {
-                context.contentResolver
-                    .query(
-                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                        PHONE_SEARCH_PROJECTION,
-                        selection,
-                        selectionArgs,
-                        null,
-                    )?.use { cursor -> cursor.collectBatchPhoneMatches(context.resources, wantedKeys) }
-            } catch (_: SecurityException) {
-                null
-            } catch (_: IllegalArgumentException) {
-                null
-            } catch (_: RuntimeException) {
-                null
-            }
-        }
-
-        private fun ensureContactsObserverRegistered() {
-            if (observerRegistered.get() || !hasReadContactsPermission()) {
-                return
-            }
-            if (observerRegistered.compareAndSet(false, true)) {
-                try {
-                    context.contentResolver.registerContentObserver(
-                        ContactsContract.Contacts.CONTENT_URI,
-                        true,
-                        contactsObserver,
-                    )
-                } catch (_: SecurityException) {
-                    observerRegistered.set(false)
-                } catch (_: IllegalArgumentException) {
-                    observerRegistered.set(false)
-                } catch (_: RuntimeException) {
-                    observerRegistered.set(false)
-                }
-            }
-        }
-
-        @Suppress("NestedBlockDepth")
-        private fun queryPhoneLookupSafely(address: String): ContactSummary? {
-            val lookupUri =
-                Uri.withAppendedPath(
-                    ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
-                    Uri.encode(address),
-                )
-            return try {
-                context.contentResolver
-                    .query(
-                        lookupUri,
-                        PHONE_LOOKUP_PROJECTION,
-                        null,
-                        null,
-                        null,
-                    )?.use { cursor -> cursor.readFirstPhoneLookupMatch(context.resources, address) }
-            } catch (_: SecurityException) {
-                null
-            } catch (_: IllegalArgumentException) {
-                null
-            } catch (_: RuntimeException) {
-                null
-            }
-        }
-
-        @Suppress("NestedBlockDepth")
-        private fun queryDirectPhoneDataUri(uri: Uri): List<ContactSummary> =
-            try {
-                context.contentResolver
-                    .query(
-                        uri,
-                        PHONE_SEARCH_PROJECTION,
-                        null,
-                        null,
-                        null,
-                    )?.use { cursor -> cursor.collectDirectPhoneMatches(context.resources) }
-                    .orEmpty()
-            } catch (_: SecurityException) {
-                emptyList()
-            } catch (_: IllegalArgumentException) {
-                emptyList()
-            } catch (_: RuntimeException) {
-                emptyList()
-            }
-
-        @Suppress("NestedBlockDepth")
-        private fun queryPhonesByContactId(
-            contactId: String,
-            fallbackDisplayName: String,
-            fallbackPhotoUri: String?,
-            fallbackLookupKey: String?,
-        ): List<ContactSummary> {
-            val fallback =
-                ContactFallback(
-                    displayName = fallbackDisplayName,
-                    photoUri = fallbackPhotoUri,
-                    lookupKey = fallbackLookupKey,
-                )
-            return try {
-                context.contentResolver
-                    .query(
-                        ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                        PHONE_SEARCH_PROJECTION,
-                        "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
-                        arrayOf(contactId),
-                        null,
-                    )?.use { cursor -> cursor.collectContactPhoneMatches(context.resources, fallback) }
-                    .orEmpty()
-            } catch (_: SecurityException) {
-                emptyList()
-            } catch (_: IllegalArgumentException) {
-                emptyList()
-            } catch (_: RuntimeException) {
-                emptyList()
-            }
-        }
-
-        companion object {
-            private const val MAX_CACHE_ENTRIES = 4096
-            private const val MIN_PHONE_DIGITS = 5
-            private const val BATCH_QUERY_CHUNK_SIZE = 50
-
-            private val DELTA_LOOKUP_KEY_PROJECTION =
-                arrayOf(
-                    ContactsContract.Contacts.LOOKUP_KEY,
-                    ContactsContract.Contacts.DISPLAY_NAME,
-                )
-
-            private val PHONE_LOOKUP_PROJECTION =
-                arrayOf(
-                    ContactsContract.PhoneLookup.DISPLAY_NAME,
-                    ContactsContract.PhoneLookup.NUMBER,
-                    ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI,
-                    ContactsContract.PhoneLookup.LOOKUP_KEY,
-                    ContactsContract.PhoneLookup.TYPE,
-                    ContactsContract.PhoneLookup.LABEL,
-                )
-
-            private val PHONE_SEARCH_PROJECTION =
-                arrayOf(
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER,
-                    ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
-                    ContactsContract.CommonDataKinds.Phone.TYPE,
-                    ContactsContract.CommonDataKinds.Phone.LABEL,
-                    ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
-                )
-
-            private val CONTACT_URI_PROJECTION =
-                arrayOf(
-                    ContactsContract.Contacts._ID,
-                    ContactsContract.Contacts.DISPLAY_NAME,
-                    ContactsContract.Contacts.PHOTO_THUMBNAIL_URI,
-                    ContactsContract.Contacts.LOOKUP_KEY,
-                )
-
-            /**
-             * Returns `true` only for phone-like numeric addresses, skipping alphanumeric TRAI DLT
-             * headers (e.g. `VM-HDFCBK-T`, `AX-HDFCBK-S`) and short codes (e.g. `1909`).
-             */
-            fun isPhoneLookupCandidate(address: String): Boolean {
-                val trimmed = address.trim()
-                if (trimmed.isEmpty()) return false
-                if (trimmed.any { it.isLetter() }) return false
-                val digitCount = trimmed.count { it.isDigit() }
-                return digitCount >= MIN_PHONE_DIGITS
-            }
-
-            internal fun normalizeLookupKey(address: String): String {
-                val trimmed = address.trim()
-                val digits = trimmed.filter { it.isDigit() }
-                return if (digits.length >= 10) {
-                    digits.takeLast(10)
-                } else {
-                    digits.ifEmpty { trimmed.uppercase(Locale.ROOT) }
-                }
+                observerRegistered.set(false)
             }
         }
     }
+
+    @Suppress("NestedBlockDepth")
+    private fun queryPhoneLookupSafely(address: String): ContactSummary? {
+        val lookupUri =
+            Uri.withAppendedPath(
+                ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                Uri.encode(address),
+            )
+        return try {
+            context.contentResolver
+                .query(
+                    lookupUri,
+                    PHONE_LOOKUP_PROJECTION,
+                    null,
+                    null,
+                    null,
+                )?.use { cursor -> cursor.readFirstPhoneLookupMatch(context.resources, address) }
+        } catch (_: SecurityException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
+    @Suppress("NestedBlockDepth")
+    private fun queryDirectPhoneDataUri(uri: Uri): List<ContactSummary> =
+        try {
+            context.contentResolver
+                .query(
+                    uri,
+                    PHONE_SEARCH_PROJECTION,
+                    null,
+                    null,
+                    null,
+                )?.use { cursor -> cursor.collectDirectPhoneMatches(context.resources) }
+                .orEmpty()
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        } catch (_: RuntimeException) {
+            emptyList()
+        }
+
+    @Suppress("NestedBlockDepth")
+    private fun queryPhonesByContactId(
+        contactId: String,
+        fallbackDisplayName: String,
+        fallbackPhotoUri: String?,
+        fallbackLookupKey: String?,
+    ): List<ContactSummary> {
+        val fallback =
+            ContactFallback(
+                displayName = fallbackDisplayName,
+                photoUri = fallbackPhotoUri,
+                lookupKey = fallbackLookupKey,
+            )
+        return try {
+            context.contentResolver
+                .query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    PHONE_SEARCH_PROJECTION,
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                    arrayOf(contactId),
+                    null,
+                )?.use { cursor -> cursor.collectContactPhoneMatches(context.resources, fallback) }
+                .orEmpty()
+        } catch (_: SecurityException) {
+            emptyList()
+        } catch (_: IllegalArgumentException) {
+            emptyList()
+        } catch (_: RuntimeException) {
+            emptyList()
+        }
+    }
+
+    companion object {
+        private const val MAX_CACHE_ENTRIES = 4096
+        private const val MIN_PHONE_DIGITS = 5
+        private const val BATCH_QUERY_CHUNK_SIZE = 50
+        private const val MAX_PENDING_CHANGED_URIS = 32
+        internal const val DEFAULT_CHANGE_DEBOUNCE_MS = 300L
+
+        private val sharedObserverThread: HandlerThread by lazy {
+            HandlerThread("ContactsObserverThread", Process.THREAD_PRIORITY_BACKGROUND).apply {
+                isDaemon = true
+                start()
+            }
+        }
+
+        private fun sharedObserverLooper(): Looper = sharedObserverThread.looper
+
+        private val DELTA_LOOKUP_KEY_PROJECTION =
+            arrayOf(
+                ContactsContract.Contacts.LOOKUP_KEY,
+                ContactsContract.Contacts.DISPLAY_NAME,
+            )
+
+        private val PHONE_LOOKUP_PROJECTION =
+            arrayOf(
+                ContactsContract.PhoneLookup.DISPLAY_NAME,
+                ContactsContract.PhoneLookup.NUMBER,
+                ContactsContract.PhoneLookup.PHOTO_THUMBNAIL_URI,
+                ContactsContract.PhoneLookup.LOOKUP_KEY,
+                ContactsContract.PhoneLookup.TYPE,
+                ContactsContract.PhoneLookup.LABEL,
+            )
+
+        private val PHONE_SEARCH_PROJECTION =
+            arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.PHOTO_THUMBNAIL_URI,
+                ContactsContract.CommonDataKinds.Phone.TYPE,
+                ContactsContract.CommonDataKinds.Phone.LABEL,
+                ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
+            )
+
+        private val CONTACT_URI_PROJECTION =
+            arrayOf(
+                ContactsContract.Contacts._ID,
+                ContactsContract.Contacts.DISPLAY_NAME,
+                ContactsContract.Contacts.PHOTO_THUMBNAIL_URI,
+                ContactsContract.Contacts.LOOKUP_KEY,
+            )
+
+        /**
+         * Returns `true` only for phone-like numeric addresses, skipping alphanumeric TRAI DLT
+         * headers (e.g. `VM-HDFCBK-T`, `AX-HDFCBK-S`) and short codes (e.g. `1909`).
+         */
+        fun isPhoneLookupCandidate(address: String): Boolean {
+            val trimmed = address.trim()
+            if (trimmed.isEmpty()) return false
+            if (trimmed.any { it.isLetter() }) return false
+            val digitCount = trimmed.count { it.isDigit() }
+            return digitCount >= MIN_PHONE_DIGITS
+        }
+
+        internal fun normalizeLookupKey(address: String): String {
+            val trimmed = address.trim()
+            val digits = trimmed.filter { it.isDigit() }
+            return if (digits.length >= 10) {
+                digits.takeLast(10)
+            } else {
+                digits.ifEmpty { trimmed.uppercase(Locale.ROOT) }
+            }
+        }
+    }
+}
 
 private data class ContactFallback(
     val displayName: String,
