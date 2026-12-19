@@ -38,6 +38,8 @@ object SmartAssistActionHelper {
     const val URL_AKASA_WEB_CHECKIN = "https://www.akasaair.com/check-in"
     const val URL_GENERIC_FLIGHT_STATUS = "https://www.civilaviation.gov.in/"
     const val URL_BOOK_CAB = "https://m.uber.com/"
+    const val URL_UPI_PAY = "upi://pay"
+    const val URL_BHARAT_BILLPAY = "https://www.bharatbillpay.com/"
 
     fun deriveActions(
         reminderType: ReminderType,
@@ -53,10 +55,24 @@ object SmartAssistActionHelper {
         return when (reminderType) {
             ReminderType.TRAVEL -> deriveTravelActions(combined)
             ReminderType.APPOINTMENT -> listOf(BOOK_CAB_ACTION)
-            ReminderType.BILL,
-            ReminderType.CUSTOM,
-            -> emptyList()
+            ReminderType.BILL -> BILL_PAYMENT_ACTIONS
+            ReminderType.CUSTOM -> emptyList()
         }
+    }
+
+    fun extractPnrCode(referenceCode: String?): String? {
+        if (referenceCode.isNullOrBlank()) return null
+        return PNR_CODE_EXTRACT_REGEX
+            .find(referenceCode)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+    fun isSupportedActionUrl(url: String): Boolean {
+        val scheme = Uri.parse(url).scheme?.lowercase(Locale.ROOT)
+        return scheme == "https" || scheme == "upi"
     }
 
     fun isFlightReminder(
@@ -136,6 +152,22 @@ object SmartAssistActionHelper {
             labelRes = R.string.reminders_smart_assist_book_cab,
         )
 
+    private val BILL_PAYMENT_ACTIONS =
+        listOf(
+            SmartAssistAction(
+                id = "pay_bill",
+                label = "Pay Bill",
+                url = URL_UPI_PAY,
+                labelRes = R.string.reminders_smart_assist_pay_bill,
+            ),
+            SmartAssistAction(
+                id = "pay_bill_web",
+                label = "Bharat BillPay",
+                url = URL_BHARAT_BILLPAY,
+                labelRes = R.string.reminders_smart_assist_bharat_billpay,
+            ),
+        )
+
     private val TRAIN_KEYWORDS =
         listOf("irctc", "train", "express", "shatabdi", "rajdhani", "vande bharat")
 
@@ -159,7 +191,10 @@ object SmartAssistActionHelper {
             AirlinePortal(listOf("akasa", "qp-"), URL_AKASA_FLIGHT_STATUS, URL_AKASA_WEB_CHECKIN),
         )
 
-    fun createViewUrlIntent(url: String): Intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    fun createViewUrlIntent(url: String): Intent {
+        require(isSupportedActionUrl(url)) { "Unsupported Smart Assist URL scheme" }
+        return Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    }
 
     fun formatShareBillText(
         title: String,
@@ -221,4 +256,5 @@ object SmartAssistActionHelper {
         }
 
     private val TRAIN_PNR_REGEX = Regex("\\bpnr\\s*\\d{10}\\b")
+    private val PNR_CODE_EXTRACT_REGEX = Regex("\\bpnr\\s*[:#-]?\\s*([A-Za-z0-9]{5,12})\\b", RegexOption.IGNORE_CASE)
 }

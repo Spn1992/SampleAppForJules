@@ -33,6 +33,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,8 +42,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -50,6 +53,7 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 @Suppress("LongParameterList", "TooManyFunctions")
 class RemindersViewModel
@@ -70,10 +74,22 @@ class RemindersViewModel
         @Volatile
         private var lastObservedContactsPermission: Boolean? = null
 
+        private enum class LoadStream {
+            REMINDERS,
+            ATTENTION_SMS,
+            AUTOPAY_NOTICES,
+        }
+
         private data class RemindersErrorState(
             val message: String,
             @StringRes val messageRes: Int? = null,
             val retryAction: (suspend () -> Unit)? = null,
+            val isStreamLoadError: Boolean = false,
+        )
+
+        private data class ErrorAndLoadState(
+            val error: RemindersErrorState?,
+            val hasLoadError: Boolean,
         )
 
         private data class MappedReminderSections(
@@ -89,8 +105,20 @@ class RemindersViewModel
         )
 
         private val errorFlow = MutableStateFlow<RemindersErrorState?>(null)
+        private val failedLoadStreamsFlow = MutableStateFlow<Set<LoadStream>>(emptySet())
+        private val remindersStreamRetryTrigger = MutableStateFlow(0)
+        private val attentionSmsStreamRetryTrigger = MutableStateFlow(0)
+        private val autoPayStreamRetryTrigger = MutableStateFlow(0)
         private val pendingCompletionIdsFlow = MutableStateFlow<Set<String>>(emptySet())
         private val contactsRefreshTrigger = MutableStateFlow(0)
+
+        private val errorAndLoadStateFlow: Flow<ErrorAndLoadState> =
+            combine(errorFlow, failedLoadStreamsFlow) { error, failedStreams ->
+                ErrorAndLoadState(
+                    error = error,
+                    hasLoadError = failedStreams.isNotEmpty(),
+                )
+            }.distinctUntilChanged()
 
         private val isFinanceLockedFlow: Flow<Boolean> =
             combine(
@@ -117,48 +145,64 @@ class RemindersViewModel
             }.distinctUntilChanged()
 
         private val visibleRemindersFlow: Flow<List<ReminderWithSchedules>> =
-            reminderDao
-                .observeNonDismissedRemindersWithSchedules()
-                .distinctUntilChanged()
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    errorFlow.value =
-                        RemindersErrorState(
-                            message = "Unable to load reminders right now.",
-                            messageRes = R.string.reminders_error_load,
-                            retryAction = { coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME) },
-                        )
-                    emit(emptyList())
-                }
+            remindersStreamRetryTrigger.flatMapLatest {
+                reminderDao
+                    .observeNonDismissedRemindersWithSchedules()
+                    .onEach { failedLoadStreamsFlow.update { it - LoadStream.REMINDERS } }
+                    .distinctUntilChanged()
+                    .catch { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        failedLoadStreamsFlow.update { it + LoadStream.REMINDERS }
+                        errorFlow.value =
+                            RemindersErrorState(
+                                message = "Unable to load reminders right now.",
+                                messageRes = R.string.reminders_error_load,
+                                retryAction = { retryFailedLoadStreams(reconcile = true) },
+                                isStreamLoadError = true,
+                            )
+                        emit(emptyList())
+                    }
+            }
 
         private val failingScheduledMessagesFlow: Flow<List<ScheduledMessageWithParts>> =
-            ledgerDao
-                .observeWithPartsByStates(ATTENTION_MESSAGE_STATES)
-                .distinctUntilChanged()
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    errorFlow.value =
-                        RemindersErrorState(
-                            message = "Unable to load scheduled SMS alerts right now.",
-                            messageRes = R.string.reminders_error_load_sms_alerts,
-                            retryAction = { coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME) },
-                        )
-                    emit(emptyList())
-                }
+            attentionSmsStreamRetryTrigger.flatMapLatest {
+                ledgerDao
+                    .observeWithPartsByStates(ATTENTION_MESSAGE_STATES)
+                    .onEach { failedLoadStreamsFlow.update { it - LoadStream.ATTENTION_SMS } }
+                    .distinctUntilChanged()
+                    .catch { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        failedLoadStreamsFlow.update { it + LoadStream.ATTENTION_SMS }
+                        errorFlow.value =
+                            RemindersErrorState(
+                                message = "Unable to load scheduled SMS alerts right now.",
+                                messageRes = R.string.reminders_error_load_sms_alerts,
+                                retryAction = { retryFailedLoadStreams(reconcile = true) },
+                                isStreamLoadError = true,
+                            )
+                        emit(emptyList())
+                    }
+            }
 
         private val autoPayNoticesFlow: Flow<List<SmartReminderEntity>> =
-            passbookDao
-                .observeReminders()
-                .distinctUntilChanged()
-                .catch { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                    errorFlow.value =
-                        RemindersErrorState(
-                            message = "Unable to load AutoPay notices right now.",
-                            messageRes = R.string.reminders_error_load_autopay,
-                        )
-                    emit(emptyList())
-                }
+            autoPayStreamRetryTrigger.flatMapLatest {
+                passbookDao
+                    .observeReminders()
+                    .onEach { failedLoadStreamsFlow.update { it - LoadStream.AUTOPAY_NOTICES } }
+                    .distinctUntilChanged()
+                    .catch { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                        failedLoadStreamsFlow.update { it + LoadStream.AUTOPAY_NOTICES }
+                        errorFlow.value =
+                            RemindersErrorState(
+                                message = "Unable to load AutoPay notices right now.",
+                                messageRes = R.string.reminders_error_load_autopay,
+                                retryAction = { retryFailedLoadStreams(reconcile = false) },
+                                isStreamLoadError = true,
+                            )
+                        emit(emptyList())
+                    }
+            }
 
         private val mappedReminderSectionsFlow: Flow<MappedReminderSections> =
             combine(
@@ -212,9 +256,10 @@ class RemindersViewModel
                 mappedAttentionMessagesFlow,
                 mappedAutoPayNoticesFlow,
                 headerStateFlow,
-                errorFlow,
-            ) { sections, attentionSms, autoPayNotices, headerState, errorState ->
+                errorAndLoadStateFlow,
+            ) { sections, attentionSms, autoPayNotices, headerState, errorAndLoad ->
                 syncContactsPermissionIfChanged()
+                val errorState = errorAndLoad.error
                 RemindersUiState(
                     isLoading = false,
                     canScheduleExactAlarms = headerState.canScheduleExactAlarms,
@@ -228,7 +273,8 @@ class RemindersViewModel
                     isFinanceLocked = headerState.isFinanceLocked,
                     errorMessage = errorState?.message,
                     errorMessageRes = errorState?.messageRes,
-                    canRetryError = errorState?.retryAction != null,
+                    canRetryError = errorState?.retryAction != null || errorAndLoad.hasLoadError,
+                    hasLoadError = errorAndLoad.hasLoadError,
                 )
             }.distinctUntilChanged()
                 .stateIn(
@@ -245,6 +291,13 @@ class RemindersViewModel
         fun onForegroundResume() {
             contactDisplayNameCache.clear()
             contactsRefreshTrigger.value += 1
+            if (failedLoadStreamsFlow.value.isNotEmpty()) {
+                errorFlow.value = null
+                viewModelScope.launch {
+                    retryFailedLoadStreams(reconcile = true)
+                }
+                return
+            }
             runMutation("Could not refresh reminder schedules.", R.string.reminders_error_refresh) {
                 coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
             }
@@ -543,9 +596,53 @@ class RemindersViewModel
         }
 
         fun onRetryLastError() {
-            val pending = errorFlow.value ?: return
-            val action = pending.retryAction ?: return
-            runMutation(pending.message, pending.messageRes, action)
+            val pending = errorFlow.value
+            if (pending != null) {
+                val action = pending.retryAction ?: return
+                if (pending.isStreamLoadError) {
+                    errorFlow.value = null
+                    viewModelScope.launch {
+                        action()
+                    }
+                } else {
+                    runMutation(pending.message, pending.messageRes, action)
+                }
+                return
+            }
+            if (failedLoadStreamsFlow.value.isNotEmpty()) {
+                viewModelScope.launch {
+                    retryFailedLoadStreams(reconcile = true)
+                }
+            }
+        }
+
+        private suspend fun retryFailedLoadStreams(reconcile: Boolean) {
+            val failed = failedLoadStreamsFlow.value
+            if (LoadStream.REMINDERS in failed || failed.isEmpty()) {
+                remindersStreamRetryTrigger.update { it + 1 }
+            }
+            if (LoadStream.ATTENTION_SMS in failed || failed.isEmpty()) {
+                attentionSmsStreamRetryTrigger.update { it + 1 }
+            }
+            if (LoadStream.AUTOPAY_NOTICES in failed || failed.isEmpty()) {
+                autoPayStreamRetryTrigger.update { it + 1 }
+            }
+            if (reconcile) {
+                runCatching {
+                    coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    if (errorFlow.value == null) {
+                        errorFlow.value =
+                            RemindersErrorState(
+                                message = "Could not refresh reminder schedules.",
+                                messageRes = R.string.reminders_error_refresh,
+                                retryAction = { retryFailedLoadStreams(reconcile = true) },
+                                isStreamLoadError = true,
+                            )
+                    }
+                }
+            }
         }
 
         fun onDismissError() {
