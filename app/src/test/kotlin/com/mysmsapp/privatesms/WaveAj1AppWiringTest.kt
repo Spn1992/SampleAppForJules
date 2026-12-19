@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
@@ -31,7 +32,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -221,5 +224,56 @@ class WaveAj1AppWiringTest {
 
         // 5. ConversationMoveRuleScreen wires onToggleSignatureEnabled
         assertTrue(mainActivitySource.contains("onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled"))
+    }
+
+    @Test
+    fun copyConversationMessageToClipboard_autoClearsOtpMessages_andPreservesNonOtpMessages() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val clipboard = context.getSystemService(ClipboardManager::class.java)!!
+
+        // OTP message honors configured auto-clear delay
+        assertTrue(
+            copyConversationMessageToClipboard(
+                context = context,
+                label = "Message",
+                messageBody = "Your OTP is 482910. Valid for 10 minutes.",
+                isOtp = true,
+                otpClipboardAutoClearSeconds = 30,
+            ),
+        )
+        assertEquals(
+            "Your OTP is 482910. Valid for 10 minutes.",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
+        ShadowLooper.idleMainLooper(30, TimeUnit.SECONDS)
+        val afterOtpClear =
+            clipboard.primaryClip
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.text
+                ?.toString()
+        assertTrue("Expected OTP message clipboard entry to be auto-cleared", afterOtpClear.isNullOrEmpty())
+
+        // Non-OTP message does not auto-clear even when OTP auto-clear delay is configured
+        assertTrue(
+            copyConversationMessageToClipboard(
+                context = context,
+                label = "Message",
+                messageBody = "See you at 7pm for dinner",
+                isOtp = false,
+                otpClipboardAutoClearSeconds = 30,
+            ),
+        )
+        ShadowLooper.idleMainLooper(30, TimeUnit.SECONDS)
+        assertEquals(
+            "See you at 7pm for dinner",
+            clipboard.primaryClip
+                ?.getItemAt(0)
+                ?.text
+                ?.toString(),
+        )
     }
 }
