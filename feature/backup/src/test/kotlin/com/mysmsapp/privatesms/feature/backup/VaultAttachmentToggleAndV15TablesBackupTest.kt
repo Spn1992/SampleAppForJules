@@ -23,6 +23,8 @@ import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.worker.writeVaultAndTrashRecords
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.After
@@ -95,16 +97,16 @@ class VaultAttachmentToggleAndV15TablesBackupTest {
                 object : StreamingBackupDataSource {
                     override val createdAtEpochMs: Long = now
 
-                    override fun smsMessages() = emptySequence<com.mysmsapp.privatesms.core.model.SmsMessageRecord>()
+                    override fun smsMessages() = emptyFlow<com.mysmsapp.privatesms.core.model.SmsMessageRecord>()
 
-                    override fun senderRules() = emptySequence<com.mysmsapp.privatesms.core.model.SenderRuleRecord>()
+                    override fun senderRules() = emptyFlow<com.mysmsapp.privatesms.core.model.SenderRuleRecord>()
 
-                    override fun reminders() = emptySequence<com.mysmsapp.privatesms.core.model.ReminderRecord>()
+                    override fun reminders() = emptyFlow<com.mysmsapp.privatesms.core.model.ReminderRecord>()
 
-                    override fun financeTransactions() = emptySequence<com.mysmsapp.privatesms.core.model.FinanceTransactionRecord>()
+                    override fun financeTransactions() = emptyFlow<com.mysmsapp.privatesms.core.model.FinanceTransactionRecord>()
 
                     override fun vaultTrashMmsMessages() =
-                        sequenceOf(
+                        flowOf(
                             VaultTrashMmsBackupSource(
                                 originalMessageMetaId = 77L,
                                 threadId = 10L,
@@ -145,7 +147,7 @@ class VaultAttachmentToggleAndV15TablesBackupTest {
 
                     override fun openInputStream(): InputStream = archiveFile.inputStream()
                 }
-            StreamingBackupEngine().createAndVerifyBackup(
+            StreamingBackupEngine().createAndVerifyBackupSuspend(
                 destinationStore = artifactStore,
                 passphrase = passphrase.copyOf(),
                 recoveryKey = RecoveryKey.generate(),
@@ -326,7 +328,7 @@ class VaultAttachmentToggleAndV15TablesBackupTest {
                     createdAtEpochMs = now,
                 )
             dataSource.use { ds ->
-                StreamingBackupEngine().createAndVerifyBackup(
+                StreamingBackupEngine().createAndVerifyBackupSuspend(
                     destinationStore = artifactStore,
                     passphrase = passphrase.copyOf(),
                     recoveryKey = RecoveryKey.generate(),
@@ -342,13 +344,13 @@ class VaultAttachmentToggleAndV15TablesBackupTest {
                             createdAtEpochMs = now,
                         ),
                     )
-                    for (sender in ds.trustedSenders()) {
+                    ds.trustedSenders().collect { sender ->
                         writer.writeRecord(NdjsonArchiveRecord.TrustedSender(sender))
                     }
-                    for (budget in ds.passbookMonthlyBudgets()) {
+                    ds.passbookMonthlyBudgets().collect { budget ->
                         writer.writeRecord(NdjsonArchiveRecord.PassbookMonthlyBudget(budget))
                     }
-                    for (offer in ds.savedOfferBookmarks()) {
+                    ds.savedOfferBookmarks().collect { offer ->
                         writer.writeRecord(NdjsonArchiveRecord.SavedOfferBookmark(offer))
                     }
                     writer.flush()

@@ -230,7 +230,7 @@ internal fun providerMmsRecordToFingerprint(
     return MessageDeduplicator.mmsFingerprint(model)
 }
 
-internal fun buildProviderMmsEnvelopeForRestore(
+internal suspend fun buildProviderMmsEnvelopeForRestore(
     record: MmsMessageRecord,
     blobTable: Map<String, SidecarBlobReference>,
     blobSource: SidecarBlobSource?,
@@ -280,7 +280,7 @@ internal fun buildProviderMmsEnvelopeForRestore(
     return envelope to missingAttachments
 }
 
-private fun buildProviderMmsPartEntry(
+private suspend fun buildProviderMmsPartEntry(
     idx: Int,
     part: MmsPartRecord,
     blobTable: Map<String, SidecarBlobReference>,
@@ -302,7 +302,7 @@ private fun buildProviderMmsPartEntry(
         ) to false
     }
     val blobRef = blobTable[sha]
-    val available = blobRef != null && blobSource != null && blobSource.blobExists(sha)
+    val available = blobRef != null && blobSource != null && blobSource.blobExistsSuspend(sha)
     if (available) {
         return MmsPartEntry(
             seqOrder = idx,
@@ -354,7 +354,7 @@ internal suspend fun restoreVaultTrashMmsParts(
                 } else {
                     val blobRef = blobTable[sha]
                     val canDecrypt = blobRef != null && blobSource != null && attachmentCrypto != null
-                    if (canDecrypt && blobSource.blobExists(sha)) {
+                    if (canDecrypt && blobSource.blobExistsSuspend(sha)) {
                         val aad = part.associatedData?.takeIf { it.isNotBlank() } ?: "restored:vault-mms:$sha:${part.seqOrder}"
                         val encryptedMeta =
                             streamSidecarBlobToTinkAttachment(
@@ -526,7 +526,7 @@ private fun CoroutineScope.launchSidecarDecryptProducer(
 ): Job =
     launch(dispatcher) {
         try {
-            blobSource.openBlobInputStream(blobSha256).use { encryptedIn ->
+            blobSource.openBlobInputStreamSuspend(blobSha256).use { encryptedIn ->
                 activeEncryptedIn.set(encryptedIn)
                 if (!isActive) {
                     runCatching { activeEncryptedIn.getAndSet(null)?.close() }

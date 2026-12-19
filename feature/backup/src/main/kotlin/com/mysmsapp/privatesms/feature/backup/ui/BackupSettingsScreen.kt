@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -68,10 +69,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -142,6 +146,7 @@ import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
@@ -592,6 +597,15 @@ fun BackupSettingsRoute(
             onClickSchedule = { viewModel.onOpenScheduleDialog(true) },
             onDismissScheduleDialog = { viewModel.onOpenScheduleDialog(false) },
             onUpdateSchedule = viewModel::onUpdateSchedule,
+            onSaveScheduleConfig = { frequency, wifiOnly, chargingOnly, hourOfDay, minute ->
+                viewModel.onUpdateSchedule(
+                    frequency = frequency,
+                    wifiOnlyForDriveMirror = wifiOnly,
+                    chargingOnly = chargingOnly,
+                    hourOfDay = hourOfDay,
+                    minute = minute,
+                )
+            },
             onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
             onToggleChargingOnly = viewModel::onToggleChargingOnly,
             onUpdateContentSelection = viewModel::onUpdateContentSelection,
@@ -671,6 +685,10 @@ fun BackupSettingsRoute(
             },
             onConfirmRestoreConflict = viewModel::onResolveRestoreConflict,
             onCancelRestoreConflict = viewModel::onCancelPendingRestore,
+            onUpdateRestorePreviewSelection = viewModel::onUpdateRestorePreviewSelection,
+            onUpdateRestorePreviewConflictPolicy = viewModel::onUpdateRestorePreviewConflictPolicy,
+            onConfirmRestorePreview = viewModel::onConfirmRestorePreview,
+            onCancelRestorePreview = viewModel::onCancelRestorePreview,
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
             onRetryFailedOperation = {
                 when (val op = state.failedOperation) {
@@ -851,6 +869,7 @@ fun BackupSettingsScreen(
     onClickSchedule: () -> Unit = {},
     onDismissScheduleDialog: () -> Unit = {},
     onUpdateSchedule: (ScheduleFrequency, Boolean) -> Unit = { _, _ -> },
+    onSaveScheduleConfig: ((ScheduleFrequency, Boolean, Boolean, Int, Int) -> Unit)? = null,
     @Suppress("UnusedParameter")
     onToggleWifiOnlyForDriveMirror: (Boolean) -> Unit = {},
     onToggleChargingOnly: (Boolean) -> Unit = {},
@@ -889,6 +908,10 @@ fun BackupSettingsScreen(
     onDismissRestoreUnlock: () -> Unit = {},
     onConfirmRestoreConflict: (Boolean) -> Unit = {},
     onCancelRestoreConflict: () -> Unit = {},
+    onUpdateRestorePreviewSelection: (RestoreContentSelection) -> Unit = {},
+    onUpdateRestorePreviewConflictPolicy: (Boolean) -> Unit = {},
+    onConfirmRestorePreview: () -> Unit = {},
+    onCancelRestorePreview: () -> Unit = {},
     onDismissStatusMessage: () -> Unit = {},
     onRetryFailedOperation: (() -> Unit)? = null,
 ) {
@@ -1238,11 +1261,15 @@ fun BackupSettingsScreen(
             scheduleConfig = state.scheduleConfig,
             isDriveSupportedInFlavor = state.isDriveSupportedInFlavor,
             onDismiss = onDismissScheduleDialog,
-            onSaveSchedule = { frequency, chargingOnly, wifiOnly ->
-                if (chargingOnly != state.scheduleConfig.chargingOnly) {
-                    onToggleChargingOnly(chargingOnly)
+            onSaveSchedule = { frequency, chargingOnly, wifiOnly, hourOfDay, minute ->
+                if (onSaveScheduleConfig != null) {
+                    onSaveScheduleConfig(frequency, wifiOnly, chargingOnly, hourOfDay, minute)
+                } else {
+                    if (chargingOnly != state.scheduleConfig.chargingOnly) {
+                        onToggleChargingOnly(chargingOnly)
+                    }
+                    onUpdateSchedule(frequency, wifiOnly)
                 }
-                onUpdateSchedule(frequency, wifiOnly)
             },
         )
     }
@@ -1342,6 +1369,17 @@ fun BackupSettingsScreen(
             },
         )
     }
+    val pendingPreview = state.pendingRestorePreview
+    if (pendingPreview != null) {
+        RestorePreviewBottomSheet(
+            pending = pendingPreview,
+            isRestoring = state.isRestoring,
+            onSelectionChange = onUpdateRestorePreviewSelection,
+            onConflictPolicyChange = onUpdateRestorePreviewConflictPolicy,
+            onConfirmRestore = onConfirmRestorePreview,
+            onDismiss = onCancelRestorePreview,
+        )
+    }
     if (state.showDeleteAllDriveDialog && state.isDriveSupportedInFlavor) {
         DeleteAllCloudBackupsDialog(
             scopeMode = state.driveStatus.scopeMode,
@@ -1373,16 +1411,21 @@ private fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolean
         BackupRetryOperation.XmlImport -> !state.isImportingXml && !state.isExportingPlaintext
     }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BackupScheduleDialog(
+internal fun BackupScheduleDialog(
     scheduleConfig: BackupScheduleConfig,
     isDriveSupportedInFlavor: Boolean,
     onDismiss: () -> Unit,
-    onSaveSchedule: (ScheduleFrequency, Boolean, Boolean) -> Unit,
+    onSaveSchedule: (ScheduleFrequency, Boolean, Boolean, Int, Int) -> Unit,
+    is24Hour: Boolean = DateFormat.is24HourFormat(LocalContext.current),
 ) {
     var draftFrequency by remember(scheduleConfig) { mutableStateOf(scheduleConfig.frequency) }
     var draftChargingOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.chargingOnly) }
     var draftWifiOnly by remember(scheduleConfig) { mutableStateOf(scheduleConfig.wifiOnlyForDriveMirror) }
+    var draftHourOfDay by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.hourOfDay) }
+    var draftMinute by remember(scheduleConfig) { mutableIntStateOf(scheduleConfig.minute) }
+    var showTimePickerDialog by remember { mutableStateOf(false) }
 
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
@@ -1431,6 +1474,46 @@ private fun BackupScheduleDialog(
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
+                        }
+                    }
+                }
+
+                if (draftFrequency != ScheduleFrequency.MANUAL) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(role = Role.Button) { showTimePickerDialog = true }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("schedule_time_row"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.backup_schedule_time_label),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = formatBackupScheduleTime(draftHourOfDay, draftMinute, is24Hour),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
@@ -1510,7 +1593,15 @@ private fun BackupScheduleDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onSaveSchedule(draftFrequency, draftChargingOnly, draftWifiOnly) },
+                onClick = {
+                    onSaveSchedule(
+                        draftFrequency,
+                        draftChargingOnly,
+                        draftWifiOnly,
+                        draftHourOfDay,
+                        draftMinute,
+                    )
+                },
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -1531,6 +1622,59 @@ private fun BackupScheduleDialog(
             }
         },
     )
+
+    if (showTimePickerDialog) {
+        val timePickerState =
+            rememberTimePickerState(
+                initialHour = draftHourOfDay,
+                initialMinute = draftMinute,
+                is24Hour = is24Hour,
+            )
+        PrivateSmsAlertDialog(
+            onDismissRequest = { showTimePickerDialog = false },
+            title = stringResource(R.string.backup_schedule_time_picker_title),
+            text = {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("schedule_time_picker_dialog"),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    TimePicker(
+                        state = timePickerState,
+                        modifier = Modifier.testTag("schedule_time_picker"),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        draftHourOfDay = timePickerState.hour
+                        draftMinute = timePickerState.minute
+                        showTimePickerDialog = false
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("schedule_time_picker_confirm_btn"),
+                ) {
+                    Text(stringResource(R.string.backup_schedule_time_picker_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showTimePickerDialog = false },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("schedule_time_picker_cancel_btn"),
+                ) {
+                    Text(stringResource(R.string.backup_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -1960,12 +2104,14 @@ private fun ScheduleAndEncryptionSection(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column {
+                val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
                 SettingsActionRow(
                     icon = Icons.Outlined.Schedule,
                     label =
                         formatBackupScheduleSummary(
                             config = state.scheduleConfig,
                             isDriveSupportedInFlavor = state.isDriveSupportedInFlavor,
+                            is24Hour = is24Hour,
                         ),
                     onClick = onClickSchedule,
                     testTag = "schedule_row",
@@ -2922,15 +3068,50 @@ private fun RecoveryAuthErrorBanner(
     )
 }
 
+internal fun formatBackupScheduleTime(
+    hourOfDay: Int,
+    minute: Int,
+    is24Hour: Boolean,
+    locale: Locale = Locale.getDefault(),
+): String {
+    if (is24Hour) {
+        return String.format(locale, "%02d:%02d", hourOfDay, minute)
+    }
+    val hour12 =
+        when {
+            hourOfDay == 0 -> 12
+            hourOfDay > 12 -> hourOfDay - 12
+            else -> hourOfDay
+        }
+    val amPm = if (hourOfDay < 12) "AM" else "PM"
+    return String.format(locale, "%02d:%02d %s", hour12, minute, amPm)
+}
+
 internal fun formatBackupScheduleSummary(
     config: BackupScheduleConfig,
     isDriveSupportedInFlavor: Boolean,
-): String =
-    if (isDriveSupportedInFlavor) {
-        config.formatSummary()
-    } else {
-        config.copy(wifiOnlyForDriveMirror = false).formatSummary()
+    is24Hour: Boolean = false,
+    locale: Locale = Locale.getDefault(),
+): String {
+    val effectiveConfig =
+        if (isDriveSupportedInFlavor) {
+            config
+        } else {
+            config.copy(wifiOnlyForDriveMirror = false)
+        }
+    if (effectiveConfig.frequency == ScheduleFrequency.MANUAL) {
+        return "Manual backups only"
     }
+    val timeFormatted =
+        formatBackupScheduleTime(
+            hourOfDay = effectiveConfig.hourOfDay,
+            minute = effectiveConfig.minute,
+            is24Hour = is24Hour,
+            locale = locale,
+        )
+    val networkSuffix = if (effectiveConfig.wifiOnlyForDriveMirror) " · Wi-Fi only" else ""
+    return "${effectiveConfig.frequency.label} at $timeFormatted$networkSuffix"
+}
 
 private fun formatArchiveSize(
     sizeBytes: Long,

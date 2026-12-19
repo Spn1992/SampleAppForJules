@@ -66,9 +66,22 @@ internal suspend fun mirrorBackupToDrive(
     var knownRemoteBlobs: MutableSet<String>? = null
     if (referencedBlobTable.isNotEmpty()) {
         val remoteBlobs =
-            driveSyncClient
-                .listRemoteBlobs(token, activeDriveStatus.scopeMode)
-                .mapTo(HashSet()) { it.lowercase() }
+            try {
+                driveSyncClient
+                    .listRemoteBlobs(token, activeDriveStatus.scopeMode)
+                    .mapTo(HashSet()) { it.lowercase() }
+            } catch (_: java.io.IOException) {
+                logger.warn("drive_mirror_list_remote_blobs_failed")
+                val networkError = com.mysmsapp.privatesms.core.model.DriveOAuthErrorType.NETWORK_UNAVAILABLE
+                configRepository.updateDriveSyncStatus(activeDriveStatus.copy(lastErrorType = networkError))
+                return buildExecutionReport(
+                    safResult = safResult,
+                    driveMirrored = false,
+                    driveError = networkError,
+                    driveErrorDiagnosticCode = "blob_list_incomplete_or_io_error",
+                    counts = counts,
+                )
+            }
         knownRemoteBlobs = remoteBlobs
         val uploadSummary =
             uploadMissingDriveBlobs(

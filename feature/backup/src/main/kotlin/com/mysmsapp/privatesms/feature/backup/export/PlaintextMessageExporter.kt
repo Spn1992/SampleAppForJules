@@ -7,6 +7,10 @@ import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -67,6 +71,13 @@ interface PlaintextPdfWriter {
         outputStream: OutputStream,
         onEntryWritten: (Int) -> Unit,
     ): Int
+
+    suspend fun writePaginatedLinesSuspend(
+        title: String,
+        entries: Flow<Pair<String, List<String>>>,
+        outputStream: OutputStream,
+        onEntryWritten: (Int) -> Unit,
+    ): Int = writePaginatedLines(title, entries.toList().asSequence(), outputStream, onEntryWritten)
 }
 
 /**
@@ -123,6 +134,47 @@ object StreamingPdfDocumentWriter : PlaintextPdfWriter {
         var count = 0
 
         for ((headerLine, wrappedLines) in entries) {
+            val fullEntryHeight = PDF_LINE_HEIGHT * (wrappedLines.size + 1)
+            if (shouldBreakBeforeEntry(y = y, fullEntryHeight = fullEntryHeight, maxY = maxY)) {
+                session.flushCurrentPage()
+                y = PDF_MARGIN_TOP
+            }
+
+            session.drawBoldLine(headerLine.take(PDF_MAX_CHARS_PER_LINE), y)
+            y += PDF_LINE_HEIGHT
+            for (line in wrappedLines) {
+                if (y + PDF_LINE_HEIGHT > maxY) {
+                    session.flushCurrentPage()
+                    y = PDF_MARGIN_TOP
+                }
+                session.drawBodyLine(line, y)
+                y += PDF_LINE_HEIGHT
+            }
+            y += PDF_MESSAGE_GAP
+            count++
+            onEntryWritten(count)
+        }
+
+        session.flushCurrentPage()
+        session.finishDocument()
+        return count
+    }
+
+    override suspend fun writePaginatedLinesSuspend(
+        title: String,
+        entries: Flow<Pair<String, List<String>>>,
+        outputStream: OutputStream,
+        onEntryWritten: (Int) -> Unit,
+    ): Int {
+        val session = StreamingPdfSession(outputStream)
+        session.writeDocumentPrologue()
+        session.drawBoldLine(title, PDF_MARGIN_TOP)
+        var y = PDF_MARGIN_TOP + PDF_LINE_HEIGHT * 2f
+        val maxY = PDF_PAGE_HEIGHT - PDF_MARGIN_BOTTOM
+        var count = 0
+
+        entries.collect { (headerLine, wrappedLines) ->
+            currentCoroutineContext().ensureActive()
             val fullEntryHeight = PDF_LINE_HEIGHT * (wrappedLines.size + 1)
             if (shouldBreakBeforeEntry(y = y, fullEntryHeight = fullEntryHeight, maxY = maxY)) {
                 session.flushCurrentPage()
@@ -364,6 +416,13 @@ object AndroidPdfDocumentWriter : PlaintextPdfWriter {
         outputStream: OutputStream,
         onEntryWritten: (Int) -> Unit,
     ): Int = StreamingPdfDocumentWriter.writePaginatedLines(title, entries, outputStream, onEntryWritten)
+
+    override suspend fun writePaginatedLinesSuspend(
+        title: String,
+        entries: Flow<Pair<String, List<String>>>,
+        outputStream: OutputStream,
+        onEntryWritten: (Int) -> Unit,
+    ): Int = StreamingPdfDocumentWriter.writePaginatedLinesSuspend(title, entries, outputStream, onEntryWritten)
 }
 
 class PlaintextMessageExporter(
@@ -383,17 +442,19 @@ class PlaintextMessageExporter(
         onProgress: ((PlaintextExportProgress) -> Unit)? = null,
     ): PlaintextExportResult {
         val filter = ConversationExportFilter.from(threadId, threadKey, addressNormalizer)
-        val messageSequence =
-            sequence {
-                for (sms in dataSource.smsMessages()) {
+        val messageFlow: Flow<SmsMessageRecord> =
+            flow {
+                dataSource.smsMessages().collect { sms ->
+                    currentCoroutineContext().ensureActive()
                     if (filter == null || filter.matchesSms(sms, dataSource)) {
-                        yield(sms)
+                        emit(sms)
                     }
                 }
                 if (includeVaultAndTrash) {
-                    for (hidden in dataSource.vaultTrashSmsMessages()) {
+                    dataSource.vaultTrashSmsMessages().collect { hidden ->
+                        currentCoroutineContext().ensureActive()
                         if (filter == null || filter.matchesVaultTrashSms(hidden)) {
-                            yield(
+                            emit(
                                 SmsMessageRecord(
                                     address = hidden.address,
                                     body = hidden.body,
@@ -411,10 +472,10 @@ class PlaintextMessageExporter(
 
         val count =
             when (format) {
-                PlaintextExportFormat.TXT -> writeTxt(messageSequence, outputStream, onProgress)
-                PlaintextExportFormat.CSV -> writeCsv(messageSequence, outputStream, onProgress)
-                PlaintextExportFormat.JSON -> writeJson(messageSequence, outputStream, onProgress)
-                PlaintextExportFormat.PDF -> writePdf(messageSequence, outputStream, onProgress)
+                PlaintextExportFormat.TXT -> writeTxt(messageFlow, outputStream, onProgress)
+                PlaintextExportFormat.CSV -> writeCsv(messageFlow, outputStream, onProgress)
+                PlaintextExportFormat.JSON -> writeJson(messageFlow, outputStream, onProgress)
+                PlaintextExportFormat.PDF -> writePdf(messageFlow, outputStream, onProgress)
             }
 
         return PlaintextExportResult(
@@ -515,7 +576,7 @@ class PlaintextMessageExporter(
     }
 
     private suspend fun writeTxt(
-        messages: Sequence<SmsMessageRecord>,
+        messages: Flow<SmsMessageRecord>,
         outputStream: OutputStream,
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
@@ -523,7 +584,7 @@ class PlaintextMessageExporter(
         BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
             writer.write("MySMSApp Plaintext Message Export (OTPs Redacted)\n")
             writer.write("=================================================\n\n")
-            for (msg in messages) {
+            messages.collect { msg ->
                 currentCoroutineContext().ensureActive()
                 val redactedBody = OtpRedactionFilter.redactOtps(msg.body)
                 val timestampIso = formatIsoTimestamp(msg.timestampEpochMs)
@@ -543,14 +604,14 @@ class PlaintextMessageExporter(
     }
 
     private suspend fun writeCsv(
-        messages: Sequence<SmsMessageRecord>,
+        messages: Flow<SmsMessageRecord>,
         outputStream: OutputStream,
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
         var count = 0
         BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
             writer.write("Timestamp,Direction,Sender,Category,Body\r\n")
-            for (msg in messages) {
+            messages.collect { msg ->
                 currentCoroutineContext().ensureActive()
                 val redactedBody = OtpRedactionFilter.redactOtps(msg.body)
                 val smsType = msg.smsType ?: if (msg.isIncoming) 1 else 2
@@ -576,7 +637,7 @@ class PlaintextMessageExporter(
     }
 
     private suspend fun writeJson(
-        messages: Sequence<SmsMessageRecord>,
+        messages: Flow<SmsMessageRecord>,
         outputStream: OutputStream,
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
@@ -584,7 +645,7 @@ class PlaintextMessageExporter(
         BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
             writer.write("{\"format\":\"mysmsapp_plaintext_v1\",\"otpRedacted\":true,\"messages\":[")
             var first = true
-            for (msg in messages) {
+            messages.collect { msg ->
                 currentCoroutineContext().ensureActive()
                 if (!first) {
                     writer.write(",")
@@ -614,14 +675,13 @@ class PlaintextMessageExporter(
     }
 
     private suspend fun writePdf(
-        messages: Sequence<SmsMessageRecord>,
+        messages: Flow<SmsMessageRecord>,
         outputStream: OutputStream,
         onProgress: ((PlaintextExportProgress) -> Unit)?,
     ): Int {
-        val ctx = currentCoroutineContext()
         val entries =
             messages.map { msg ->
-                ctx.ensureActive()
+                currentCoroutineContext().ensureActive()
                 val smsType = msg.smsType ?: if (msg.isIncoming) 1 else 2
                 val headerLine = "[${formatIsoTimestamp(msg.timestampEpochMs)}] [${directionLabel(smsType)}] ${msg.address}"
                 val redactedBody = OtpRedactionFilter.redactOtps(msg.body)
@@ -629,7 +689,7 @@ class PlaintextMessageExporter(
                 headerLine to wrappedLines
             }
         val count =
-            pdfWriter.writePaginatedLines(
+            pdfWriter.writePaginatedLinesSuspend(
                 title = "MySMSApp Plaintext Message Export (OTPs Redacted)",
                 entries = entries,
                 outputStream = outputStream,

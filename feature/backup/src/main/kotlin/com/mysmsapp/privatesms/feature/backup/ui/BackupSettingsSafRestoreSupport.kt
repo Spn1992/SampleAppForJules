@@ -147,6 +147,7 @@ internal fun BackupSettingsUiState.withSelectedArchiveUri(
 ): BackupSettingsUiState =
     copy(
         pendingRestoreConfirmation = null,
+        pendingRestorePreview = null,
         pendingRestoreUnlock =
             PendingRestoreUnlock(
                 archiveUriString = uriString,
@@ -166,6 +167,7 @@ internal fun BackupSettingsUiState.withSelectedArchiveBytes(
 ): BackupSettingsUiState =
     copy(
         pendingRestoreConfirmation = null,
+        pendingRestorePreview = null,
         pendingRestoreUnlock =
             PendingRestoreUnlock(
                 archiveUriString = null,
@@ -184,6 +186,7 @@ internal fun BackupSettingsUiState.withSelectedDriveArchive(archive: DriveRemote
         isLoadingDriveArchives = false,
         driveArchivePickerError = null,
         pendingRestoreConfirmation = null,
+        pendingRestorePreview = null,
         pendingRestoreUnlock =
             PendingRestoreUnlock(
                 driveFileId = archive.fileId,

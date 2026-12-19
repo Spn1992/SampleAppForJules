@@ -29,6 +29,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
 import java.util.UUID
@@ -173,7 +174,7 @@ class BackupOrchestrator
                     val existingBlobRefs = preScannedArchiveBlobs.existingBlobRefs
                     val safResult =
                         configRepository.openStreamingBackupSource(nowEpochMs).use { dataSource ->
-                            safStorage.writeStreamVerifyAndRotate(
+                            safStorage.writeStreamVerifyAndRotateSuspend(
                                 treeUri = safConfig.treeUri,
                                 passphrase = passphrase,
                                 recoveryKey = recoveryKey,
@@ -188,7 +189,7 @@ class BackupOrchestrator
                                 val ndjsonWriter = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
                                 val allowedSettings =
                                     if (contentSelection.includeSettings) {
-                                        BackupSettingsAllowlist.filterAllowed(dataSource.settings)
+                                        BackupSettingsAllowlist.filterAllowed(dataSource.loadSettings())
                                     } else {
                                         emptyMap()
                                     }
@@ -295,7 +296,7 @@ class BackupOrchestrator
                                 val smsFingerprintsByProviderId = HashMap<Long, String>(referencedSmsProviderIds.size)
                                 val mmsFingerprintsByProviderId = HashMap<Long, String>(referencedMmsProviderIds.size)
 
-                                for (sms in dataSource.smsMessages()) {
+                                dataSource.smsMessages().collect { sms ->
                                     val providerId = sms.providerMessageId
                                     val customFolderName = providerId?.let { dataSource.smsCustomFolderName(it) }
                                     if (providerId != null && providerId in referencedSmsProviderIds) {
@@ -310,7 +311,7 @@ class BackupOrchestrator
                                     smsCount++
                                 }
 
-                                for (mmsSource in dataSource.mmsMessages()) {
+                                dataSource.mmsMessages().collect { mmsSource ->
                                     val resolvedParts = ArrayList<MmsPartRecord>(mmsSource.parts.size)
                                     for (part in mmsSource.parts) {
                                         val streamOpener = part.openBinaryStream
@@ -385,7 +386,7 @@ class BackupOrchestrator
 
                                 if (contentSelection.includeRules) {
                                     var emittedScopedRules = false
-                                    for (scopedRule in dataSource.scopedSenderRules()) {
+                                    dataSource.scopedSenderRules().collect { scopedRule ->
                                         emittedScopedRules = true
                                         ndjsonWriter.writeRecord(
                                             NdjsonArchiveRecord.Rule(
@@ -403,21 +404,21 @@ class BackupOrchestrator
                                         senderRuleCount++
                                     }
                                     if (!emittedScopedRules) {
-                                        for (rule in dataSource.senderRules()) {
+                                        dataSource.senderRules().collect { rule ->
                                             ndjsonWriter.writeRecord(NdjsonArchiveRecord.Rule(rule))
                                             senderRuleCount++
                                         }
                                     }
-                                    for (blockRule in dataSource.blockRules()) {
+                                    dataSource.blockRules().collect { blockRule ->
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.BlockRule(blockRule))
                                     }
-                                    for (keywordRule in dataSource.keywordSortingRules()) {
+                                    dataSource.keywordSortingRules().collect { keywordRule ->
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.KeywordSortingRule(keywordRule))
                                     }
-                                    for (customFolder in dataSource.customFolders()) {
+                                    dataSource.customFolders().collect { customFolder ->
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.CustomFolder(customFolder))
                                     }
-                                    for (trustedSender in dataSource.trustedSenders()) {
+                                    dataSource.trustedSenders().collect { trustedSender ->
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.TrustedSender(trustedSender))
                                     }
                                 }
@@ -483,15 +484,15 @@ class BackupOrchestrator
                                         }
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.SingleMessageOverride(enriched))
                                 }
-                                for (triageState in dataSource.threadTriageStates()) {
+                                dataSource.threadTriageStates().collect { triageState ->
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.ThreadTriageState(triageState))
                                 }
-                                for (notificationPref in dataSource.conversationNotificationPreferences()) {
+                                dataSource.conversationNotificationPreferences().collect { notificationPref ->
                                     ndjsonWriter.writeRecord(
                                         NdjsonArchiveRecord.ConversationNotificationPreference(notificationPref),
                                     )
                                 }
-                                for (scheduledSms in dataSource.pendingScheduledSms()) {
+                                dataSource.pendingScheduledSms().collect { scheduledSms ->
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.PendingScheduledSms(scheduledSms))
                                 }
                                 for (savedOffer in savedOfferBookmarks) {
@@ -539,7 +540,7 @@ class BackupOrchestrator
                                     }
                                 }
                                 if (contentSelection.includeFinance) {
-                                    for (finance in dataSource.financeTransactions()) {
+                                    dataSource.financeTransactions().collect { finance ->
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.Finance(finance))
                                         financeRecordCount++
                                     }
@@ -581,10 +582,10 @@ class BackupOrchestrator
                                             }
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCategoryOverride(enriched))
                                     }
-                                    for (monthlyBudget in dataSource.passbookMonthlyBudgets()) {
+                                    dataSource.passbookMonthlyBudgets().collect { monthlyBudget ->
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookMonthlyBudget(monthlyBudget))
                                     }
-                                    for (manualCashExpense in dataSource.passbookManualCashExpenses()) {
+                                    dataSource.passbookManualCashExpenses().collect { manualCashExpense ->
                                         ndjsonWriter.writeRecord(
                                             NdjsonArchiveRecord.PassbookManualCashExpense(manualCashExpense),
                                         )

@@ -65,7 +65,7 @@ internal fun ensureSidecarBlobEncrypted(
 }
 
 @Suppress("LongParameterList")
-internal fun writeVaultAndTrashRecords(
+internal suspend fun writeVaultAndTrashRecords(
     dataSource: StreamingBackupDataSource,
     ndjsonWriter: BackupArchiveNdjsonCodec.NdjsonRecordWriter,
     blobIndex: SafBlobIndex,
@@ -77,11 +77,11 @@ internal fun writeVaultAndTrashRecords(
     var newlyEncrypted = 0
     var existingSkipped = 0
 
-    for (vaultSms in dataSource.vaultTrashSmsMessages()) {
+    dataSource.vaultTrashSmsMessages().collect { vaultSms ->
         ndjsonWriter.writeRecord(NdjsonArchiveRecord.VaultTrashSms(vaultSms))
     }
 
-    for (vaultMms in dataSource.vaultTrashMmsMessages()) {
+    dataSource.vaultTrashMmsMessages().collect { vaultMms ->
         val resolvedParts = ArrayList<ArchivedMmsPartRecord>(vaultMms.parts.size)
         for (part in vaultMms.parts) {
             val (partRecord, delta) =
@@ -102,11 +102,11 @@ internal fun writeVaultAndTrashRecords(
         )
     }
 
-    for (vaultedThread in dataSource.vaultedThreads()) {
+    dataSource.vaultedThreads().collect { vaultedThread ->
         ndjsonWriter.writeRecord(NdjsonArchiveRecord.VaultedThread(vaultedThread))
     }
 
-    for (tombstone in dataSource.suppressionTombstones()) {
+    dataSource.suppressionTombstones().collect { tombstone ->
         ndjsonWriter.writeRecord(NdjsonArchiveRecord.SuppressionTombstone(tombstone))
     }
 

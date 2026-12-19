@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextMessageExporter
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
@@ -107,6 +108,7 @@ class BackupSettingsViewModel
             options =
                 BackupSettingsViewModelOptions(
                     onScheduleUpdated = { schedule: BackupScheduleConfig -> scheduleApplier.apply(schedule) },
+                    requireRestorePreview = true,
                 ),
             safStorage = safStorage,
             driveSyncClient = driveSyncClient,
@@ -455,7 +457,15 @@ class BackupSettingsViewModel
             frequency: ScheduleFrequency,
             wifiOnlyForDriveMirror: Boolean,
             chargingOnly: Boolean? = null,
+            hourOfDay: Int? = null,
+            minute: Int? = null,
         ) {
+            if (hourOfDay != null) {
+                require(hourOfDay in 0..23) { "hourOfDay must be in 0..23, was $hourOfDay" }
+            }
+            if (minute != null) {
+                require(minute in 0..59) { "minute must be in 0..59, was $minute" }
+            }
             _uiState.update {
                 it.copy(
                     showScheduleDialog = false,
@@ -464,6 +474,8 @@ class BackupSettingsViewModel
                             frequency = frequency,
                             wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
                             chargingOnly = chargingOnly ?: it.scheduleConfig.chargingOnly,
+                            hourOfDay = hourOfDay ?: it.scheduleConfig.hourOfDay,
+                            minute = minute ?: it.scheduleConfig.minute,
                         ),
                 )
             }
@@ -476,6 +488,8 @@ class BackupSettingsViewModel
                                 frequency = frequency,
                                 wifiOnlyForDriveMirror = wifiOnlyForDriveMirror,
                                 chargingOnly = chargingOnly ?: current.chargingOnly,
+                                hourOfDay = hourOfDay ?: current.hourOfDay,
+                                minute = minute ?: current.minute,
                             )
                         configRepository.updateScheduleConfig(updated)
                         onScheduleUpdated(updated)
@@ -1011,6 +1025,7 @@ class BackupSettingsViewModel
             blobTreeUri: String? = null,
         ) {
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
+            clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
             _uiState.update { it.withSelectedArchiveUri(uriString, displayName, sizeBytes, blobTreeUri) }
         }
 
@@ -1039,6 +1054,7 @@ class BackupSettingsViewModel
         fun onSafArchiveSelected(entry: SafArchiveEntry) {
             val treeUri = _uiState.value.safRestorePickerTreeUri ?: _uiState.value.safFolder?.treeUri
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
+            clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
             if (treeUri != null) {
                 _uiState.update { it.withSelectedSafArchive(entry = entry, treeUri = treeUri) }
             } else {
@@ -1175,6 +1191,7 @@ class BackupSettingsViewModel
 
         fun onDriveArchiveSelected(archive: DriveRemoteArchive) {
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
+            clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
             _uiState.update { it.withSelectedDriveArchive(archive) }
         }
 
@@ -1183,6 +1200,7 @@ class BackupSettingsViewModel
             displayName: String = "archive.psmsbak",
         ) {
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
+            clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
             _uiState.update { it.withSelectedArchiveBytes(archiveBytes, displayName) }
         }
 
@@ -1293,6 +1311,8 @@ class BackupSettingsViewModel
                         policy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
                         clearUnlockPrompt = true,
                         blobTreeUri = pendingUnlock.blobTreeUri,
+                        requirePreview = options.requireRestorePreview,
+                        displayName = pendingUnlock.displayName,
                     ),
                 onFailure = { error ->
                     val message =
@@ -1396,6 +1416,7 @@ class BackupSettingsViewModel
                                 clearUnlockPrompt = request.clearUnlockPrompt,
                                 blobTreeUri = request.blobTreeUri,
                                 resources = resources,
+                                displayName = request.displayName,
                             )
                         keep = shouldKeep
                         updated
@@ -1412,14 +1433,102 @@ class BackupSettingsViewModel
             )
         }
 
+        fun onUpdateRestorePreviewSelection(selection: RestoreContentSelection) {
+            _uiState.update { state ->
+                val current = state.pendingRestorePreview ?: return@update state
+                val normalized =
+                    if (!selection.includeSms && selection.includeMmsAttachments) {
+                        selection.copy(includeMmsAttachments = false)
+                    } else {
+                        selection
+                    }
+                state.copy(pendingRestorePreview = current.copy(selection = normalized))
+            }
+        }
+
+        fun onUpdateRestorePreviewConflictPolicy(overwriteExisting: Boolean) {
+            _uiState.update { state ->
+                val current = state.pendingRestorePreview ?: return@update state
+                state.copy(pendingRestorePreview = current.copy(overwriteExistingConflicts = overwriteExisting))
+            }
+        }
+
+        fun onConfirmRestorePreview() {
+            val pending = _uiState.value.pendingRestorePreview ?: return
+            if (_uiState.value.isRestoring || !pending.selection.hasAnySelection) return
+            val policy =
+                if (pending.overwriteExistingConflicts) {
+                    ConflictResolutionPolicy.OVERWRITE_CONFIRMED
+                } else {
+                    ConflictResolutionPolicy.KEEP_EXISTING
+                }
+            _uiState.update {
+                it.copy(
+                    pendingRestorePreview = null,
+                    isRestoring = true,
+                    statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
+                )
+            }
+            viewModelScope.launch {
+                val activeSession = pending.restoreSession
+                if (activeSession != null) {
+                    val result =
+                        executePendingPreviewStreamingRestore(
+                            pending = pending,
+                            activeSession = activeSession,
+                            policy = policy,
+                            restoreManager = restoreManager,
+                            ioDispatcher = effectiveIoDispatcher,
+                        )
+                    _uiState.update { current -> result.applyTo(current, resources) }
+                } else {
+                    runStreamingRestore(
+                        request =
+                            StreamingRestoreRequest(
+                                archiveSource = pending.archiveSource,
+                                credential = pending.credential,
+                                policy = policy,
+                                expectedPlaintextSha256Hex = pending.verifiedPayloadSha256,
+                                clearUnlockPrompt = false,
+                                blobTreeUri = pending.blobTreeUri,
+                                requirePreview = false,
+                                contentSelection = pending.selection,
+                                displayName = pending.displayName,
+                            ),
+                        onFailure = ::applyRestorePreviewFailure,
+                    )
+                }
+            }
+        }
+
+        private fun applyRestorePreviewFailure(error: Exception) {
+            val message = sanitizeBackupErrorMessage(error.message, "Restore failed")
+            _uiState.update {
+                it.copy(
+                    isRestoring = false,
+                    statusMessage = message,
+                    statusKind = BackupStatusKind.ERROR,
+                    failedOperation = BackupRetryOperation.Restore,
+                )
+            }
+        }
+
+        fun onCancelRestorePreview() {
+            clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
+            _uiState.update { it.copy(pendingRestorePreview = null) }
+        }
+
         fun onCancelPendingRestore() {
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
-            _uiState.update { it.copy(pendingRestoreConfirmation = null) }
+            clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
+            _uiState.update { it.copy(pendingRestoreConfirmation = null, pendingRestorePreview = null) }
         }
 
         override fun onCleared() {
             authGate.revokeAll()
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
+            clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
             super.onCleared()
         }
 

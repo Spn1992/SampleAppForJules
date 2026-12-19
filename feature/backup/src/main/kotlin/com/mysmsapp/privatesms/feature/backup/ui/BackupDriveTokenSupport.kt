@@ -60,22 +60,14 @@ internal suspend fun resolveValidDriveAccessToken(
     val refreshToken = configRepository.getDriveRefreshToken()
     if (!refreshToken.isNullOrBlank() && driveOAuthClient.isSupportedInFlavor) {
         return when (val refreshed = driveOAuthClient.refreshAccessToken(refreshToken, nowEpochMs)) {
-            is DriveOAuthResult.Authorized -> {
-                val token = refreshed.token
-                configRepository.updateDriveOAuthTokens(
-                    accessToken = token.accessToken,
-                    refreshToken = token.refreshToken ?: refreshToken,
-                    expiresAtEpochMs = token.expiresAtEpochMs,
+            is DriveOAuthResult.Authorized ->
+                persistRefreshedDriveOAuthToken(
+                    configRepository = configRepository,
+                    driveStatus = driveStatus,
+                    existingRefreshToken = refreshToken,
+                    token = refreshed.token,
+                    nowEpochMs = nowEpochMs,
                 )
-                val updatedStatus =
-                    driveStatus.copy(
-                        grantedScopeMode = driveStatus.grantedScopeMode ?: driveStatus.scopeMode,
-                        tokenIssuedAtEpochMs = nowEpochMs,
-                        lastErrorType = DriveOAuthErrorType.NONE,
-                    )
-                configRepository.updateDriveSyncStatus(updatedStatus)
-                DriveTokenResolution.Valid(token.accessToken, updatedStatus)
-            }
             is DriveOAuthResult.Failed -> DriveTokenResolution.Failure(refreshed.errorType)
             is DriveOAuthResult.Cancelled -> DriveTokenResolution.Failure(DriveOAuthErrorType.INVALID_GRANT)
         }
@@ -88,6 +80,35 @@ internal suspend fun resolveValidDriveAccessToken(
             DriveOAuthErrorType.INVALID_GRANT
         }
     return DriveTokenResolution.Failure(missingTokenError)
+}
+
+private suspend fun persistRefreshedDriveOAuthToken(
+    configRepository: BackupConfigRepository,
+    driveStatus: DriveSyncStatus,
+    existingRefreshToken: String,
+    token: com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthToken,
+    nowEpochMs: Long,
+): DriveTokenResolution.Valid {
+    val rotatedRefreshToken = token.refreshToken?.takeIf { it.isNotBlank() }
+    val refreshTokenRotated = rotatedRefreshToken != null && rotatedRefreshToken != existingRefreshToken
+    configRepository.updateDriveOAuthTokens(
+        accessToken = token.accessToken,
+        refreshToken = rotatedRefreshToken ?: existingRefreshToken,
+        expiresAtEpochMs = token.expiresAtEpochMs,
+    )
+    val updatedStatus =
+        driveStatus.copy(
+            grantedScopeMode = driveStatus.grantedScopeMode ?: driveStatus.scopeMode,
+            tokenIssuedAtEpochMs =
+                if (refreshTokenRotated) {
+                    nowEpochMs
+                } else {
+                    driveStatus.tokenIssuedAtEpochMs ?: nowEpochMs
+                },
+            lastErrorType = DriveOAuthErrorType.NONE,
+        )
+    configRepository.updateDriveSyncStatus(updatedStatus)
+    return DriveTokenResolution.Valid(token.accessToken, updatedStatus)
 }
 
 internal fun formatDriveAuthErrorMessage(

@@ -185,4 +185,22 @@
     <string name="backup_auth_biometric_required_for_finance">Biometric or device screen lock is required while Finance Passbook lock is enabled.</string>
     <string name="backup_auth_incorrect_vault_pin">Incorrect Vault PIN. Try again.</string>
     <string name="backup_auth_verify_before_setting_pin">Verify with biometrics or device lock before setting a Vault PIN.</string>
+    <string name="backup_restore_preview_title">Review backup contents</string>
+    <string name="backup_restore_preview_subtitle">Choose which datasets to restore from %1$s. Existing local items in unchecked categories will not be modified.</string>
+    <string name="backup_restore_preview_sms_title">Messages (SMS &amp; MMS)</string>
+    <string name="backup_restore_preview_attachments_title">MMS media attachments</string>
+    <string name="backup_restore_preview_rules_title">Rules &amp; custom folders</string>
+    <string name="backup_restore_preview_reminders_title">Reminders</string>
+    <string name="backup_restore_preview_finance_title">Finance &amp; Passbook</string>
+    <string name="backup_restore_preview_settings_title">App settings</string>
+    <string name="backup_restore_preview_item_count">%1$d in backup</string>
+    <string name="backup_restore_preview_empty_count">None in backup</string>
+    <string name="backup_restore_preview_conflicts_header">%1$d conflicting message(s) found on this device</string>
+    <string name="backup_restore_preview_conflict_keep">Keep existing messages</string>
+    <string name="backup_restore_preview_conflict_overwrite">Overwrite with backup</string>
+    <string name="backup_restore_preview_confirm_btn">Restore selected</string>
+    <string name="backup_restore_preview_cancel_btn">Cancel</string>
+    <string name="backup_schedule_time_label">Backup time</string>
+    <string name="backup_schedule_time_picker_title">Choose backup time</string>
+    <string name="backup_schedule_time_picker_confirm">Set time</string>
 </resources>

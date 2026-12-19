@@ -729,6 +729,84 @@ class SafBackupStorage(
         )
     }
 
+    /**
+     * Suspending counterpart to [writeStreamVerifyAndRotate] allowing callers to collect
+     * `Flow`/suspending backup sources without nested `runBlocking`.
+     */
+    @Suppress("LongParameterList")
+    suspend fun writeStreamVerifyAndRotateSuspend(
+        treeUri: String,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+        argon2Config: Argon2idConfig = Argon2idConfig(),
+        backupId: UUID = UUID.randomUUID(),
+        keepLastN: Int,
+        nowEpochMs: Long,
+        blobIndex: SafBlobIndex? = null,
+        preScannedArchiveBlobs: RetainedArchiveBlobScan? = null,
+        newArchiveReferencedBlobShasProvider: (() -> Set<String>)? = null,
+        writePlaintextNdjson: suspend (OutputStream) -> Unit,
+    ): SafWriteAndVerifyResult {
+        require(keepLastN >= 1) { "keepLastN must be at least 1" }
+        if (!gateway.hasWritePermission(treeUri)) {
+            logger.error("saf_backup_permission_missing")
+            throw SecurityException(SafStorageErrorMessages.FOLDER_ACCESS_EXPIRED)
+        }
+
+        val formattedTime = timestampFormatter.format(Instant.ofEpochMilli(nowEpochMs))
+        val fileName = "sms-backup-$formattedTime-$nowEpochMs.psmsbak"
+        var writtenEntry: SafArchiveEntry? = null
+        val store = createArchiveBackupStore(treeUri, fileName, nowEpochMs, { writtenEntry }, { writtenEntry = it })
+
+        val summary =
+            try {
+                streamingEngine.createAndVerifyBackupSuspend(
+                    destinationStore = store,
+                    passphrase = passphrase.copyOf(),
+                    recoveryKey = recoveryKey,
+                    argon2Config = argon2Config,
+                    backupId = backupId,
+                    createdAtEpochMillis = nowEpochMs,
+                    writePlaintext = writePlaintextNdjson,
+                )
+            } catch (e: Exception) {
+                gateway.deleteArchive(treeUri, writtenEntry?.uriString ?: fileName)
+                logger.error("saf_backup_verification_failed")
+                throw e
+            }
+
+        val finalizedEntry =
+            writtenEntry
+                ?: gateway.listArchives(treeUri).firstOrNull { it.name == fileName }
+                ?: throw IOException(SafStorageErrorMessages.UNABLE_TO_VERIFY_BACKUP_FILE)
+
+        val rotatedCount = rotateStaleArchives(treeUri, keepLastN)
+        val retainedArchives = gateway.listArchives(treeUri)
+        val (prunedBlobCount, confirmedReferencedShas) =
+            markAndSweepSidecarBlobs(
+                treeUri = treeUri,
+                retainedArchives = retainedArchives,
+                finalizedArchiveUri = finalizedEntry.uriString,
+                passphrase = passphrase,
+                recoveryKey = recoveryKey,
+                blobIndex = blobIndex,
+                preScannedArchiveBlobs = preScannedArchiveBlobs,
+                newArchiveReferencedBlobShas = newArchiveReferencedBlobShasProvider?.invoke(),
+            )
+
+        logBackupVerifiedAndRotated(finalizedEntry.sizeBytes, rotatedCount, retainedArchives.size, prunedBlobCount)
+
+        return SafWriteAndVerifyResult(
+            writtenEntry = finalizedEntry,
+            verifiedPayloadSha256 = summary.plaintextSha256Hex,
+            rotatedOutCount = rotatedCount,
+            retainedArchiveCount = retainedArchives.size,
+            prunedBlobCount = prunedBlobCount,
+            confirmedReferencedBlobShas = confirmedReferencedShas,
+            streamingSummary = summary,
+        )
+    }
+
     private fun logBackupVerifiedAndRotated(
         sizeBytes: Long,
         rotatedCount: Int,

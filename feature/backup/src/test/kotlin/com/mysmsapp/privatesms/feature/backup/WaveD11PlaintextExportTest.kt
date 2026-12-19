@@ -9,6 +9,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -46,17 +49,17 @@ class WaveD11PlaintextExportTest {
         object : StreamingBackupDataSource {
             override val createdAtEpochMs: Long = 1_766_000_000_000L
 
-            override fun smsMessages(): Sequence<SmsMessageRecord> =
-                sequence {
+            override fun smsMessages(): Flow<SmsMessageRecord> =
+                flow {
                     sms.forEachIndexed { idx, record ->
                         onSmsYielded?.invoke(idx + 1)
-                        yield(record)
+                        emit(record)
                     }
                 }
 
             override fun smsThreadId(providerMessageId: Long): Long? = threadIdBySmsId[providerMessageId]
 
-            override fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> = vaultTrash.asSequence()
+            override fun vaultTrashSmsMessages(): Flow<VaultTrashSmsRecord> = vaultTrash.asFlow()
         }
 
     @Test

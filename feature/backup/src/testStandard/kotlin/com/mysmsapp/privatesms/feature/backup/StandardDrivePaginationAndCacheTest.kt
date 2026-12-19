@@ -1,7 +1,10 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.DriveDeleteAllOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.OkHttpGoogleDriveSyncClient
 import kotlinx.coroutines.test.runTest
@@ -11,9 +14,11 @@ import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.IOException
 
 class StandardDrivePaginationAndCacheTest {
     private lateinit var server: MockWebServer
@@ -109,5 +114,229 @@ class StandardDrivePaginationAndCacheTest {
             }
 
             assertEquals(8, server.requestCount)
+        }
+
+    @Test
+    fun listRemoteArchives_paginatesAcrossNextPageToken_andSortsDescending() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+
+            val nonArchiveNoise =
+                (1..105).joinToString(",") { i ->
+                    """{"id": "noise_$i", "name": "notes_$i.txt", "createdTime": "2026-01-01T00:00:00Z", "size": "12"}"""
+                }
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_arch", "name": "PrivateSMS Backups"}]}"""),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"nextPageToken": "arch_p2", "files": [$nonArchiveNoise, {"id": "a_old", "name": "backup_old.psmsbak", "createdTime": "2026-01-02T00:00:00Z", "size": "100"}]}""",
+                ),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"files": [{"id": "a_new", "name": "backup_new.psmsbak", "createdTime": "2026-01-05T00:00:00Z", "size": "200"}]}""",
+                ),
+            )
+
+            val outcome = client.listRemoteArchives("ya29.arch-pages", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            assertTrue(outcome is DriveArchiveListOutcome.Success)
+            val archives = (outcome as DriveArchiveListOutcome.Success).archives
+            assertEquals(listOf("a_new", "a_old"), archives.map { it.fileId })
+
+            server.takeRequest()
+            val p1Req = server.takeRequest()
+            assertTrue(p1Req.path!!.contains("pageSize=1000"))
+            assertTrue(p1Req.path!!.contains("nextPageToken"))
+            val p2Req = server.takeRequest()
+            assertTrue(p2Req.path!!.contains("pageToken=arch_p2"))
+        }
+
+    @Test
+    fun listRemoteArchives_failsClosedOnMidPaginationHttpError_andEvictsFolderCacheOn404() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_evict", "name": "PrivateSMS Backups"}]}"""),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"nextPageToken": "p2_fail", "files": [{"id": "a1", "name": "b1.psmsbak", "createdTime": "2026-01-02T00:00:00Z", "size": "10"}]}""",
+                ),
+            )
+            server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error": {"message": "Not Found"}}"""))
+            // Second call must re-query root folder because 404 evicted cache.
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_evict_2", "name": "PrivateSMS Backups"}]}"""),
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+
+            val failed = client.listRemoteArchives("ya29.mid-fail", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            assertTrue(failed is DriveArchiveListOutcome.Failure)
+            assertEquals("archive_list_http_404", (failed as DriveArchiveListOutcome.Failure).diagnosticCode)
+
+            val retried = client.listRemoteArchives("ya29.mid-fail", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            assertTrue(retried is DriveArchiveListOutcome.Success)
+            assertEquals(5, server.requestCount)
+        }
+
+    @Test
+    fun listRemoteArchives_failsClosedOnRepeatedNextPageTokenCycle() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_cyc", "name": "PrivateSMS Backups"}]}"""))
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"nextPageToken": "loop_tok", "files": [{"id": "a1", "name": "b1.psmsbak", "createdTime": "2026-01-02T00:00:00Z"}]}""",
+                ),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"nextPageToken": "loop_tok", "files": [{"id": "a2", "name": "b2.psmsbak", "createdTime": "2026-01-01T00:00:00Z"}]}""",
+                ),
+            )
+
+            val outcome = client.listRemoteArchives("ya29.cycle", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            assertTrue(outcome is DriveArchiveListOutcome.Failure)
+            assertEquals("archive_list_pagination_cycle", (outcome as DriveArchiveListOutcome.Failure).diagnosticCode)
+        }
+
+    @Test
+    fun uploadEncryptedArchiveStream_rotatesOlderArchivesAcrossMultiplePages() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+
+            val archivePayload = "PSMSBK01encrypted-archive-payload".toByteArray()
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_rot", "name": "PrivateSMS Backups"}]}"""))
+            // Resumable upload init + upload PUT
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Location", server.url("/upload/session/rot-1").toString()),
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "a3", "name": "b3.psmsbak"}"""))
+            // Rotation paginated listing: page 1 has a3, a2; page 2 has a1 (keepLastN=2 -> delete a1)
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"nextPageToken": "rot_p2", "files": [
+                        {"id": "a3", "name": "b3.psmsbak", "createdTime": "2026-01-03T00:00:00Z"},
+                        {"id": "a2", "name": "b2.psmsbak", "createdTime": "2026-01-02T00:00:00Z"}
+                    ]}""",
+                ),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """{"files": [{"id": "a1", "name": "b1.psmsbak", "createdTime": "2026-01-01T00:00:00Z"}]}""",
+                ),
+            )
+            // Delete a1
+            server.enqueue(MockResponse().setResponseCode(204))
+
+            val outcome =
+                client.uploadEncryptedArchiveStream(
+                    accessToken = "ya29.rot",
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    fileName = "b3.psmsbak",
+                    archiveSizeBytes = archivePayload.size.toLong(),
+                    openArchiveStream = { ByteArrayInputStream(archivePayload) },
+                    keepLastN = 2,
+                )
+            assertTrue(outcome is DriveUploadOutcome.Success)
+            assertEquals(1, (outcome as DriveUploadOutcome.Success).rotatedOutCount)
+
+            val requests = List(server.requestCount) { server.takeRequest() }
+            assertTrue(requests.any { it.method == "DELETE" && it.path!!.endsWith("/drive/v3/files/a1") })
+        }
+
+    @Test
+    fun incompleteBlobListing_failsClosedAcrossListPruneAndDeleteAll() =
+        runTest {
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                )
+            val sha1 = "%064x".format(1)
+
+            // 1) listRemoteBlobs throws IOException when page 2 fails (HTTP 500)
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_inc", "name": "PrivateSMS Backups"}]}"""))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blobs_inc", "name": "blobs"}]}"""))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(
+                        200,
+                    ).setBody("""{"nextPageToken": "bp2", "files": [{"id": "b1", "name": "$sha1.psmsblob"}]}"""),
+            )
+            server.enqueue(MockResponse().setResponseCode(500).setBody("internal error"))
+
+            try {
+                client.listRemoteBlobs("ya29.inc-blobs", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                fail("Expected IOException when blob listing is incomplete")
+            } catch (_: IOException) {
+                // expected
+            }
+
+            // 2) pruneUnreferencedBlobs aborts with 0 deletions on repeated nextPageToken cycle
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(
+                        200,
+                    ).setBody("""{"nextPageToken": "cyc", "files": [{"id": "b1", "name": "$sha1.psmsblob"}]}"""),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(
+                        200,
+                    ).setBody("""{"nextPageToken": "cyc", "files": [{"id": "b1", "name": "$sha1.psmsblob"}]}"""),
+            )
+            val pruned =
+                client.pruneUnreferencedBlobs(
+                    accessToken = "ya29.inc-blobs",
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    referencedBlobShas = emptySet(),
+                )
+            assertEquals(0, pruned)
+
+            // 3) deleteAllRemoteBackups returns Failure when blob listing is incomplete
+            // Archives listing returns empty
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
+            // Blob listing page 1 succeeds, page 2 fails
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(
+                        200,
+                    ).setBody("""{"nextPageToken": "del_p2", "files": [{"id": "b1", "name": "$sha1.psmsblob"}]}"""),
+            )
+            server.enqueue(MockResponse().setResponseCode(503).setBody("unavailable"))
+
+            val deleteAllOutcome =
+                client.deleteAllRemoteBackups("ya29.inc-blobs", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+            assertTrue(deleteAllOutcome is DriveDeleteAllOutcome.Failure)
+            val failure = deleteAllOutcome as DriveDeleteAllOutcome.Failure
+            assertEquals(DriveOAuthErrorType.NETWORK_UNAVAILABLE, failure.errorType)
+            assertEquals("delete_all_incomplete_blob_list", failure.diagnosticCode)
         }
 }

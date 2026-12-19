@@ -69,6 +69,8 @@ import com.mysmsapp.privatesms.feature.backup.ui.formatDriveArchiveMetadata
 import com.mysmsapp.privatesms.feature.backup.ui.formatSafMetadata
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -614,7 +616,7 @@ class WaveAK5BackupSecurityUxTest {
         private val smsMessages: List<SmsMessageRecord>,
         override val createdAtEpochMs: Long = 1_764_900_000_000L,
     ) : StreamingBackupDataSource {
-        override fun smsMessages(): Sequence<SmsMessageRecord> = smsMessages.asSequence()
+        override fun smsMessages(): Flow<SmsMessageRecord> = smsMessages.asFlow()
 
         override fun close() = Unit
     }
