@@ -182,6 +182,35 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
     }
 
     @Test
+    fun vaultAndRecycleBinScreen_loadingState_matchesApprovedStitchDesignAndCapturesScreenshot() {
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    VaultAndRecycleBinScreen(
+                        inventory = null,
+                        isLoading = true,
+                        onNavigateBack = {},
+                        onManageVaultClick = {},
+                        onReviewRecycleBinClick = {},
+                        onEmptyRecycleBinClick = {},
+                        onRestoreOrBackupBeforeSwitchingClick = {},
+                        onCheckDefaultSmsStatusClick = {},
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Vault & Recycle Bin").assertIsDisplayed()
+        composeRule.onNodeWithText("Zero cleartext in system SMS storage").assertIsDisplayed()
+        composeRule.onNodeWithTag("private_vault_loading_placeholder").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_loading_placeholder").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("vault_recycle_bin_screen").captureRoboImage(
+            file = File("src/test/screenshots/vault_recycle_bin_loading_screen.png"),
+        )
+    }
+
+    @Test
     fun guidedDefaultSmsOffboardingFlow_displaysCountsAndRematerializesChosenChatsBeforePickerLaunch() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val provider = UiTestTelephonyProvider()

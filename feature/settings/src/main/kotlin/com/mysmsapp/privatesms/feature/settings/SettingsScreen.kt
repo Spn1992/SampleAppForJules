@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -200,7 +199,7 @@ fun LostDefaultSmsBanner(
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.LOST_ROLE_BANNER)
                 .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.errorContainer,
     ) {
         Column(
@@ -761,16 +760,19 @@ fun SettingsScreen(
             )
         },
         topBar = {
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (onBackClick != null) {
                         IconButton(
                             onClick = onBackClick,
@@ -790,7 +792,9 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                OfflinePrivateBadge()
+                Box(modifier = Modifier.align(Alignment.CenterVertically)) {
+                    OfflinePrivateBadge()
+                }
             }
         },
     ) { innerPadding ->
@@ -845,7 +849,7 @@ fun SettingsScreen(
                     if (!uiState.isSmsRoleHeld && uiState.showRestrictedUnlockGuide) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = MaterialTheme.shapes.large,
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                         ) {
                             Column(
@@ -929,7 +933,7 @@ fun SettingsScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .testTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(
@@ -1089,7 +1093,7 @@ fun SettingsScreen(
                     val openAppLock = requireNotNull(onOpenAppLockClick)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(
@@ -1134,7 +1138,7 @@ fun SettingsScreen(
                     val openVaultAndBin = requireNotNull(onOpenVaultAndRecycleBinClick)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(
@@ -1194,7 +1198,7 @@ fun SettingsScreen(
                     val openBackup = requireNotNull(onOpenBackupClick)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(
@@ -1315,7 +1319,7 @@ fun SettingsScreen(
                 if (visibility.showInstallSummary) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
                         Column(
@@ -1506,7 +1510,7 @@ private fun SettingsAppearanceCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainer,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
     ) {
@@ -1620,7 +1624,7 @@ private fun SettingsDefaultSmsRoleCard(
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD)
                 .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color =
             if (uiState.isSmsRoleHeld) {
                 MaterialTheme.colorScheme.surfaceContainerLow

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AccountBalance
@@ -86,7 +85,7 @@ internal fun SettingsDefaultInboxTabCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_DEFAULT_TAB_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -142,7 +141,7 @@ internal fun SettingsContactsCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_CONTACTS_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -233,7 +232,7 @@ internal fun SettingsHelpAndSupportCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_HELP_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -360,7 +359,7 @@ internal fun SettingsNotificationsCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -381,16 +380,16 @@ internal fun SettingsNotificationsCard(
                 )
             }
 
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.align(Alignment.CenterVertically),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(
@@ -457,7 +456,7 @@ internal fun SettingsNotificationsCard(
                             Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 52.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(MaterialTheme.shapes.small)
                                 .clickable(role = Role.Button, onClick = { onOpenChannelSettings(channel.channelId) })
                                 .padding(horizontal = 4.dp, vertical = 6.dp)
                                 .testTag(SettingsTestTags.notificationChannelRow(channel.channelId))
@@ -539,7 +538,7 @@ internal fun SettingsAutoDeleteCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_AUTO_DELETE_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -660,7 +659,7 @@ internal fun SettingsSmartSortingCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(

@@ -15,11 +15,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
@@ -48,6 +50,14 @@ enum class VaultSettingsDestination {
     PRIVATE_VAULT,
     RECYCLE_BIN,
     DEFAULT_SMS_OFFBOARDING,
+}
+
+sealed interface VaultLoadState<out T> {
+    data object Loading : VaultLoadState<Nothing>
+
+    data class Ready<out T>(
+        val data: T,
+    ) : VaultLoadState<T>
 }
 
 /**
@@ -102,6 +112,12 @@ fun VaultAndRecycleBinStatefulRoute(
     val pinSetupRequiresAuthMsg = stringResource(R.string.vault_pin_setup_requires_auth)
     val pinStorageReadErrorMsg = stringResource(R.string.vault_pin_storage_read_error)
     val lockedPurgeRequiresUnlockMsg = stringResource(R.string.bin_locked_purge_requires_unlock)
+    val defaultSmsActiveMsg = stringResource(R.string.vault_status_default_sms_active)
+    val defaultSmsInactiveMsg = stringResource(R.string.vault_status_default_sms_inactive)
+    val conversationRestoredMsg = stringResource(R.string.vault_status_conversation_restored)
+    val movedToBinMsg = stringResource(R.string.vault_status_moved_to_bin)
+    val restoredToSmsMsg = stringResource(R.string.bin_status_restored_to_sms)
+    val restoredToVaultMsg = stringResource(R.string.bin_status_restored_to_vault)
 
     val biometricLockedFlow =
         remember(authSessionManager) {
@@ -111,29 +127,40 @@ fun VaultAndRecycleBinStatefulRoute(
         remember(stateMachine, biometricLockedFlow) {
             stateMachine.observeInventory(biometricLockedFlow)
         }
-    val inventoryState by inventoryFlow.collectAsStateWithLifecycle(initialValue = null)
-    val inventory =
-        inventoryState
-            ?: VaultTrashInventory(
-                vaultConversationCount = 0,
-                vaultMessageCount = 0,
-                vaultMmsPhotoCount = 0,
-                isVaultBiometricLocked = !isVaultUnlocked,
-                recycleBinMessageCount = 0,
-                recycleBinMmsCount = 0,
-                recycleBinLeadItemTitle = null,
-                hiddenThreads = emptyList(),
-            )
+    val inventoryLoadState: VaultLoadState<VaultTrashInventory> by
+        remember(inventoryFlow) {
+            inventoryFlow.map<VaultTrashInventory, VaultLoadState<VaultTrashInventory>> {
+                VaultLoadState.Ready(it)
+            }
+        }.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
+    val inventory = (inventoryLoadState as? VaultLoadState.Ready)?.data
+    val isInventoryLoading = inventoryLoadState is VaultLoadState.Loading
+
     val vaultEntitiesFlow =
         remember(dao) {
             dao.observeMessagesByState(MessageStorageState.VAULT_OWNED)
         }
-    val vaultEntities by vaultEntitiesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val vaultEntitiesLoadState: VaultLoadState<List<MessageMetaEntity>> by
+        remember(vaultEntitiesFlow) {
+            vaultEntitiesFlow.map<List<MessageMetaEntity>, VaultLoadState<List<MessageMetaEntity>>> {
+                VaultLoadState.Ready(it)
+            }
+        }.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
+    val vaultEntities = (vaultEntitiesLoadState as? VaultLoadState.Ready)?.data.orEmpty()
+    val isVaultEntitiesLoading = vaultEntitiesLoadState is VaultLoadState.Loading
+
     val trashEntitiesFlow =
         remember(dao) {
             dao.observeMessagesByState(MessageStorageState.TRASH_OWNED)
         }
-    val trashEntities by trashEntitiesFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    val trashEntitiesLoadState: VaultLoadState<List<MessageMetaEntity>> by
+        remember(trashEntitiesFlow) {
+            trashEntitiesFlow.map<List<MessageMetaEntity>, VaultLoadState<List<MessageMetaEntity>>> {
+                VaultLoadState.Ready(it)
+            }
+        }.collectAsStateWithLifecycle(initialValue = VaultLoadState.Loading)
+    val trashEntities = (trashEntitiesLoadState as? VaultLoadState.Ready)?.data.orEmpty()
+    val isTrashEntitiesLoading = trashEntitiesLoadState is VaultLoadState.Loading
 
     // Auto-lock immediately when host lifecycle enters ON_STOP; re-check timeout on ON_RESUME.
     DisposableEffect(lifecycleOwner, authSessionManager) {
@@ -187,7 +214,7 @@ fun VaultAndRecycleBinStatefulRoute(
     fun canOpenEnterPinSheetWhileLocked(): Boolean = isPinConfigured && !hasPinStorageReadError
 
     fun hasExistingProtectedVaultItemsFromObservedState(): Boolean {
-        val currentInventory = inventoryState ?: return true
+        val currentInventory = inventory ?: return true
         return currentInventory.vaultConversationCount > 0 ||
             currentInventory.vaultMessageCount > 0 ||
             currentInventory.hiddenThreads.any {
@@ -412,6 +439,7 @@ fun VaultAndRecycleBinStatefulRoute(
         VaultSettingsDestination.HUB -> {
             VaultAndRecycleBinScreen(
                 inventory = inventory,
+                isLoading = isInventoryLoading,
                 statusMessage = statusBanner,
                 onNavigateBack = onNavigateUpFromHub,
                 onManageVaultClick = {
@@ -439,9 +467,9 @@ fun VaultAndRecycleBinStatefulRoute(
                     val state = roleController.refreshRoleState()
                     statusBanner =
                         if (state.isDefaultSmsApp) {
-                            "Default SMS status: Active (${state.ourPackageName})"
+                            defaultSmsActiveMsg
                         } else {
-                            "Default SMS status: Inactive (sync paused until re-enabled)"
+                            defaultSmsInactiveMsg
                         }
                 },
                 modifier = modifier,
@@ -452,6 +480,7 @@ fun VaultAndRecycleBinStatefulRoute(
             PrivateVaultManagementScreen(
                 isUnlocked = isVaultUnlocked,
                 vaultMessages = if (isVaultUnlocked) vaultEntities.map { it.toDomainModel() } else emptyList(),
+                isLoading = isVaultEntitiesLoading,
                 onNavigateBack = {
                     authSessionManager.onVaultUserInteraction()
                     setPinSheetVisible(false)
@@ -466,7 +495,7 @@ fun VaultAndRecycleBinStatefulRoute(
                     if (authSessionManager.isUnlocked.value) {
                         scope.launch {
                             stateMachine.unvaultToInbox(listOf(id))
-                            statusBanner = "Conversation restored to Android SMS storage."
+                            statusBanner = conversationRestoredMsg
                         }
                     }
                 },
@@ -475,7 +504,7 @@ fun VaultAndRecycleBinStatefulRoute(
                     if (authSessionManager.isUnlocked.value) {
                         scope.launch {
                             stateMachine.moveToTrash(listOf(id))
-                            statusBanner = "Moved private message to encrypted Recycle Bin."
+                            statusBanner = movedToBinMsg
                         }
                     }
                 },
@@ -515,6 +544,7 @@ fun VaultAndRecycleBinStatefulRoute(
             RecycleBinReviewScreen(
                 trashedMessages = visibleTrashMessages,
                 nowMillis = clockMillis(),
+                isLoading = isTrashEntitiesLoading,
                 onNavigateBack = {
                     authSessionManager.onVaultUserInteraction()
                     setPinSheetVisible(false)
@@ -535,7 +565,7 @@ fun VaultAndRecycleBinStatefulRoute(
                                 destinationOverride = MessageStorageState.PROVIDER_BACKED,
                                 allowVaultToCleartext = isVaultOrigin && authSessionManager.isUnlocked.value,
                             )
-                            statusBanner = "Message restored to Android SMS storage."
+                            statusBanner = restoredToSmsMsg
                         }
                     }
                 },
@@ -543,7 +573,7 @@ fun VaultAndRecycleBinStatefulRoute(
                     authSessionManager.onVaultUserInteraction()
                     scope.launch {
                         stateMachine.restoreFromTrash(listOf(id), MessageStorageState.VAULT_OWNED)
-                        statusBanner = "Message restored to Private Vault."
+                        statusBanner = restoredToVaultMsg
                     }
                 },
                 onEmptyBinClick = {
@@ -586,6 +616,7 @@ fun VaultAndRecycleBinStatefulRoute(
         VaultSettingsDestination.DEFAULT_SMS_OFFBOARDING -> {
             DefaultSmsOffboardingScreen(
                 inventory = inventory,
+                isLoading = isInventoryLoading,
                 onNavigateBack = {
                     authSessionManager.onVaultUserInteraction()
                     setPinSheetVisible(false)
@@ -598,8 +629,9 @@ fun VaultAndRecycleBinStatefulRoute(
                 },
                 onRestoreSelectedAndLaunchSystemPicker = { selectedKeys ->
                     authSessionManager.onVaultUserInteraction()
+                    val currentHiddenThreads = inventory?.hiddenThreads.orEmpty()
                     val selectedSummaries =
-                        inventory.hiddenThreads.filter { summary ->
+                        currentHiddenThreads.filter { summary ->
                             HiddenThreadSelectionKey(summary.threadId, summary.storageState) in selectedKeys
                         }
                     val includesVaultKeys =
@@ -611,8 +643,24 @@ fun VaultAndRecycleBinStatefulRoute(
                     } else {
                         scope.launch {
                             val outcome = stateMachine.restoreHiddenThreadsForOffboarding(selectedKeys)
+                            val restoredMessagesLabel =
+                                context.resources.getQuantityString(
+                                    R.plurals.offboarding_restored_hidden_messages_count,
+                                    outcome.restoredMessageCount,
+                                    outcome.restoredMessageCount,
+                                )
+                            val restoredAttachmentsLabel =
+                                context.resources.getQuantityString(
+                                    R.plurals.offboarding_thread_attachments_count,
+                                    outcome.restoredMmsAttachmentCount,
+                                    outcome.restoredMmsAttachmentCount,
+                                )
                             statusBanner =
-                                "Restored ${outcome.restoredMessageCount} hidden messages (${outcome.restoredMmsAttachmentCount} attachments) to Android SMS storage."
+                                context.resources.getString(
+                                    R.string.offboarding_status_restored_format,
+                                    restoredMessagesLabel,
+                                    restoredAttachmentsLabel,
+                                )
                             destination = VaultSettingsDestination.HUB
                             onLaunchSystemDefaultSmsPicker()
                         }
@@ -645,7 +693,7 @@ fun VaultAndRecycleBinStatefulRoute(
 
     val confirmSource = pendingEmptyBinSource
     if (confirmSource != null) {
-        val totalTrashCount = maxOf(trashEntities.size, inventory.recycleBinMessageCount)
+        val totalTrashCount = maxOf(trashEntities.size, inventory?.recycleBinMessageCount ?: 0)
         val nonVaultCount =
             trashEntities.count {
                 it.originBeforeTrash != MessageStorageState.VAULT_OWNED
@@ -657,23 +705,30 @@ fun VaultAndRecycleBinStatefulRoute(
                 trashEntities.size - nonVaultCount
             }
         val impactSummary =
-            when {
-                !isVaultUnlocked && lockedVaultCount > 0 && nonVaultCount == 1 ->
-                    stringResource(
-                        R.string.recycle_bin_empty_confirm_body_locked_partial_singular,
+            if (!isVaultUnlocked && lockedVaultCount > 0 && nonVaultCount > 0) {
+                val standardLabel =
+                    pluralStringResource(
+                        R.plurals.recycle_bin_standard_trashed_messages_count,
                         nonVaultCount,
+                        nonVaultCount,
+                    )
+                val lockedLabel =
+                    pluralStringResource(
+                        R.plurals.recycle_bin_locked_private_items_count,
+                        lockedVaultCount,
                         lockedVaultCount,
                     )
-                !isVaultUnlocked && lockedVaultCount > 0 && nonVaultCount > 1 ->
-                    stringResource(
-                        R.string.recycle_bin_empty_confirm_body_locked_partial_plural,
-                        nonVaultCount,
-                        lockedVaultCount,
-                    )
-                totalTrashCount == 1 ->
-                    stringResource(R.string.recycle_bin_empty_confirm_body_singular)
-                else ->
-                    stringResource(R.string.recycle_bin_empty_confirm_body_plural, totalTrashCount)
+                stringResource(
+                    R.string.recycle_bin_empty_confirm_body_locked_partial_format,
+                    standardLabel,
+                    lockedLabel,
+                )
+            } else {
+                pluralStringResource(
+                    R.plurals.recycle_bin_empty_confirm_body,
+                    totalTrashCount,
+                    totalTrashCount,
+                )
             }
         DestructiveActionConfirmDialog(
             title = stringResource(R.string.recycle_bin_empty_confirm_title),
@@ -689,7 +744,12 @@ fun VaultAndRecycleBinStatefulRoute(
                 scope.launch {
                     if (authSessionManager.isUnlocked.value) {
                         val purged = stateMachine.emptyRecycleBin()
-                        statusBanner = "Permanently purged $purged Recycle Bin items."
+                        statusBanner =
+                            context.resources.getQuantityString(
+                                R.plurals.bin_status_purged_items,
+                                purged,
+                                purged,
+                            )
                         if (confirmSource == VaultSettingsDestination.RECYCLE_BIN) {
                             destination = VaultSettingsDestination.HUB
                         }
@@ -704,9 +764,29 @@ fun VaultAndRecycleBinStatefulRoute(
                             val purged = stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
                             statusBanner =
                                 if (preservedVaultCount > 0) {
-                                    "Permanently purged $purged standard Recycle Bin items. Unlock Private Vault to purge $preservedVaultCount private item(s)."
+                                    val standardPurgedLabel =
+                                        context.resources.getQuantityString(
+                                            R.plurals.bin_status_purged_standard_items,
+                                            purged,
+                                            purged,
+                                        )
+                                    val remainingPrivateLabel =
+                                        context.resources.getQuantityString(
+                                            R.plurals.bin_status_remaining_private_items,
+                                            preservedVaultCount,
+                                            preservedVaultCount,
+                                        )
+                                    context.resources.getString(
+                                        R.string.bin_status_purged_partial_format,
+                                        standardPurgedLabel,
+                                        remainingPrivateLabel,
+                                    )
                                 } else {
-                                    "Permanently purged $purged Recycle Bin items."
+                                    context.resources.getQuantityString(
+                                        R.plurals.bin_status_purged_items,
+                                        purged,
+                                        purged,
+                                    )
                                 }
                             if (confirmSource == VaultSettingsDestination.RECYCLE_BIN && preservedVaultCount == 0) {
                                 destination = VaultSettingsDestination.HUB

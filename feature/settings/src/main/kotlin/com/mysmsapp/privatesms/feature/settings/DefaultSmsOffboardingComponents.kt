@@ -1,16 +1,20 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
@@ -22,6 +26,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -30,6 +35,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.ToggleableChecklistRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -98,10 +105,10 @@ internal object OffboardingSelectionRules {
 }
 
 @Composable
-internal fun OffboardingInventorySummaryCard(inventory: VaultTrashInventory) {
+internal fun OffboardingInventorySummaryCard(inventory: VaultTrashInventory?) {
     val extended = LocalPrivateSmsExtendedColors.current
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = extended.secondaryFixed.copy(alpha = 0.45f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f)),
         modifier =
@@ -113,40 +120,58 @@ internal fun OffboardingInventorySummaryCard(inventory: VaultTrashInventory) {
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val vaultThreadsLabel =
-                pluralStringResource(
-                    R.plurals.offboarding_vault_threads_count,
-                    inventory.vaultConversationCount,
-                    inventory.vaultConversationCount,
+            if (inventory == null) {
+                Box(
+                    modifier =
+                        Modifier
+                            .height(16.dp)
+                            .width(220.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .testTag("offboarding_summary_loading_placeholder"),
                 )
-            val mmsPhotosLabel =
-                pluralStringResource(
-                    R.plurals.offboarding_mms_photos_count,
-                    inventory.vaultMmsPhotoCount,
-                    inventory.vaultMmsPhotoCount,
+                Text(
+                    text = stringResource(R.string.offboarding_loading_summary),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extended.onSecondaryFixedVariant,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
-            val binMsgsLabel =
-                pluralStringResource(
-                    R.plurals.offboarding_recycle_bin_messages_count,
-                    inventory.recycleBinMessageCount,
-                    inventory.recycleBinMessageCount,
+            } else {
+                val vaultThreadsLabel =
+                    pluralStringResource(
+                        R.plurals.offboarding_vault_threads_count,
+                        inventory.vaultConversationCount,
+                        inventory.vaultConversationCount,
+                    )
+                val mmsPhotosLabel =
+                    pluralStringResource(
+                        R.plurals.offboarding_mms_photos_count,
+                        inventory.vaultMmsPhotoCount,
+                        inventory.vaultMmsPhotoCount,
+                    )
+                val binMsgsLabel =
+                    pluralStringResource(
+                        R.plurals.offboarding_recycle_bin_messages_count,
+                        inventory.recycleBinMessageCount,
+                        inventory.recycleBinMessageCount,
+                    )
+                Text(
+                    text =
+                        stringResource(
+                            R.string.offboarding_inventory_summary_format,
+                            vaultThreadsLabel,
+                            mmsPhotosLabel,
+                            binMsgsLabel,
+                        ),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = extended.onSecondaryFixed,
                 )
-            Text(
-                text =
-                    stringResource(
-                        R.string.offboarding_inventory_summary_format,
-                        vaultThreadsLabel,
-                        mmsPhotosLabel,
-                        binMsgsLabel,
-                    ),
-                style = MaterialTheme.typography.labelLarge,
-                color = extended.onSecondaryFixed,
-            )
-            Text(
-                text = stringResource(R.string.offboarding_flow_subtitle),
-                style = MaterialTheme.typography.bodySmall,
-                color = extended.onSecondaryFixedVariant,
-            )
+                Text(
+                    text = stringResource(R.string.offboarding_flow_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extended.onSecondaryFixedVariant,
+                )
+            }
         }
     }
 }
@@ -162,7 +187,7 @@ internal fun OffboardingVaultAuthGateCard(
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = extended.surfaceLowest,
         border = BorderStroke(1.dp, extended.cardBorder),
         modifier =
@@ -219,7 +244,7 @@ internal fun OffboardingVaultAuthGateCard(
             ) {
                 PrivateSmsPrimaryButton(
                     onClick = onRequestBiometricUnlock,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.small,
                     modifier =
                         Modifier
                             .testTag("offboarding_unlock_biometric_btn"),
@@ -228,7 +253,7 @@ internal fun OffboardingVaultAuthGateCard(
                 }
                 OutlinedButton(
                     onClick = onOpenPinSheet,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.small,
                     border = BorderStroke(1.dp, extended.controlBorder),
                     modifier =
                         Modifier
@@ -251,7 +276,7 @@ internal fun OffboardingVaultAuthGateCard(
 
 @Composable
 internal fun OffboardingHiddenThreadsSection(
-    inventory: VaultTrashInventory,
+    inventory: VaultTrashInventory?,
     vaultAuthRequired: Boolean,
     isVaultUnlocked: Boolean,
     selectedIndices: List<Int>,
@@ -261,9 +286,21 @@ internal fun OffboardingHiddenThreadsSection(
     modifier: Modifier = Modifier,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
+    if (inventory == null) {
+        AccessibleStatePlaceholder(
+            kind = AccessibleStatePlaceholderKind.Loading,
+            title = stringResource(R.string.offboarding_loading_title),
+            message = stringResource(R.string.offboarding_loading_body),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .testTag("offboarding_threads_loading_state"),
+        )
+        return
+    }
     if (!inventory.hasHiddenItems) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             color = extended.surfaceLowest,
             border = BorderStroke(1.dp, extended.cardBorder),
             modifier = Modifier.fillMaxWidth(),
@@ -338,6 +375,7 @@ internal fun OffboardingFooterActions(
     selectedCount: Int,
     onSaveEncryptedBackupClick: () -> Unit,
     onConfirmRestoreAndSwitch: () -> Unit,
+    isLoading: Boolean = false,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     Column(
@@ -346,7 +384,7 @@ internal fun OffboardingFooterActions(
     ) {
         OutlinedButton(
             onClick = onSaveEncryptedBackupClick,
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             border = BorderStroke(1.dp, extended.controlBorder),
             modifier =
                 Modifier
@@ -359,7 +397,8 @@ internal fun OffboardingFooterActions(
 
         PrivateSmsPrimaryButton(
             onClick = onConfirmRestoreAndSwitch,
-            shape = RoundedCornerShape(12.dp),
+            enabled = !isLoading,
+            shape = MaterialTheme.shapes.medium,
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -412,7 +451,7 @@ private fun OffboardingHiddenThreadRow(
     val rowTag = "offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"
     if (isLockedVaultRow) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             color = extended.surfaceLowest,
             border = BorderStroke(width = 1.dp, color = extended.controlBorder),
             modifier =

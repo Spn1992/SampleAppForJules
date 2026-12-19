@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -30,7 +29,7 @@ internal fun SettingsSmsDeliveryReportsCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_DELIVERY_REPORTS_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -68,7 +67,7 @@ internal fun SettingsSimpleCharactersCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_SIMPLE_CHARACTERS_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -101,7 +100,7 @@ internal fun SettingsSpamAndBlockedCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
