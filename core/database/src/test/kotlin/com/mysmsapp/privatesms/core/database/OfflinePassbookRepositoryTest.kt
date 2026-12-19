@@ -24,6 +24,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
+@Suppress("LargeClass")
 class OfflinePassbookRepositoryTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var repository: OfflinePassbookRepository
@@ -525,6 +526,182 @@ class OfflinePassbookRepositoryTest {
 
             assertEquals(6, result.prunedMessageCount)
             assertEquals("deleteOrphanedAccounts must run exactly once after all pages finish", 1, orphanCleanupCalls)
+        }
+
+    @Test
+    fun `findPreviouslyFinancialSmsIds returns empty without querying DAO for empty or blank inputs`() =
+        runTest {
+            var txnLookupCalls = 0
+            var reminderLookupCalls = 0
+            var smsLookupCalls = 0
+            val realDao = database.passbookDao()
+            val spyDao =
+                object : PassbookDao by realDao {
+                    override suspend fun getTransactionSourceSmsIdPairsBySmsIds(
+                        smsIds: List<String>,
+                    ): List<FinancialTransactionSmsIdPairProjection> {
+                        txnLookupCalls++
+                        return realDao.getTransactionSourceSmsIdPairsBySmsIds(smsIds)
+                    }
+
+                    override suspend fun getReminderSourceSmsIdsBySmsIds(smsIds: List<String>): List<String> {
+                        reminderLookupCalls++
+                        return realDao.getReminderSourceSmsIdsBySmsIds(smsIds)
+                    }
+
+                    override suspend fun getSmsIdsByIdsAndCategory(
+                        smsIds: List<String>,
+                        category: String,
+                    ): List<String> {
+                        smsLookupCalls++
+                        return realDao.getSmsIdsByIdsAndCategory(smsIds, category)
+                    }
+                }
+            val spyRepo = OfflinePassbookRepository(spyDao)
+
+            assertEquals(emptySet<String>(), spyRepo.findPreviouslyFinancialSmsIds(emptyList()))
+            assertEquals(emptySet<String>(), spyRepo.findPreviouslyFinancialSmsIds(listOf("", "   ")))
+            assertEquals(0, txnLookupCalls)
+            assertEquals(0, reminderLookupCalls)
+            assertEquals(0, smsLookupCalls)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `findPreviouslyFinancialSmsIds matches sourceSmsId pairedSourceSmsId reminders and category without counterpart leakage`() =
+        runTest {
+            val now = 1_763_100_000_000L
+            repository.upsertSmsMessages(
+                messages =
+                    listOf(
+                        PassbookSmsRecord("sms:primary-only", "AD-HDFCBK-T", "Primary debit", now, category = "PERSONAL"),
+                        PassbookSmsRecord("sms:unrequested-source", "AD-HDFCBK-T", "Unrequested src", now + 1, category = "PERSONAL"),
+                        PassbookSmsRecord("sms:paired-only", "AD-HDFCBK-T", "Paired receipt", now + 2, category = "PERSONAL"),
+                        PassbookSmsRecord("sms:reminder-only", "AD-HDFCBK-T", "Reminder alert", now + 3, category = "PERSONAL"),
+                        PassbookSmsRecord("sms:meta-txn", "AD-HDFCBK-T", "Categorized txn", now + 4, category = "TRANSACTIONS"),
+                        PassbookSmsRecord("sms:meta-personal", "+919876543210", "Personal msg", now + 5, category = "PERSONAL"),
+                    ),
+                nowMillis = now,
+            )
+            val account = buildSampleAccount("bank_hdfc_1234", "1234", "sms:primary-only")
+            val txnPrimaryMatch =
+                buildSampleTxn("txn_primary", "sms:primary-only", "bank_hdfc_1234", "1234")
+                    .copy(pairedSourceSmsId = "sms:unrequested-paired")
+            val txnPairedMatch =
+                buildSampleTxn("txn_paired", "sms:unrequested-source", "bank_hdfc_1234", "1234")
+                    .copy(pairedSourceSmsId = "sms:paired-only")
+            val reminderOnly =
+                buildSampleReminder("rem_only", "sms:reminder-only", "txn_unrelated", "1234")
+            repository.persistDerivedLedgerOnly(
+                summary =
+                    MonthlyPassbookSummary(
+                        monthLabel = "Nov 2026",
+                        netSpendPaise = 0L,
+                        settledExpenseCount = 0,
+                        excludedInternalTransferPaise = 0L,
+                        excludedMandateCapPaise = 0L,
+                        expiredOptOutMandatePaise = 0L,
+                        supersededNoticeCount = 0,
+                        expiredNoticeCount = 0,
+                        accounts = listOf(account),
+                        openUpcomingMandates = emptyList(),
+                        expiredMandates = emptyList(),
+                        mandateRegistrations = emptyList(),
+                        settledActivity = listOf(txnPrimaryMatch, txnPairedMatch),
+                        allTransactions = listOf(txnPrimaryMatch, txnPairedMatch),
+                        syncedReminders = listOf(reminderOnly),
+                        spendChartBuckets = emptyList(),
+                    ),
+                nowMillis = now,
+                clearExistingDerived = true,
+            )
+
+            val matched =
+                repository.findPreviouslyFinancialSmsIds(
+                    smsIds =
+                        listOf(
+                            "sms:primary-only",
+                            "sms:paired-only",
+                            "sms:reminder-only",
+                            "sms:meta-txn",
+                            "sms:meta-personal",
+                            "sms:missing",
+                            "sms:paired-only",
+                        ),
+                    financialCategory = "TRANSACTIONS",
+                )
+
+            assertEquals(
+                setOf("sms:primary-only", "sms:paired-only", "sms:reminder-only", "sms:meta-txn"),
+                matched,
+            )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `findPreviouslyFinancialSmsIds chunks batches above 500 IDs cleanly`() =
+        runTest {
+            val now = 1_763_100_000_000L
+            val totalIds = 650
+            val messages =
+                (0 until totalIds).map { idx ->
+                    val category = if (idx % 100 == 0) "TRANSACTIONS" else "PERSONAL"
+                    PassbookSmsRecord("sms:bulk-$idx", "AD-HDFCBK-T", "Msg #$idx", now + idx, category = category)
+                }
+            repository.upsertSmsMessages(messages, nowMillis = now)
+            val account = buildSampleAccount("bank_hdfc_1234", "1234", "sms:bulk-649")
+            val txn = buildSampleTxn("txn_bulk_649", "sms:bulk-649", "bank_hdfc_1234", "1234")
+            val reminder = buildSampleReminder("rem_bulk_501", "sms:bulk-501", "txn_bulk_unrelated", "1234")
+            repository.persistDerivedLedgerOnly(
+                summary = buildSampleSummary(account, txn, reminder),
+                nowMillis = now,
+                clearExistingDerived = true,
+            )
+
+            val observedChunkSizes = mutableListOf<Int>()
+            var txnLookupCalls = 0
+            var reminderLookupCalls = 0
+            var smsLookupCalls = 0
+            val realDao = database.passbookDao()
+            val spyDao =
+                object : PassbookDao by realDao {
+                    override suspend fun getTransactionSourceSmsIdPairsBySmsIds(
+                        smsIds: List<String>,
+                    ): List<FinancialTransactionSmsIdPairProjection> {
+                        txnLookupCalls++
+                        observedChunkSizes += smsIds.size
+                        return realDao.getTransactionSourceSmsIdPairsBySmsIds(smsIds)
+                    }
+
+                    override suspend fun getReminderSourceSmsIdsBySmsIds(smsIds: List<String>): List<String> {
+                        reminderLookupCalls++
+                        return realDao.getReminderSourceSmsIdsBySmsIds(smsIds)
+                    }
+
+                    override suspend fun getSmsIdsByIdsAndCategory(
+                        smsIds: List<String>,
+                        category: String,
+                    ): List<String> {
+                        smsLookupCalls++
+                        return realDao.getSmsIdsByIdsAndCategory(smsIds, category)
+                    }
+                }
+            val spyRepo = OfflinePassbookRepository(spyDao)
+
+            val matched =
+                spyRepo.findPreviouslyFinancialSmsIds(
+                    smsIds = (0 until totalIds).map { "sms:bulk-$it" },
+                    financialCategory = "TRANSACTIONS",
+                )
+
+            assertEquals(3, txnLookupCalls)
+            assertEquals(3, reminderLookupCalls)
+            assertEquals(3, smsLookupCalls)
+            assertEquals(listOf(250, 250, 150), observedChunkSizes)
+            val expected =
+                (0 until totalIds step 100).mapTo(HashSet()) { "sms:bulk-$it" } +
+                    setOf("sms:bulk-649", "sms:bulk-501")
+            assertEquals(expected, matched)
         }
 
     private fun buildSampleAccount(

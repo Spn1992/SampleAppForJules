@@ -80,6 +80,33 @@ class OfflinePassbookRepository
                 .map { it.toDomain() }
         }
 
+        suspend fun findPreviouslyFinancialSmsIds(
+            smsIds: Collection<String>,
+            financialCategory: String = FINANCIAL_CATEGORY_NAME,
+        ): Set<String> {
+            val distinctIds = smsIds.filter { it.isNotBlank() }.distinct()
+            if (distinctIds.isEmpty()) return emptySet()
+            val requestedIdSet = distinctIds.toHashSet()
+            val matched = HashSet<String>()
+            for (chunk in distinctIds.chunked(DEFAULT_QUERY_CHUNK_SIZE)) {
+                for (pair in dao.getTransactionSourceSmsIdPairsBySmsIds(chunk)) {
+                    if (pair.sourceSmsId in requestedIdSet) {
+                        matched.add(pair.sourceSmsId)
+                    }
+                    val pairedId = pair.pairedSourceSmsId
+                    if (pairedId != null && pairedId in requestedIdSet) {
+                        matched.add(pairedId)
+                    }
+                }
+                matched.addAll(dao.getReminderSourceSmsIdsBySmsIds(chunk))
+                val remainingInChunk = chunk.filter { it !in matched }
+                if (remainingInChunk.isNotEmpty()) {
+                    matched.addAll(dao.getSmsIdsByIdsAndCategory(remainingInChunk, financialCategory))
+                }
+            }
+            return matched
+        }
+
         suspend fun getTransactionsByRrns(rrns: Collection<String>): List<FinancialTransaction> {
             val distinctRrns = rrns.filter { it.isNotBlank() }.distinct()
             if (distinctRrns.isEmpty()) return emptyList()
