@@ -196,6 +196,113 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
     }
 
     @Test
+    fun extendedMatcher_wildcardGlobEvaluatesRedosProbesQuicklyWithoutBacktracking() {
+        val sender = "A".repeat(28) + "X"
+        val probePatterns =
+            listOf(
+                "A" + "*".repeat(16) + "B",
+                "*A".repeat(14) + "B",
+            )
+
+        for ((index, pattern) in probePatterns.withIndex()) {
+            val entity =
+                BlockRuleEntity(
+                    ruleId = "r-redos-$index",
+                    ruleType = BlockingRuleKind.WILDCARD.storageType,
+                    pattern = pattern,
+                    normalizedPattern = pattern,
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                )
+            val compiled = ExtendedBlockRuleMatcher.compile(listOf(entity), "+91")
+            assertFalse("Probe pattern should compile after normalization: $pattern", compiled.isEmpty)
+
+            val startNanos = System.nanoTime()
+            val match = compiled.findMatchingRule(sender)
+            val elapsedMillis = (System.nanoTime() - startNanos) / 1_000_000L
+
+            assertNull("Non-matching sender should return null for pattern: $pattern", match)
+            assertTrue(
+                "Wildcard evaluation exceeded 250ms ($elapsedMillis ms) for pattern: $pattern",
+                elapsedMillis < 250L,
+            )
+            assertEquals("r-redos-$index", compiled.findMatchingRule("A".repeat(28) + "B")?.ruleId)
+        }
+    }
+
+    @Test
+    fun extendedMatcher_wildcardPreservesCombinedStarQuestionSemanticsAndCollapsesStars() {
+        val collapsedValidation =
+            ExtendedBlockRuleMatcher.validateAndNormalize(BlockingRuleKind.WILDCARD, "+1800***")
+        assertTrue(collapsedValidation is ExtendedRuleValidationResult.Valid)
+        assertEquals("+1800*", (collapsedValidation as ExtendedRuleValidationResult.Valid).rule.normalizedPattern)
+
+        val starQuestionRule =
+            BlockRuleEntity(
+                ruleId = "r-star-q",
+                ruleType = BlockingRuleKind.WILDCARD.storageType,
+                pattern = "AD*?B",
+                normalizedPattern = "AD*?B",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 1L,
+            )
+        val questionStarRule =
+            BlockRuleEntity(
+                ruleId = "r-q-star",
+                ruleType = BlockingRuleKind.WILDCARD.storageType,
+                pattern = "VM?*9",
+                normalizedPattern = "VM?*9",
+                createdAtEpochMillis = 2L,
+                updatedAtEpochMillis = 2L,
+            )
+        val compiledCombined = ExtendedBlockRuleMatcher.compile(listOf(starQuestionRule, questionStarRule))
+
+        assertNull(compiledCombined.findMatchingRule("ADB"))
+        assertEquals("r-star-q", compiledCombined.findMatchingRule("ADXB")?.ruleId)
+        assertEquals("r-star-q", compiledCombined.findMatchingRule("AD123B")?.ruleId)
+        assertNull(compiledCombined.findMatchingRule("VM9"))
+        assertEquals("r-q-star", compiledCombined.findMatchingRule("VMX9")?.ruleId)
+        assertEquals("r-q-star", compiledCombined.findMatchingRule("VMXYZ9")?.ruleId)
+    }
+
+    @Test
+    fun extendedMatcher_wildcardEnforcesPatternLengthAndWildcardCountBounds() {
+        val oversizedPattern = "A".repeat(64) + "*"
+        assertTrue(
+            ExtendedBlockRuleMatcher.validateAndNormalize(BlockingRuleKind.WILDCARD, oversizedPattern)
+                is ExtendedRuleValidationResult.Invalid,
+        )
+        val tooManyWildcardsPattern = "*A".repeat(17) + "B"
+        assertTrue(
+            ExtendedBlockRuleMatcher.validateAndNormalize(BlockingRuleKind.WILDCARD, tooManyWildcardsPattern)
+                is ExtendedRuleValidationResult.Invalid,
+        )
+
+        val compiledBounded =
+            ExtendedBlockRuleMatcher.compile(
+                listOf(
+                    BlockRuleEntity(
+                        ruleId = "r-oversized",
+                        ruleType = BlockingRuleKind.WILDCARD.storageType,
+                        pattern = oversizedPattern,
+                        normalizedPattern = oversizedPattern,
+                        createdAtEpochMillis = 1L,
+                        updatedAtEpochMillis = 1L,
+                    ),
+                    BlockRuleEntity(
+                        ruleId = "r-too-many-wildcards",
+                        ruleType = BlockingRuleKind.WILDCARD.storageType,
+                        pattern = tooManyWildcardsPattern,
+                        normalizedPattern = tooManyWildcardsPattern,
+                        createdAtEpochMillis = 2L,
+                        updatedAtEpochMillis = 2L,
+                    ),
+                ),
+            )
+        assertTrue(compiledBounded.isEmpty)
+    }
+
+    @Test
     fun extendedMatcher_nonLocalInternationalRuleBlocksForeignAndAllowsLocal() {
         val nonLocalEntity =
             BlockRuleEntity(
