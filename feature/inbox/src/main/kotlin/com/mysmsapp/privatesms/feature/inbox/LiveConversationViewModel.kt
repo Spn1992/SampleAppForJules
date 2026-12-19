@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -242,7 +243,14 @@ class LiveConversationViewModel(
             onSendScheduledMessageNow = { uuid -> onSendScheduledMessageNow(uuid) },
             onCancelScheduledMessage = { uuid -> onCancelScheduledMessage(uuid) },
             onSelectChatThemeColor = { color -> setChatThemeColor(color) },
+            onSendQuickReaction = { targetMessage, emoji -> sendQuickReaction(targetMessage, emoji) },
+            onDismissUnansweredNudge = { dismissUnansweredNudge() },
+            onSnoozeUnansweredNudge = { snoozeUnansweredNudge() },
+            onRenameGroup = { newName -> renameGroupConversation(newName) },
         )
+    private var cachedUnansweredNudgesEnabled: Boolean = true
+    private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
+    private var cachedThreadArchived: Boolean = false
     private var boundSenderAddress: String? = null
     private var boundThreadId: Long = -1L
     private var rawThreadParticipantAddresses: List<String> = emptyList()
@@ -560,8 +568,14 @@ class LiveConversationViewModel(
                 unreadMessageCount = 0,
                 threadId = -1L,
                 chatThemeColor = ChatThemeColor.DEFAULT,
+                showIphoneReactionsAsEmoji = true,
+                activeUnansweredNudge = null,
+                customGroupName = null,
             )
         }
+        cachedUnansweredNudgesEnabled = true
+        cachedUnansweredNudgeSuppression = null
+        cachedThreadArchived = false
     }
 
     private suspend fun runInitialThreadBind(
@@ -1141,13 +1155,11 @@ class LiveConversationViewModel(
                     ?: evaluated.lastOrNull()
             val groupMmsSupported = !groupState.isGroupMmsThread || resolveCarrierGroupMmsEnabled(resolvedSubId)
             val nextStatusMessage =
-                if (groupState.isGroupMmsThread && !groupMmsSupported) {
-                    MmsErrorMapper.groupMmsUnsupported().userMessage
-                } else {
-                    current.mmsStatusMessage
-                }
+                resolveGroupMmsStatusMessage(groupState.isGroupMmsThread, groupMmsSupported, current.mmsStatusMessage)
             val (nextSearchMatches, nextActiveSearchIndex, nextHighlightedId) =
                 recomputeThreadSearchState(current, evaluated)
+            val evaluatedNudge =
+                resolveActiveUnansweredNudgeForLoadedThread(current, resolvedSender, evaluated, outboundMeta)
             current.copy(
                 threadHeader = TraiHeaderParser.parse(resolvedSender),
                 contactDisplayName = resolvedContact?.displayName,
@@ -1163,6 +1175,7 @@ class LiveConversationViewModel(
                 selectedMessageId = selected?.sms?.messageId,
                 selectedDestination = selected?.decision?.category ?: current.selectedDestination,
                 highlightedMessageId = nextHighlightedId,
+                activeUnansweredNudge = evaluatedNudge,
                 hasMoreOlderMessages = hasMoreOlder,
                 isLoadingOlderMessages = isLoadingOlder,
                 isGroupMmsThread = groupState.isGroupMmsThread,
@@ -1177,6 +1190,33 @@ class LiveConversationViewModel(
             )
         }
     }
+
+    private fun resolveGroupMmsStatusMessage(
+        isGroupMmsThread: Boolean,
+        groupMmsSupported: Boolean,
+        currentStatusMessage: String?,
+    ): String? =
+        if (isGroupMmsThread && !groupMmsSupported) {
+            MmsErrorMapper.groupMmsUnsupported().userMessage
+        } else {
+            currentStatusMessage
+        }
+
+    private fun resolveActiveUnansweredNudgeForLoadedThread(
+        current: ConversationMoveUiState,
+        resolvedSender: String,
+        evaluated: List<EvaluatedSmsMessage>,
+        outboundMeta: Map<String, OutboundMessageMeta>,
+    ): UnansweredNudgeResult? =
+        computeActiveUnansweredNudge(
+            threadKey = resolveCanonicalNotificationThreadKey(boundThreadId, resolvedSender),
+            messages = evaluated,
+            outboundMetaByMessageId = outboundMeta,
+            isMuted = current.isChatMuted || (current.snoozedUntilEpochMillis != null && current.snoozedUntilEpochMillis > 0L),
+            isSpamThread = current.isSpamThread,
+            hasDraft = _replyDraftState.value.draft.isNotBlank() || current.replyDraft.isNotBlank(),
+            nowMillis = System.currentTimeMillis(),
+        )
 
     private fun recomputeThreadSearchState(
         current: ConversationMoveUiState,
@@ -1817,11 +1857,33 @@ class LiveConversationViewModel(
             )
         }
         val currentUi = _uiState.value
-        if (currentUi.mmsStatusMessage != null || currentUi.scheduleConfirmationMessage != null) {
+        val nextNudge =
+            if (next.isNotBlank()) {
+                null
+            } else {
+                val isMutedOrSnoozed =
+                    currentUi.isChatMuted ||
+                        (currentUi.snoozedUntilEpochMillis != null && currentUi.snoozedUntilEpochMillis > 0L)
+                computeActiveUnansweredNudge(
+                    threadKey = resolveCanonicalNotificationThreadKey(boundThreadId, boundSenderAddress.orEmpty()),
+                    messages = currentUi.messages,
+                    outboundMetaByMessageId = currentUi.outboundMetaByMessageId,
+                    isMuted = isMutedOrSnoozed,
+                    isSpamThread = currentUi.isSpamThread,
+                    hasDraft = false,
+                    nowMillis = System.currentTimeMillis(),
+                )
+            }
+        val shouldUpdate =
+            currentUi.mmsStatusMessage != null ||
+                currentUi.scheduleConfirmationMessage != null ||
+                currentUi.activeUnansweredNudge != nextNudge
+        if (shouldUpdate) {
             _uiState.update { current ->
                 current.copy(
                     mmsStatusMessage = null,
                     scheduleConfirmationMessage = null,
+                    activeUnansweredNudge = nextNudge,
                 )
             }
         }
@@ -3868,6 +3930,162 @@ class LiveConversationViewModel(
         }
     }
 
+    fun sendQuickReaction(
+        targetMessage: EvaluatedSmsMessage,
+        emoji: String,
+    ) {
+        val current = _uiState.value
+        if (!current.isSmsRoleHeld || current.isSendingReply) return
+        val recipient = boundSenderAddress?.trim().orEmpty().ifEmpty { current.threadHeader.rawSender.trim() }
+        if (recipient.isEmpty()) return
+        val hasAttachment = !current.mmsMetaByMessageId[targetMessage.sms.messageId]?.parts.isNullOrEmpty()
+        val reactionText =
+            formatFallbackReactionSms(
+                emoji = emoji,
+                targetBody = targetMessage.sms.body,
+                hasAttachment = hasAttachment,
+            )
+        val subId = current.selectedSubscriptionId
+        _uiState.update {
+            it.copy(
+                activeSheetMode = ActiveSheetMode.NONE,
+                actionFeedbackMessage = resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+            )
+        }
+        sendSmsReply(
+            recipient = recipient,
+            draft = "",
+            bodyToSend = reactionText,
+            subId = subId,
+        )
+    }
+
+    fun dismissUnansweredNudge(nowMillis: Long = System.currentTimeMillis()) {
+        val activeNudge = _uiState.value.activeUnansweredNudge ?: return
+        val suppression =
+            UnansweredNudgeSuppression(
+                latestMessageId = activeNudge.latestMessageId,
+                isDismissed = true,
+            )
+        cachedUnansweredNudgeSuppression = suppression
+        _uiState.update {
+            it.copy(
+                activeUnansweredNudge = null,
+                actionFeedbackMessage = resolveText(R.string.inbox_feedback_nudge_dismissed, "Nudge dismissed"),
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            persistUnansweredNudgeDismissal(
+                appMetadataDao = appMetadataDao,
+                threadKey = activeNudge.threadKey,
+                latestMessageId = activeNudge.latestMessageId,
+                nowMillis = nowMillis,
+            )
+        }
+    }
+
+    fun snoozeUnansweredNudge(
+        nowMillis: Long = System.currentTimeMillis(),
+        snoozeDurationMillis: Long = UnansweredNudgeEvaluator.DEFAULT_SNOOZE_DURATION_MILLIS,
+    ) {
+        val activeNudge = _uiState.value.activeUnansweredNudge ?: return
+        val suppression =
+            UnansweredNudgeSuppression(
+                latestMessageId = activeNudge.latestMessageId,
+                isDismissed = false,
+                snoozedUntilEpochMs = nowMillis + snoozeDurationMillis,
+            )
+        cachedUnansweredNudgeSuppression = suppression
+        _uiState.update {
+            it.copy(
+                activeUnansweredNudge = null,
+                actionFeedbackMessage = resolveText(R.string.inbox_feedback_nudge_snoozed, "Nudge snoozed for 24 hours"),
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            persistUnansweredNudgeSnooze(
+                appMetadataDao = appMetadataDao,
+                threadKey = activeNudge.threadKey,
+                latestMessageId = activeNudge.latestMessageId,
+                nowMillis = nowMillis,
+                snoozeDurationMillis = snoozeDurationMillis,
+            )
+        }
+    }
+
+    fun renameGroupConversation(
+        rawName: String?,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val current = _uiState.value
+        if (!current.isGroupMmsThread) return
+        val normalized = normalizeCustomGroupName(rawName)
+        val feedback =
+            if (normalized != null) {
+                appContext?.getString(R.string.inbox_feedback_group_renamed, normalized)
+                    ?: "Group renamed to $normalized"
+            } else {
+                resolveText(R.string.inbox_feedback_group_name_cleared, "Group name reset to default")
+            }
+        _uiState.update {
+            it.copy(
+                customGroupName = normalized,
+                actionFeedbackMessage = feedback,
+            )
+        }
+        val sender = boundSenderAddress.orEmpty()
+        val canonicalKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(
+                threadId = boundThreadId.takeIf { it > 0L },
+                sender = sender,
+            ) ?: resolveCanonicalNotificationThreadKey(boundThreadId, sender)
+        viewModelScope.launch(ioDispatcher) {
+            saveCustomGroupName(
+                appMetadataDao = appMetadataDao,
+                threadKey = canonicalKey,
+                rawName = normalized,
+                nowMillis = nowMillis,
+            )
+        }
+    }
+
+    private fun computeActiveUnansweredNudge(
+        threadKey: String,
+        messages: List<EvaluatedSmsMessage>,
+        outboundMetaByMessageId: Map<String, OutboundMessageMeta>,
+        isMuted: Boolean,
+        isSpamThread: Boolean,
+        hasDraft: Boolean,
+        nowMillis: Long,
+    ): UnansweredNudgeResult? {
+        val latest = messages.lastOrNull() ?: return null
+        val isOtp = MessageLabel.OTP in latest.decision.labels || OtpCodeExtractor.extractOtpCode(latest.sms.body) != null
+        val hasAutoPayNotice =
+            latest.sms.body.contains("autopay", ignoreCase = true) ||
+                latest.sms.body.contains("auto-pay", ignoreCase = true) ||
+                latest.sms.body.contains("auto debit", ignoreCase = true) ||
+                latest.sms.body.contains("e-mandate", ignoreCase = true)
+        return UnansweredNudgeEvaluator.evaluate(
+            input =
+                UnansweredNudgeInput(
+                    threadKey = threadKey,
+                    category = latest.decision.category,
+                    isArchived = cachedThreadArchived,
+                    isMuted = isMuted,
+                    isOtp = isOtp,
+                    hasAutoPayNotice = hasAutoPayNotice,
+                    hasDraft = hasDraft,
+                    isBlockedOrSpam = isSpamThread,
+                    latestMessageId = latest.sms.messageId,
+                    latestMessageTimestampMs = latest.sms.timestampEpochMs,
+                    isLatestMessageOutbound = outboundMetaByMessageId.containsKey(latest.sms.messageId),
+                ),
+            nowMillis = nowMillis,
+            nudgesEnabled = cachedUnansweredNudgesEnabled,
+            suppression = cachedUnansweredNudgeSuppression,
+        )
+    }
+
     fun setChatThemeColor(
         color: ChatThemeColor,
         nowMillis: Long = System.currentTimeMillis(),
@@ -4259,12 +4477,29 @@ class LiveConversationViewModel(
                 loadRestoredChatSettings(threadId = threadId, address = address, nowMillis = now)
             }
         if (bindGeneration.get() != expectedGeneration) return
+        cachedUnansweredNudgesEnabled = restored.unansweredNudgesEnabled
+        cachedUnansweredNudgeSuppression = restored.unansweredNudgeSuppression
+        cachedThreadArchived = restored.isArchived
         _uiState.update { current ->
+            val threadKey = resolveCanonicalNotificationThreadKey(threadId, address)
+            val evaluatedNudge =
+                computeActiveUnansweredNudge(
+                    threadKey = threadKey,
+                    messages = current.messages,
+                    outboundMetaByMessageId = current.outboundMetaByMessageId,
+                    isMuted = restored.isMuted || (restored.snoozedUntilEpochMillis != null && restored.snoozedUntilEpochMillis > 0L),
+                    isSpamThread = current.isSpamThread,
+                    hasDraft = _replyDraftState.value.draft.isNotBlank() || current.replyDraft.isNotBlank(),
+                    nowMillis = now,
+                )
             current.copy(
                 snoozedUntilEpochMillis = restored.snoozedUntilEpochMillis,
                 isChatMuted = restored.isMuted,
                 chatNotificationMode = restored.notificationMode,
                 chatThemeColor = restored.themeColor,
+                showIphoneReactionsAsEmoji = restored.showIphoneReactionsAsEmoji,
+                activeUnansweredNudge = evaluatedNudge,
+                customGroupName = restored.customGroupName,
             )
         }
     }
@@ -4309,19 +4544,57 @@ class LiveConversationViewModel(
                     )
                 ChatNotificationMode.fromStorageValue(appMetadataDao?.getByKey(modeKey)?.metadataValue)
             }
-        val themeColorKey =
-            buildChatThemeColorMetadataKey(
-                PerThreadNotificationChannelManager.canonicalThreadKey(
-                    threadId = threadIdOpt,
-                    sender = address,
-                ) ?: resolveCanonicalNotificationThreadKey(threadId, address),
+        val canonicalKey =
+            PerThreadNotificationChannelManager.canonicalThreadKey(
+                threadId = threadIdOpt,
+                sender = address,
+            ) ?: resolveCanonicalNotificationThreadKey(threadId, address)
+        val themeColor =
+            ChatThemeColor.fromStorageValue(
+                appMetadataDao?.getByKey(buildChatThemeColorMetadataKey(canonicalKey))?.metadataValue,
             )
-        val themeColor = ChatThemeColor.fromStorageValue(appMetadataDao?.getByKey(themeColorKey)?.metadataValue)
+        return buildRestoredChatSettings(
+            threadId = threadId,
+            address = address,
+            canonicalKey = canonicalKey,
+            candidateKeys = candidateKeys,
+            activeSnoozeUntil = activeSnoozeUntil,
+            effectivePref = effectivePref,
+            triageMuted = triageMuted,
+            mode = mode,
+            themeColor = themeColor,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun buildRestoredChatSettings(
+        threadId: Long,
+        address: String,
+        canonicalKey: String,
+        candidateKeys: List<String>,
+        activeSnoozeUntil: Long?,
+        effectivePref: com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity?,
+        triageMuted: Boolean,
+        mode: ChatNotificationMode,
+        themeColor: ChatThemeColor,
+    ): RestoredChatSettings {
+        val nudgeThreadKey = resolveCanonicalNotificationThreadKey(threadId, address)
+        val triageArchived =
+            threadTriageStateDao?.let { dao ->
+                candidateKeys.any { key -> dao.getByThreadKey(key)?.isArchived == true }
+            } == true
         return RestoredChatSettings(
             snoozedUntilEpochMillis = activeSnoozeUntil,
             isMuted = activeSnoozeUntil != null || (effectivePref?.isEffectivelyMuted() == true) || triageMuted,
             notificationMode = mode,
             themeColor = themeColor,
+            showIphoneReactionsAsEmoji = readShowIphoneReactionsAsEmoji(appMetadataDao),
+            unansweredNudgesEnabled = readUnansweredNudgesEnabled(appMetadataDao),
+            unansweredNudgeSuppression =
+                readUnansweredNudgeSuppression(appMetadataDao, nudgeThreadKey)
+                    ?: readUnansweredNudgeSuppression(appMetadataDao, canonicalKey),
+            isArchived = triageArchived,
+            customGroupName = readCustomGroupName(appMetadataDao, canonicalKey),
         )
     }
 
@@ -4349,6 +4622,11 @@ class LiveConversationViewModel(
         val isMuted: Boolean,
         val notificationMode: ChatNotificationMode,
         val themeColor: ChatThemeColor,
+        val showIphoneReactionsAsEmoji: Boolean = true,
+        val unansweredNudgesEnabled: Boolean = true,
+        val unansweredNudgeSuppression: UnansweredNudgeSuppression? = null,
+        val isArchived: Boolean = false,
+        val customGroupName: String? = null,
     )
 
     private fun buildChatThemeColorMetadataKey(threadKey: String): String = "$CHAT_THEME_COLOR_METADATA_PREFIX$threadKey"

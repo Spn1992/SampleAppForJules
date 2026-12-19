@@ -476,3 +476,19 @@ internal fun outboundBubbleWidthModifier(
         hasMmsParts -> Modifier.fillMaxWidth()
         else -> Modifier.width(IntrinsicSize.Max)
     }
+
+@Composable
+internal fun BubbleReactionsSection(
+    messageId: String,
+    reactions: List<MessageReactionGroup>,
+    alignEnd: Boolean,
+    onReactionClick: () -> Unit,
+) {
+    if (reactions.isEmpty()) return
+    MessageReactionChipsRow(
+        messageId = messageId,
+        reactions = reactions,
+        alignEnd = alignEnd,
+        onReactionClick = onReactionClick,
+    )
+}
