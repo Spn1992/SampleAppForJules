@@ -19,11 +19,36 @@ data class SmsSegmentMetrics(
     val remainingInCurrentSegment: Int,
     val encoding: SmsEncoding,
 ) {
-    fun formatSummary(includeRemaining: Boolean = false): String {
+    /**
+     * Plain-language encoding label suitable for user-facing SMS counter copy.
+     */
+    fun plainEncodingLabel(): String = if (encoding == SmsEncoding.UCS_2) "Unicode" else "Standard"
+
+    fun formatSummary(includeRemaining: Boolean = false): String =
+        formatSummary(includeRemaining = includeRemaining, usePlainEncodingLabel = false)
+
+    /**
+     * Formats an SMS segment summary using plain-language encoding labels (`Standard` / `Unicode`)
+     * instead of raw protocol acronyms (`GSM-7` / `UCS-2`).
+     */
+    fun formatUserSummary(includeRemaining: Boolean = false): String =
+        formatSummary(includeRemaining = includeRemaining, usePlainEncodingLabel = true)
+
+    private fun formatSummary(
+        includeRemaining: Boolean,
+        usePlainEncodingLabel: Boolean,
+    ): String {
         if (charCount == 0) {
             return "0 chars · 0 SMS"
         }
-        val encodingLabel = if (encoding == SmsEncoding.UCS_2) "UCS-2" else "GSM-7"
+        val encodingLabel =
+            if (usePlainEncodingLabel) {
+                plainEncodingLabel()
+            } else if (encoding == SmsEncoding.UCS_2) {
+                "UCS-2"
+            } else {
+                "GSM-7"
+            }
         return if (includeRemaining) {
             "$charCount chars · $remainingInCurrentSegment left · $segmentCount SMS ($encodingLabel)"
         } else {

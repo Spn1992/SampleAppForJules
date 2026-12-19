@@ -15,6 +15,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -321,6 +322,10 @@ class SettingsPrivacyUxCopyA11yTest {
             .onNodeWithTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_STATUS)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.StateDescription))
+        composeRule
+            .onNodeWithTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_BUTTON)
+            .assertTextContains("Refresh encryption key")
+        composeRule.onNodeWithText("Re-key encrypted database", substring = true).assertDoesNotExist()
     }
 
     private class FakePrivacyAuditMetadataDao : AppMetadataDao {
