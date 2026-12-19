@@ -51,7 +51,7 @@
     <string name="offers_share_cd">Share %1$s offer</string>
     <string name="offers_share_unavailable_snackbar">No app available to share this offer.</string>
     <string name="offers_detail_remind_before_expiry">Remind before expiry</string>
-    <string name="offers_remind_before_expiry_cd">Set expiry reminder for %1$s offer</string>
+    <string name="offers_remind_before_expiry_cd">Remind before expiry for %1$s offer</string>
     <string name="offers_reminder_scheduled_snackbar">Reminder set for %1$s offer</string>
     <string name="offers_reminder_schedule_error">Could not set expiry reminder. Please try again.</string>
     <string name="offers_empty_search_title">No matching offers</string>
