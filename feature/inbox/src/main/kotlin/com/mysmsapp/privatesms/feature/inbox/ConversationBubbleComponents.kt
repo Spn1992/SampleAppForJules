@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
@@ -34,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -41,10 +43,16 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
+import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
@@ -170,8 +178,30 @@ internal fun IncomingBubbleFooter(
     otpCopied: Boolean,
     metaColor: Color,
     onCopyOtpClick: (String) -> Unit,
+    simLabel: String? = null,
+    simIconTint: Int? = null,
+    simSlotIndex: Int? = null,
+    bubbleContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    resolvedSimColors: SimChipColors? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val isDarkTheme = colors.surface.luminance() < 0.5f
+    val trimmedSimLabel = simLabel.orEmpty().trim()
+    val incomingSimColors =
+        if (trimmedSimLabel.isEmpty()) {
+            null
+        } else {
+            resolvedSimColors
+                ?: InboxSimColorResolver.resolveBubbleSimColors(
+                    simLabel = trimmedSimLabel,
+                    simIconTint = simIconTint,
+                    simSlotIndex = simSlotIndex,
+                    surfaceColor = bubbleContainerColor,
+                    isDarkTheme = isDarkTheme,
+                )
+        }
+    val hasTrailingMeta = item.sms.formattedTime.isNotBlank() || isStarred || incomingSimColors != null
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement =
@@ -189,7 +219,7 @@ internal fun IncomingBubbleFooter(
                 otpCopied = otpCopied,
                 onClick = { onCopyOtpClick(extractedOtpCode) },
             )
-            if (item.sms.formattedTime.isNotBlank() || isStarred) {
+            if (hasTrailingMeta) {
                 Spacer(modifier = Modifier.width(12.dp))
             }
         } else if (!isHighlighted) {
@@ -205,7 +235,7 @@ internal fun IncomingBubbleFooter(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
-            if (item.sms.formattedTime.isNotBlank() || isStarred) {
+            if (hasTrailingMeta) {
                 Spacer(modifier = Modifier.width(12.dp))
             }
         }
@@ -214,6 +244,12 @@ internal fun IncomingBubbleFooter(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            IncomingSimIndicatorBadge(
+                messageId = item.sms.messageId,
+                simLabel = trimmedSimLabel,
+                simColors = incomingSimColors,
+                bubbleContainerColor = bubbleContainerColor,
+            )
             if (isStarred) {
                 Icon(
                     imageVector = Icons.Filled.Star,
@@ -232,6 +268,49 @@ internal fun IncomingBubbleFooter(
                     color = metaColor,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun IncomingSimIndicatorBadge(
+    messageId: String,
+    simLabel: String,
+    simColors: SimChipColors?,
+    bubbleContainerColor: Color,
+) {
+    if (simColors == null || simLabel.isEmpty()) return
+    val borderColor =
+        SimColorResolver.ensureContrast(
+            foreground = simColors.borderColor,
+            background = bubbleContainerColor,
+            minContrastRatio = SimColorResolver.MIN_BORDER_CONTRAST_RATIO,
+            fallback = LocalPrivateSmsExtendedColors.current.controlBorder,
+        )
+    Surface(
+        color = simColors.containerColor,
+        shape = CircleShape,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.testTag("incoming_sim_indicator_$messageId"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.SimCard,
+                contentDescription = null,
+                tint = simColors.iconTintColor,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = simLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = simColors.contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -285,8 +364,11 @@ internal fun OutboundFailedFooter(
     meta: OutboundMessageMeta,
     mmsMeta: MmsMessageMeta?,
     onRetryClick: () -> Unit,
+    bubbleContainerColor: Color = MaterialTheme.colorScheme.errorContainer,
+    resolvedSimColors: SimChipColors? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val isDarkTheme = colors.surface.luminance() < 0.5f
     val mmsError = mmsMeta?.errorState
     if (mmsError != null) {
         Text(
@@ -295,6 +377,24 @@ internal fun OutboundFailedFooter(
             color = colors.onErrorContainer,
         )
     }
+    val simLabel = meta.simLabel?.takeIf { it.isNotBlank() }
+    val effectiveSimColors =
+        simLabel?.let { label ->
+            resolvedSimColors
+                ?: InboxSimColorResolver.resolveBubbleSimColors(
+                    simLabel = label,
+                    simIconTint = meta.simIconTint,
+                    simSlotIndex = meta.simSlotIndex,
+                    surfaceColor = bubbleContainerColor,
+                    isDarkTheme = isDarkTheme,
+                )
+        }
+    val simTextColor =
+        InboxSimColorResolver.resolveContrastTextColor(
+            simColors = effectiveSimColors,
+            bubbleContainerColor = bubbleContainerColor,
+            fallback = colors.onErrorContainer,
+        )
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -311,13 +411,31 @@ internal fun OutboundFailedFooter(
                 tint = colors.error,
                 modifier = Modifier.size(18.dp),
             )
+            if (simLabel != null) {
+                Icon(
+                    imageVector = Icons.Outlined.SimCard,
+                    contentDescription = null,
+                    tint = simTextColor,
+                    modifier =
+                        Modifier
+                            .size(13.dp)
+                            .testTag("outbound_failed_sim_indicator_$messageId"),
+                )
+            }
             val defaultFailedLabel = stringResource(R.string.inbox_failed_to_send)
             val failedLabel =
-                buildString {
+                buildAnnotatedString {
                     append(mmsError?.title ?: defaultFailedLabel)
-                    if (!meta.simLabel.isNullOrBlank()) {
+                    if (simLabel != null) {
                         append(" · ")
-                        append(meta.simLabel)
+                        withStyle(
+                            SpanStyle(
+                                color = simTextColor,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        ) {
+                            append(simLabel)
+                        }
                     }
                 }
             Text(
@@ -412,14 +530,56 @@ internal fun OutboundSentFooter(
     meta: OutboundMessageMeta,
     isStarred: Boolean,
     metaColor: Color,
+    bubbleContainerColor: Color = LocalPrivateSmsExtendedColors.current.prominentContainer.container,
+    resolvedSimColors: SimChipColors? = null,
 ) {
     val colors = MaterialTheme.colorScheme
+    val isDarkTheme = colors.surface.luminance() < 0.5f
     val deliverySpec = resolveOutboundDeliveryIndicator(meta)
-    val metaParts =
-        buildList {
-            if (item.sms.formattedTime.isNotBlank()) add(item.sms.formattedTime)
-            if (!meta.simLabel.isNullOrBlank()) add(meta.simLabel)
-            add(deliverySpec.label)
+    val baseTextColor = if (deliverySpec.isError) colors.error else metaColor
+    val simLabel = meta.simLabel?.takeIf { it.isNotBlank() }
+    val effectiveSimColors =
+        simLabel?.let { label ->
+            resolvedSimColors
+                ?: InboxSimColorResolver.resolveBubbleSimColors(
+                    simLabel = label,
+                    simIconTint = meta.simIconTint,
+                    simSlotIndex = meta.simSlotIndex,
+                    surfaceColor = bubbleContainerColor,
+                    isDarkTheme = isDarkTheme,
+                )
+        }
+    val simTextColor =
+        if (deliverySpec.isError) {
+            colors.error
+        } else {
+            InboxSimColorResolver.resolveContrastTextColor(
+                simColors = effectiveSimColors,
+                bubbleContainerColor = bubbleContainerColor,
+                fallback = baseTextColor,
+            )
+        }
+    val annotatedMeta =
+        buildAnnotatedString {
+            var hasPrefix = false
+            if (item.sms.formattedTime.isNotBlank()) {
+                append(item.sms.formattedTime)
+                hasPrefix = true
+            }
+            if (simLabel != null) {
+                if (hasPrefix) append(" · ")
+                withStyle(
+                    SpanStyle(
+                        color = simTextColor,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                ) {
+                    append(simLabel)
+                }
+                hasPrefix = true
+            }
+            if (hasPrefix) append(" · ")
+            append(deliverySpec.label)
         }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -438,15 +598,27 @@ internal fun OutboundSentFooter(
                         .testTag("starred_indicator_${item.sms.messageId}"),
             )
         }
+        if (simLabel != null) {
+            Icon(
+                imageVector = Icons.Outlined.SimCard,
+                contentDescription = null,
+                tint = simTextColor,
+                modifier =
+                    Modifier
+                        .padding(end = 3.dp)
+                        .size(13.dp)
+                        .testTag("outbound_sim_indicator_${item.sms.messageId}"),
+            )
+        }
         Text(
-            text = metaParts.joinToString(separator = " · "),
+            text = annotatedMeta,
             style = MaterialTheme.typography.labelSmall,
-            color = if (deliverySpec.isError) colors.error else metaColor,
+            color = baseTextColor,
         )
         Icon(
             imageVector = deliverySpec.icon,
             contentDescription = deliverySpec.contentDescription,
-            tint = if (deliverySpec.isError) colors.error else metaColor,
+            tint = baseTextColor,
             modifier =
                 Modifier
                     .padding(start = 4.dp)

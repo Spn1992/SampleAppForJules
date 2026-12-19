@@ -180,6 +180,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
@@ -280,6 +281,8 @@ data class OutboundMessageMeta(
     val simLabel: String? = null,
     val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     val deliveryReportStatus: SmsDeliveryReportStatus = SmsDeliveryReportStatus.NONE,
+    val simIconTint: Int? = null,
+    val simSlotIndex: Int? = null,
 )
 
 /**
@@ -1797,6 +1800,26 @@ fun ConversationMoveRuleScreen(
                     listState.layoutInfo.totalItemsCount > 0 && listState.canScrollForward
                 }
             }
+            val isDualSimThread = state.availableSims.size > 1
+            val isDarkBubbleTheme = colors.surface.luminance() < 0.5f
+            val bubbleSubscriptionTints =
+                remember(context, state.availableSims, state.hasReadPhoneStatePermission) {
+                    if (state.availableSims.size > 1 && state.hasReadPhoneStatePermission) {
+                        InboxSimColorResolver.readSubscriptionTintMap(context)
+                    } else {
+                        emptyMap()
+                    }
+                }
+            val incomingBubbleSurface = chatBubblePalette?.incomingContainer ?: colors.surfaceContainerHigh
+            val resolvedBubbleSimColorsBySubId =
+                remember(state.availableSims, bubbleSubscriptionTints, incomingBubbleSurface, isDarkBubbleTheme) {
+                    InboxSimColorResolver.resolveColorsForSims(
+                        availableSims = state.availableSims,
+                        subscriptionTints = bubbleSubscriptionTints,
+                        surfaceColor = incomingBubbleSurface,
+                        isDarkTheme = isDarkBubbleTheme,
+                    )
+                }
 
             Box(
                 modifier =
@@ -1901,6 +1924,23 @@ fun ConversationMoveRuleScreen(
                                         )
                                 val isItemStarred = messageId in state.starredMessageIds
                                 val mmsMeta = state.mmsMetaByMessageId[messageId]
+                                val messageSubId =
+                                    timelineItem.entry.outboundMeta
+                                        ?.subscriptionId
+                                        ?.takeIf { it >= 0 }
+                                        ?: state.messageSubIdByMessageId[messageId]
+                                        ?: mmsMeta?.subscriptionId?.takeIf { it >= 0 }
+                                        ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                                val itemResolvedSimColors =
+                                    if (messageSubId >= 0) resolvedBubbleSimColorsBySubId[messageSubId] else null
+                                val incomingSimLabel =
+                                    if (isDualSimThread && timelineItem.entry.outboundMeta == null) {
+                                        state.messageSimLabelByMessageId[messageId]
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: mmsMeta?.simLabel?.takeIf { it.isNotBlank() }
+                                    } else {
+                                        null
+                                    }
                                 val senderAttributionLabel =
                                     if (timelineItem.entry.outboundMeta == null &&
                                         state.isGroupMmsThread &&
@@ -1923,6 +1963,8 @@ fun ConversationMoveRuleScreen(
                                     isSelected = isItemSelected,
                                     isStarred = isItemStarred,
                                     senderAttributionLabel = senderAttributionLabel,
+                                    incomingSimLabel = incomingSimLabel,
+                                    resolvedSimColors = itemResolvedSimColors,
                                     searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
                                     chatFontScale = localChatFontScale,
                                     chatBubblePalette = chatBubblePalette,
@@ -3670,6 +3712,8 @@ private fun IncomingSmsBubble(
     item: EvaluatedSmsMessage,
     mmsMeta: MmsMessageMeta? = null,
     senderAttributionLabel: String? = null,
+    incomingSimLabel: String? = null,
+    resolvedSimColors: SimChipColors? = null,
     searchQuery: String = "",
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
@@ -3834,6 +3878,9 @@ private fun IncomingSmsBubble(
                         otpCopied = true
                         onCopyOtp(code)
                     },
+                    simLabel = incomingSimLabel,
+                    bubbleContainerColor = bgColor,
+                    resolvedSimColors = resolvedSimColors,
                 )
             }
         }
@@ -3851,6 +3898,7 @@ private fun OutboundSmsBubble(
     item: EvaluatedSmsMessage,
     meta: OutboundMessageMeta,
     mmsMeta: MmsMessageMeta? = null,
+    resolvedSimColors: SimChipColors? = null,
     searchQuery: String = "",
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
@@ -3980,6 +4028,8 @@ private fun OutboundSmsBubble(
                         meta = meta,
                         mmsMeta = mmsMeta,
                         onRetryClick = onRetryClick,
+                        bubbleContainerColor = bgColor,
+                        resolvedSimColors = resolvedSimColors,
                     )
                 } else {
                     OutboundSentFooter(
@@ -3987,6 +4037,8 @@ private fun OutboundSmsBubble(
                         meta = meta,
                         isStarred = isStarred,
                         metaColor = metaColor,
+                        bubbleContainerColor = bgColor,
+                        resolvedSimColors = resolvedSimColors,
                     )
                 }
             }
@@ -4648,6 +4700,8 @@ private fun ConversationMessageListItem(
     isSelected: Boolean = false,
     isStarred: Boolean,
     senderAttributionLabel: String?,
+    incomingSimLabel: String? = null,
+    resolvedSimColors: SimChipColors? = null,
     searchQuery: String,
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
@@ -4677,6 +4731,7 @@ private fun ConversationMessageListItem(
                 item = entry.item,
                 meta = outboundMeta,
                 mmsMeta = mmsMeta,
+                resolvedSimColors = resolvedSimColors,
                 searchQuery = searchQuery,
                 chatFontScale = chatFontScale,
                 chatBubblePalette = chatBubblePalette,
@@ -4702,6 +4757,8 @@ private fun ConversationMessageListItem(
                 item = entry.item,
                 mmsMeta = mmsMeta,
                 senderAttributionLabel = senderAttributionLabel,
+                incomingSimLabel = incomingSimLabel,
+                resolvedSimColors = resolvedSimColors,
                 searchQuery = searchQuery,
                 chatFontScale = chatFontScale,
                 chatBubblePalette = chatBubblePalette,
@@ -5408,10 +5465,7 @@ private fun ConversationReplySimChip(
     onSelectSim: (Int) -> Unit,
     onRequestSimPermissionRationale: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val extended = LocalPrivateSmsExtendedColors.current
     val context = LocalContext.current
-    val isDarkTheme = colors.surface.luminance() < 0.5f
     val subscriptionTints =
         remember(context, availableSims, hasReadPhoneStatePermission) {
             if (availableSims.size > 1 && hasReadPhoneStatePermission) {
@@ -5424,22 +5478,14 @@ private fun ConversationReplySimChip(
         remember(availableSims, selectedSimLabel) {
             availableSims.firstOrNull { it.chipLabel == selectedSimLabel }
         }
-    val simBadgeColors =
-        if (availableSims.size > 1 && selectedSimSlot != null) {
-            InboxSimColorResolver.resolveColorsForSim(
-                sim = selectedSimSlot,
-                subscriptionTints = subscriptionTints,
-                isDarkTheme = isDarkTheme,
-            )
-        } else {
-            null
-        }
     val options =
-        remember(availableSims) {
+        remember(availableSims, subscriptionTints) {
             availableSims.map { sim ->
                 SimSelectorOption(
                     subscriptionId = sim.subscriptionId,
                     chipLabel = sim.chipLabel,
+                    iconTint = subscriptionTints[sim.subscriptionId] ?: sim.iconTintArgb,
+                    slotIndex = sim.simSlotIndex,
                 )
             }
         }
@@ -5450,9 +5496,8 @@ private fun ConversationReplySimChip(
         onSelectSim = onSelectSim,
         onRequestSimPermissionRationale = onRequestSimPermissionRationale,
         chipTestTag = "conversation_sim_chip",
-        borderColor = simBadgeColors?.borderColor ?: extended.controlBorder,
-        contentColor = simBadgeColors?.contentColor ?: colors.onSecondaryContainer,
         labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+        selectedSimSubscriptionId = selectedSimSlot?.subscriptionId,
         modifier = Modifier.heightIn(min = 48.dp),
     )
 }
