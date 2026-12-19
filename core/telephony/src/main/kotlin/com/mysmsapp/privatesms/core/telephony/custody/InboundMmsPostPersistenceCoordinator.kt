@@ -40,6 +40,7 @@ internal data class InboundMmsPostPersistenceRequest(
     val subId: Int,
     val threadId: Long?,
     val receivedAtEpochMs: Long,
+    val isGroupThread: Boolean = false,
 )
 
 /**
@@ -280,14 +281,21 @@ internal class InboundMmsPostPersistenceCoordinator private constructor(
                     clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSecondsSuspend(),
                     receivedAtEpochMs = request.receivedAtEpochMs,
                 )
+            val effectiveSender = if (request.isGroupThread) null else request.senderAddress
+            val effectiveDisplayName =
+                if (request.isGroupThread) {
+                    senderDisplayName ?: request.senderAddress?.trim()?.takeIf { it.isNotEmpty() }
+                } else {
+                    senderDisplayName
+                }
             notificationDispatcher.notifyIncomingMmsSuspend(
                 mmsUri = request.mmsUri,
-                sender = request.senderAddress,
+                sender = effectiveSender,
                 subject = request.subject,
                 retryableDownloadPending = request.retryableDownloadPending,
                 subId = request.subId,
                 threadId = request.threadId,
-                senderDisplayName = senderDisplayName,
+                senderDisplayName = effectiveDisplayName,
                 category = evaluation.category,
                 otpMetadata = otpMetadata,
                 isScamFlagged = evaluation.isScamFlagged,
