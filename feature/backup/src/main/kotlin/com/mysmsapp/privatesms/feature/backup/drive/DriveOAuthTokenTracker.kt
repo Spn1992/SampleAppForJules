@@ -1,15 +1,20 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.DriveTokenHealthState
 import com.mysmsapp.privatesms.core.model.OAuthPublishingMode
+import com.mysmsapp.privatesms.feature.backup.R
+import java.text.ChoiceFormat
+import java.util.Locale
 import kotlin.math.ceil
 
 data class DriveBannerAlert(
     val healthState: DriveTokenHealthState,
     val message: String,
     val actionLabel: String = "Reconnect",
+    val remainingDays: Int? = null,
 )
 
 object DriveOAuthTokenTracker {
@@ -25,6 +30,7 @@ object DriveOAuthTokenTracker {
     fun evaluateAlert(
         status: DriveSyncStatus,
         nowEpochMs: Long,
+        resources: Resources? = null,
     ): DriveBannerAlert? {
         if (!status.enabled) return null
 
@@ -54,12 +60,20 @@ object DriveOAuthTokenTracker {
                     ceil(remainingMs.toDouble() / MILLIS_PER_DAY.toDouble())
                         .toInt()
                         .coerceAtLeast(1)
-                val dayWord = if (remainingDays == 1) "day" else "days"
+                val message =
+                    resources?.getQuantityString(
+                        R.plurals.backup_drive_token_expiring_soon,
+                        remainingDays,
+                        remainingDays,
+                    ) ?: String.format(
+                        Locale.ROOT,
+                        EXPIRING_SOON_FALLBACK_FORMAT.format(remainingDays.toDouble()),
+                        remainingDays,
+                    )
                 return DriveBannerAlert(
                     healthState = DriveTokenHealthState.EXPIRING_SOON,
-                    message =
-                        "Google Drive sign-in expires in $remainingDays $dayWord. " +
-                            "Reconnect soon to keep cloud sync active.",
+                    message = message,
+                    remainingDays = remainingDays,
                 )
             }
         }
@@ -150,6 +164,13 @@ object DriveOAuthTokenTracker {
     private const val HTTP_TOO_MANY_REQUESTS = 429
     private const val HTTP_CLIENT_ERROR_MIN = 400
     private const val HTTP_CLIENT_ERROR_MAX = 499
+
+    private val EXPIRING_SOON_FALLBACK_FORMAT =
+        ChoiceFormat(
+            "0#Google Drive sign-in expires in %d days. Reconnect soon to keep cloud sync active.|" +
+                "1#Google Drive sign-in expires in %d day. Reconnect soon to keep cloud sync active.|" +
+                "1<Google Drive sign-in expires in %d days. Reconnect soon to keep cloud sync active.",
+        )
 
     private val QUOTA_REJECTION_MARKERS =
         listOf(

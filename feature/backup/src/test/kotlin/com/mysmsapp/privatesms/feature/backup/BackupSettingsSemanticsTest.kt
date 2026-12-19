@@ -22,8 +22,9 @@ import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
+import com.mysmsapp.privatesms.feature.backup.ui.BackupStatusKind
 import com.mysmsapp.privatesms.feature.backup.ui.PendingRestoreUnlock
-import com.mysmsapp.privatesms.feature.backup.ui.isBackupStatusErrorMessage
+import com.mysmsapp.privatesms.feature.backup.ui.isBackupStatusError
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -176,14 +177,16 @@ class BackupSettingsSemanticsTest {
         val errorState =
             BackupSettingsUiState(
                 statusMessage = "Backup failed: storage full",
+                statusKind = BackupStatusKind.ERROR,
             )
         val okState =
             BackupSettingsUiState(
                 statusMessage = "Encrypted backup complete (24 messages)",
+                statusKind = BackupStatusKind.SUCCESS,
             )
 
-        assertTrue(isBackupStatusErrorMessage("Backup failed: storage full", errorState))
-        assertFalse(isBackupStatusErrorMessage("Encrypted backup complete (24 messages)", okState))
+        assertTrue(isBackupStatusError(errorState))
+        assertFalse(isBackupStatusError(okState))
 
         composeRule.setContent {
             MySmsTheme {
