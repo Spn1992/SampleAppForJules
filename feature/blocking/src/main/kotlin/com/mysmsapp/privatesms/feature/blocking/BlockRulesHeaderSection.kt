@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.Icon
@@ -39,7 +38,7 @@ internal fun BlockRulesHeaderSection(
         // Carrier-level delivery honesty notice
         Surface(
             color = colors.surfaceContainerLow,
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.medium,
             border = BorderStroke(1.dp, controlBorder),
             modifier =
                 Modifier
