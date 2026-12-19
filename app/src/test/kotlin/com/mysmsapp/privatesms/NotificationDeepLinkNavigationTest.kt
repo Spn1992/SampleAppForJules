@@ -337,6 +337,88 @@ class NotificationDeepLinkNavigationTest {
         }
     }
 
+    @Test
+    fun `cold-start scheduler notification waits behind AppLockGateOverlay then opens Scheduler on unlock`() {
+        prepareStartupState(onboardingCompleted = true)
+        val auth = enableAndLockWholeApp()
+        val coldIntent =
+            Intent(context, MainActivity::class.java).apply {
+                putExtra(
+                    NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
+                    NotificationActionContract.DESTINATION_SCHEDULER,
+                )
+            }
+
+        try {
+            ActivityScenario.launch<MainActivity>(coldIntent).use { scenario ->
+                waitForTag(AppLockTestTags.GATE_OVERLAY)
+                scenario.onActivity { activity ->
+                    assertTrue(
+                        "Locked scheduler destination extra must remain intact before unlock",
+                        activity.intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+                    )
+                }
+
+                auth.unlockAppWithBiometricSuccess()
+                waitForText("Scheduled Messages")
+                composeRule.onNodeWithText("Scheduled Messages").assertIsDisplayed()
+
+                scenario.onActivity { activity ->
+                    assertFalse(
+                        "Scheduler destination extra must be cleared after consumption",
+                        activity.intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+                    )
+                }
+            }
+        } finally {
+            auth.unlockAppWithBiometricSuccess()
+            auth.setAppLockEnabled(false)
+            runBlocking { auth.flushPendingPersistence() }
+        }
+    }
+
+    @Test
+    fun `warm-start reminders notification waits behind AppLockGateOverlay and navigates to Reminders on unlock`() {
+        prepareStartupState(onboardingCompleted = true)
+        val auth = enableAndLockWholeApp()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+
+        try {
+            waitForTag(AppLockTestTags.GATE_OVERLAY)
+
+            val warmIntent =
+                Intent(context, MainActivity::class.java).apply {
+                    putExtra(
+                        NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
+                        NotificationActionContract.DESTINATION_REMINDERS,
+                    )
+                }
+            controller.newIntent(warmIntent)
+            shadowOf(Looper.getMainLooper()).idle()
+            composeRule.waitForIdle()
+
+            // Still locked behind AppLockGateOverlay; destination extra is not prematurely dropped
+            composeRule.onNodeWithTag(AppLockTestTags.GATE_OVERLAY).assertIsDisplayed()
+            assertTrue(
+                "Warm locked destination extra should remain until consumed after unlock",
+                controller.get().intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+            )
+
+            // Unlock and verify navigation to Reminders hub section and cleanup of extras
+            auth.unlockAppWithBiometricSuccess()
+            waitForText("Reminders")
+            assertFalse(
+                "Warm reminders destination extra must be cleared once consumed",
+                controller.get().intent.hasExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
+            )
+        } finally {
+            controller.pause().stop().destroy()
+            auth.unlockAppWithBiometricSuccess()
+            auth.setAppLockEnabled(false)
+            runBlocking { auth.flushPendingPersistence() }
+        }
+    }
+
     private fun vaultAuthSessionManager(): VaultAuthSessionManager =
         EntryPointAccessors
             .fromApplication(context.applicationContext, NotificationActionEntryPoint::class.java)

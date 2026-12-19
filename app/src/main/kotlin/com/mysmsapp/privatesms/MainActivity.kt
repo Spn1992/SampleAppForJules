@@ -44,7 +44,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
@@ -96,7 +95,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -265,7 +263,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -409,6 +406,7 @@ enum class PrimarySectionTab(
 
 private const val CONTENT_OBSERVER_DEBOUNCE_MS = 200L
 private const val RESUME_RECONCILE_MIN_INTERVAL_MS = 60_000L
+private const val STATE_PENDING_NOTIFICATION_DESTINATION = "pending_notification_destination"
 
 @AndroidEntryPoint
 @Suppress("TooManyFunctions")
@@ -545,7 +543,7 @@ class MainActivity : FragmentActivity() {
                 pendingConversationDeepLink.value = deepLink
             }
             extractNotificationDestinationFromActivityIntent(incoming)?.let { destination ->
-                clearNotificationDestinationExtras(incoming)
+                setIntent(incoming)
                 pendingNotificationDestination.value = destination
             }
         }
@@ -573,6 +571,14 @@ class MainActivity : FragmentActivity() {
         }
         extractNotificationDestinationFromActivityIntent(intent)?.let { destination ->
             pendingNotificationDestination.value = destination
+        }
+        if (pendingNotificationDestination.value == null) {
+            savedInstanceState
+                ?.getString(STATE_PENDING_NOTIFICATION_DESTINATION)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { restoredDestination ->
+                    pendingNotificationDestination.value = restoredDestination
+                }
         }
         addOnNewIntentListener(newIntentListener)
 
@@ -1272,51 +1278,30 @@ class MainActivity : FragmentActivity() {
                                     val vaultInventory by produceState(initialValue = emptyVaultTrashInventory()) {
                                         val inventoryFlow =
                                             withContext(Dispatchers.IO) {
+                                                val db = privateSmsDatabase.get()
                                                 val authMgr = vaultAuthSessionManager.get()
                                                 val lockedFlow = authMgr.isUnlocked.map { unlocked -> !unlocked }
-                                                vaultTrashStateMachine.get().observeInventory(lockedFlow)
+                                                observeVaultBannerInventorySummary(
+                                                    database = db,
+                                                    isVaultBiometricLockedFlow = lockedFlow,
+                                                )
                                             }
-                                        inventoryFlow.collect { value = it }
+                                        inventoryFlow.collect { nextInventory ->
+                                            if (nextInventory != value) {
+                                                value = nextInventory
+                                            }
+                                        }
                                     }
 
                                     val starredMessageIndex by produceState(
                                         initialValue = StarredMessageThreadIndex.Empty,
                                     ) {
                                         val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
-                                        combine(
-                                            db
-                                                .starredMessageDao()
-                                                .observeStarredMessageIds()
-                                                .map { it.toSet() }
-                                                .distinctUntilChanged(),
-                                            snapshotFlow { hiddenMessageIdSet(vaultInventory) }.distinctUntilChanged(),
-                                        ) { starredIds, hiddenIds ->
-                                            starredIds to hiddenIds
-                                        }.distinctUntilChanged()
-                                            .collect { (starredIds, _) ->
-                                                if (starredIds.isEmpty()) {
-                                                    withContext(Dispatchers.Main.immediate) {
-                                                        if (value != StarredMessageThreadIndex.Empty) {
-                                                            value = StarredMessageThreadIndex.Empty
-                                                        }
-                                                    }
-                                                } else {
-                                                    val nextIndex =
-                                                        withContext(Dispatchers.IO) {
-                                                            runCatching {
-                                                                loadStarredMessageThreadIndex(
-                                                                    starredMessageDao = db.starredMessageDao(),
-                                                                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
-                                                                )
-                                                            }.getOrDefault(StarredMessageThreadIndex.Empty)
-                                                        }
-                                                    withContext(Dispatchers.Main.immediate) {
-                                                        if (nextIndex != value) {
-                                                            value = nextIndex
-                                                        }
-                                                    }
-                                                }
+                                        observeStarredMessageThreadIndex(database = db).collect { nextIndex ->
+                                            if (nextIndex != value) {
+                                                value = nextIndex
                                             }
+                                        }
                                     }
 
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
@@ -2412,12 +2397,16 @@ class MainActivity : FragmentActivity() {
                                             onBatchToggleStarSelected = conversationViewModel::batchToggleStarSelectedMessages,
                                             onBatchDeleteSelected = {
                                                 conversationViewModel.deleteSelectedMessages { deletedMessages ->
+                                                    val messageIds = deletedMessages.map { it.sms.messageId }
+                                                    val batchTrashJob =
+                                                        preLockScope.async(Dispatchers.IO) {
+                                                            moveMessagesToTrashBatch(messageIds)
+                                                        }
                                                     deletedMessages.forEach { msg ->
-                                                        val trashJob =
+                                                        trashedMetaIdsByMessageId[msg.sms.messageId] =
                                                             preLockScope.async(Dispatchers.IO) {
-                                                                moveSingleMessageToTrash(msg.sms.messageId)
+                                                                batchTrashJob.await()[msg.sms.messageId].orEmpty()
                                                             }
-                                                        trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
                                                     }
                                                 }
                                             },
@@ -2893,6 +2882,13 @@ class MainActivity : FragmentActivity() {
         super.onStop()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingNotificationDestination.value?.let { destination ->
+            outState.putString(STATE_PENDING_NOTIFICATION_DESTINATION, destination)
+        }
+    }
+
     override fun onDestroy() {
         removeOnNewIntentListener(newIntentListener)
         super.onDestroy()
@@ -2957,22 +2953,32 @@ class MainActivity : FragmentActivity() {
         return transitioned
     }
 
-    private suspend fun moveSingleMessageToTrash(messageId: String): List<Long> {
-        val metaId =
-            resolveSingleMessageMetaIdForTrash(
-                messageId = messageId,
+    private suspend fun moveSingleMessageToTrash(messageId: String): List<Long> =
+        moveMessagesToTrashBatch(listOf(messageId))[messageId].orEmpty()
+
+    private suspend fun moveMessagesToTrashBatch(messageIds: List<String>): Map<String, List<Long>> {
+        if (messageIds.isEmpty()) return emptyMap()
+        val resolvedByMessageId =
+            resolveBatchMessageMetaIdsForTrash(
+                messageIds = messageIds,
                 vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
                 reconcileSingleUri = { uri ->
                     telephonySyncReconciler.get().reconcileWithProvider(triggeredUri = uri)
                 },
-            ) ?: return emptyList()
+            )
+        val allMetaIds = resolvedByMessageId.values.distinct()
+        if (allMetaIds.isEmpty()) return emptyMap()
         val moved =
             runCatching {
-                vaultTrashStateMachine.get().moveToTrash(listOf(metaId))
-                listOf(metaId)
-            }.getOrDefault(emptyList())
+                vaultTrashStateMachine.get().moveToTrash(allMetaIds)
+                true
+            }.getOrDefault(false)
         backgroundInboxSorter.refreshInboxIfAuthorized()
-        return moved
+        return if (moved) {
+            resolvedByMessageId.mapValues { (_, metaId) -> listOf(metaId) }
+        } else {
+            emptyMap()
+        }
     }
 
     private fun hydrateThreadDraftPreviews(
@@ -4338,7 +4344,7 @@ fun InboxHomeScreen(
                 if (selectedCustomFolder == null && selectedTab == InboxFilterTab.PROMOTIONS) {
                     item(key = "promotions_offers_entry") {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
                             modifier =
                                 Modifier
@@ -4563,7 +4569,7 @@ private fun InboxQuickShortcutCard(
                     onClickLabel = clickLabel,
                     onClick = onClick,
                 ).testTag(testTag),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
     ) {
@@ -5197,7 +5203,7 @@ private fun InboxEmptyThreadsCard(
             modifier
                 .fillMaxWidth()
                 .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
