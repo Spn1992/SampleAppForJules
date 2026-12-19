@@ -20,6 +20,9 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
@@ -160,7 +163,11 @@ class InboxTriageAndSwipeAcceptanceTest {
 
         // Numeric unread badges (3 and 99+), pin + star indicators visible
         composeRule.onNodeWithTag(InboxTestTags.unreadBadge("thread:101"), useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("3", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNode(
+                hasText("3") and hasAnyAncestor(hasTestTag(InboxTestTags.unreadBadge("thread:101"))),
+                useUnmergedTree = true,
+            ).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.unreadBadge("thread:102"), useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("99+", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.pinIndicator("thread:101"), useUnmergedTree = true).assertIsDisplayed()
