@@ -126,7 +126,7 @@ class BatchSuppressionAndReminderLookupTest {
             val storedOfferSourceIds =
                 database
                     .extractedOfferDao()
-                    .observeAllOffers()
+                    .observeOffers()
                     .first()
                     .map { it.sourceSmsId }
                     .toSet()
@@ -183,7 +183,7 @@ class BatchSuppressionAndReminderLookupTest {
                 listOf("sms:812"),
                 database
                     .extractedOfferDao()
-                    .observeAllOffers()
+                    .observeOffers()
                     .first()
                     .map { it.sourceSmsId },
             )
