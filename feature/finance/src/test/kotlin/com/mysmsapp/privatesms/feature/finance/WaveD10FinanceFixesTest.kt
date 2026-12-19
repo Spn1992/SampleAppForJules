@@ -214,7 +214,7 @@ class WaveD10FinanceFixesTest {
         vm.upsertManualCashExpense(initialExpense)
         renderPassbook(vm)
 
-        // Open detail overlay and change category from TRAVEL to SHOPPING
+        // Open detail overlay and change category from TRAVEL to SHOPPING (buffered until explicit save)
         composeRule
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("txn_row_manual_cash_cat_1"))
@@ -224,17 +224,26 @@ class WaveD10FinanceFixesTest {
         composeRule.onNodeWithTag("category_chip_SHOPPING").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        assertEquals(
-            PassbookExpenseCategory.SHOPPING,
+        // Still TRAVEL in store before explicit save
+        val currentCashCategory = {
             localStore.manualCashExpenses.value
                 .single { it.id == "cash_cat_1" }
-                .category,
-        )
+                .category
+        }
+        assertEquals(PassbookExpenseCategory.TRAVEL, currentCashCategory())
         assertNull(categoryStore.overrides.value["cash_cat_1"])
 
-        // Open editor sheet and verify SHOPPING is selected, then switch to Auto
+        // Tapping Edit cash with unsaved category prompts confirmation; Save changes commits and opens editor
         composeRule.onNodeWithTag("detail_edit_cash_button").performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("detail_unsaved_changes_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("detail_unsaved_save_button").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(PassbookExpenseCategory.SHOPPING, currentCashCategory())
+        assertNull(categoryStore.overrides.value["cash_cat_1"])
+
+        // Verify SHOPPING is selected in editor sheet, then switch to Auto
         composeRule
             .onNodeWithTag(PassbookManualCashTestTags.categoryChip(PassbookExpenseCategory.SHOPPING))
             .performScrollTo()

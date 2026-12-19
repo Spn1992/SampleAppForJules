@@ -150,6 +150,7 @@ fun PassbookScreen(
     onSaveTransactionAnnotation: ((String, String, List<String>) -> Unit)? = null,
     onSetAccountHidden: ((String, Boolean) -> Unit)? = null,
     onRestoreAllHiddenAccounts: (() -> Unit)? = null,
+    onSetAccountNickname: ((String, String) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -199,6 +200,10 @@ fun PassbookScreen(
     val effectiveOnRestoreAllHiddenAccounts: () -> Unit =
         onRestoreAllHiddenAccounts ?: {
             PassbookLocalMetadataStoreRegistry.getOrCreate(context).restoreAllHiddenAccounts()
+        }
+    val effectiveOnSetAccountNickname: (String, String) -> Unit =
+        onSetAccountNickname ?: { accountId, nickname ->
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).setAccountNickname(accountId, nickname)
         }
     var showBudgetEditor by remember { mutableStateOf(false) }
     var budgetEditorInitialCategory by remember { mutableStateOf<PassbookExpenseCategory?>(null) }
@@ -604,6 +609,7 @@ fun PassbookScreen(
                                 hideBalances = hideBalances,
                                 onToggleAccountFilter = onToggleAccountFilter,
                                 hiddenAccounts = state.hiddenAccounts,
+                                accountNicknames = state.accountNicknames,
                                 onOpenManageAccounts = { showManageAccountsSheet = true },
                             )
                         }
@@ -625,6 +631,8 @@ fun PassbookScreen(
                 settledActivityItems(
                     combined = combinedSettledActivity,
                     selectedAccount = selectedAccount,
+                    selectedAccountDisplayName =
+                        selectedAccount?.let { resolveAccountDisplayName(it, state.accountNicknames) },
                     hideBalances = hideBalances,
                     topPadding = settledTopPadding,
                     searchQuery = state.searchQuery,
@@ -680,6 +688,17 @@ fun PassbookScreen(
                 item(key = "spend_trends_card") {
                     PassbookSpendTrendsCard(
                         trend = state.spendTrendComparison,
+                        hideBalances = hideBalances,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 12.dp),
+                    )
+                }
+
+                item(key = "recurring_bills_card") {
+                    PassbookRecurringBillsCard(
+                        summary = state.recurringBillsSummary,
                         hideBalances = hideBalances,
                         modifier =
                             Modifier
@@ -748,8 +767,10 @@ fun PassbookScreen(
             PassbookManageAccountsSheet(
                 visibleAccounts = summary.accounts,
                 hiddenAccounts = state.hiddenAccounts,
+                accountNicknames = state.accountNicknames,
                 onSetAccountHidden = effectiveOnSetAccountHidden,
                 onRestoreAllHiddenAccounts = effectiveOnRestoreAllHiddenAccounts,
+                onSetAccountNickname = effectiveOnSetAccountNickname,
                 onDismiss = { showManageAccountsSheet = false },
             )
         }
@@ -786,10 +807,10 @@ fun PassbookScreen(
                     effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
                 },
                 onEditManualCash =
-                    selectedManualExpense?.let { expense ->
-                        {
+                    selectedManualExpense?.let { _ ->
+                        { expenseToEdit ->
                             onSelectTransaction(null)
-                            editingManualCashExpense = expense
+                            editingManualCashExpense = expenseToEdit
                             showManualCashEditor = true
                         }
                     },
@@ -1540,8 +1561,13 @@ fun StateBadgePill(
     }
 }
 
+private enum class PendingDetailUnsavedAction {
+    DISMISS,
+    EDIT_MANUAL_CASH,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
-@Suppress("LongMethod", "LongParameterList")
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 private fun TransactionDetailOverlay(
     transaction: FinancialTransaction,
@@ -1551,7 +1577,7 @@ private fun TransactionDetailOverlay(
     manualCashExpense: ManualCashExpense? = null,
     onSelectCategoryOverride: (PassbookExpenseCategory?) -> Unit,
     onSaveAnnotation: (String, List<String>) -> Unit = { _, _ -> },
-    onEditManualCash: (() -> Unit)? = null,
+    onEditManualCash: ((ManualCashExpense) -> Unit)? = null,
     onDeleteManualCash: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onSaveOverride: (FinancialTransactionState, String?) -> Unit,
@@ -1559,13 +1585,62 @@ private fun TransactionDetailOverlay(
 ) {
     var selectedState by remember(transaction.id) { mutableStateOf(transaction.state) }
     var merchantInput by remember(transaction.id) { mutableStateOf(transaction.merchantDisplayName) }
+    var selectedCategoryOverride by remember(transaction.id, currentCategoryOverride) {
+        mutableStateOf(currentCategoryOverride)
+    }
     var noteInput by remember(transaction.id, annotation?.note) { mutableStateOf(annotation?.note.orEmpty()) }
     var tagsInput by remember(transaction.id, annotation?.tags) {
         mutableStateOf(annotation?.tags?.let(::formatTransactionTags).orEmpty())
     }
+    var pendingUnsavedAction by remember(transaction.id) { mutableStateOf<PendingDetailUnsavedAction?>(null) }
+
+    val parsedTags = remember(tagsInput) { parseTransactionTags(tagsInput) }
+    val initialNote = annotation?.note.orEmpty()
+    val initialTags = annotation?.tags.orEmpty()
+    val categoryChanged = selectedCategoryOverride != currentCategoryOverride
+    val annotationChanged = noteInput.trim() != initialNote.trim() || parsedTags != initialTags
+    val overrideChanged =
+        selectedState != transaction.state ||
+            merchantInput.trim() != transaction.merchantDisplayName.trim()
+    val hasUnsavedChanges = categoryChanged || annotationChanged || overrideChanged
+
+    val commitBufferedChanges: (dismissAfter: Boolean) -> Unit = { dismissAfter ->
+        if (categoryChanged) {
+            onSelectCategoryOverride(selectedCategoryOverride)
+        }
+        if (annotationChanged) {
+            onSaveAnnotation(noteInput, parsedTags)
+        }
+        if (overrideChanged) {
+            onSaveOverride(selectedState, merchantInput)
+        } else if (dismissAfter) {
+            onDismiss()
+        }
+    }
+
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            pendingUnsavedAction = PendingDetailUnsavedAction.DISMISS
+        } else {
+            onDismiss()
+        }
+    }
+
+    val requestEditManualCash: (() -> Unit)? =
+        if (manualCashExpense != null && onEditManualCash != null) {
+            {
+                if (hasUnsavedChanges) {
+                    pendingUnsavedAction = PendingDetailUnsavedAction.EDIT_MANUAL_CASH
+                } else {
+                    onEditManualCash(manualCashExpense)
+                }
+            }
+        } else {
+            null
+        }
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         allowScrimDismiss = true,
         contentWindowInsets = { WindowInsets.ime.union(BottomSheetDefaults.windowInsets) },
         testTag = "transaction_detail_sheet",
@@ -1610,8 +1685,11 @@ private fun TransactionDetailOverlay(
                     )
                 }
                 IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                    onClick = requestDismiss,
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("detail_close_button"),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Close,
@@ -1641,15 +1719,15 @@ private fun TransactionDetailOverlay(
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(end = 8.dp),
                         )
-                        if (onEditManualCash != null || onDeleteManualCash != null) {
+                        if (requestEditManualCash != null || onDeleteManualCash != null) {
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                                 itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
-                                if (onEditManualCash != null) {
+                                if (requestEditManualCash != null) {
                                     TextButton(
-                                        onClick = onEditManualCash,
+                                        onClick = requestEditManualCash,
                                         modifier =
                                             Modifier
                                                 .heightIn(min = 48.dp)
@@ -1774,8 +1852,8 @@ private fun TransactionDetailOverlay(
 
             CategoryOverrideSelector(
                 transaction = transaction,
-                currentCategoryOverride = currentCategoryOverride,
-                onSelectCategoryOverride = onSelectCategoryOverride,
+                currentCategoryOverride = selectedCategoryOverride,
+                onSelectCategoryOverride = { selectedCategoryOverride = it },
             )
 
             PrivateSmsLabeledTextField(
@@ -1803,10 +1881,7 @@ private fun TransactionDetailOverlay(
             )
 
             Button(
-                onClick = {
-                    onSaveAnnotation(noteInput, parseTransactionTags(tagsInput))
-                    onSaveOverride(selectedState, merchantInput)
-                },
+                onClick = { commitBufferedChanges(true) },
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 modifier =
                     Modifier
@@ -1818,6 +1893,93 @@ private fun TransactionDetailOverlay(
             }
         }
     }
+
+    val activeUnsavedAction = pendingUnsavedAction
+    if (activeUnsavedAction != null) {
+        TransactionDetailUnsavedChangesDialog(
+            onKeepEditing = { pendingUnsavedAction = null },
+            onDiscard = {
+                pendingUnsavedAction = null
+                when (activeUnsavedAction) {
+                    PendingDetailUnsavedAction.DISMISS -> onDismiss()
+                    PendingDetailUnsavedAction.EDIT_MANUAL_CASH -> {
+                        if (manualCashExpense != null && onEditManualCash != null) {
+                            onEditManualCash(manualCashExpense)
+                        } else {
+                            onDismiss()
+                        }
+                    }
+                }
+            },
+            onSaveAndContinue = {
+                pendingUnsavedAction = null
+                when (activeUnsavedAction) {
+                    PendingDetailUnsavedAction.DISMISS -> commitBufferedChanges(true)
+                    PendingDetailUnsavedAction.EDIT_MANUAL_CASH -> {
+                        commitBufferedChanges(false)
+                        if (manualCashExpense != null && onEditManualCash != null) {
+                            val updatedExpense =
+                                manualCashExpense.copy(
+                                    merchantName = merchantInput.trim().ifBlank { manualCashExpense.merchantName },
+                                    category = selectedCategoryOverride,
+                                    note = noteInput.trim(),
+                                    tags = parsedTags,
+                                    state = selectedState,
+                                )
+                            onEditManualCash(updatedExpense)
+                        } else {
+                            onDismiss()
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun TransactionDetailUnsavedChangesDialog(
+    onKeepEditing: () -> Unit,
+    onDiscard: () -> Unit,
+    onSaveAndContinue: () -> Unit,
+) {
+    PrivateSmsAlertDialog(
+        modifier = Modifier.testTag("detail_unsaved_changes_dialog"),
+        onDismissRequest = onKeepEditing,
+        title = stringResource(R.string.passbook_detail_unsaved_title),
+        text = {
+            Text(
+                text = stringResource(R.string.passbook_detail_unsaved_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onSaveAndContinue,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("detail_unsaved_save_button"),
+            ) {
+                Text(stringResource(R.string.passbook_detail_unsaved_save))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDiscard,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("detail_unsaved_discard_button"),
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_detail_unsaved_discard),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+    )
 }
 
 @Composable
