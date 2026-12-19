@@ -130,4 +130,112 @@ class StandardDriveDeleteTest {
             assertTrue(deletedPaths.contains("/drive/v3/files/blob-1"))
             assertTrue(deletedPaths.contains("/drive/v3/files/blob-2"))
         }
+
+    @Test
+    fun `deleteAllRemoteBackups parallelizes archive and blob deletes with bounded concurrency`() =
+        runTest {
+            val activeDeletes =
+                java.util.concurrent.atomic
+                    .AtomicInteger(0)
+            val peakDeletes =
+                java.util.concurrent.atomic
+                    .AtomicInteger(0)
+            val deletedPaths = CopyOnWriteArrayList<String>()
+            val archiveJson =
+                (1..6).joinToString(",") { i -> """{"id":"arc-$i","name":"backup-$i.psmsbak","size":"100"}""" }
+            val blobJson =
+                (1..6).joinToString(",") { i ->
+                    val sha = i.toString().repeat(64)
+                    """{"id":"blob-$i","name":"$sha.psmsblob"}"""
+                }
+
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            request.method == "DELETE" -> {
+                                val current = activeDeletes.incrementAndGet()
+                                peakDeletes.updateAndGet { maxOf(it, current) }
+                                try {
+                                    Thread.sleep(80L)
+                                    deletedPaths.add(path)
+                                    MockResponse().setResponseCode(204)
+                                } finally {
+                                    activeDeletes.decrementAndGet()
+                                }
+                            }
+                            path.contains("blobs-folder-1") ->
+                                MockResponse().setResponseCode(200).setBody("""{"files":[$blobJson]}""")
+                            path.contains("blobs") ->
+                                MockResponse().setResponseCode(200).setBody("""{"files":[{"id":"blobs-folder-1","name":"blobs"}]}""")
+                            path.contains("appDataFolder") ->
+                                MockResponse().setResponseCode(200).setBody("""{"files":[$archiveJson]}""")
+                            else -> MockResponse().setResponseCode(200).setBody("""{"files":[]}""")
+                        }
+                    }
+                }
+
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                    maxConcurrentDeletes = 3,
+                )
+
+            val outcome =
+                client.deleteAllRemoteBackups(
+                    accessToken = "tok-par",
+                    scopeMode = DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN,
+                )
+
+            assertTrue(outcome is DriveDeleteAllOutcome.Success)
+            val success = outcome as DriveDeleteAllOutcome.Success
+            assertEquals(6, success.deletedArchiveCount)
+            assertEquals(6, success.deletedBlobCount)
+            assertEquals(12, deletedPaths.size)
+            assertTrue("Expected concurrent delete requests (>1), peak=${peakDeletes.get()}", peakDeletes.get() > 1)
+            assertTrue("Expected peak concurrency <= 3, peak=${peakDeletes.get()}", peakDeletes.get() <= 3)
+        }
+
+    @Test
+    fun `deleteAllRemoteBackups fails when an archive delete returns server error`() =
+        runTest {
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            request.method == "DELETE" && path.endsWith("/arc-2") ->
+                                MockResponse().setResponseCode(500)
+                            request.method == "DELETE" ->
+                                MockResponse().setResponseCode(204)
+                            path.contains("appDataFolder") ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody(
+                                        """{"files":[{"id":"arc-1","name":"backup-1.psmsbak","size":"100"},{"id":"arc-2","name":"backup-2.psmsbak","size":"100"}]}""",
+                                    )
+                            else -> MockResponse().setResponseCode(200).setBody("""{"files":[]}""")
+                        }
+                    }
+                }
+
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient(),
+                    maxConcurrentDeletes = 2,
+                )
+
+            val outcome =
+                client.deleteAllRemoteBackups(
+                    accessToken = "tok-fail",
+                    scopeMode = DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN,
+                )
+
+            assertTrue("Expected Failure on 500 response, got $outcome", outcome is DriveDeleteAllOutcome.Failure)
+        }
 }

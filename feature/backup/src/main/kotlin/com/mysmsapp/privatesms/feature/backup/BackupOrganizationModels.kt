@@ -20,12 +20,22 @@ object BackupSettingsAllowlist {
             "retention_spam_window",
             "inbox_swipe_left_action",
             "inbox_swipe_right_action",
+            "inbox_swipe_left_override",
+            "inbox_swipe_right_override",
             "blocking_quarantine_unknown_senders",
             "sms_delivery_reports_enabled",
             "whole_app_flag_secure_enabled",
             "sms_signature_enabled",
             "sms_signature_global",
             "otp_clipboard_auto_clear_seconds",
+            "notification_preview_privacy_mode",
+            "notification_hide_sensitive_previews",
+            "mms_auto_download_enabled",
+            "mms_auto_download_roaming_enabled",
+            "multi_recipient_send_mode",
+            "sms_simple_characters_enabled",
+            "chat_font_size_option",
+            "chat_font_scale",
         )
 
     fun isAllowedKey(key: String): Boolean =
@@ -174,6 +184,51 @@ data class SavedOfferBookmarkBackupRecord(
     val savedAtEpochMillis: Long? = null,
 )
 
+@Serializable
+data class ConversationNotificationPreferenceBackupRecord(
+    val threadKey: String,
+    val alertLevel: String = "DEFAULT",
+    val isMuted: Boolean = false,
+    val soundUri: String? = null,
+    val vibrationEnabled: Boolean? = null,
+    val bypassDnd: Boolean = false,
+    val customChannelId: String? = null,
+    val updatedAtEpochMillis: Long = 0L,
+    val normalizedAddressKey: String? = null,
+)
+
+@Serializable
+data class PendingScheduledSmsPartBackupRecord(
+    val partIndex: Int,
+    val totalParts: Int,
+    val charStartOffset: Int,
+    val charEndOffset: Int,
+    val state: String,
+    val requestCode: Int,
+    val attemptCount: Int = 0,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
+data class PendingScheduledSmsBackupRecord(
+    val scheduleUuid: String,
+    val conversationId: Long,
+    val recipientAddress: String,
+    val recipientDisplayName: String,
+    val bodyText: String,
+    val subId: Int? = null,
+    val simLabel: String? = null,
+    val scheduledForEpochMillis: Long,
+    val exactAlarmGranted: Boolean = false,
+    val state: String = "SCHEDULED",
+    val attemptCount: Int = 0,
+    val createdAtEpochMillis: Long,
+    val updatedAtEpochMillis: Long,
+    val normalizedRecipientAddress: String? = null,
+    val parts: List<PendingScheduledSmsPartBackupRecord> = emptyList(),
+)
+
 data class RestoredOrganizationCounts(
     val blockRulesRestored: Int = 0,
     val keywordSortingRulesRestored: Int = 0,
@@ -181,6 +236,8 @@ data class RestoredOrganizationCounts(
     val starredMessagesRestored: Int = 0,
     val singleMessageOverridesRestored: Int = 0,
     val threadTriageStatesRestored: Int = 0,
+    val conversationNotificationPreferencesRestored: Int = 0,
+    val pendingScheduledSmsRestored: Int = 0,
     val settingsRestored: Int = 0,
     val passbookTransactionOverridesRestored: Int = 0,
     val passbookCategoryOverridesRestored: Int = 0,
@@ -196,6 +253,8 @@ data class RestoredOrganizationCounts(
                 starredMessagesRestored +
                 singleMessageOverridesRestored +
                 threadTriageStatesRestored +
+                conversationNotificationPreferencesRestored +
+                pendingScheduledSmsRestored +
                 settingsRestored +
                 passbookTransactionOverridesRestored +
                 passbookCategoryOverridesRestored +
