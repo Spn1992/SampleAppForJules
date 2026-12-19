@@ -613,6 +613,7 @@ fun SettingsRoute(
             onSelectInboxPreviewLineDensity = viewModel::onSelectInboxPreviewLineDensity,
             onToggleShowIphoneReactionsAsEmoji = viewModel::onToggleShowIphoneReactionsAsEmoji,
             onToggleUnansweredNudges = viewModel::onToggleUnansweredNudges,
+            onSnackbarEventConsumed = viewModel::onSnackbarEventConsumed,
         )
 
         val canShowErasePinOverlay = isPinConfigured || (authSessionManager != null && authOrchestrator != null)
@@ -743,13 +744,20 @@ fun SettingsScreen(
     onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit = {},
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit = {},
     onToggleUnansweredNudges: (Boolean) -> Unit = {},
+    onSnackbarEventConsumed: (Long) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
-    LaunchedEffect(uiState.statusAnnouncement) {
-        val message = uiState.statusAnnouncement?.takeIf { it.isNotBlank() }
-        if (message != null) {
-            snackbarHostState.currentSnackbarData?.dismiss()
-            snackbarHostState.showSnackbar(message)
+    val latestOnSnackbarEventConsumed by rememberUpdatedState(onSnackbarEventConsumed)
+    LaunchedEffect(uiState.snackbarEvent?.id) {
+        val event = uiState.snackbarEvent ?: return@LaunchedEffect
+        val message = event.message.takeIf { it.isNotBlank() }
+        try {
+            if (message != null) {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(message)
+            }
+        } finally {
+            latestOnSnackbarEventConsumed(event.id)
         }
     }
 
@@ -867,7 +875,7 @@ fun SettingsScreen(
                                     phase = uiState.unlockPhase,
                                     selectedOemSkin = uiState.selectedOemSkin,
                                     isOemGuideExpanded = uiState.isOemGuideExpanded,
-                                    statusAnnouncement = uiState.statusAnnouncement,
+                                    statusAnnouncement = uiState.restrictedUnlockStatusMessage,
                                     onToggleOemGuide = onToggleOemGuide,
                                     onSelectOemSkin = onSelectOemSkin,
                                 )
