@@ -63,7 +63,7 @@ All changes in this repository must follow these rules:
   ```bash
   ./scripts/ci/verify_gradle_gates.sh
   ```
-  - Use `--stage build|release-build|test|static` to run an individual stage (`--stage test` runs both root `test` and Roborazzi golden screenshot verification; `--stage release-build` runs isolation checks, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs, matching `.github/workflows/release.yml`); any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
+  - Use `--stage build|release-build|test|roborazzi|static` to run an individual stage (`--stage test` runs both root `test` and Roborazzi golden screenshot verification unless `SKIP_ROBORAZZI=true`; `--stage roborazzi` runs Roborazzi golden screenshot verification independently; `--stage release-build` runs isolation checks, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs, matching `.github/workflows/release.yml`); any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
   - Additional CI/release security and signing tools (`gitleaks`, `apksigner`, and `osv-scanner`) run in `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
 - Run Detekt static analysis across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
   ```bash
