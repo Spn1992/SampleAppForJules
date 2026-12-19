@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
@@ -467,6 +468,41 @@ class BlockingRepository internal constructor(
 
     suspend fun removeRule(ruleId: String) {
         blockRuleDao.deleteRuleById(ruleId)
+    }
+
+    suspend fun previewDraftRuleMatches(
+        kind: BlockingRuleKind,
+        rawPattern: String,
+    ): DraftRulePreviewState {
+        when (val validation = DraftRulePreviewEvaluator.validateDraft(kind, rawPattern)) {
+            DraftPreviewValidation.Idle -> return DraftRulePreviewState.Idle
+            is DraftPreviewValidation.Invalid ->
+                return DraftRulePreviewState.InvalidPattern(
+                    message = validation.message,
+                    messageRes = validation.messageRes,
+                )
+
+            is DraftPreviewValidation.Ready -> Unit
+        }
+        val messageDao =
+            passbookDao
+                ?: return DraftRulePreviewState.Matches(
+                    totalMatchCount = 0,
+                    sampleMessages = emptyList(),
+                    scannedMessageCount = 0,
+                )
+        val candidates =
+            messageDao
+                .observeRecentQuarantineCandidates(scanConfig.maxMessagesToScan)
+                .first()
+        val trustedSenders = getTrustedSenders()
+        return DraftRulePreviewEvaluator.evaluate(
+            kind = kind,
+            rawPattern = rawPattern,
+            messages = candidates,
+            matcher = blockRuleMatcher,
+            trustedSenders = trustedSenders,
+        )
     }
 
     companion object {

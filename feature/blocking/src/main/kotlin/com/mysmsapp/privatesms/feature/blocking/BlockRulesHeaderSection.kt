@@ -66,6 +66,9 @@ internal fun BlockRulesHeaderSection(
         }
 
         if (state.contentState !is BlockingContentState.Error) {
+            SpamProtectionSummaryCard(
+                stats = state.effectiveSpamStats,
+            )
             UnknownSenderQuarantineCard(
                 enabled = state.quarantineUnknownSenders,
                 onToggle = onToggleQuarantineUnknownSenders,
