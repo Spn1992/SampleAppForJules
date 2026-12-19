@@ -140,7 +140,8 @@ class WaveAr6SettingsFixesTest {
             assertEquals(0, eraseCount)
             assertFalse(viewModel.uiState.value.isEraseAllAuthPending)
             assertTrue(
-                viewModel.uiState.value.statusAnnouncement
+                viewModel.uiState.value.snackbarEvent
+                    ?.message
                     .orEmpty()
                     .contains("not erased", ignoreCase = true),
             )
@@ -200,7 +201,7 @@ class WaveAr6SettingsFixesTest {
                         SettingsUiState(
                             installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
                             isSmsRoleHeld = true,
-                            statusAnnouncement = "Settings saved.",
+                            snackbarEvent = SettingsSnackbarEvent(id = 1L, message = "Settings saved."),
                         ),
                     onBackClick = null,
                     onRestoreDefaultSmsClick = {},

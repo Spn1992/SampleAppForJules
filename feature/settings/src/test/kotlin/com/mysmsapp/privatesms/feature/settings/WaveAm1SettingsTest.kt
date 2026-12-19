@@ -149,7 +149,8 @@ class WaveAm1SettingsTest {
 
             assertFalse("Cancelled auth must never wipe data", fakeMaintenance.fullErasureCalled)
             assertTrue(
-                viewModel.uiState.value.statusAnnouncement
+                viewModel.uiState.value.snackbarEvent
+                    ?.message
                     .orEmpty()
                     .contains("cancelled", ignoreCase = true),
             )
@@ -178,7 +179,8 @@ class WaveAm1SettingsTest {
 
             assertFalse("Fail-closed PIN storage read error must block erasure", fakeMaintenance.fullErasureCalled)
             assertTrue(
-                viewModel.uiState.value.statusAnnouncement
+                viewModel.uiState.value.snackbarEvent
+                    ?.message
                     .orEmpty()
                     .contains("not erased", ignoreCase = true),
             )
