@@ -231,7 +231,9 @@ class WaveJm1InboxLoopFindingsTest {
             }
         }
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
-        composeRule.onNodeWithTag("conversation_menu_snooze_chat").performClick()
+        composeRule.onNodeWithTag("conversation_menu_snooze_chat").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation_menu_notification_settings").performClick()
+        composeRule.onNodeWithTag("chat_notif_snooze_action").performClick()
         composeRule.onNodeWithTag("chat_snooze_preset_ONE_HOUR").performClick()
         composeRule.onNodeWithTag("conversation_snooze_banner").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_unsnooze_btn").performClick()

@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.WeakHashMap
 import javax.inject.Singleton
 
 /**
@@ -196,33 +195,11 @@ class RoomPassbookBudgetStore(
     }
 }
 
-internal object PassbookBudgetStoreRegistry {
-    private val lock = Any()
-    private val storesByAppContext = WeakHashMap<Context, PassbookBudgetStore>()
-
-    fun register(
-        context: Context,
-        store: PassbookBudgetStore,
-    ) {
-        val appContext = context.applicationContext
-        synchronized(lock) {
-            storesByAppContext[appContext] = store
-        }
-    }
-
-    fun getOrCreate(context: Context): PassbookBudgetStore {
-        val appContext = context.applicationContext
-        return synchronized(lock) {
-            storesByAppContext.getOrPut(appContext) {
-                InMemoryPassbookBudgetStore().also { fallback ->
-                    DatabaseDataErasureNotifier.registerListener {
-                        fallback.clearAllInMemory()
-                    }
-                }
-            }
-        }
-    }
-}
+internal object PassbookBudgetStoreRegistry :
+    PassbookStoreRegistry<PassbookBudgetStore>(
+        createFallback = { InMemoryPassbookBudgetStore() },
+        onEraseFallback = { store -> (store as? InMemoryPassbookBudgetStore)?.clearAllInMemory() },
+    )
 
 @Module
 @InstallIn(SingletonComponent::class)

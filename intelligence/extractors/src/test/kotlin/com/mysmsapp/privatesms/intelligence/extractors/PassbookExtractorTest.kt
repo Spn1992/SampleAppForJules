@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
@@ -140,14 +142,23 @@ class PassbookExtractorTest {
 
         val first = entries[0]
         assertEquals(TransactionDirection.DEBIT, first.direction)
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, first.state)
+        assertEquals(PaymentRail.CARD, first.paymentRail)
+        assertEquals("HDFC Credit Card", first.institution)
         assertEquals(1_845_000L, first.amountPaise)
         assertEquals("4821", first.last4)
         assertEquals("Amazon", first.merchantDisplayName)
 
         val second = entries[1]
         assertEquals(TransactionDirection.DEBIT, second.direction)
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, second.state)
+        assertEquals(PaymentRail.CARD, second.paymentRail)
+        assertEquals("HDFC Credit Card", second.institution)
         assertEquals(4_299_900L, second.amountPaise)
+        assertEquals(15_700_100L, second.availableLimitAfterPaise)
         assertEquals("4821", second.last4)
+        assertEquals("Croma", second.merchantDisplayName)
+        assertEquals(0L, summary.accounts.single().cycleUpiSpendPaise)
     }
 
     @Test
@@ -174,5 +185,49 @@ class PassbookExtractorTest {
                 timestampEpochMs = 1_764_931_000_000L,
             )
         assertNull(engine.evaluateAndExtract(declinedSms))
+    }
+
+    @Test
+    fun `extracts non-top-5 banks, non-RuPay cards, and multiple wallets with accurate attribution`() {
+        val pnbSms =
+            IncomingSms(
+                messageId = "pnb-1",
+                sender = "AD-PNBSMS-T",
+                body = "INR 1,250.00 debited from PNB A/c XX6712 to Swiggy via UPI Ref 643000000001. Avl Bal: INR 18,750.00.",
+                timestampEpochMs = 1_764_940_000_000L,
+            )
+        val pnbTxn = engine.evaluateAndExtract(pnbSms)
+        assertNotNull(pnbTxn)
+        assertEquals("PNB Bank", pnbTxn!!.institution)
+        assertEquals("6712", pnbTxn.last4)
+        assertEquals("Swiggy", pnbTxn.merchantDisplayName)
+        assertEquals(PaymentRail.UPI, pnbTxn.paymentRail)
+
+        val amexSms =
+            IncomingSms(
+                messageId = "amex-1",
+                sender = "VM-AMEXIN-T",
+                body = "INR 6,500.00 spent on Amex Credit Card XX7701 at Taj Hotels. Avl Limit: INR 2,93,500.00.",
+                timestampEpochMs = 1_764_941_000_000L,
+            )
+        val amexTxn = engine.evaluateAndExtract(amexSms)
+        assertNotNull(amexTxn)
+        assertEquals("Amex Credit Card", amexTxn!!.institution)
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, amexTxn.state)
+        assertEquals(PaymentRail.CARD, amexTxn.paymentRail)
+        assertEquals(29_350_000L, amexTxn.availableLimitAfterPaise)
+
+        val amazonWalletSms =
+            IncomingSms(
+                messageId = "amz-wl-1",
+                sender = "AX-AMZPAY-T",
+                body = "INR 320.00 debited from Amazon Pay Wallet at Uber India. Ref 643000000009. Avl Bal: INR 1,180.00.",
+                timestampEpochMs = 1_764_942_000_000L,
+            )
+        val amazonTxn = engine.evaluateAndExtract(amazonWalletSms)
+        assertNotNull(amazonTxn)
+        assertEquals("Amazon Pay Wallet", amazonTxn!!.institution)
+        assertEquals(IndianFinancialSmsExtractor.UNKNOWN_LAST4, amazonTxn.last4)
+        assertEquals(PaymentRail.WALLET, amazonTxn.paymentRail)
     }
 }

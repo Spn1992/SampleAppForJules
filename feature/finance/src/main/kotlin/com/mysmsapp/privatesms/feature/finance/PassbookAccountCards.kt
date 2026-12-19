@@ -289,7 +289,8 @@ private fun BankAccountCarouselCard(
     legacyTestTag: String?,
     onClick: () -> Unit,
 ) {
-    val hasCustomNickname = displayLabel != account.displayName
+    val originalDisplayLabel = formatAccountDisplayLabel(account)
+    val hasCustomNickname = displayLabel != originalDisplayLabel
     val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(account.lastSmsTimestampMillis)
     val balanceText =
         account.reportedBalancePaise?.let { paise ->
@@ -352,7 +353,7 @@ private fun BankAccountCarouselCard(
                     )
                     if (hasCustomNickname) {
                         Text(
-                            text = account.displayName,
+                            text = originalDisplayLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -396,7 +397,8 @@ private fun RuPayCardCarouselCard(
     legacyTestTag: String?,
     onClick: () -> Unit,
 ) {
-    val hasCustomNickname = displayLabel != account.displayName
+    val originalDisplayLabel = formatAccountDisplayLabel(account)
+    val hasCustomNickname = displayLabel != originalDisplayLabel
     val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(account.lastSmsTimestampMillis)
     val upiSpendText =
         InrCurrencyFormatter.formatMaskedOrValue(
@@ -465,7 +467,7 @@ private fun RuPayCardCarouselCard(
                     )
                     if (hasCustomNickname) {
                         Text(
-                            text = account.displayName,
+                            text = originalDisplayLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -727,7 +729,7 @@ private fun ManageAccountRow(
                 )
                 if (hasCustomNickname) {
                     Text(
-                        text = stringResource(R.string.passbook_accounts_original_label, account.displayName),
+                        text = stringResource(R.string.passbook_accounts_original_label, formatAccountDisplayLabel(account)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

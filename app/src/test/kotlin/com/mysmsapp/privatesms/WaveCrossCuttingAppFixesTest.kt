@@ -341,9 +341,13 @@ class WaveCrossCuttingAppFixesTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("inbox_open_reminders_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("inbox_open_scheduler_card").assertIsDisplayed()
-        composeRule.onNodeWithTag(InboxTestTags.OPEN_BLOCKING_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag("inbox_open_reminders_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("inbox_open_scheduler_card").assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_BLOCKING_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_SCHEDULED).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BLOCKED).assertIsDisplayed()
     }
 
     @Test

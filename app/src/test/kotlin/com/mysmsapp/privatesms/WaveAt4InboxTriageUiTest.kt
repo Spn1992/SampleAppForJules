@@ -18,6 +18,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -28,6 +29,7 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -228,9 +230,9 @@ class WaveAt4InboxTriageUiTest {
             .onNodeWithText("Just reached, calling you in 5 mins", useUnmergedTree = true)
             .assertIsDisplayed()
 
-        // Archived badge renders on thread:503 and Archived chats entry is visible
+        // Archived badge renders on thread:503 and duplicate Archived chats entry is removed
         composeRule.onNodeWithTag(InboxTestTags.archivedBadge("thread:503"), useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag(InboxTestTags.ARCHIVED_CHATS_ENTRY).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.ARCHIVED_CHATS_ENTRY).assertDoesNotExist()
 
         // One-tap Mark all as read button is visible and enabled
         composeRule.onNodeWithTag(InboxTestTags.MARK_ALL_READ_BUTTON).assertIsDisplayed().assertIsEnabled()
@@ -263,8 +265,11 @@ class WaveAt4InboxTriageUiTest {
         composeRule.waitForIdle()
         assertEquals(listOf("thread:502"), archivedKeys)
 
-        // Tap Archived chats entry -> switches to ARCHIVED tab and shows only thread:503
-        composeRule.onNodeWithTag(InboxTestTags.ARCHIVED_CHATS_ENTRY).performClick()
+        // Tap Archived filter chip -> switches to ARCHIVED tab and shows only thread:503
+        composeRule
+            .onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ARCHIVED))
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:503")).assertIsDisplayed()
         composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:501")).assertDoesNotExist()

@@ -254,6 +254,7 @@ class LiveConversationViewModel(
             onDismissUnansweredNudge = { dismissUnansweredNudge() },
             onSnoozeUnansweredNudge = { snoozeUnansweredNudge() },
             onRenameGroup = { newName -> renameGroupConversation(newName) },
+            onLoadFullExportMessages = { loadFullExportMessages() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -2753,6 +2754,7 @@ class LiveConversationViewModel(
         draft: String,
         bodyToSend: String = draft,
         subId: Int,
+        isQuickReaction: Boolean = false,
     ) {
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
         viewModelScope.launch {
@@ -2773,7 +2775,7 @@ class LiveConversationViewModel(
                     )
                 }
 
-            applySmsSendOutcome(sendResult, recipient, draft)
+            applySmsSendOutcome(sendResult, recipient, draft, isQuickReaction = isQuickReaction)
             val resolvedTid = resolveBoundOrLookupThreadId(recipient)
             boundThreadId = resolvedTid
             refreshThreadFromTelephony(recipient, resolvedTid)
@@ -2785,13 +2787,25 @@ class LiveConversationViewModel(
         sendResult: OutboundSmsResult,
         recipient: String,
         draft: String,
+        isQuickReaction: Boolean = false,
     ) {
         when (sendResult) {
             is OutboundSmsResult.Sent -> {
                 val resolvedTid = resolveBoundOrLookupThreadId(recipient)
                 boundThreadId = resolvedTid
-                clearPersistedDraft(threadId = resolvedTid, address = recipient)
                 autoUnarchiveThreadIfNeeded(threadId = resolvedTid, address = recipient)
+                if (isQuickReaction) {
+                    _uiState.update {
+                        it.copy(
+                            mmsStatusMessage = null,
+                            canRetryReplySend = false,
+                            actionFeedbackMessage =
+                                resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+                        )
+                    }
+                    return
+                }
+                clearPersistedDraft(threadId = resolvedTid, address = recipient)
                 _replyDraftState.update { current ->
                     if (current.draft == draft) ConversationReplyDraftState() else current
                 }
@@ -2817,7 +2831,7 @@ class LiveConversationViewModel(
                 _uiState.update {
                     it.copy(
                         mmsStatusMessage = feedbackMessage,
-                        canRetryReplySend = true,
+                        canRetryReplySend = !isQuickReaction,
                     )
                 }
             }
@@ -2846,12 +2860,14 @@ class LiveConversationViewModel(
         return ActiveSimProvider.filterOutSelfNumbers(candidates, selfNumbers)
     }
 
+    @Suppress("LongParameterList")
     private fun sendMmsReply(
         recipients: List<String>,
         draft: String,
         attachments: List<DraftMmsAttachment>,
         subId: Int,
         isGroupMms: Boolean,
+        isQuickReaction: Boolean = false,
     ) {
         val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
         val coordinator = validateMmsSendPreconditions(recipients, attachments, effectiveSubId, isGroupMms) ?: return
@@ -2882,12 +2898,12 @@ class LiveConversationViewModel(
                                     R.string.inbox_mms_send_failed_preserved,
                                     "Could not send media right now. Your draft and attachments were preserved.",
                                 ),
-                            canRetryReplySend = true,
+                            canRetryReplySend = !isQuickReaction,
                         )
                     }
                     return@launch
                 }
-            handleMmsSubmissionResult(result, primaryRecipient)
+            handleMmsSubmissionResult(result, primaryRecipient, isQuickReaction = isQuickReaction)
         }
     }
 
@@ -3006,6 +3022,7 @@ class LiveConversationViewModel(
     private suspend fun handleMmsSubmissionResult(
         result: MmsSubmissionResult?,
         primaryRecipient: String,
+        isQuickReaction: Boolean = false,
     ) {
         when (result) {
             null -> {
@@ -3017,26 +3034,38 @@ class LiveConversationViewModel(
                                 R.string.inbox_mms_read_attachment_failed,
                                 "Could not read the selected attachment. Please pick the file again.",
                             ),
-                        canRetryReplySend = true,
+                        canRetryReplySend = !isQuickReaction,
                     )
                 }
             }
             is MmsSubmissionResult.InFlight -> {
                 val resolvedTid = resolveBoundOrLookupThreadId(primaryRecipient)
                 boundThreadId = resolvedTid
-                clearPersistedDraft(threadId = resolvedTid, address = primaryRecipient)
                 autoUnarchiveThreadIfNeeded(threadId = resolvedTid, address = primaryRecipient)
-                _replyDraftState.value = ConversationReplyDraftState()
-                _uiState.update {
-                    it.copy(
-                        replyDraft = "",
-                        isDraftSaved = false,
-                        pendingAttachments = emptyList(),
-                        mmsBudget = null,
-                        isSendingReply = false,
-                        mmsStatusMessage = null,
-                        canRetryReplySend = false,
-                    )
+                if (isQuickReaction) {
+                    _uiState.update {
+                        it.copy(
+                            isSendingReply = false,
+                            mmsStatusMessage = null,
+                            canRetryReplySend = false,
+                            actionFeedbackMessage =
+                                resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+                        )
+                    }
+                } else {
+                    clearPersistedDraft(threadId = resolvedTid, address = primaryRecipient)
+                    _replyDraftState.value = ConversationReplyDraftState()
+                    _uiState.update {
+                        it.copy(
+                            replyDraft = "",
+                            isDraftSaved = false,
+                            pendingAttachments = emptyList(),
+                            mmsBudget = null,
+                            isSendingReply = false,
+                            mmsStatusMessage = null,
+                            canRetryReplySend = false,
+                        )
+                    }
                 }
                 refreshThreadFromTelephony(primaryRecipient, resolvedTid)
                 backgroundInboxSorter?.refreshInboxIfAuthorized()
@@ -3046,7 +3075,7 @@ class LiveConversationViewModel(
                     it.copy(
                         isSendingReply = false,
                         mmsStatusMessage = result.error.userMessage,
-                        canRetryReplySend = true,
+                        canRetryReplySend = !isQuickReaction,
                     )
                 }
             }
@@ -4002,14 +4031,57 @@ class LiveConversationViewModel(
         }
     }
 
+    suspend fun loadFullExportMessages(): List<ExportableChatMessage> {
+        val snapshot = _uiState.value
+        val fallbackSender =
+            boundSenderAddress?.trim().orEmpty().ifEmpty {
+                snapshot.threadHeader.rawSender.trim()
+            }
+        val records =
+            withContext(ioDispatcher) {
+                telephonyThreadRepository.loadMessagesForThread(
+                    threadId = boundThreadId,
+                    fallbackAddress = fallbackSender.ifEmpty { null },
+                )
+            }
+        if (records.isEmpty()) {
+            return buildExportableChatMessages(
+                messages = snapshot.messages,
+                outboundMetaByMessageId = snapshot.outboundMetaByMessageId,
+                senderDisplayNamesByAddress = snapshot.senderDisplayNamesByAddress,
+            )
+        }
+        val evaluatedById = snapshot.messages.associateBy { it.sms.messageId }
+        val displayNames = snapshot.senderDisplayNamesByAddress
+        return records.map { rec ->
+            val evaluated = evaluatedById[rec.stableMessageId]
+            val rawSender = rec.address.trim().ifEmpty { fallbackSender }
+            val displaySender =
+                if (rec.isOutbound) {
+                    "You"
+                } else {
+                    displayNames[rawSender] ?: rawSender.ifEmpty { "Unknown" }
+                }
+            ExportableChatMessage(
+                messageId = rec.stableMessageId,
+                timestampEpochMs = rec.timestampEpochMs,
+                direction = if (rec.isOutbound) "OUTBOUND" else "INBOUND",
+                sender = displaySender,
+                category = evaluated?.decision?.category?.name ?: SmsCategory.PERSONAL.name,
+                body = rec.body,
+                isOtpLabeled =
+                    evaluated?.let { MessageLabel.OTP in it.decision.labels }
+                        ?: (OtpCodeExtractor.extractOtpCode(rec.body) != null),
+            )
+        }
+    }
+
     fun sendQuickReaction(
         targetMessage: EvaluatedSmsMessage,
         emoji: String,
     ) {
         val current = _uiState.value
         if (!current.isSmsRoleHeld || current.isSendingReply) return
-        val recipient = boundSenderAddress?.trim().orEmpty().ifEmpty { current.threadHeader.rawSender.trim() }
-        if (recipient.isEmpty()) return
         val hasAttachment = !current.mmsMetaByMessageId[targetMessage.sms.messageId]?.parts.isNullOrEmpty()
         val reactionText =
             formatFallbackReactionSms(
@@ -4018,17 +4090,29 @@ class LiveConversationViewModel(
                 hasAttachment = hasAttachment,
             )
         val subId = current.selectedSubscriptionId
-        _uiState.update {
-            it.copy(
-                activeSheetMode = ActiveSheetMode.NONE,
-                actionFeedbackMessage = resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+        if (current.isGroupMmsThread) {
+            val groupRecipients = resolveGroupReplyRecipients(current)
+            if (groupRecipients.isEmpty()) return
+            _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
+            sendMmsReply(
+                recipients = groupRecipients,
+                draft = reactionText,
+                attachments = emptyList(),
+                subId = subId,
+                isGroupMms = true,
+                isQuickReaction = true,
             )
+            return
         }
+        val recipient = boundSenderAddress?.trim().orEmpty().ifEmpty { current.threadHeader.rawSender.trim() }
+        if (recipient.isEmpty()) return
+        _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
         sendSmsReply(
             recipient = recipient,
             draft = "",
             bodyToSend = reactionText,
             subId = subId,
+            isQuickReaction = true,
         )
     }
 

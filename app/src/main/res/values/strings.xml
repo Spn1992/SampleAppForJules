@@ -13,6 +13,7 @@
     <string name="inbox_open_offers_cd">Open Offers</string>
     <string name="inbox_open_vault_cd">Vault &amp; Recycle Bin</string>
     <string name="inbox_open_settings_cd">Open Settings</string>
+    <string name="inbox_more_options_cd">More inbox options</string>
     <string name="inbox_mark_all_read_cd">Mark all as read</string>
     <string name="inbox_new_message">New message</string>
 

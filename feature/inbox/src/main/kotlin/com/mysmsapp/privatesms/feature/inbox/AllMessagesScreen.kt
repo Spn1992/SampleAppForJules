@@ -12,19 +12,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,9 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
-import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -557,64 +550,21 @@ private fun AllMessagesBulkDeleteDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val titleText =
-        pluralStringResource(
-            R.plurals.inbox_all_messages_bulk_delete_title,
-            selectedCount,
-            selectedCount,
-        )
-    MySmsModalDialog(
-        onDismissRequest = onDismiss,
-        testTag = "all_messages_bulk_delete_dialog",
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(
-                title = titleText,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.inbox_all_messages_bulk_delete_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("all_messages_bulk_delete_cancel_btn"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_vault_lock_cancel_cta))
-                }
-                Button(
-                    onClick = onConfirm,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = colors.error,
-                            contentColor = colors.onError,
-                        ),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("all_messages_bulk_delete_confirm_btn"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_batch_delete_confirm))
-                }
-            }
-        }
-    }
+    InboxConfirmationDialog(
+        title =
+            pluralStringResource(
+                R.plurals.inbox_all_messages_bulk_delete_title,
+                selectedCount,
+                selectedCount,
+            ),
+        body = stringResource(R.string.inbox_all_messages_bulk_delete_body),
+        confirmLabel = stringResource(R.string.inbox_batch_delete_confirm),
+        cancelLabel = stringResource(R.string.inbox_vault_lock_cancel_cta),
+        dialogTestTag = "all_messages_bulk_delete_dialog",
+        cancelTestTag = "all_messages_bulk_delete_cancel_btn",
+        confirmTestTag = "all_messages_bulk_delete_confirm_btn",
+        isDestructive = true,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }

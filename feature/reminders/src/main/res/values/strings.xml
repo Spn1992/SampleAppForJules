@@ -106,4 +106,10 @@
     <string name="reminders_autopay_locked_title">AutoPay notices hidden</string>
     <string name="reminders_autopay_locked_body">Unlock Finance Passbook to view RBI AutoPay notices and source SMS.</string>
     <string name="reminders_autopay_unlock_cta">Unlock Finance Passbook</string>
+    <string name="reminders_share_bill_header">Bill Reminder: %1$s</string>
+    <string name="reminders_share_bill_header_with_biller">Bill Reminder: %1$s (%2$s)</string>
+    <string name="reminders_share_bill_amount_line">Amount: %1$s</string>
+    <string name="reminders_share_bill_due_line">Due: %1$s</string>
+    <string name="reminders_share_bill_ref_line">Ref: %1$s</string>
+    <string name="reminder_repeat_custom">Repeats</string>
 </resources>

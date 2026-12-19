@@ -81,8 +81,7 @@ class RemindersViewModel
         }
 
         private data class RemindersErrorState(
-            val message: String,
-            @StringRes val messageRes: Int? = null,
+            @StringRes val messageRes: Int,
             val retryAction: (suspend () -> Unit)? = null,
             val isStreamLoadError: Boolean = false,
         )
@@ -155,7 +154,6 @@ class RemindersViewModel
                         failedLoadStreamsFlow.update { it + LoadStream.REMINDERS }
                         errorFlow.value =
                             RemindersErrorState(
-                                message = "Unable to load reminders right now.",
                                 messageRes = R.string.reminders_error_load,
                                 retryAction = { retryFailedLoadStreams(reconcile = true) },
                                 isStreamLoadError = true,
@@ -175,7 +173,6 @@ class RemindersViewModel
                         failedLoadStreamsFlow.update { it + LoadStream.ATTENTION_SMS }
                         errorFlow.value =
                             RemindersErrorState(
-                                message = "Unable to load scheduled SMS alerts right now.",
                                 messageRes = R.string.reminders_error_load_sms_alerts,
                                 retryAction = { retryFailedLoadStreams(reconcile = true) },
                                 isStreamLoadError = true,
@@ -195,7 +192,6 @@ class RemindersViewModel
                         failedLoadStreamsFlow.update { it + LoadStream.AUTOPAY_NOTICES }
                         errorFlow.value =
                             RemindersErrorState(
-                                message = "Unable to load AutoPay notices right now.",
                                 messageRes = R.string.reminders_error_load_autopay,
                                 retryAction = { retryFailedLoadStreams(reconcile = false) },
                                 isStreamLoadError = true,
@@ -271,7 +267,7 @@ class RemindersViewModel
                     completedReminders = sections.completedReminders,
                     needsAttentionMessages = attentionSms,
                     isFinanceLocked = headerState.isFinanceLocked,
-                    errorMessage = errorState?.message,
+                    errorMessage = null,
                     errorMessageRes = errorState?.messageRes,
                     canRetryError = errorState?.retryAction != null || errorAndLoad.hasLoadError,
                     hasLoadError = errorAndLoad.hasLoadError,
@@ -298,7 +294,7 @@ class RemindersViewModel
                 }
                 return
             }
-            runMutation("Could not refresh reminder schedules.", R.string.reminders_error_refresh) {
+            runMutation(R.string.reminders_error_refresh) {
                 coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME)
             }
         }
@@ -332,7 +328,7 @@ class RemindersViewModel
                     offsetsMillis = alertOffsetsMillis,
                 )
             val reminderId = UUID.randomUUID().toString().lowercase()
-            runMutation("Could not save reminder.", R.string.reminders_error_save) {
+            runMutation(R.string.reminders_error_save) {
                 val now = System.currentTimeMillis()
                 val primaryTrigger = resolvedTriggers.firstOrNull { it > now } ?: resolvedTriggers.first()
                 coordinator.scheduleReminder(
@@ -358,7 +354,7 @@ class RemindersViewModel
 
         fun onMarkReminderCompleted(reminderId: String) {
             pendingCompletionIdsFlow.update { it - reminderId }
-            runMutation("Could not mark reminder as completed.", R.string.reminders_error_complete) {
+            runMutation(R.string.reminders_error_complete) {
                 coordinator.markReminderCompleted(reminderId)
             }
         }
@@ -397,7 +393,7 @@ class RemindersViewModel
         }
 
         private fun commitReminderCompletions(reminderIds: Set<String>) {
-            runMutation("Could not mark reminder as completed.", R.string.reminders_error_complete) {
+            runMutation(R.string.reminders_error_complete) {
                 reminderIds.forEach { id ->
                     coordinator.markReminderCompleted(id)
                 }
@@ -417,19 +413,19 @@ class RemindersViewModel
         }
 
         fun onConfirmSuggestedReminder(reminderId: String) {
-            runMutation("Could not confirm suggested reminder.", R.string.reminders_error_confirm_suggested) {
+            runMutation(R.string.reminders_error_confirm_suggested) {
                 coordinator.confirmSuggestedReminder(reminderId)
             }
         }
 
         fun onDismissReminder(reminderId: String) {
-            runMutation("Could not dismiss reminder.", R.string.reminders_error_dismiss) {
+            runMutation(R.string.reminders_error_dismiss) {
                 coordinator.dismissReminder(reminderId)
             }
         }
 
         fun onReopenReminder(reminderId: String) {
-            runMutation("Could not reopen reminder.", R.string.reminders_error_reopen) {
+            runMutation(R.string.reminders_error_reopen) {
                 val now = System.currentTimeMillis()
                 withContext(dispatcherProvider.io) {
                     reminderDao.updateReminderStatus(
@@ -443,7 +439,7 @@ class RemindersViewModel
         }
 
         fun onRestoreSuggestedReminder(reminderId: String) {
-            runMutation("Could not restore suggested reminder.", R.string.reminders_error_restore_suggested) {
+            runMutation(R.string.reminders_error_restore_suggested) {
                 val now = System.currentTimeMillis()
                 withContext(dispatcherProvider.io) {
                     reminderDao.updateReminderStatus(
@@ -457,7 +453,7 @@ class RemindersViewModel
         }
 
         fun onDeleteReminder(reminderId: String) {
-            runMutation("Could not delete reminder.", R.string.reminders_error_delete) {
+            runMutation(R.string.reminders_error_delete) {
                 coordinator.dismissReminder(reminderId)
                 withContext(dispatcherProvider.io) {
                     reminderDao.deleteSchedulesForReminder(reminderId)
@@ -469,7 +465,7 @@ class RemindersViewModel
             reminderId: String,
             snoozeDurationMillis: Long = DEFAULT_SNOOZE_DURATION_MILLIS,
         ) {
-            runMutation("Could not snooze reminder.", R.string.reminders_error_snooze) {
+            runMutation(R.string.reminders_error_snooze) {
                 coordinator.snoozeReminder(reminderId, snoozeDurationMillis)
             }
         }
@@ -482,7 +478,7 @@ class RemindersViewModel
         ) {
             val trimmedTitle = title.trim()
             if (trimmedTitle.isEmpty()) return
-            runMutation("Could not undo snooze.", R.string.reminders_error_undo_snooze) {
+            runMutation(R.string.reminders_error_undo_snooze) {
                 coordinator.updateReminder(
                     reminderId = reminderId,
                     title = trimmedTitle,
@@ -503,7 +499,7 @@ class RemindersViewModel
             val trimmedTitle = title.trim()
             if (trimmedTitle.isEmpty()) return
             val normalizedRecurrenceRule = ReminderRecurrencePreset.normalizeRule(recurrenceRule)
-            runMutation("Could not update reminder.", R.string.reminders_error_update) {
+            runMutation(R.string.reminders_error_update) {
                 val existingBundle =
                     withContext(dispatcherProvider.io) {
                         reminderDao.getReminderWithSchedules(reminderId)
@@ -590,7 +586,7 @@ class RemindersViewModel
         }
 
         fun onRetryFailedSmsParts(scheduleUuid: String) {
-            runMutation("Could not retry failed SMS parts.", R.string.reminders_error_retry_sms_parts) {
+            runMutation(R.string.reminders_error_retry_sms_parts) {
                 radioDispatcher.retryFailedParts(scheduleUuid)
             }
         }
@@ -605,7 +601,7 @@ class RemindersViewModel
                         action()
                     }
                 } else {
-                    runMutation(pending.message, pending.messageRes, action)
+                    runMutation(pending.messageRes, action)
                 }
                 return
             }
@@ -635,7 +631,6 @@ class RemindersViewModel
                     if (errorFlow.value == null) {
                         errorFlow.value =
                             RemindersErrorState(
-                                message = "Could not refresh reminder schedules.",
                                 messageRes = R.string.reminders_error_refresh,
                                 retryAction = { retryFailedLoadStreams(reconcile = true) },
                                 isStreamLoadError = true,
@@ -650,8 +645,7 @@ class RemindersViewModel
         }
 
         private fun runMutation(
-            failureMessage: String,
-            @StringRes failureMessageRes: Int? = null,
+            @StringRes failureMessageRes: Int,
             action: suspend () -> Unit,
         ) {
             viewModelScope.launch {
@@ -663,7 +657,6 @@ class RemindersViewModel
                     if (throwable is CancellationException) throw throwable
                     errorFlow.value =
                         RemindersErrorState(
-                            message = failureMessage,
                             messageRes = failureMessageRes,
                             retryAction = action,
                         )
@@ -747,13 +740,13 @@ private fun mapReminderCard(
     val primarySchedule = candidateSchedules.minByOrNull { it.snoozedUntilMillis ?: it.triggerEpochMillis }
     val hydrated = bundle.schedules.any { it.firedInDirectBoot }
     val triggerTime = primarySchedule?.snoozedUntilMillis ?: primarySchedule?.triggerEpochMillis ?: reminder.eventEpochMillis
-    val (modeSuffix, modeRes) =
+    val modeRes =
         when {
-            isSuggested -> "Confirm to enable alert" to R.string.reminders_mode_confirm_alert
-            hydrated -> "Alert shown while locked" to R.string.reminders_mode_locked_alert
+            isSuggested -> R.string.reminders_mode_confirm_alert
+            hydrated -> R.string.reminders_mode_locked_alert
             !canScheduleExactAlarms || primarySchedule?.exactAlarmGranted == false ->
-                "Approximate window (±10 min)" to R.string.reminders_mode_approximate
-            else -> "Exact time" to R.string.reminders_mode_exact
+                R.string.reminders_mode_approximate
+            else -> R.string.reminders_mode_exact
         }
     val formattedTriggerTime = TelephonyTimeFormatters.formatDateTime(triggerTime)
     val (subtitle, subtitleDisplay) =
@@ -768,7 +761,7 @@ private fun mapReminderCard(
         reminderType = type,
         title = reminder.title,
         subtitle = subtitle,
-        scheduleSummary = "$formattedTriggerTime · $modeSuffix",
+        scheduleSummary = "",
         subtitleDisplay = subtitleDisplay,
         scheduleDisplay = ReminderScheduleDisplay.Active(formattedTriggerTime, modeRes),
         hydratedFromDirectBoot = hydrated,
@@ -797,11 +790,11 @@ private fun mapReminderCard(
 private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCardUiModel {
     val reminder = bundle.reminder
     val type = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
-    val (completedLabel, completedRes) =
+    val completedRes =
         if (type == ReminderType.BILL) {
-            "Paid" to R.string.reminders_completed_paid
+            R.string.reminders_completed_paid
         } else {
-            "Completed" to R.string.reminders_completed_done
+            R.string.reminders_completed_done
         }
     val formattedUpdatedAt = TelephonyTimeFormatters.formatDateTime(reminder.updatedAtEpochMillis)
     val (subtitle, subtitleDisplay) =
@@ -816,7 +809,7 @@ private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCar
         reminderType = type,
         title = reminder.title,
         subtitle = subtitle,
-        scheduleSummary = "$completedLabel · $formattedUpdatedAt",
+        scheduleSummary = "",
         subtitleDisplay = subtitleDisplay,
         scheduleDisplay = ReminderScheduleDisplay.Completed(completedRes, formattedUpdatedAt),
         providerName = reminder.providerName,
@@ -843,12 +836,11 @@ private fun buildReminderSubtitleWithDisplay(
 ): Pair<String, ReminderSubtitleDisplay?> {
     if (isSuggested) {
         val formattedEvent = TelephonyTimeFormatters.formatDateTime(eventEpochMillis)
-        return "Detected from SMS · $formattedEvent · Confirm to enable alert" to
-            ReminderSubtitleDisplay.Suggested(formattedEvent)
+        return "" to ReminderSubtitleDisplay.Suggested(formattedEvent)
     }
     val parts = listOfNotNull(providerName?.takeIf { it.isNotBlank() }, referenceCode?.takeIf { it.isNotBlank() })
     return if (parts.isEmpty()) {
-        "Private local reminder" to ReminderSubtitleDisplay.PrivateLocal
+        "" to ReminderSubtitleDisplay.PrivateLocal
     } else {
         parts.joinToString(" · ") to null
     }

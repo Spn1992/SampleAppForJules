@@ -30,6 +30,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.io.File
@@ -87,6 +88,15 @@ interface AppMetadataDao {
 
     @Query("DELETE FROM app_metadata WHERE metadata_key = :key")
     suspend fun deleteByKey(key: String)
+
+    fun observeByKeyPrefix(prefixPattern: String): Flow<List<AppMetadataEntity>> = flowOf(emptyList())
+}
+
+@Dao
+@Suppress("OptionalAbstractKeyword")
+internal interface RoomAppMetadataDao : AppMetadataDao {
+    @Query("SELECT * FROM app_metadata WHERE metadata_key LIKE :prefixPattern ORDER BY metadata_key ASC")
+    abstract override fun observeByKeyPrefix(prefixPattern: String): Flow<List<AppMetadataEntity>>
 }
 
 /**
@@ -1336,6 +1346,19 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration from v18 to v19: adds nullable `latest_message_is_outbound` to
+     * `inbox_thread_summaries` so inbox unanswered nudges evaluate directly from persisted thread
+     * summaries without querying `TelephonyProvider`. Legacy rows default to `NULL` (unknown
+     * direction) and skip nudge display until the next sync populates them.
+     */
+    val MIGRATION_18_19: Migration =
+        object : Migration(18, 19) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `inbox_thread_summaries` ADD COLUMN `latest_message_is_outbound` INTEGER")
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1355,6 +1378,7 @@ object DatabaseMigrations {
             MIGRATION_15_16,
             MIGRATION_16_17,
             MIGRATION_17_18,
+            MIGRATION_18_19,
         )
 }
 
@@ -1394,13 +1418,15 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 18,
+    version = 19,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
 @Suppress("TooManyFunctions")
 abstract class PrivateSmsDatabase : RoomDatabase() {
-    abstract fun appMetadataDao(): AppMetadataDao
+    internal abstract fun roomAppMetadataDao(): RoomAppMetadataDao
+
+    open fun appMetadataDao(): AppMetadataDao = roomAppMetadataDao()
 
     abstract fun scopedMoveRuleDao(): ScopedMoveRuleDao
 

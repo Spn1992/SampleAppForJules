@@ -231,7 +231,7 @@ class PassbookManualCashAndNotesTest {
                 RoomPassbookLocalMetadataStore.LEGACY_KEY_HIDDEN_ACCOUNTS,
                 PassbookLocalMetadataCodec.encodeHiddenAccountIds(setOf("SBI-4321")),
             ).commit()
-        val failingXml = RoomPassbookLocalMetadataStore.resolveSharedPrefsFile(context, failingPrefsName)
+        val failingXml = LegacyPassbookPrefsCleaner.resolveSharedPrefsFile(context, failingPrefsName)
         failingXml.parentFile?.mkdirs()
         failingXml.writeText("<map/>")
         val failingBak = File("${failingXml.absolutePath}.bak")
@@ -249,7 +249,7 @@ class PassbookManualCashAndNotesTest {
             assertTrue("Legacy BAK must remain intact when encrypted write fails", failingBak.exists())
             assertFalse(context.getSharedPreferences(failingPrefsName, Context.MODE_PRIVATE).all.isEmpty())
         } finally {
-            RoomPassbookLocalMetadataStore.deleteLegacySharedPreferencesFile(context, failingPrefsName)
+            LegacyPassbookPrefsCleaner.deleteLegacySharedPreferencesFile(context, failingPrefsName)
         }
     }
 
@@ -311,7 +311,7 @@ class PassbookManualCashAndNotesTest {
                 RoomPassbookLocalMetadataStore.LEGACY_KEY_HIDDEN_ACCOUNTS,
                 PassbookLocalMetadataCodec.encodeHiddenAccountIds(setOf("HDFC-9999")),
             ).commit()
-        val xmlFile = RoomPassbookLocalMetadataStore.resolveSharedPrefsFile(context, legacyPrefsName)
+        val xmlFile = LegacyPassbookPrefsCleaner.resolveSharedPrefsFile(context, legacyPrefsName)
         xmlFile.parentFile?.mkdirs()
         if (!xmlFile.exists()) xmlFile.writeText("<map/>")
         val bakFile = File("${xmlFile.absolutePath}.bak")
@@ -326,7 +326,7 @@ class PassbookManualCashAndNotesTest {
         canaries: List<String>,
     ) {
         val legacyXml =
-            RoomPassbookLocalMetadataStore.resolveSharedPrefsFile(
+            LegacyPassbookPrefsCleaner.resolveSharedPrefsFile(
                 context,
                 RoomPassbookLocalMetadataStore.LEGACY_PREFS_NAME,
             )
