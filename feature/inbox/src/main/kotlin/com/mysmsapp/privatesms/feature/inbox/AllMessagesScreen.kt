@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -145,6 +146,11 @@ fun AllMessagesScreen(
     var showEmptySpamDialog by remember { mutableStateOf(false) }
     var showBulkDeleteDialog by remember { mutableStateOf(false) }
     val deleteUnavailableText = stringResource(R.string.inbox_all_messages_delete_unavailable)
+
+    BackHandler(enabled = isSelectionMode) {
+        isSelectionMode = false
+        selectedSmsIds = emptySet()
+    }
 
     val visibleMessages =
         remember(messages, clearedSmsIds, selectedCustomFolderFilter, activeSimFilterId, messageSubIdBySmsId) {
