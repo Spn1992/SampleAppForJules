@@ -181,24 +181,17 @@ internal object DraftRulePreviewEvaluator {
             }
 
         val compiledTrusted = TrustedSenderMatcher.compile(trustedSenders)
-        val compiledLegacy =
-            if (kind.isExtended) null else BlockRuleMatcher.compileRules(listOf(draftEntity))
-        val compiledExtended =
-            if (kind.isExtended) ExtendedBlockRuleMatcher.compile(listOf(draftEntity)) else null
+        val compiledDraft = BlockRuleMatcher.compileRules(listOf(draftEntity))
 
         val matched = ArrayList<DraftRulePreviewMessage>()
         for (message in messages) {
             if (compiledTrusted.isTrusted(message.senderAddress)) continue
             val isMatch =
-                if (compiledLegacy != null) {
-                    matcher.findMatchingRule(
-                        compiledRules = compiledLegacy,
-                        senderAddress = message.senderAddress,
-                        messageBody = message.previewBody,
-                    ) != null
-                } else {
-                    compiledExtended?.findMatchingRule(message.senderAddress) != null
-                }
+                matcher.findMatchingRule(
+                    compiledRules = compiledDraft,
+                    senderAddress = message.senderAddress,
+                    messageBody = message.previewBody,
+                ) != null
             if (isMatch) {
                 matched.add(
                     DraftRulePreviewMessage(
