@@ -1,0 +1,638 @@
+package com.mysmsapp.privatesms.core.telephony.custody
+
+import android.app.Application
+import android.content.ContentUris
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.provider.Telephony
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ContactSummary
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class InboundMessagePostPersistenceCoordinatorTest {
+    private lateinit var context: Context
+    private lateinit var dbFile: File
+    private lateinit var database: PrivateSmsDatabase
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext<Application>()
+        dbFile = File(context.cacheDir, "inbound_message_coordinator_${System.nanoTime()}.db").apply { delete() }
+        database =
+            Room
+                .databaseBuilder(context, PrivateSmsDatabase::class.java, dbFile.absolutePath)
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .allowMainThreadQueries()
+                .build()
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        dbFile.delete()
+        File("${dbFile.absolutePath}-wal").delete()
+        File("${dbFile.absolutePath}-shm").delete()
+    }
+
+    @Test
+    fun `processInboundSms executes all stages in order, resolves saved contact, attaches OTP metadata, and refreshes inbox`() =
+        runTest {
+            val events = mutableListOf<String>()
+            val dispatcher = RecordingNotificationDispatcher(events)
+            val sorter = RecordingInboxSorter(events)
+            val contacts =
+                ConfigurableContactsResolver(
+                    hasPermission = { true },
+                    contactsByAddress =
+                        mapOf(
+                            "+919800001111" to
+                                ContactSummary(
+                                    displayName = "  Asha  ",
+                                    phoneNumber = "+919800001111",
+                                ),
+                        ),
+                    onLookup = { events += "contact_lookup" },
+                )
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = null,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    contactsResolver = contacts,
+                    notificationAllowPredicate = { _, _, _ ->
+                        events += "privacy_gate"
+                        true
+                    },
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(otpClipboardAutoClearSeconds = 60),
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    isUserUnlocked = { true },
+                )
+
+            val smsUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 501L)
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = smsUri,
+                    sender = "+919800001111",
+                    body = "Your login OTP is 123456",
+                    subId = 2,
+                    threadId = 44L,
+                    receivedAtEpochMs = 1_750_000_000_000L,
+                ),
+            )
+
+            assertEquals(listOf("privacy_gate", "contact_lookup", "notify_sms", "refresh_inbox"), events)
+            assertEquals(1, dispatcher.smsCalls.size)
+            val call = dispatcher.smsCalls.single()
+            assertEquals(smsUri, call.messageUri)
+            assertEquals("Asha", call.senderDisplayName)
+            assertEquals(60, call.otpMetadata.clipboardAutoClearSeconds)
+            assertEquals(1_750_000_000_000L, call.otpMetadata.receivedAtEpochMs)
+            assertTrue(call.routingOptions.privacyFilterPreVerified)
+            assertEquals(1, sorter.refreshCalls)
+        }
+
+    @Test
+    fun `processInboundSms and processInboundMms share unknown-sender quarantine routing and suppress notifications`() =
+        runTest {
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
+            val privacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao())
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    contactsResolver = ConfigurableContactsResolver(hasPermission = { true }),
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(quarantineUnknownSendersEnabled = true),
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    trustedSenderDao = database.trustedSenderDao(),
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 601L),
+                    sender = "+919800008888",
+                    body = "Unknown SMS",
+                    subId = 1,
+                    threadId = 88L,
+                    receivedAtEpochMs = 1_750_000_010_000L,
+                ),
+            )
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 602L),
+                    senderAddress = "+919800009999",
+                    subject = "Unknown MMS",
+                    previewText = "Unknown MMS",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 89L,
+                    receivedAtEpochMs = 1_750_000_011_000L,
+                ),
+            )
+
+            assertTrue(dispatcher.smsCalls.isEmpty())
+            assertTrue(dispatcher.mmsCalls.isEmpty())
+            assertEquals(2, sorter.refreshCalls)
+            assertNotNull(database.passbookDao().getSmsById("sms:601"))
+            assertNotNull(database.passbookDao().getSmsById("mms:602"))
+            val smsTriage = database.threadTriageStateDao().getByThreadKey("thread:88")
+            val mmsTriage = database.threadTriageStateDao().getByThreadKey("thread:89")
+            assertTrue(smsTriage != null && smsTriage.isArchived && smsTriage.isMuted)
+            assertTrue(mmsTriage != null && mmsTriage.isArchived && mmsTriage.isMuted)
+        }
+
+    @Test
+    fun `processInboundSms and processInboundMms suppress notifications for muted threads while still refreshing inbox`() =
+        runTest {
+            database.threadTriageStateDao().upsert(
+                ThreadTriageStateEntity(
+                    threadKey = "thread:77",
+                    isPinned = false,
+                    pinnedAtMillis = 0L,
+                    isStarred = false,
+                    isArchived = false,
+                    isMuted = true,
+                    updatedAtMillis = 1_750_000_000_000L,
+                ),
+            )
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = null,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 701L),
+                    sender = "+919800003333",
+                    body = "Muted SMS",
+                    subId = 1,
+                    threadId = 77L,
+                    receivedAtEpochMs = 1_750_000_020_000L,
+                ),
+            )
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 702L),
+                    senderAddress = "+919800003333",
+                    subject = "Muted MMS",
+                    previewText = "Muted MMS",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 77L,
+                    receivedAtEpochMs = 1_750_000_021_000L,
+                ),
+            )
+
+            assertTrue(dispatcher.smsCalls.isEmpty())
+            assertTrue(dispatcher.mmsCalls.isEmpty())
+            assertEquals(2, sorter.refreshCalls)
+        }
+
+    @Test
+    fun `processInboundSms skips contact lookup when missing READ_CONTACTS permission`() =
+        runTest {
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
+            val deniedContacts =
+                ConfigurableContactsResolver(
+                    hasPermission = { false },
+                    contactsByAddress =
+                        mapOf(
+                            "+919800002222" to
+                                ContactSummary(
+                                    displayName = "Should Not Resolve",
+                                    phoneNumber = "+919800002222",
+                                ),
+                        ),
+                )
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = null,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    contactsResolver = deniedContacts,
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 801L),
+                    sender = "+919800002222",
+                    body = "Hello without contacts permission",
+                    subId = 1,
+                    threadId = 55L,
+                    receivedAtEpochMs = 1_750_000_030_000L,
+                ),
+            )
+
+            assertEquals(0, deniedContacts.lookupCalls)
+            assertEquals(1, dispatcher.smsCalls.size)
+            assertNull(dispatcher.smsCalls.single().senderDisplayName)
+            assertEquals(1, sorter.refreshCalls)
+        }
+
+    @Test
+    fun `processInboundSms and processInboundMms guard notification dispatch errors and still refresh inbox`() =
+        runTest {
+            val dispatcher =
+                RecordingNotificationDispatcher(
+                    onNotifySms = { throw IllegalStateException("NotificationManager failure") },
+                    onNotifyMms = { throw SecurityException("Missing POST_NOTIFICATIONS") },
+                )
+            val sorter = RecordingInboxSorter()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = null,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 901L),
+                    sender = "+919800004444",
+                    body = "SMS notification fails",
+                    subId = 1,
+                    threadId = 60L,
+                    receivedAtEpochMs = 1_750_000_040_000L,
+                ),
+            )
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 902L),
+                    senderAddress = "+919800004444",
+                    subject = "MMS notification fails",
+                    previewText = "MMS notification fails",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 60L,
+                    receivedAtEpochMs = 1_750_000_041_000L,
+                ),
+            )
+
+            assertEquals(2, sorter.refreshCalls)
+        }
+
+    @Test
+    fun `CancellationException propagates from privacy gating for both SMS and MMS`() =
+        runTest {
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = null,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationAllowPredicate = { _, _, _ -> throw CancellationException("privacy cancelled") },
+                    isUserUnlocked = { true },
+                )
+
+            assertThrowsCancellation {
+                coordinator.processInboundSms(
+                    InboundSmsPostPersistenceRequest(
+                        messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 1001L),
+                        sender = "+919800005555",
+                        body = "Cancelled SMS",
+                        subId = 1,
+                        threadId = 61L,
+                        receivedAtEpochMs = 1_750_000_050_000L,
+                    ),
+                )
+            }
+            assertThrowsCancellation {
+                coordinator.processInboundMms(
+                    InboundMmsPostPersistenceRequest(
+                        mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 1002L),
+                        senderAddress = "+919800005555",
+                        subject = "Cancelled MMS",
+                        previewText = "Cancelled MMS",
+                        retryableDownloadPending = false,
+                        subId = 1,
+                        threadId = 61L,
+                        receivedAtEpochMs = 1_750_000_051_000L,
+                    ),
+                )
+            }
+            assertEquals(0, sorter.refreshCalls)
+        }
+
+    @Test
+    fun `CancellationException propagates from contact resolution permission and lookup checks`() =
+        runTest {
+            val permissionCancelledResolver =
+                ConfigurableContactsResolver(
+                    hasPermission = { throw CancellationException("permission check cancelled") },
+                )
+            assertThrowsCancellation {
+                resolveContactSafely(
+                    contactsResolver = permissionCancelledResolver,
+                    address = "+919800005555",
+                    isUserUnlocked = { true },
+                )
+            }
+
+            val lookupCancelledResolver =
+                ConfigurableContactsResolver(
+                    hasPermission = { true },
+                    onLookup = { throw CancellationException("contact lookup cancelled") },
+                )
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = null,
+                    notificationDispatcher = RecordingNotificationDispatcher(),
+                    backgroundInboxSorter = RecordingInboxSorter(),
+                    contactsResolver = lookupCancelledResolver,
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    isUserUnlocked = { true },
+                )
+
+            assertThrowsCancellation {
+                coordinator.processInboundSms(
+                    InboundSmsPostPersistenceRequest(
+                        messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 1101L),
+                        sender = "+919800005555",
+                        body = "Lookup cancelled",
+                        subId = 1,
+                        threadId = 62L,
+                        receivedAtEpochMs = 1_750_000_060_000L,
+                    ),
+                )
+            }
+        }
+
+    @Test
+    fun `CancellationException propagates from notification dispatch for both SMS and MMS`() =
+        runTest {
+            val dispatcher =
+                RecordingNotificationDispatcher(
+                    onNotifySms = { throw CancellationException("sms dispatch cancelled") },
+                    onNotifyMms = { throw CancellationException("mms dispatch cancelled") },
+                )
+            val sorter = RecordingInboxSorter()
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = null,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    isUserUnlocked = { true },
+                )
+
+            assertThrowsCancellation {
+                coordinator.processInboundSms(
+                    InboundSmsPostPersistenceRequest(
+                        messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 1201L),
+                        sender = "+919800006666",
+                        body = "Dispatch cancelled SMS",
+                        subId = 1,
+                        threadId = 63L,
+                        receivedAtEpochMs = 1_750_000_070_000L,
+                    ),
+                )
+            }
+            assertThrowsCancellation {
+                coordinator.processInboundMms(
+                    InboundMmsPostPersistenceRequest(
+                        mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 1202L),
+                        senderAddress = "+919800006666",
+                        subject = "Dispatch cancelled MMS",
+                        previewText = "Dispatch cancelled MMS",
+                        retryableDownloadPending = false,
+                        subId = 1,
+                        threadId = 63L,
+                        receivedAtEpochMs = 1_750_000_071_000L,
+                    ),
+                )
+            }
+            assertEquals(0, sorter.refreshCalls)
+        }
+
+    @Test
+    fun `resolveContactSafely enforces Direct Boot lock and READ_CONTACTS permission`() {
+        val resolver =
+            ConfigurableContactsResolver(
+                hasPermission = { true },
+                contactsByAddress =
+                    mapOf(
+                        "+919800007777" to ContactSummary(displayName = "Meera", phoneNumber = "+919800007777"),
+                    ),
+            )
+        assertNull(resolveContactSafely(resolver, "+919800007777", isUserUnlocked = { false }))
+        assertEquals(0, resolver.lookupCalls)
+
+        val deniedResolver =
+            ConfigurableContactsResolver(
+                hasPermission = { false },
+                contactsByAddress =
+                    mapOf(
+                        "+919800007777" to ContactSummary(displayName = "Meera", phoneNumber = "+919800007777"),
+                    ),
+            )
+        assertNull(resolveContactSafely(deniedResolver, "+919800007777", isUserUnlocked = { true }))
+        assertEquals(0, deniedResolver.lookupCalls)
+
+        val resolved = resolveContactSafely(resolver, " +919800007777 ", isUserUnlocked = { true })
+        assertEquals("Meera", resolved?.displayName)
+        assertEquals(1, resolver.lookupCalls)
+        assertFalse(resolver.lookupCalls > 1)
+    }
+
+    private suspend fun assertThrowsCancellation(block: suspend () -> Unit) {
+        try {
+            block()
+            fail("Expected CancellationException to propagate")
+        } catch (_: CancellationException) {
+            // Expected
+        }
+    }
+
+    private data class RecordedSmsNotification(
+        val messageUri: Uri?,
+        val senderDisplayName: String?,
+        val otpMetadata: OtpNotificationMetadata,
+        val smartRepliesEnabled: Boolean,
+        val isScamFlagged: Boolean,
+        val routingOptions: IncomingNotificationRoutingOptions,
+    )
+
+    private data class RecordedMmsNotification(
+        val mmsUri: Uri?,
+        val senderDisplayName: String?,
+        val otpMetadata: OtpNotificationMetadata,
+        val routingOptions: IncomingNotificationRoutingOptions,
+    )
+
+    private class RecordingNotificationDispatcher(
+        private val events: MutableList<String>? = null,
+        private val onNotifySms: (() -> Unit)? = null,
+        private val onNotifyMms: (() -> Unit)? = null,
+    ) : SmsNotificationDispatcher {
+        val smsCalls = mutableListOf<RecordedSmsNotification>()
+        val mmsCalls = mutableListOf<RecordedMmsNotification>()
+
+        override fun ensureChannelsRegistered() = Unit
+
+        override fun notifyIncomingSms(
+            messageUri: Uri?,
+            sender: String,
+            body: String,
+            subId: Int,
+            threadId: Long?,
+        ) = Unit
+
+        override fun notifyIncomingSms(
+            messageUri: Uri?,
+            sender: String,
+            body: String,
+            subId: Int,
+            threadId: Long?,
+            senderDisplayName: String?,
+            category: SmsCategory?,
+            otpMetadata: OtpNotificationMetadata,
+            smartRepliesEnabled: Boolean,
+            isScamFlagged: Boolean,
+            routingOptions: IncomingNotificationRoutingOptions,
+        ) {
+            onNotifySms?.invoke()
+            events?.add("notify_sms")
+            smsCalls +=
+                RecordedSmsNotification(
+                    messageUri = messageUri,
+                    senderDisplayName = senderDisplayName,
+                    otpMetadata = otpMetadata,
+                    smartRepliesEnabled = smartRepliesEnabled,
+                    isScamFlagged = isScamFlagged,
+                    routingOptions = routingOptions,
+                )
+        }
+
+        override fun notifyIncomingMms(
+            mmsUri: Uri?,
+            sender: String?,
+            subject: String?,
+            retryableDownloadPending: Boolean,
+            subId: Int,
+            threadId: Long?,
+        ) = Unit
+
+        override fun notifyIncomingMms(
+            mmsUri: Uri?,
+            sender: String?,
+            subject: String?,
+            retryableDownloadPending: Boolean,
+            subId: Int,
+            threadId: Long?,
+            senderDisplayName: String?,
+            category: SmsCategory?,
+            otpMetadata: OtpNotificationMetadata,
+            isScamFlagged: Boolean,
+            routingOptions: IncomingNotificationRoutingOptions,
+        ) {
+            onNotifyMms?.invoke()
+            events?.add("notify_mms")
+            mmsCalls +=
+                RecordedMmsNotification(
+                    mmsUri = mmsUri,
+                    senderDisplayName = senderDisplayName,
+                    otpMetadata = otpMetadata,
+                    routingOptions = routingOptions,
+                )
+        }
+
+        override fun notifyFailedMessage(
+            messageUri: Uri?,
+            recipient: String,
+        ) = Unit
+    }
+
+    private class RecordingInboxSorter(
+        private val events: MutableList<String>? = null,
+    ) : BackgroundInboxSorter {
+        var refreshCalls = 0
+        override val sortingState: StateFlow<InboxSortingState> =
+            MutableStateFlow(InboxSortingState.UpToDate(0))
+
+        override fun syncAuthorizationState() = Unit
+
+        override fun startInitialSortIfAuthorized() = Unit
+
+        override fun requestDebouncedRefreshIfAuthorized() {
+            events?.add("refresh_inbox")
+            refreshCalls += 1
+        }
+    }
+
+    private class ConfigurableContactsResolver(
+        private val hasPermission: () -> Boolean,
+        private val contactsByAddress: Map<String, ContactSummary> = emptyMap(),
+        private val onLookup: (() -> Unit)? = null,
+    ) : ContactsResolver {
+        var lookupCalls = 0
+
+        override fun hasReadContactsPermission(): Boolean = hasPermission()
+
+        override fun lookupByPhoneNumber(address: String): ContactSummary? {
+            lookupCalls += 1
+            onLookup?.invoke()
+            return contactsByAddress[address]
+        }
+
+        override fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary?> =
+            addresses.associateWith { contactsByAddress[it] }
+
+        override fun searchContacts(
+            query: String,
+            limit: Int,
+        ): List<ContactSummary> = emptyList()
+
+        override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+    }
+}
