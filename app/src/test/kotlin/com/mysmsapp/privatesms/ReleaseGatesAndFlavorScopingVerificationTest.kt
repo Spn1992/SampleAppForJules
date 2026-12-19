@@ -258,16 +258,21 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             pushSection.contains("feat/calculator-spa-10429529913694183197"),
             "on.push.branches must include the active default branch",
         )
+        val concurrencySection = ci.substringAfter("concurrency:").substringBefore("permissions:")
         assertTrue(
-            ci.contains("github.event.pull_request.head.repo.full_name || github.repository"),
+            concurrencySection.contains("github.event.pull_request.head.repo.full_name || github.repository"),
             "concurrency.group must scope runs by head repository to isolate fork PRs",
         )
         assertTrue(
-            ci.contains("github.head_ref || github.ref_name"),
+            concurrencySection.contains("github.head_ref || github.ref_name"),
             "concurrency.group must unify pull_request and push keys via github.head_ref || github.ref_name",
         )
         assertTrue(
-            ci.contains("cancel-in-progress: \${{ github.event_name == 'pull_request' }}"),
+            concurrencySection.contains("github.event_name == 'schedule' && '-schedule' || ''"),
+            "concurrency.group must isolate schedule runs with a dedicated -schedule suffix",
+        )
+        assertTrue(
+            concurrencySection.contains("cancel-in-progress: \${{ github.event_name == 'pull_request' }}"),
             "concurrency.cancel-in-progress must cancel only pull_request runs",
         )
 
@@ -364,55 +369,46 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
 
         val topLevelPermissions = release.substringAfter("permissions:").substringBefore("concurrency:")
         assertTrue(topLevelPermissions.contains("contents: read"))
-        assertFalse(topLevelPermissions.contains("contents: write"))
-        assertFalse(topLevelPermissions.contains("id-token: write"))
-        assertFalse(topLevelPermissions.contains("attestations: write"))
+        listOf("contents: write", "id-token: write", "attestations: write").forEach { assertFalse(topLevelPermissions.contains(it)) }
 
-        assertFalse(
-            release.contains("GITHUB_ENV"),
-            ".github/workflows/release.yml must never write signing variables to GITHUB_ENV",
-        )
+        assertFalse(release.contains("GITHUB_ENV"), ".github/workflows/release.yml must never write signing variables to GITHUB_ENV")
         assertFalse(
             Regex("""ORG_GRADLE_PROJECT_RELEASE_[^\n]*>>\s*"?${'$'}GITHUB_ENV"?""").containsMatchIn(release),
             ".github/workflows/release.yml must never export ORG_GRADLE_PROJECT_RELEASE_* to GITHUB_ENV",
         )
-        assertFalse(
-            jobsSection.contains("  build-and-verify:\n"),
-            ".github/workflows/release.yml must replace monolithic build-and-verify with isolated jobs",
-        )
+        assertFalse(jobsSection.contains("  build-and-verify:\n"), "release.yml must replace monolithic build-and-verify")
 
         val verifyQuick = extractWorkflowJobBlock(jobsSection, "verify-quick-and-version")
         val verifyUnitTests = extractWorkflowJobBlock(jobsSection, "verify-unit-tests")
+        val verifyRoborazziTests = extractWorkflowJobBlock(jobsSection, "verify-roborazzi-tests")
         val verifyStaticAndSbom = extractWorkflowJobBlock(jobsSection, "verify-static-and-sbom")
         val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
 
         mapOf(
             "verify-quick-and-version" to verifyQuick,
             "verify-unit-tests" to verifyUnitTests,
+            "verify-roborazzi-tests" to verifyRoborazziTests,
             "verify-static-and-sbom" to verifyStaticAndSbom,
             "publish-release" to publishRelease,
         ).forEach { (jobName, jobBody) ->
-            assertFalse(
-                jobBody.contains("secrets.RELEASE_"),
-                "Unprivileged job '$jobName' must not reference secrets.RELEASE_*",
-            )
-            assertFalse(
-                jobBody.contains("ORG_GRADLE_PROJECT_RELEASE_"),
-                "Job '$jobName' must not reference ORG_GRADLE_PROJECT_RELEASE_*",
-            )
+            assertFalse(jobBody.contains("secrets.RELEASE_"), "Unprivileged job '$jobName' must not reference secrets.RELEASE_*")
+            assertFalse(jobBody.contains("ORG_GRADLE_PROJECT_RELEASE_"), "Job '$jobName' must not reference ORG_GRADLE_PROJECT_RELEASE_*")
         }
 
-        assertTrue(verifyQuick.contains("gitleaks"))
-        assertTrue(verifyQuick.contains("./scripts/ci/verify_restricted_onboarding.sh --self-test"))
+        assertTrue(verifyQuick.contains("gitleaks") && verifyQuick.contains("./scripts/ci/verify_restricted_onboarding.sh --self-test"))
         assertTrue(verifyQuick.contains("./scripts/ci/verify_action_pins.sh"))
         assertTrue(verifyQuick.contains("./scripts/ci/verify_action_pins.sh --self-test"))
         assertTrue(verifyUnitTests.contains("./.github/actions/setup-android-gradle"))
+        assertTrue(verifyUnitTests.contains("SKIP_ROBORAZZI: \"true\""))
         assertTrue(verifyUnitTests.contains("./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2"))
-        assertTrue(verifyUnitTests.contains("name: roborazzi-diffs"))
+        assertTrue(verifyUnitTests.contains("name: unit-test-reports"))
+        assertFalse(verifyUnitTests.contains("name: roborazzi-diffs"))
+        assertTrue(verifyRoborazziTests.contains("./.github/actions/setup-android-gradle"))
+        assertTrue(verifyRoborazziTests.contains("./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2"))
+        assertTrue(verifyRoborazziTests.contains("name: roborazzi-diffs"))
         assertTrue(verifyStaticAndSbom.contains("./.github/actions/setup-android-gradle"))
         assertTrue(verifyStaticAndSbom.contains("./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2"))
-        assertTrue(verifyStaticAndSbom.contains("osv-scanner"))
-        assertTrue(verifyStaticAndSbom.contains("name: release-sboms"))
+        assertTrue(verifyStaticAndSbom.contains("osv-scanner") && verifyStaticAndSbom.contains("name: release-sboms"))
         assertFalse(release.contains("actions/setup-java"), "release.yml must reuse ./.github/actions/setup-android-gradle")
         assertFalse(release.contains("android-actions/setup-android"), "release.yml must reuse ./.github/actions/setup-android-gradle")
         assertFalse(release.contains("./gradlew"), "release.yml must delegate Gradle invocations to verify_gradle_gates.sh")
@@ -426,7 +422,12 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         val publishRelease = extractWorkflowJobBlock(jobsSection, "publish-release")
 
         val signNeeds = signAndPackage.substringAfter("needs:").substringBefore("runs-on:")
-        listOf("verify-quick-and-version", "verify-unit-tests", "verify-static-and-sbom").forEach { dep ->
+        listOf(
+            "verify-quick-and-version",
+            "verify-unit-tests",
+            "verify-roborazzi-tests",
+            "verify-static-and-sbom",
+        ).forEach { dep ->
             assertTrue(signNeeds.contains(dep), "sign-and-package must depend on '$dep'")
         }
 

@@ -135,6 +135,34 @@ jobs:
 
   verify-unit-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Android SDK and Gradle
+        uses: ./.github/actions/setup-android-gradle
+
+      - name: Run build-logic, unit, Robolectric, and Compose UI tests
+        env:
+          SKIP_ROBORAZZI: "true"
+        run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
+
+      - name: Upload unit test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-test-reports
+          path: |
+            **/build/test-results/**
+            **/build/reports/tests/**
+            build-logic/convention/build/test-results/**
+            build-logic/convention/build/reports/tests/**
+          if-no-files-found: ignore
+          retention-days: 14
+
+  verify-roborazzi-tests:
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - name: Checkout repository
@@ -143,8 +171,8 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
-      - name: Run unit, Robolectric, Compose UI, and Roborazzi screenshot tests
-        run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
+      - name: Verify Roborazzi golden screenshots
+        run: ./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2
 
       - name: Upload Roborazzi visual diff artifacts on failure
         if: ${{ failure() }}
@@ -200,6 +228,7 @@ jobs:
     needs:
       - verify-quick-and-version
       - verify-unit-tests
+      - verify-roborazzi-tests
       - verify-static-and-sbom
     runs-on: ubuntu-latest
     environment: release
