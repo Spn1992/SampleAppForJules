@@ -41,6 +41,26 @@ interface VaultTrashDao {
         providerMessageId: Long,
     ): MessageMetaEntity?
 
+    @Query(
+        """
+        SELECT DISTINCT provider_message_id FROM message_meta
+        WHERE protocol = :protocol
+          AND provider_message_id IN (:providerMessageIds)
+        """,
+    )
+    suspend fun findExistingProviderMessageIdsChunk(
+        protocol: MessageProtocol,
+        providerMessageIds: List<Long>,
+    ): List<Long>
+
+    suspend fun findExistingProviderMessageIds(
+        protocol: MessageProtocol,
+        providerMessageIds: List<Long>,
+    ): List<Long> =
+        chunkedIdQuery(providerMessageIds) { chunk ->
+            findExistingProviderMessageIdsChunk(protocol, chunk)
+        }
+
     @Query("SELECT * FROM message_meta WHERE storage_state = :state ORDER BY timestamp_millis DESC")
     suspend fun getMessagesByState(state: MessageStorageState): List<MessageMetaEntity>
 
