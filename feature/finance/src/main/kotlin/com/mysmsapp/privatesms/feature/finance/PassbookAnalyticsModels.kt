@@ -167,7 +167,6 @@ object PassbookAnalyticsCalculator {
                 txn.merchantDisplayName
                     .trim()
                     .ifEmpty { txn.merchantRaw.trim() }
-                    .ifEmpty { "Unknown" }
             val key = txn.merchantNormalized.trim().ifEmpty { display.lowercase(Locale.ROOT) }
             amountsByKey[key] = (amountsByKey[key] ?: 0L) + txn.amountPaise
             countsByKey[key] = (countsByKey[key] ?: 0) + 1
@@ -379,7 +378,6 @@ object PassbookAnalyticsCalculator {
         txn.merchantDisplayName
             .trim()
             .ifEmpty { txn.merchantRaw.trim() }
-            .ifEmpty { "Unknown" }
 
     private fun resolveMerchantKey(txn: FinancialTransaction): String =
         txn.merchantNormalized.trim().ifEmpty { resolveMerchantDisplay(txn).lowercase(Locale.ROOT) }

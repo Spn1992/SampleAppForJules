@@ -1216,87 +1216,7 @@ private fun NetSpendHeroCard(
             )
 
             if (netSpendPaise > 0L && !hideBalances) {
-                val breakdownPrefix = stringResource(R.string.passbook_spend_breakdown_prefix)
-                val breakdownDescription =
-                    remember(buckets, breakdownPrefix) {
-                        val visibleBuckets =
-                            buckets
-                                .filter { it.shareFraction > 0.005f || it.amountPaise > 0L }
-                                .ifEmpty { buckets }
-                        buildString {
-                            append(breakdownPrefix)
-                            append(
-                                visibleBuckets.joinToString(", ") { bucket ->
-                                    val percent = (bucket.shareFraction * 100f).roundToInt()
-                                    val formattedAmount = InrCurrencyFormatter.formatRupeesFromPaise(bucket.amountPaise)
-                                    "${bucket.label} $percent% ($formattedAmount)"
-                                },
-                            )
-                        }
-                    }
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .semantics(mergeDescendants = true) {
-                                contentDescription = breakdownDescription
-                            }.testTag("spend_breakdown_bar"),
-                ) {
-                    buckets.forEach { bucket ->
-                        if (bucket.shareFraction > 0.005f) {
-                            val segmentColor =
-                                when (bucket.key) {
-                                    "autopay_settled" -> MaterialTheme.colorScheme.primary
-                                    "rupay_credit_upi" -> MaterialTheme.colorScheme.secondary
-                                    else -> MaterialTheme.colorScheme.tertiary
-                                }
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .weight(bucket.shareFraction)
-                                        .fillMaxHeight()
-                                        .background(segmentColor),
-                            )
-                        }
-                    }
-                }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    buckets.forEach { bucket ->
-                        val dotColor =
-                            when (bucket.key) {
-                                "autopay_settled" -> MaterialTheme.colorScheme.primary
-                                "rupay_credit_upi" -> MaterialTheme.colorScheme.secondary
-                                else -> MaterialTheme.colorScheme.tertiary
-                            }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Box(
-                                modifier =
-                                    Modifier
-                                        .size(6.dp)
-                                        .clip(CircleShape)
-                                        .background(dotColor),
-                            )
-                            Text(
-                                text = "${bucket.label.substringBefore(
-                                    " ",
-                                )} ${InrCurrencyFormatter.formatRupeesFromPaise(bucket.amountPaise)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                NetSpendBreakdownSection(buckets = buckets)
             }
 
             PassbookBudgetHeroStrip(
@@ -1310,6 +1230,97 @@ private fun NetSpendHeroCard(
         }
     }
 }
+
+@Composable
+private fun NetSpendBreakdownSection(buckets: List<SpendBreakdownBucket>) {
+    val breakdownPrefix = stringResource(R.string.passbook_spend_breakdown_prefix)
+    val localizedFullLabels =
+        buckets.associate { bucket ->
+            bucket.key to localizedSpendBucketFullLabel(bucket)
+        }
+    val localizedShortLabels =
+        buckets.associate { bucket ->
+            bucket.key to localizedSpendBucketShortLabel(bucket)
+        }
+    val breakdownDescription =
+        remember(buckets, breakdownPrefix, localizedFullLabels) {
+            val visibleBuckets =
+                buckets
+                    .filter { it.shareFraction > 0.005f || it.amountPaise > 0L }
+                    .ifEmpty { buckets }
+            buildString {
+                append(breakdownPrefix)
+                append(
+                    visibleBuckets.joinToString(", ") { bucket ->
+                        val percent = (bucket.shareFraction * 100f).roundToInt()
+                        val formattedAmount = InrCurrencyFormatter.formatRupeesFromPaise(bucket.amountPaise)
+                        val label = localizedFullLabels[bucket.key] ?: bucket.label
+                        "$label $percent% ($formattedAmount)"
+                    },
+                )
+            }
+        }
+    Spacer(modifier = Modifier.height(4.dp))
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(7.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = breakdownDescription
+                }.testTag("spend_breakdown_bar"),
+    ) {
+        buckets.forEach { bucket ->
+            if (bucket.shareFraction > 0.005f) {
+                Box(
+                    modifier =
+                        Modifier
+                            .weight(bucket.shareFraction)
+                            .fillMaxHeight()
+                            .background(spendBucketColor(bucket.key)),
+                )
+            }
+        }
+    }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        buckets.forEach { bucket ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(spendBucketColor(bucket.key)),
+                )
+                Text(
+                    text =
+                        "${localizedShortLabels[bucket.key] ?: bucket.label.substringBefore(
+                            " ",
+                        )} ${InrCurrencyFormatter.formatRupeesFromPaise(bucket.amountPaise)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun spendBucketColor(bucketKey: String): Color =
+    when (bucketKey) {
+        "autopay_settled" -> MaterialTheme.colorScheme.primary
+        "rupay_credit_upi" -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.tertiary
+    }
 
 @Composable
 private fun UpcomingAutoPayBanner(
@@ -1449,7 +1460,7 @@ internal fun ActivityTransactionRow(
                     text = txn.merchantDisplayName,
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
 
@@ -1515,7 +1526,7 @@ internal fun ActivityTransactionRow(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
 
@@ -1840,7 +1851,7 @@ private fun TransactionDetailOverlay(
                         onClick = { selectedState = option },
                         label = {
                             Text(
-                                text = option.displayLabel,
+                                text = localizedTransactionStateLabel(option),
                                 style = MaterialTheme.typography.labelMedium,
                             )
                         },
@@ -2213,7 +2224,7 @@ private fun ActivityTransactionAnnotationSection(
             text = annotation.note,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.testTag("txn_note_$transactionId"),
         )
@@ -2234,3 +2245,33 @@ private fun ActivityTransactionAnnotationSection(
         }
     }
 }
+
+@Composable
+private fun localizedSpendBucketFullLabel(bucket: SpendBreakdownBucket): String =
+    when (bucket.key) {
+        "autopay_settled" -> stringResource(R.string.passbook_bucket_autopay_settled)
+        "rupay_credit_upi" -> stringResource(R.string.passbook_bucket_rupay_credit_upi)
+        "direct_spend" -> stringResource(R.string.passbook_bucket_direct_spend)
+        "manual_cash" -> stringResource(R.string.passbook_badge_cash)
+        else -> bucket.label
+    }
+
+@Composable
+private fun localizedSpendBucketShortLabel(bucket: SpendBreakdownBucket): String =
+    when (bucket.key) {
+        "autopay_settled" -> stringResource(R.string.passbook_bucket_autopay_short)
+        "rupay_credit_upi" -> stringResource(R.string.passbook_bucket_rupay_short)
+        "direct_spend" -> stringResource(R.string.passbook_bucket_direct_short)
+        "manual_cash" -> stringResource(R.string.passbook_badge_cash)
+        else -> bucket.label.substringBefore(" ")
+    }
+
+@Composable
+private fun localizedTransactionStateLabel(state: FinancialTransactionState): String =
+    when (state) {
+        FinancialTransactionState.POSTED_EXPENSE -> stringResource(R.string.passbook_state_posted_expense)
+        FinancialTransactionState.UPCOMING_MANDATE -> stringResource(R.string.passbook_state_upcoming_mandate)
+        FinancialTransactionState.MANDATE_REGISTRATION -> stringResource(R.string.passbook_badge_mandate_cap)
+        FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> stringResource(R.string.passbook_badge_rupay_credit_upi)
+        FinancialTransactionState.INTERNAL_TRANSFER -> stringResource(R.string.passbook_badge_internal_transfer)
+    }

@@ -543,7 +543,11 @@ internal fun formatActivityTransactionSubtitle(
                 if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) shortInst else "$shortInst ··${txn.last4}"
             if (txn.rrn != null && !txn.isAutoPayMatched) {
                 if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
-                    "$instLabel · UPI Ref ${txn.rrn}"
+                    stringResource(
+                        R.string.passbook_subtitle_upi_ref_unknown_last4,
+                        instLabel,
+                        txn.rrn!!,
+                    )
                 } else {
                     stringResource(
                         R.string.passbook_subtitle_upi_ref,
