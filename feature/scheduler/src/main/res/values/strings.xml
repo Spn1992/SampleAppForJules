@@ -64,6 +64,7 @@
     <string name="scheduler_timing_sending_format">%1$s · Sending now</string>
     <string name="scheduler_timing_approximate_format">%1$s · Approximate window (±10 min)</string>
     <string name="scheduler_timing_exact_format">%1$s · Exact time</string>
+    <string name="scheduler_content_description_pair_format">%1$s. %2$s</string>
     <plurals name="scheduler_sent_sms_parts">
         <item quantity="one">%1$s · Sent (%2$d SMS part)</item>
         <item quantity="other">%1$s · Sent (%2$d SMS parts)</item>

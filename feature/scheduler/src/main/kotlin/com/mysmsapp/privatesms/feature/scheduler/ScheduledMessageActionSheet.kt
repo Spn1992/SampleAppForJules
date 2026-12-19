@@ -472,6 +472,8 @@ private fun ActionSheetMainContent(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val editTitle = stringResource(R.string.scheduler_sheet_edit_title)
             val editSubtitle = stringResource(R.string.scheduler_sheet_edit_subtitle)
+            val editRowCd =
+                stringResource(R.string.scheduler_content_description_pair_format, editTitle, editSubtitle)
             Surface(
                 onClick = onEditClick,
                 shape = MaterialTheme.shapes.medium,
@@ -483,7 +485,7 @@ private fun ActionSheetMainContent(
                         .heightIn(min = 64.dp)
                         .testTag(ScheduledMessageActionSheetTestTags.EDIT_ROW)
                         .semantics(mergeDescendants = true) {
-                            contentDescription = "$editTitle. $editSubtitle"
+                            contentDescription = editRowCd
                         },
             ) {
                 Row(
@@ -520,6 +522,8 @@ private fun ActionSheetMainContent(
 
             val cancelTitle = stringResource(R.string.scheduler_sheet_cancel_title)
             val cancelSubtitle = stringResource(R.string.scheduler_sheet_cancel_subtitle)
+            val cancelRowCd =
+                stringResource(R.string.scheduler_content_description_pair_format, cancelTitle, cancelSubtitle)
             Surface(
                 onClick = onCancelClick,
                 shape = MaterialTheme.shapes.medium,
@@ -531,7 +535,7 @@ private fun ActionSheetMainContent(
                         .heightIn(min = 64.dp)
                         .testTag(ScheduledMessageActionSheetTestTags.CANCEL_ROW)
                         .semantics(mergeDescendants = true) {
-                            contentDescription = "$cancelTitle. $cancelSubtitle"
+                            contentDescription = cancelRowCd
                         },
             ) {
                 Row(

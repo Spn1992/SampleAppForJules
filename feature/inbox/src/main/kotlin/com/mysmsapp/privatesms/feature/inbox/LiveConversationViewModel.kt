@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ReminderDao
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
@@ -158,6 +159,14 @@ class LiveConversationViewModel(
     private val appContext: Context? = null,
     private val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
     private val directBootScheduleCoordinator: DirectBootScheduleCoordinator? = null,
+    private val updateScheduledMessageAction: (
+        suspend (
+            scheduleUuid: String,
+            scheduledForEpochMillis: Long,
+            bodyText: String,
+            nowEpochMillis: Long,
+        ) -> ScheduledMessageWithParts?
+    )? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -2152,21 +2161,32 @@ class LiveConversationViewModel(
             postScheduleStatusError(R.string.inbox_schedule_future_time_error, "Choose a future date and time")
             return
         }
+        val customUpdater = updateScheduledMessageAction
         val dispatcher = scheduledSmsRadioDispatcher
-        if (dispatcher == null) {
+        if (customUpdater == null && dispatcher == null) {
             postScheduleStatusError(R.string.inbox_schedule_unavailable, "Message scheduling isn't available right now.")
             return
         }
+        val effectiveBody =
+            if (_uiState.value.simpleCharactersEnabled) {
+                SmsSimpleCharacterTransliterator.transliterate(trimmedBody)
+            } else {
+                trimmedBody
+            }
         viewModelScope.launch {
             val outcome =
                 runCatching {
                     withContext(ioDispatcher) {
-                        dispatcher.updateScheduledMessage(
-                            scheduleUuid = scheduleUuid,
-                            scheduledForEpochMillis = updatedEpochMillis,
-                            bodyText = trimmedBody,
-                            nowEpochMillis = nowEpochMillis,
-                        )
+                        if (customUpdater != null) {
+                            customUpdater(scheduleUuid, updatedEpochMillis, effectiveBody, nowEpochMillis)
+                        } else {
+                            dispatcher!!.updateScheduledMessage(
+                                scheduleUuid = scheduleUuid,
+                                scheduledForEpochMillis = updatedEpochMillis,
+                                bodyText = effectiveBody,
+                                nowEpochMillis = nowEpochMillis,
+                            )
+                        }
                     }
                 }
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
