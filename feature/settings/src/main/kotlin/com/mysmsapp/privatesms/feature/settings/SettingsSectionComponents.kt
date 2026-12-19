@@ -215,6 +215,7 @@ internal data class SettingsSearchVisibility(
     val showDefaultSms: Boolean,
     val showSwipeGestures: Boolean,
     val showDefaultTab: Boolean,
+    val showInboxExperience: Boolean,
     val showDeliveryReports: Boolean,
     val showSimpleCharacters: Boolean,
     val showMmsAutoDownload: Boolean,
@@ -244,6 +245,7 @@ internal data class SettingsSearchVisibility(
                 showDefaultSms ||
                 showSwipeGestures ||
                 showDefaultTab ||
+                showInboxExperience ||
                 showDeliveryReports ||
                 showSimpleCharacters ||
                 showMmsAutoDownload ||
@@ -324,6 +326,20 @@ internal fun evaluateSettingsSearchVisibility(
             "default inbox tab personal transactions promotions starred",
             stringResource(R.string.settings_default_tab_title),
             stringResource(R.string.settings_default_tab_subtitle),
+        )
+    val showInboxExperience =
+        matchesSettingsSearch(
+            searchQuery,
+            "inbox conversations preview density lines compact balanced comfortable " +
+                "iphone tapback reactions emoji unanswered nudges reply follow up",
+            stringResource(R.string.settings_inbox_experience_title),
+            stringResource(R.string.settings_inbox_experience_subtitle),
+            stringResource(R.string.settings_inbox_preview_density_title),
+            stringResource(R.string.settings_inbox_preview_density_subtitle),
+            stringResource(R.string.settings_iphone_reactions_title),
+            stringResource(R.string.settings_iphone_reactions_subtitle),
+            stringResource(R.string.settings_unanswered_nudges_title),
+            stringResource(R.string.settings_unanswered_nudges_subtitle),
         )
     val showDeliveryReports =
         matchesSettingsSearch(
@@ -502,6 +518,7 @@ internal fun evaluateSettingsSearchVisibility(
         showDefaultSms = showDefaultSms,
         showSwipeGestures = showSwipeGestures,
         showDefaultTab = showDefaultTab,
+        showInboxExperience = showInboxExperience,
         showDeliveryReports = showDeliveryReports,
         showSimpleCharacters = showSimpleCharacters,
         showMmsAutoDownload = showMmsAutoDownload,
