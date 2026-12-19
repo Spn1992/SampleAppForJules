@@ -1553,6 +1553,7 @@ class MainActivity : FragmentActivity() {
                                             )
                                             showInboxStatus(getString(R.string.inbox_feedback_code_copied))
                                         },
+                                        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                         otpExpiryMinutes = otpExpiryMinutes,
                                         onOtpExpiryMinutesChange = { minutes ->
                                             otpExpiryStore.setExpiryMinutes(minutes)
@@ -2255,11 +2256,12 @@ class MainActivity : FragmentActivity() {
                                                         MessageLabel.OTP in selected.decision.labels
                                                     } == true ||
                                                         OtpCodeExtractor.isOtpMessage(messageBody)
-                                                SensitiveClipboardCopier.copyText(
+                                                copyConversationMessageToClipboard(
                                                     context = this@MainActivity,
                                                     label = getString(R.string.inbox_feedback_message_clipboard_label),
-                                                    text = messageBody,
-                                                    isSensitive = isOtp,
+                                                    messageBody = messageBody,
+                                                    isOtp = isOtp,
+                                                    otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                                 )
                                                 conversationViewModel.dismissSheet()
                                                 conversationViewModel.showActionFeedback(
@@ -3474,6 +3476,7 @@ internal fun MainWorkspaceShell(
     retryingMmsThreadKeys: Set<String> = emptySet(),
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
     onCopyRecentOtp: (RecentOtpItem) -> Unit = {},
+    otpClipboardAutoClearSeconds: Int = 0,
     otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
     showDeviceIntegrityWarning: Boolean = false,
@@ -3552,6 +3555,7 @@ internal fun MainWorkspaceShell(
                                 retryingMmsThreadKeys = retryingMmsThreadKeys,
                                 onRetryMmsClick = onRetryMmsClick,
                                 onCopyRecentOtp = onCopyRecentOtp,
+                                otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                 otpExpiryMinutes = otpExpiryMinutes,
                                 onOtpExpiryMinutesChange = onOtpExpiryMinutesChange,
                                 onOpenGuidedOffboarding = {
@@ -3661,6 +3665,7 @@ fun InboxHomeScreen(
     onOpenGuidedOffboarding: () -> Unit = { onOpenVaultAndRecycleBinClick?.invoke() },
     onRequestDefaultSmsRole: () -> Unit = onOpenSettingsClick,
     onCopyRecentOtp: ((RecentOtpItem) -> Unit)? = null,
+    otpClipboardAutoClearSeconds: Int = 0,
     otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
     nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
@@ -4320,6 +4325,7 @@ fun InboxHomeScreen(
                                     SensitiveClipboardCopier.copyOtp(
                                         context = inboxContext,
                                         otpCode = otpItem.code,
+                                        autoClearDelaySeconds = otpClipboardAutoClearSeconds,
                                     )
                                     localOtpCopiedBanner = otpCopiedMessage
                                 }

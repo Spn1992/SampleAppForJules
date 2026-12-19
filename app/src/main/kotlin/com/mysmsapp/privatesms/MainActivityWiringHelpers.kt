@@ -1,11 +1,13 @@
 package com.mysmsapp.privatesms
 
+import android.content.Context
 import android.content.Intent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -152,3 +154,23 @@ internal inline fun <T> runCatchingNonCancellation(block: () -> T): Result<T> =
     runCatching(block).onFailure { error ->
         if (error is CancellationException) throw error
     }
+
+/**
+ * Copies a conversation message body to the clipboard via [SensitiveClipboardCopier], marking OTP
+ * messages as sensitive and wiring [otpClipboardAutoClearSeconds] so copied OTP messages honor
+ * clipboard auto-clear instead of bypassing it.
+ */
+internal fun copyConversationMessageToClipboard(
+    context: Context,
+    label: String,
+    messageBody: String,
+    isOtp: Boolean,
+    otpClipboardAutoClearSeconds: Int,
+): Boolean =
+    SensitiveClipboardCopier.copyText(
+        context = context,
+        label = label,
+        text = messageBody,
+        isSensitive = isOtp,
+        autoClearDelaySeconds = if (isOtp) otpClipboardAutoClearSeconds.coerceAtLeast(0) else 0,
+    )

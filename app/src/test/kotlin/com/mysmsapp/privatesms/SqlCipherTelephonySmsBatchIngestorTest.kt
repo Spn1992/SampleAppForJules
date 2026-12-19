@@ -451,7 +451,71 @@ class SqlCipherTelephonySmsBatchIngestorTest {
             assertTrue(indexStore.readEntries().size > entriesBeforeConfirm.size)
         }
 
-    private fun buildReminderTestCoordinator(): Pair<
+    @Test
+    fun `ingestBatch reuses suppressed IDs, skips per-batch hidden prune, and batches smart-card reminders`() =
+        runTest {
+            val unlockChecks = AtomicInteger(0)
+            val exactAlarmChecks = AtomicInteger(0)
+            val (_, coordinator) =
+                buildReminderTestCoordinator(
+                    unlockCheckCount = unlockChecks,
+                    exactAlarmCheckCount = exactAlarmChecks,
+                )
+            val smartIngestor =
+                SqlCipherTelephonySmsBatchIngestor(
+                    scopedInboxRepository = ScopedInboxRepository(database = passbookDb, passbookRepository = offlinePassbookRepository),
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    ledgerEngine = spyLedgerEngine,
+                    scheduleCoordinator = coordinator,
+                )
+            val anchorMs =
+                java.time.LocalDate
+                    .of(2026, 12, 10)
+                    .atTime(10, 0)
+                    .atZone(java.time.ZoneId.of("Asia/Kolkata"))
+                    .toInstant()
+                    .toEpochMilli()
+
+            countingDao.resetSyncCounters()
+            unlockChecks.set(0)
+            exactAlarmChecks.set(0)
+            smartIngestor.ingestBatch(sampleSmartReminderBatch(anchorMs))
+
+            assertEquals(
+                "ingestBatch must query suppressed IDs once and pass them into evaluateAndPersistBatch",
+                1,
+                countingDao.suppressedIdsQueryCalls.get(),
+            )
+            assertEquals(
+                "ingestBatch must skip per-batch hidden-suppressed pruning",
+                0,
+                countingDao.pruneHiddenSuppressedCalls.get(),
+            )
+            assertEquals(
+                "extractSmartCards must batch all extracted reminders into a single scheduleExtractedReminders call",
+                1,
+                unlockChecks.get(),
+            )
+            assertEquals(
+                "extractSmartCards must refresh exact-alarm capability once per batch",
+                1,
+                exactAlarmChecks.get(),
+            )
+            val reminders = passbookDb.reminderScheduleDao().observeAllRemindersWithSchedules().first()
+            assertEquals(2, reminders.size)
+
+            smartIngestor.finalizePassbookSnapshot()
+            assertEquals(
+                "finalizePassbookSnapshot must still prune hidden suppressed messages once",
+                1,
+                countingDao.pruneHiddenSuppressedCalls.get(),
+            )
+        }
+
+    private fun buildReminderTestCoordinator(
+        unlockCheckCount: AtomicInteger? = null,
+        exactAlarmCheckCount: AtomicInteger? = null,
+    ): Pair<
         com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore,
         com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator,
     > {
@@ -478,13 +542,19 @@ class SqlCipherTelephonySmsBatchIngestorTest {
                         .ScheduleNotificationHelper(context),
                 exactAlarmCapability =
                     object : com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability {
-                        override fun canScheduleExactAlarms(): Boolean = true
+                        override fun canScheduleExactAlarms(): Boolean {
+                            exactAlarmCheckCount?.incrementAndGet()
+                            return true
+                        }
 
                         override fun createRequestExactAlarmIntent(): android.content.Intent = android.content.Intent()
                     },
                 userUnlockedChecker =
                     object : com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker {
-                        override fun isUserUnlocked(): Boolean = true
+                        override fun isUserUnlocked(): Boolean {
+                            unlockCheckCount?.incrementAndGet()
+                            return true
+                        }
                     },
                 fallbackWorkScheduler =
                     object : com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler {
@@ -643,6 +713,8 @@ class SqlCipherTelephonySmsBatchIngestorTest {
         val eligibleByIdsCalls = AtomicInteger(0)
         val syncDerivedSnapshotCalls = AtomicInteger(0)
         val syncDerivedDeltaCalls = AtomicInteger(0)
+        val suppressedIdsQueryCalls = AtomicInteger(0)
+        val pruneHiddenSuppressedCalls = AtomicInteger(0)
 
         fun resetSyncCounters() {
             fullFinancialSnapshotCalls.set(0)
@@ -650,6 +722,18 @@ class SqlCipherTelephonySmsBatchIngestorTest {
             eligibleByIdsCalls.set(0)
             syncDerivedSnapshotCalls.set(0)
             syncDerivedDeltaCalls.set(0)
+            suppressedIdsQueryCalls.set(0)
+            pruneHiddenSuppressedCalls.set(0)
+        }
+
+        override suspend fun getAllSuppressedPassbookSmsIds(): List<String> {
+            suppressedIdsQueryCalls.incrementAndGet()
+            return delegate.getAllSuppressedPassbookSmsIds()
+        }
+
+        override suspend fun pruneHiddenSuppressedMessages(): Int {
+            pruneHiddenSuppressedCalls.incrementAndGet()
+            return delegate.pruneHiddenSuppressedMessages()
         }
 
         override suspend fun getFinancialEligibleMessagesSnapshot(): List<SmsMessageMetaEntity> {
