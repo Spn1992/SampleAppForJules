@@ -1,3 +1,5 @@
+import com.mysmsapp.privatesms.convention.configureRoborazziTestScoping
+
 plugins {
     alias(libs.plugins.privatesms.android.feature)
     alias(libs.plugins.roborazzi)
@@ -11,6 +13,15 @@ android {
         }
     }
 }
+
+configureRoborazziTestScoping(
+    "com.mysmsapp.privatesms.feature.inbox.ConversationActionsAndCustomFolderTest",
+    "com.mysmsapp.privatesms.feature.inbox.ConversationBubblePerSimColorsTest",
+    "com.mysmsapp.privatesms.feature.inbox.ConversationMessageActionsAndOtpTest",
+    "com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreenTest",
+    "com.mysmsapp.privatesms.feature.inbox.MmsConversationViewModelAndUiTest",
+    "com.mysmsapp.privatesms.feature.inbox.MmsMediaViewerAndRetryTest",
+)
 
 dependencies {
     implementation(project(":feature:compose"))
