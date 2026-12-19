@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
@@ -60,6 +61,109 @@ class WaveI1SchedulerUiTest {
 
         composeRule.onNodeWithTag("scheduler_loading_state").assertIsDisplayed()
         composeRule.onNodeWithTag("scheduler_empty_state_card").assertDoesNotExist()
+    }
+
+    @Test
+    fun schedulerScreen_showsExclusiveErrorPlaceholderWithRetryOnStreamLoadFailure() {
+        var retried = false
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state =
+                        SchedulerUiState(
+                            isLoading = false,
+                            hasLoadError = true,
+                            errorMessageRes = R.string.scheduler_error_load,
+                            canRetryError = true,
+                        ),
+                    onRetryErrorClick = { retried = true },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("scheduler_error_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("scheduler_error_state_retry_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertTrue("Expected Retry button in error placeholder to invoke onRetryErrorClick", retried)
+        composeRule.onNodeWithTag("scheduler_empty_state_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("scheduler_loading_state").assertDoesNotExist()
+        composeRule.onNodeWithTag("scheduler_error_banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun schedulerScreen_hidesLoadingPlaceholderWhenPopulatedItemsExist() {
+        val item =
+            ScheduledQueueItemUiModel(
+                scheduleUuid = "populated-loading-1",
+                recipientTitle = "Rohan Sharma",
+                timingSubtitle = "Tomorrow, 8:30 AM",
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state =
+                        SchedulerUiState(
+                            isLoading = true,
+                            scheduledItems = listOf(item),
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("scheduled_queue_card_populated-loading-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("scheduler_loading_state").assertDoesNotExist()
+        composeRule.onNodeWithTag("scheduler_empty_state_card").assertDoesNotExist()
+    }
+
+    @Test
+    fun schedulerScreen_keepsLoadedItemsAndShowsErrorBannerWhenStreamFailsAfterLoad() {
+        val item =
+            ScheduledQueueItemUiModel(
+                scheduleUuid = "populated-error-1",
+                recipientTitle = "Maa",
+                timingSubtitle = "Today, 6:00 PM",
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state =
+                        SchedulerUiState(
+                            isLoading = false,
+                            hasLoadError = true,
+                            errorMessageRes = R.string.scheduler_error_load,
+                            canRetryError = true,
+                            scheduledItems = listOf(item),
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("scheduler_error_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("scheduled_queue_card_populated-error-1").assertIsDisplayed()
+        composeRule.onNodeWithTag("scheduler_error_state").assertDoesNotExist()
+        composeRule.onNodeWithTag("scheduler_empty_state_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("scheduler_loading_state").assertDoesNotExist()
+    }
+
+    @Test
+    fun schedulerScreen_showsErrorBannerAndHidesEmptyStateWhenErrorMessageSetWithoutHasLoadError() {
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state =
+                        SchedulerUiState(
+                            isLoading = false,
+                            hasLoadError = false,
+                            errorMessage = "Unable to refresh scheduled messages.",
+                            canRetryError = true,
+                        ),
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("scheduler_error_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("scheduler_empty_state_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("scheduler_error_state").assertDoesNotExist()
     }
 
     @Test

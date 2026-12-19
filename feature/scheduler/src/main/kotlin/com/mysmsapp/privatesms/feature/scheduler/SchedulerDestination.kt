@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -167,6 +168,7 @@ data class SchedulerUiState(
     val canRetryError: Boolean = false,
     val statusMessageDisplay: SchedulerStatusMessage? = null,
     @StringRes val errorMessageRes: Int? = null,
+    val hasLoadError: Boolean = false,
 ) {
     companion object {
         /**
@@ -595,8 +597,18 @@ fun SchedulerScreen(
                 stringResource(R.string.scheduler_section_sent_format, state.sentItems.size)
             val emptyTitle = stringResource(R.string.scheduler_empty_title)
             val emptyBody = stringResource(R.string.scheduler_empty_body)
+            val errorStateTitle = stringResource(R.string.scheduler_error_state_title)
+            val defaultLoadErrorMessage = stringResource(R.string.scheduler_error_load)
+            val errorRetryLabel = stringResource(R.string.scheduler_error_retry_cta)
+            val hasItems =
+                state.needsAttentionItems.isNotEmpty() ||
+                    state.scheduledItems.isNotEmpty() ||
+                    state.sentItems.isNotEmpty()
+            val hasErrorMessage = state.errorMessageRes != null || !state.errorMessage.isNullOrBlank()
             val resolvedErrorMessage =
-                state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
+                state.errorMessageRes?.let { stringResource(it) }
+                    ?: state.errorMessage?.takeIf { it.isNotBlank() }
+            val showFullErrorState = !hasItems && !state.isLoading && state.hasLoadError
             val resolvedStatusMessage =
                 resolveSchedulerStatusMessage(state.statusMessageDisplay, state.statusMessage)
             LazyColumn(
@@ -607,7 +619,7 @@ fun SchedulerScreen(
                 contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (!resolvedErrorMessage.isNullOrBlank()) {
+                if (!resolvedErrorMessage.isNullOrBlank() && !showFullErrorState) {
                     item(key = "scheduler_error_banner") {
                         SchedulerErrorBanner(
                             message = resolvedErrorMessage,
@@ -730,31 +742,51 @@ fun SchedulerScreen(
                     }
                 }
 
-                if (state.isLoading) {
-                    item(key = "scheduler_loading_state") {
-                        AccessibleStatePlaceholder(
-                            kind = AccessibleStatePlaceholderKind.Loading,
-                            message = stringResource(R.string.scheduler_loading_message),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp)
-                                    .testTag("scheduler_loading_state"),
-                        )
-                    }
-                }
+                if (!hasItems) {
+                    when {
+                        state.isLoading -> {
+                            item(key = "scheduler_loading_state") {
+                                AccessibleStatePlaceholder(
+                                    kind = AccessibleStatePlaceholderKind.Loading,
+                                    message = stringResource(R.string.scheduler_loading_message),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 16.dp)
+                                            .testTag("scheduler_loading_state"),
+                                )
+                            }
+                        }
 
-                if (!state.isLoading &&
-                    state.needsAttentionItems.isEmpty() &&
-                    state.scheduledItems.isEmpty() &&
-                    state.sentItems.isEmpty()
-                ) {
-                    scheduleEmptyStateItem(
-                        key = "empty_scheduler_state",
-                        title = emptyTitle,
-                        body = emptyBody,
-                        cardTestTag = "scheduler_empty_state_card",
-                    )
+                        state.hasLoadError -> {
+                            item(key = "scheduler_error_state") {
+                                AccessibleStatePlaceholder(
+                                    kind = AccessibleStatePlaceholderKind.Error,
+                                    title = errorStateTitle,
+                                    message = resolvedErrorMessage ?: defaultLoadErrorMessage,
+                                    icon = Icons.Outlined.ErrorOutline,
+                                    titleIsHeading = true,
+                                    actionLabel = errorRetryLabel,
+                                    onActionClick = onRetryErrorClick,
+                                    actionTestTag = "scheduler_error_state_retry_button",
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 16.dp)
+                                            .testTag("scheduler_error_state"),
+                                )
+                            }
+                        }
+
+                        !hasErrorMessage -> {
+                            scheduleEmptyStateItem(
+                                key = "empty_scheduler_state",
+                                title = emptyTitle,
+                                body = emptyBody,
+                                cardTestTag = "scheduler_empty_state_card",
+                            )
+                        }
+                    }
                 }
             }
         }

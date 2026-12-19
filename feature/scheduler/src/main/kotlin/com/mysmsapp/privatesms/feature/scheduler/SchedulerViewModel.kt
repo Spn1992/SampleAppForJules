@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -66,7 +67,20 @@ class SchedulerViewModel
         private data class SchedulerErrorBannerState(
             val fallbackMessage: String,
             @StringRes val messageRes: Int? = null,
+            val isStreamLoadError: Boolean = false,
         )
+
+        private sealed interface ObservedMessagesState {
+            data object Loading : ObservedMessagesState
+
+            data class Loaded(
+                val messages: List<ScheduledMessageWithParts>,
+            ) : ObservedMessagesState
+
+            data class Error(
+                val previousMessages: List<ScheduledMessageWithParts>,
+            ) : ObservedMessagesState
+        }
 
         private data class SchedulerStatusBannerState(
             val fallbackMessage: String,
@@ -81,21 +95,41 @@ class SchedulerViewModel
 
         @Volatile
         private var lastObservedContactsPermission: Boolean? = null
+
+        @Volatile
+        private var lastLoadedMessages: List<ScheduledMessageWithParts> = emptyList()
+
+        @Volatile
+        private var streamLoadFailed: Boolean = false
         private var lastFailedAction: (() -> Unit)? = null
         private val contactDisplayNameCache = ContactDisplayNameCache()
 
-        private val observedMessages: Flow<List<ScheduledMessageWithParts>> =
+        private val observedMessages: Flow<ObservedMessagesState> =
             streamRetryTrigger.flatMapLatest {
-                ledgerDao.observeAllWithParts().distinctUntilChanged().catch { error ->
-                    if (error is CancellationException) throw error
-                    lastFailedAction = { streamRetryTrigger.value += 1 }
-                    errorMessageState.value =
-                        SchedulerErrorBannerState(
-                            fallbackMessage = appContext.getString(R.string.scheduler_error_load),
-                            messageRes = R.string.scheduler_error_load,
-                        )
-                    emit(emptyList())
-                }
+                ledgerDao
+                    .observeAllWithParts()
+                    .distinctUntilChanged()
+                    .map<List<ScheduledMessageWithParts>, ObservedMessagesState> { messages ->
+                        lastLoadedMessages = messages
+                        streamLoadFailed = false
+                        if (errorMessageState.value?.isStreamLoadError == true) {
+                            errorMessageState.value = null
+                        }
+                        ObservedMessagesState.Loaded(messages)
+                    }.onStart {
+                        emit(ObservedMessagesState.Loading)
+                    }.catch { error ->
+                        if (error is CancellationException) throw error
+                        streamLoadFailed = true
+                        lastFailedAction = { retryMessageStream() }
+                        errorMessageState.value =
+                            SchedulerErrorBannerState(
+                                fallbackMessage = appContext.getString(R.string.scheduler_error_load),
+                                messageRes = R.string.scheduler_error_load,
+                                isStreamLoadError = true,
+                            )
+                        emit(ObservedMessagesState.Error(previousMessages = lastLoadedMessages))
+                    }
             }
 
         private val activeSimsFlow: Flow<List<ActiveSimSlot>> =
@@ -110,11 +144,17 @@ class SchedulerViewModel
                 observedMessages,
                 coordinator.canScheduleExactAlarms,
                 contactsRefreshTrigger,
-            ) { allMessages, canExact, _ ->
+            ) { streamState, canExact, _ ->
                 lastObservedContactsPermission =
                     runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
+                val (messages, isLoading, hasLoadError) =
+                    when (streamState) {
+                        ObservedMessagesState.Loading -> Triple(lastLoadedMessages, true, false)
+                        is ObservedMessagesState.Loaded -> Triple(streamState.messages, false, false)
+                        is ObservedMessagesState.Error -> Triple(streamState.previousMessages, false, true)
+                    }
                 buildSchedulerUiState(
-                    allMessages = allMessages,
+                    allMessages = messages,
                     canScheduleExactAlarms = canExact,
                     armedDirectBootCount = 0,
                     statusMessage = null,
@@ -124,6 +164,9 @@ class SchedulerViewModel
                     contactsResolver = contactsResolver,
                     contactDisplayNameCache = contactDisplayNameCache,
                     resources = appContext.resources,
+                ).copy(
+                    isLoading = isLoading,
+                    hasLoadError = hasLoadError,
                 )
             }.distinctUntilChanged()
                 .flowOn(dispatcherProvider.io)
@@ -144,7 +187,7 @@ class SchedulerViewModel
                     statusMessageDisplay = statusMsg?.statusDisplay,
                     errorMessage = errorMsg?.fallbackMessage,
                     errorMessageRes = errorMsg?.messageRes,
-                    canRetryError = errorMsg != null && lastFailedAction != null,
+                    canRetryError = (errorMsg != null && lastFailedAction != null) || baseState.hasLoadError,
                 )
             }.distinctUntilChanged()
                 .stateIn(
@@ -278,15 +321,30 @@ class SchedulerViewModel
         }
 
         fun onRetryLastError() {
-            val action = lastFailedAction ?: return
+            val action =
+                lastFailedAction
+                    ?: if (streamLoadFailed) {
+                        { retryMessageStream() }
+                    } else {
+                        null
+                    }
+                    ?: return
             lastFailedAction = null
             errorMessageState.value = null
             action()
         }
 
         fun onDismissError() {
-            lastFailedAction = null
+            if (!streamLoadFailed) {
+                lastFailedAction = null
+            }
             errorMessageState.value = null
+        }
+
+        private fun retryMessageStream() {
+            streamLoadFailed = false
+            errorMessageState.value = null
+            streamRetryTrigger.value += 1
         }
 
         fun onExactAlarmSettingsLaunchFailed(message: String) {
@@ -324,8 +382,12 @@ class SchedulerViewModel
             viewModelScope.launch {
                 runCatching { block() }
                     .onSuccess {
-                        lastFailedAction = null
-                        errorMessageState.value = null
+                        if (!streamLoadFailed) {
+                            lastFailedAction = null
+                        }
+                        if (errorMessageState.value?.isStreamLoadError != true) {
+                            errorMessageState.value = null
+                        }
                     }.onFailure { error ->
                         if (error is CancellationException) throw error
                         lastFailedAction = retry

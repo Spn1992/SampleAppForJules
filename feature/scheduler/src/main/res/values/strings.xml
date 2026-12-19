@@ -52,6 +52,7 @@
     <string name="scheduler_sheet_edit_time_preview_format">Scheduled for %1$s</string>
     <string name="scheduler_error_retry_cta">Retry</string>
     <string name="scheduler_error_dismiss_cta">Dismiss</string>
+    <string name="scheduler_error_state_title">Unable to load scheduled messages</string>
     <string name="scheduler_error_exact_alarm_settings">Could not open Exact Alarm settings on this device.</string>
     <string name="scheduler_error_load">Unable to load scheduled messages. Tap Retry to try again.</string>
     <string name="scheduler_error_refresh">Unable to refresh scheduled messages.</string>
