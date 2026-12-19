@@ -610,6 +610,9 @@ fun SettingsRoute(
             onEditQuickReply = viewModel::onEditQuickReply,
             onDeleteQuickReply = viewModel::onDeleteQuickReply,
             onResetQuickRepliesToDefaults = viewModel::onResetQuickRepliesToDefaults,
+            onSelectInboxPreviewLineDensity = viewModel::onSelectInboxPreviewLineDensity,
+            onToggleShowIphoneReactionsAsEmoji = viewModel::onToggleShowIphoneReactionsAsEmoji,
+            onToggleUnansweredNudges = viewModel::onToggleUnansweredNudges,
         )
 
         val canShowErasePinOverlay = isPinConfigured || (authSessionManager != null && authOrchestrator != null)
@@ -737,6 +740,9 @@ fun SettingsScreen(
     onEditQuickReply: (index: Int, newText: String) -> Unit = { _, _ -> },
     onDeleteQuickReply: (index: Int) -> Unit = {},
     onResetQuickRepliesToDefaults: () -> Unit = {},
+    onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit = {},
+    onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit = {},
+    onToggleUnansweredNudges: (Boolean) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(uiState.statusAnnouncement) {
@@ -974,6 +980,18 @@ fun SettingsScreen(
                     SettingsDefaultInboxTabCard(
                         selectedTab = uiState.defaultInboxTab,
                         onSelectDefaultTab = onSelectDefaultInboxTab,
+                    )
+                }
+
+                // Inbox & Conversations Card (Preview density, iPhone tapback reactions, unanswered nudges)
+                if (visibility.showInboxExperience) {
+                    SettingsInboxExperienceCard(
+                        selectedPreviewDensity = uiState.inboxPreviewLineDensity,
+                        showIphoneReactionsAsEmoji = uiState.showIphoneReactionsAsEmoji,
+                        unansweredNudgesEnabled = uiState.unansweredNudgesEnabled,
+                        onSelectPreviewDensity = onSelectInboxPreviewLineDensity,
+                        onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
+                        onToggleUnansweredNudges = onToggleUnansweredNudges,
                     )
                 }
 

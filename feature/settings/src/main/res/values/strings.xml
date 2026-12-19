@@ -507,4 +507,18 @@
     <string name="settings_quick_replies_error_duplicate">This quick reply already exists.</string>
     <string name="settings_quick_replies_error_too_long">Quick reply must be %1$d characters or fewer.</string>
     <string name="settings_quick_replies_error_limit">You can save up to %1$d quick replies.</string>
+
+    <!-- Wave G15: Inbox preview density, iPhone SMS tapback reactions, and unanswered message nudges -->
+    <string name="settings_inbox_experience_title">Inbox &amp; Conversations</string>
+    <string name="settings_inbox_experience_subtitle">Customize message preview density, iPhone reaction folding, and local reply nudges.</string>
+    <string name="settings_inbox_preview_density_title">Inbox preview lines</string>
+    <string name="settings_inbox_preview_density_subtitle">Choose how many lines of each message preview appear in your inbox list.</string>
+    <string name="settings_inbox_preview_density_group_cd">Inbox preview line density</string>
+    <string name="settings_inbox_preview_density_compact">Compact (1 line)</string>
+    <string name="settings_inbox_preview_density_balanced">Balanced (2 lines)</string>
+    <string name="settings_inbox_preview_density_comfortable">Comfortable (3 lines)</string>
+    <string name="settings_iphone_reactions_title">Show iPhone reactions as emoji</string>
+    <string name="settings_iphone_reactions_subtitle">Fold SMS tapback texts like \"Liked…\" into emoji chips on the matching message offline.</string>
+    <string name="settings_unanswered_nudges_title">Unanswered message nudges</string>
+    <string name="settings_unanswered_nudges_subtitle">Show gentle on-device reminders for personal conversations waiting for a reply or follow-up.</string>
 </resources>

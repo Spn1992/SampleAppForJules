@@ -107,6 +107,9 @@ data class SettingsUiState(
     val rightSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(rightSwipeAction),
     val batteryOptimizationStatus: BatteryOptimizationStatus = BatteryOptimizationStatus.UNKNOWN,
     val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
+    val showIphoneReactionsAsEmoji: Boolean = InboxPreferencesStore.DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI,
+    val unansweredNudgesEnabled: Boolean = InboxPreferencesStore.DEFAULT_UNANSWERED_NUDGES_ENABLED,
+    val inboxPreviewLineDensity: InboxPreviewLineDensityOption = InboxPreviewLineDensityOption.DEFAULT,
 )
 
 sealed interface SettingsEffect {
@@ -171,6 +174,7 @@ class SettingsViewModel private constructor(
     private val settingsExperiencePreferencesStore: SettingsExperiencePreferencesStore? = null,
     private val batteryOptimizationChecker: BatteryOptimizationChecker? = null,
     private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
+    private val inboxPreferencesStore: InboxPreferencesStore? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -203,6 +207,7 @@ class SettingsViewModel private constructor(
         settingsExperiencePreferencesStore: SettingsExperiencePreferencesStore,
         batteryOptimizationChecker: BatteryOptimizationChecker,
         customQuickRepliesStore: CustomQuickRepliesStore,
+        inboxPreferencesStore: InboxPreferencesStore,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -235,6 +240,7 @@ class SettingsViewModel private constructor(
         settingsExperiencePreferencesStore = settingsExperiencePreferencesStore,
         batteryOptimizationChecker = batteryOptimizationChecker,
         customQuickRepliesStore = customQuickRepliesStore,
+        inboxPreferencesStore = inboxPreferencesStore,
     )
 
     constructor(
@@ -321,6 +327,7 @@ class SettingsViewModel private constructor(
         settingsExperiencePreferencesStore: SettingsExperiencePreferencesStore? = null,
         batteryOptimizationChecker: BatteryOptimizationChecker? = null,
         customQuickRepliesStore: CustomQuickRepliesStore? = null,
+        inboxPreferencesStore: InboxPreferencesStore? = null,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -356,6 +363,7 @@ class SettingsViewModel private constructor(
         settingsExperiencePreferencesStore = settingsExperiencePreferencesStore,
         batteryOptimizationChecker = batteryOptimizationChecker,
         customQuickRepliesStore = customQuickRepliesStore,
+        inboxPreferencesStore = inboxPreferencesStore,
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -608,6 +616,19 @@ class SettingsViewModel private constructor(
             viewModelScope.launch {
                 customQuickRepliesStore.observeTemplates().collect { templates ->
                     _uiState.update { it.copy(quickReplyTemplates = templates) }
+                }
+            }
+        }
+        if (inboxPreferencesStore != null) {
+            viewModelScope.launch {
+                inboxPreferencesStore.observePreferences().collect { prefs ->
+                    _uiState.update {
+                        it.copy(
+                            showIphoneReactionsAsEmoji = prefs.showIphoneReactionsAsEmoji,
+                            unansweredNudgesEnabled = prefs.unansweredNudgesEnabled,
+                            inboxPreviewLineDensity = prefs.inboxPreviewLineDensity,
+                        )
+                    }
                 }
             }
         }
@@ -1487,6 +1508,52 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             settingsExperiencePreferencesStore?.setSimpleCharactersEnabled(enabled)
+        }
+    }
+
+    fun onToggleShowIphoneReactionsAsEmoji(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                showIphoneReactionsAsEmoji = enabled,
+                statusAnnouncement =
+                    if (enabled) {
+                        "iPhone SMS reactions shown as emoji."
+                    } else {
+                        "iPhone SMS reactions shown as original text."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            inboxPreferencesStore?.setShowIphoneReactionsAsEmoji(enabled)
+        }
+    }
+
+    fun onToggleUnansweredNudges(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                unansweredNudgesEnabled = enabled,
+                statusAnnouncement =
+                    if (enabled) {
+                        "Unanswered message nudges enabled."
+                    } else {
+                        "Unanswered message nudges disabled."
+                    },
+            )
+        }
+        viewModelScope.launch {
+            inboxPreferencesStore?.setUnansweredNudgesEnabled(enabled)
+        }
+    }
+
+    fun onSelectInboxPreviewLineDensity(density: InboxPreviewLineDensityOption) {
+        _uiState.update {
+            it.copy(
+                inboxPreviewLineDensity = density,
+                statusAnnouncement = "Inbox preview density set to ${density.label}.",
+            )
+        }
+        viewModelScope.launch {
+            inboxPreferencesStore?.setInboxPreviewLineDensity(density)
         }
     }
 
