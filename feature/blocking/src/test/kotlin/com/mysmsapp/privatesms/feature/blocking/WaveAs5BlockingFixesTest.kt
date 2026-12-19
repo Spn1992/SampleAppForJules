@@ -1,14 +1,17 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -40,6 +43,7 @@ class WaveAs5BlockingFixesTest {
 
     @After
     fun tearDown() {
+        testDispatcher.scheduler.advanceUntilIdle()
         Dispatchers.resetMain()
     }
 
@@ -76,30 +80,42 @@ class WaveAs5BlockingFixesTest {
     fun `saveDraftRule rejects single-character keyword and accepts two-character keyword`() =
         runTest(testDispatcher) {
             val ruleDao = InMemoryBlockRuleDao()
-            val repository = BlockingRepository(ruleDao)
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = ruleDao,
+                    passbookDao = null,
+                    singleMessageOverrideDao = null,
+                    blockRuleMatcher = BlockRuleMatcher(ruleDao),
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
+                )
             val viewModel =
                 BlockingViewModel(
                     repository = repository,
                     report1909Dispatcher = { Report1909DispatchResult.Queued },
                     ioDispatcher = testDispatcher,
                 )
-            advanceUntilIdle()
+            try {
+                advanceUntilIdle()
 
-            viewModel.openAddRuleOverlay(initialType = BlockRuleType.KEYWORD, initialPattern = "a")
-            viewModel.saveDraftRule()
-            advanceUntilIdle()
+                viewModel.openAddRuleOverlay(initialType = BlockRuleType.KEYWORD, initialPattern = "a")
+                viewModel.saveDraftRule()
+                advanceUntilIdle()
 
-            val errorOverlay = viewModel.uiState.value.activeOverlay as BlockingOverlayState.AddRule
-            assertEquals("Keyword must be at least 2 characters.", errorOverlay.draftError)
-            assertTrue(ruleDao.getAllRules().isEmpty())
+                val errorOverlay = viewModel.uiState.value.activeOverlay as BlockingOverlayState.AddRule
+                assertEquals("Keyword must be at least 2 characters.", errorOverlay.draftError)
+                assertTrue(ruleDao.getAllRules().isEmpty())
 
-            viewModel.onDraftPatternChanged("loan")
-            viewModel.saveDraftRule()
-            advanceUntilIdle()
+                viewModel.onDraftPatternChanged("loan")
+                viewModel.saveDraftRule()
+                advanceUntilIdle()
 
-            assertEquals(BlockingOverlayState.None, viewModel.uiState.value.activeOverlay)
-            assertEquals(1, ruleDao.getAllRules().size)
-            assertEquals("loan", ruleDao.getAllRules().first().normalizedPattern)
+                assertEquals(BlockingOverlayState.None, viewModel.uiState.value.activeOverlay)
+                assertEquals(1, ruleDao.getAllRules().size)
+                assertEquals("loan", ruleDao.getAllRules().first().normalizedPattern)
+            } finally {
+                viewModel.viewModelScope.cancel()
+                advanceUntilIdle()
+            }
         }
 
     private class InMemoryAppMetadataDao : AppMetadataDao {

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
@@ -19,6 +20,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -55,6 +57,7 @@ class WaveT2UnknownSenderQuarantineTest {
 
     @After
     fun tearDown() {
+        testDispatcher.scheduler.advanceUntilIdle()
         Dispatchers.resetMain()
     }
 
@@ -124,6 +127,7 @@ class WaveT2UnknownSenderQuarantineTest {
                     singleMessageOverrideDao = dummyOverrideDao(),
                     blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
                     appMetadataDao = metadataDao,
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
                 )
 
             assertFalse(repository.observeQuarantineUnknownSenders().first())
@@ -155,6 +159,7 @@ class WaveT2UnknownSenderQuarantineTest {
                     singleMessageOverrideDao = dummyOverrideDao(),
                     blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
                     appMetadataDao = metadataDao,
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
                 )
 
             repository.setQuarantineUnknownSenders(enabled = true, nowEpochMillis = 1_000L)
@@ -197,6 +202,7 @@ class WaveT2UnknownSenderQuarantineTest {
                     singleMessageOverrideDao = null,
                     blockRuleMatcher = BlockRuleMatcher(blockRuleDao),
                     contactsResolver = grantedContactsResolver,
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
                 )
             val viewModel =
                 BlockingViewModel(
@@ -204,22 +210,27 @@ class WaveT2UnknownSenderQuarantineTest {
                     report1909Dispatcher = Report1909Dispatcher { Report1909DispatchResult.Queued },
                     ioDispatcher = testDispatcher,
                 )
-            advanceUntilIdle()
+            try {
+                advanceUntilIdle()
 
-            assertFalse(viewModel.uiState.value.quarantineUnknownSenders)
+                assertFalse(viewModel.uiState.value.quarantineUnknownSenders)
 
-            viewModel.setQuarantineUnknownSenders(true)
-            advanceUntilIdle()
-            assertTrue(viewModel.uiState.value.quarantineUnknownSenders)
-            assertTrue(
-                viewModel.uiState.value.statusBannerMessage
-                    .orEmpty()
-                    .contains("quarantined", ignoreCase = true),
-            )
+                viewModel.setQuarantineUnknownSenders(true)
+                advanceUntilIdle()
+                assertTrue(viewModel.uiState.value.quarantineUnknownSenders)
+                assertTrue(
+                    viewModel.uiState.value.statusBannerMessage
+                        .orEmpty()
+                        .contains("quarantined", ignoreCase = true),
+                )
 
-            viewModel.setQuarantineUnknownSenders(false)
-            advanceUntilIdle()
-            assertFalse(viewModel.uiState.value.quarantineUnknownSenders)
+                viewModel.setQuarantineUnknownSenders(false)
+                advanceUntilIdle()
+                assertFalse(viewModel.uiState.value.quarantineUnknownSenders)
+            } finally {
+                viewModel.viewModelScope.cancel()
+                advanceUntilIdle()
+            }
         }
 
     @Test

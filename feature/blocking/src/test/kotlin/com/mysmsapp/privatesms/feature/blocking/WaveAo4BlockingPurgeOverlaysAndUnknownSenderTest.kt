@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
@@ -32,8 +33,10 @@ import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -242,13 +245,14 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
     private fun createRepository(
         stateMachine: VaultTrashStateMachine? = null,
         contactsResolver: ContactsResolver = fakeContactsResolver(permissionGranted = true, savedNumbers = emptySet()),
+        computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
     ): BlockingRepository =
         BlockingRepository(
             blockRuleDao = database.blockRuleDao(),
             passbookDao = database.passbookDao(),
             singleMessageOverrideDao = database.singleMessageOverrideDao(),
             blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
-            scanConfig = QuarantinedScanConfig(),
+            scanConfig = QuarantinedScanConfig(computeDispatcher = computeDispatcher),
             appMetadataDao = database.appMetadataDao(),
             vaultTrashDao = database.vaultTrashDao(),
             vaultTrashStateMachine = stateMachine,
@@ -307,6 +311,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
         runBlocking {
             val dispatcher = UnconfinedTestDispatcher()
             Dispatchers.setMain(dispatcher)
+            var viewModel: BlockingViewModel? = null
             try {
                 val providerGateway = FakeTelephonyProviderGateway(allowDelete = true)
                 val metaId =
@@ -316,8 +321,12 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                         sender = "VM-SCAMLO-P",
                         body = "Instant guaranteed prize claim uniquetoken42",
                     )
-                val repository = createRepository(stateMachine = createStateMachine(providerGateway))
-                val viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+                val repository =
+                    createRepository(
+                        stateMachine = createStateMachine(providerGateway),
+                        computeDispatcher = dispatcher,
+                    )
+                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
 
                 assertEquals(1, database.vaultTrashDao().searchProviderBackedMessages("uniquetoken42").size)
 
@@ -348,6 +357,8 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                 assertTrue(database.vaultTrashDao().searchProviderBackedMessages("uniquetoken42").isEmpty())
                 assertNull(database.passbookDao().getSmsById("sms:42"))
             } finally {
+                viewModel?.viewModelScope?.cancel()
+                dispatcher.scheduler.advanceUntilIdle()
                 Dispatchers.resetMain()
             }
         }
@@ -384,6 +395,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
         runBlocking {
             val dispatcher = UnconfinedTestDispatcher()
             Dispatchers.setMain(dispatcher)
+            var viewModel: BlockingViewModel? = null
             try {
                 val providerGateway = FakeTelephonyProviderGateway(allowDelete = false)
                 val metaId =
@@ -393,8 +405,12 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                         sender = "VM-NODELETE-P",
                         body = "Cannot delete without default SMS role",
                     )
-                val repository = createRepository(stateMachine = createStateMachine(providerGateway))
-                val viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
+                val repository =
+                    createRepository(
+                        stateMachine = createStateMachine(providerGateway),
+                        computeDispatcher = dispatcher,
+                    )
+                viewModel = BlockingViewModel(repository, { Report1909DispatchResult.Queued }, dispatcher)
 
                 val item =
                     withTimeout(5_000L) {
@@ -421,6 +437,8 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                 )
                 assertNotNull(database.passbookDao().getSmsById("sms:77"))
             } finally {
+                viewModel?.viewModelScope?.cancel()
+                dispatcher.scheduler.advanceUntilIdle()
                 Dispatchers.resetMain()
             }
         }
@@ -430,9 +448,17 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
         runBlocking {
             val dispatcher = UnconfinedTestDispatcher()
             Dispatchers.setMain(dispatcher)
+            var viewModel: BlockingViewModel? = null
             try {
-                val repository = BlockingRepository(database.blockRuleDao())
-                val viewModel =
+                val repository =
+                    BlockingRepository(
+                        blockRuleDao = database.blockRuleDao(),
+                        passbookDao = null,
+                        singleMessageOverrideDao = null,
+                        blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+                        scanConfig = QuarantinedScanConfig(computeDispatcher = dispatcher),
+                    )
+                viewModel =
                     BlockingViewModel(
                         repository = repository,
                         report1909Dispatcher = { Report1909DispatchResult.Failed("SIM not ready") },
@@ -462,6 +488,8 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                 assertNull(viewModel.uiState.value.statusBannerMessage)
                 assertFalse(viewModel.uiState.value.statusBannerIsError)
             } finally {
+                viewModel?.viewModelScope?.cancel()
+                dispatcher.scheduler.advanceUntilIdle()
                 Dispatchers.resetMain()
             }
         }
@@ -471,6 +499,7 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
         runBlocking {
             val dispatcher = UnconfinedTestDispatcher()
             Dispatchers.setMain(dispatcher)
+            var viewModel: BlockingViewModel? = null
             try {
                 val now = 1_740_000_000_000L
                 database.passbookDao().upsertSmsMessages(
@@ -487,7 +516,12 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                         ),
                     ),
                 )
-                val viewModel = BlockingViewModel(createRepository(), { Report1909DispatchResult.Queued }, dispatcher)
+                viewModel =
+                    BlockingViewModel(
+                        createRepository(computeDispatcher = dispatcher),
+                        { Report1909DispatchResult.Queued },
+                        dispatcher,
+                    )
                 viewModel.selectTab(BlockingTab.QUARANTINED)
                 withTimeout(5_000L) {
                     viewModel.uiState.first { it.quarantinedState is QuarantinedContentState.Populated }
@@ -513,6 +547,8 @@ class WaveAo4BlockingPurgeOverlaysAndUnknownSenderTest {
                 composeRule.onNodeWithTag("quarantined_review_dialog").assertDoesNotExist()
                 composeRule.onNodeWithTag("blocking_confirm_delete_message_dialog").assertDoesNotExist()
             } finally {
+                viewModel?.viewModelScope?.cancel()
+                dispatcher.scheduler.advanceUntilIdle()
                 Dispatchers.resetMain()
             }
         }

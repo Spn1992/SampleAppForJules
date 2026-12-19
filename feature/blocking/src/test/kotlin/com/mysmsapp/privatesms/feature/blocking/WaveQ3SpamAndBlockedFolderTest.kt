@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
@@ -33,6 +34,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -147,6 +149,7 @@ class WaveQ3SpamAndBlockedFolderTest {
                 passbookDao = database.passbookDao(),
                 singleMessageOverrideDao = database.singleMessageOverrideDao(),
                 blockRuleMatcher = BlockRuleMatcher(database.blockRuleDao()),
+                scanConfig = QuarantinedScanConfig(computeDispatcher = dispatcher),
             )
         return BlockingViewModel(
             repository = repository,
@@ -160,9 +163,10 @@ class WaveQ3SpamAndBlockedFolderTest {
         runBlocking {
             val dispatcher = UnconfinedTestDispatcher()
             Dispatchers.setMain(dispatcher)
+            var viewModel: BlockingViewModel? = null
             try {
                 seedQuarantinedFixture()
-                val viewModel = createViewModel(dispatcher)
+                viewModel = createViewModel(dispatcher)
 
                 val populated =
                     withTimeout(5_000L) {
@@ -203,6 +207,8 @@ class WaveQ3SpamAndBlockedFolderTest {
                         .isEmpty(),
                 )
             } finally {
+                viewModel?.viewModelScope?.cancel()
+                dispatcher.scheduler.advanceUntilIdle()
                 Dispatchers.resetMain()
             }
         }
@@ -212,9 +218,10 @@ class WaveQ3SpamAndBlockedFolderTest {
         runBlocking {
             val dispatcher = UnconfinedTestDispatcher()
             Dispatchers.setMain(dispatcher)
+            var viewModel: BlockingViewModel? = null
             try {
                 seedQuarantinedFixture()
-                val viewModel = createViewModel(dispatcher)
+                viewModel = createViewModel(dispatcher)
 
                 val populated =
                     withTimeout(5_000L) {
@@ -249,6 +256,8 @@ class WaveQ3SpamAndBlockedFolderTest {
                 assertEquals("Quarantined message deleted.", afterDeleteState.statusBannerMessage)
                 assertNull(database.passbookDao().getSmsById("sms-spam"))
             } finally {
+                viewModel?.viewModelScope?.cancel()
+                dispatcher.scheduler.advanceUntilIdle()
                 Dispatchers.resetMain()
             }
         }
