@@ -66,7 +66,6 @@ class OffersFilteredQueryTest {
 
             val state = withTimeout(5_000L) { viewModel.uiState.first { !it.isLoading } }
 
-            assertEquals(0, spyDao.observeAllOffersCalls.get())
             assertEquals(1, spyDao.observeVisibleOffersCalls.get())
             assertEquals(listOf(nowMillis), spyDao.recordedNowMillis)
 
@@ -155,17 +154,11 @@ class OffersFilteredQueryTest {
     private class SpyExtractedOfferDao(
         private val delegate: ExtractedOfferDao,
     ) : ExtractedOfferDao by delegate {
-        val observeAllOffersCalls = AtomicInteger(0)
         val observeVisibleOffersCalls = AtomicInteger(0)
         val recordedNowMillis = CopyOnWriteArrayList<Long>()
 
         @Volatile
         var lastEmittedIds: Set<String> = emptySet()
-
-        override fun observeAllOffers(): Flow<List<ExtractedOfferEntity>> {
-            observeAllOffersCalls.incrementAndGet()
-            return delegate.observeAllOffers()
-        }
 
         override fun observeVisibleOffers(
             nowMillis: Long,

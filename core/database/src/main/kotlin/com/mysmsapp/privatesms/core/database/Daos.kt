@@ -963,33 +963,12 @@ interface ReminderDao {
 }
 
 @Dao
-@Suppress("TooManyFunctions")
 interface ExtractedOfferDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(offers: List<ExtractedOfferEntity>)
 
     @Upsert
     suspend fun upsertAll(offers: List<ExtractedOfferEntity>)
-
-    @Query(
-        """
-        SELECT * FROM (
-            SELECT * FROM extracted_offers
-            WHERE expiry_epoch_millis IS NOT NULL
-            ORDER BY expiry_epoch_millis ASC, received_at_epoch_millis DESC
-            LIMIT 500
-        )
-        UNION ALL
-        SELECT * FROM (
-            SELECT * FROM extracted_offers
-            WHERE expiry_epoch_millis IS NULL
-            ORDER BY received_at_epoch_millis DESC
-            LIMIT 500
-        )
-        LIMIT 500
-        """,
-    )
-    fun observeAllOffers(): Flow<List<ExtractedOfferEntity>>
 
     @Query(
         """
@@ -1015,65 +994,6 @@ interface ExtractedOfferDao {
         nowMillis: Long,
         limit: Int = DEFAULT_OFFERS_LIMIT,
     ): Flow<List<ExtractedOfferEntity>> = observeOffers(limit)
-
-    fun observeSavedOffers(limit: Int = DEFAULT_OFFERS_LIMIT): Flow<List<ExtractedOfferEntity>> = observeOffers(limit)
-
-    suspend fun updateSavedState(
-        offerId: String,
-        isSaved: Boolean,
-        savedAtEpochMillis: Long?,
-        updatedAtEpochMillis: Long,
-    ): Int = 0
-
-    suspend fun setOfferSaved(
-        offerId: String,
-        isSaved: Boolean,
-        nowEpochMillis: Long,
-    ): Int =
-        updateSavedState(
-            offerId = offerId,
-            isSaved = isSaved,
-            savedAtEpochMillis = if (isSaved) nowEpochMillis else null,
-            updatedAtEpochMillis = nowEpochMillis,
-        )
-
-    @Query(
-        """
-        SELECT * FROM extracted_offers
-        WHERE status = :status
-        ORDER BY expiry_epoch_millis ASC
-        LIMIT :limit
-        """,
-    )
-    fun observeOffersByStatus(
-        status: String,
-        limit: Int = DEFAULT_OFFERS_LIMIT,
-    ): Flow<List<ExtractedOfferEntity>>
-
-    @Query(
-        """
-        SELECT * FROM extracted_offers
-        WHERE status = :status
-          AND expiry_epoch_millis IS NOT NULL
-          AND expiry_epoch_millis >= :minExpiryEpochMillis
-        ORDER BY expiry_epoch_millis ASC
-        LIMIT :limit
-        """,
-    )
-    fun observeExpiringOffers(
-        status: String = ExtractedOfferStatus.ACTIVE,
-        minExpiryEpochMillis: Long,
-        limit: Int = DEFAULT_OFFERS_LIMIT,
-    ): Flow<List<ExtractedOfferEntity>>
-
-    @Query(
-        """
-        SELECT * FROM extracted_offers
-        ORDER BY received_at_epoch_millis DESC
-        LIMIT :limit
-        """,
-    )
-    fun observeRecentOffers(limit: Int = DEFAULT_OFFERS_LIMIT): Flow<List<ExtractedOfferEntity>>
 
     @Query(
         """
@@ -1166,31 +1086,4 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
         nowMillis: Long,
         limit: Int,
     ): Flow<List<ExtractedOfferEntity>>
-
-    @Query(
-        """
-        SELECT * FROM extracted_offers
-        WHERE is_saved = 1
-          AND status != 'DISMISSED'
-        ORDER BY saved_at_epoch_millis DESC, received_at_epoch_millis DESC
-        LIMIT :limit
-        """,
-    )
-    abstract override fun observeSavedOffers(limit: Int): Flow<List<ExtractedOfferEntity>>
-
-    @Query(
-        """
-        UPDATE extracted_offers
-        SET is_saved = :isSaved,
-            saved_at_epoch_millis = :savedAtEpochMillis,
-            updated_at_epoch_millis = :updatedAtEpochMillis
-        WHERE offer_id = :offerId
-        """,
-    )
-    abstract override suspend fun updateSavedState(
-        offerId: String,
-        isSaved: Boolean,
-        savedAtEpochMillis: Long?,
-        updatedAtEpochMillis: Long,
-    ): Int
 }

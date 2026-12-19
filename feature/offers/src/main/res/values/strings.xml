@@ -47,6 +47,14 @@
     <string name="offers_detail_mark_active">Mark Active</string>
     <string name="offers_detail_mark_used">Mark as Used</string>
     <string name="offers_detail_dismiss">Dismiss</string>
+    <string name="offers_detail_share">Share</string>
+    <string name="offers_share_chooser_title">Share Offer</string>
+    <string name="offers_share_cd">Share %1$s offer</string>
+    <string name="offers_share_unavailable_snackbar">No app available to share this offer.</string>
+    <string name="offers_detail_remind_before_expiry">Remind before expiry</string>
+    <string name="offers_remind_before_expiry_cd">Set expiry reminder for %1$s offer</string>
+    <string name="offers_reminder_scheduled_snackbar">Reminder set for %1$s offer</string>
+    <string name="offers_reminder_schedule_error">Could not set expiry reminder. Please try again.</string>
     <string name="offers_empty_search_title">No matching offers</string>
     <string name="offers_empty_search_body">Try a different brand name or coupon code.</string>
     <string name="offers_empty_expiring_title">No coupons expiring soon</string>
