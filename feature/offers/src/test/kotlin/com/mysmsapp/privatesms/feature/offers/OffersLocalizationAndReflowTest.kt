@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.offers
 
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -281,6 +282,134 @@ class OffersLocalizationAndReflowTest {
         )
         assertTrue(titleNode.getUnclippedBoundsInRoot().right <= topBarBounds.right)
         assertTrue(subtitleNode.getUnclippedBoundsInRoot().right <= topBarBounds.right)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h960dp-xhdpi")
+    fun couponGridCard_wrapsMerchantExpiryDiscountAndCodeWithoutTruncationAt200PercentFontScaleOn320dpWidth() {
+        val offer =
+            OfferCardItem(
+                offerId = "offer-card-reflow",
+                sourceSmsId = "sms:42",
+                senderAddress = "VM-INSTAMART",
+                merchantNormalized = "swiggy instamart",
+                merchantDisplayName = "Swiggy Instamart Express",
+                merchantInitial = "S",
+                couponCode = "FESTIVE2026SAVE150",
+                discountSummary = "Flat ₹150 off on grocery orders above ₹499 today",
+                expiryEpochMillis = 1_770_000_000_000L,
+                expiryLabel = "Expires tonight",
+                expiryDisplay = OfferExpiryDisplay.ExpiresTonight,
+                isExpiringTonight = true,
+                isExpiringSoon = true,
+                isUsed = false,
+                sourceBodyPreview = "Flat Rs.150 off on Swiggy Instamart Express. Use FESTIVE2026SAVE150.",
+                receivedAtEpochMillis = 1_769_990_000_000L,
+            )
+
+        renderOffersAt200PercentOn320dp(OffersUiState(isLoading = false, visibleOffers = listOf(offer)))
+        assertUnmergedTextsDoNotTruncate(
+            listOf(
+                "merchant" to offer.merchantDisplayName,
+                "expiry" to "Expires tonight",
+                "discount" to offer.discountSummary,
+                "couponCode" to offer.couponCode!!,
+            ),
+        )
+
+        composeRule
+            .onNodeWithTag(OffersTestTags.bookmarkButton(offer.offerId))
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag(OffersTestTags.copyPill(offer.offerId))
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h960dp-xhdpi")
+    fun expiringTonightBanner_wrapsAllFieldsWithoutTruncationAt200PercentFontScaleOn320dpWidth() {
+        val featured =
+            OfferCardItem(
+                offerId = "offer-banner-reflow",
+                sourceSmsId = "sms:99",
+                senderAddress = "VM-SUPERMARKET",
+                merchantNormalized = "freshmart superstore",
+                merchantDisplayName = "FreshMart Neighborhood Superstore",
+                merchantInitial = "F",
+                couponCode = "MEGAWEEKEND2026",
+                discountSummary = "Get 25% instant savings up to ₹500 on fresh produce and pantry staples",
+                expiryEpochMillis = 1_770_000_000_000L,
+                expiryLabel = "Expires tonight",
+                expiryDisplay = OfferExpiryDisplay.ExpiresTonight,
+                isExpiringTonight = true,
+                isExpiringSoon = true,
+                isUsed = false,
+                sourceBodyPreview = "Use MEGAWEEKEND2026 at checkout.",
+                receivedAtEpochMillis = 1_769_990_000_000L,
+            )
+
+        renderOffersAt200PercentOn320dp(
+            OffersUiState(
+                isLoading = false,
+                expiringTonightFeatured = featured,
+                visibleOffers = emptyList(),
+            ),
+        )
+        assertUnmergedTextsDoNotTruncate(
+            listOf(
+                "bannerMerchant" to featured.merchantDisplayName,
+                "bannerExpiry" to "Expires tonight",
+                "bannerDiscount" to featured.discountSummary,
+                "bannerCode" to featured.couponCode!!,
+            ),
+        )
+    }
+
+    private fun renderOffersAt200PercentOn320dp(state: OffersUiState) {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(320.dp).height(960.dp)) {
+                        OffersScreen(
+                            state = state,
+                            onBackClick = {},
+                            onQueryChange = {},
+                            onSelectFilter = {},
+                            onSelectOffer = {},
+                            onCopyCode = {},
+                            onMarkAsUsed = {},
+                            onMarkAsActive = {},
+                            onDismissOffer = {},
+                            onOpenSourceSms = { _, _ -> },
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun assertUnmergedTextsDoNotTruncate(labeledTexts: List<Pair<String, String>>) {
+        val gridBounds = composeRule.onNodeWithTag(OffersTestTags.COUPONS_GRID).assertIsDisplayed().getUnclippedBoundsInRoot()
+        labeledTexts.forEach { (label, expectedText) ->
+            val node = composeRule.onNodeWithText(expectedText, useUnmergedTree = true).assertIsDisplayed()
+            val layout = node.fetchTextLayoutResult()
+            assertEquals(
+                "Expected all $label characters to be laid out at 200% font scale",
+                expectedText.length,
+                layout.getLineEnd(layout.lineCount - 1),
+            )
+            assertFalse("Expected $label not to overflow vertically at 200% font scale", layout.didOverflowHeight)
+            assertFalse(
+                "Expected $label not to ellipsize at 200% font scale",
+                (0 until layout.lineCount).any { layout.isLineEllipsized(it) },
+            )
+            assertTrue("Expected $label not to clip past right edge", node.getUnclippedBoundsInRoot().right <= gridBounds.right)
+        }
     }
 
     private fun SemanticsNodeInteraction.fetchTextLayoutResult(): TextLayoutResult {

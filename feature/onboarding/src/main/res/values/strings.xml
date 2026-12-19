@@ -36,4 +36,16 @@
     <string name="onboarding_backup_restore_xml_body">Import standard SMS Backup &amp; Restore .xml exports locally on your device without uploading anything.</string>
     <string name="onboarding_backup_restore_gdrive_title">Google Drive encrypted restore</string>
     <string name="onboarding_backup_restore_gdrive_body">Sign in to download and decrypt your end-to-end encrypted Google Drive backup.</string>
+    <string name="onboarding_status_opening_sms_prompt">Opening Android default SMS prompt.</string>
+    <string name="onboarding_status_restricted_still_blocked">Restricted settings are still blocked. Open App Info, enable Allow restricted settings from the menu, then return here.</string>
+    <string name="onboarding_status_first_prompt_blocked">Android blocked the first prompt. Follow the steps below to unlock restricted settings in App Info.</string>
+    <string name="onboarding_status_default_sms_required">%1$s must be set as your default SMS app to organize messages offline. Tap below to try again.</string>
+    <string name="onboarding_status_opening_app_info">Opening App Info for %1$s. Enable Allow restricted settings, then come back.</string>
+    <string name="onboarding_status_open_app_info_failed">Couldn\'t open App Info automatically. Open Settings &gt; Apps &gt; %1$s, enable Allow restricted settings from the menu, then return here and tap \'I enabled it, try again\'.</string>
+    <string name="onboarding_status_welcome_back_confirm">Welcome back. Confirm %1$s as your default SMS app.</string>
+    <string name="onboarding_status_checking_sms_permission">Checking default SMS permission.</string>
+    <string name="onboarding_status_optional_contacts">Optional: allow contacts to see saved names instead of numbers.</string>
+    <string name="onboarding_status_optional_restore">Optional: restore an encrypted backup or import SMS history.</string>
+    <string name="onboarding_status_sms_access_granted">Default SMS access granted.</string>
+    <string name="onboarding_status_setup_complete">Setup complete. Organizing your inbox offline.</string>
 </resources>

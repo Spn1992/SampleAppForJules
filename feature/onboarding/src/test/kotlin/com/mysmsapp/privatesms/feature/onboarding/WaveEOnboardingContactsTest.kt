@@ -142,7 +142,7 @@ class WaveEOnboardingContactsTest {
 
             vm.onSkipNotificationsClicked()
             assertEquals(OnboardingStep.CONTACTS, vm.uiState.value.step)
-            assertEquals("Optional · Contacts", vm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_optional_contacts), vm.uiState.value.stepLabel)
 
             vm.effects.test {
                 vm.onPrimaryContactsActionClicked()
@@ -154,7 +154,7 @@ class WaveEOnboardingContactsTest {
 
             assertEquals(1, contacts.clearCacheCount)
             assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
-            assertEquals("Optional · Restore", vm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_optional_restore), vm.uiState.value.stepLabel)
             assertEquals(0, store.completedCount)
 
             vm.onSkipBackupRestoreClicked()

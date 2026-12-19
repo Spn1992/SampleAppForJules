@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.onboarding
 import android.content.Intent
 import android.provider.Settings
 import app.cash.turbine.test
+import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
@@ -109,7 +110,7 @@ class OnboardingViewModelTest {
                 // 6. Complete notifications -> transitions to optional BACKUP_RESTORE without querying Telephony
                 vm.onSkipNotificationsClicked()
                 assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
-                assertEquals("Optional · Restore", vm.uiState.value.stepLabel)
+                assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_optional_restore), vm.uiState.value.stepLabel)
                 assertEquals(0, providerQueries.get())
 
                 // 7. Skip backup restore -> marks onboarding complete and starts background inbox sorting
@@ -181,23 +182,23 @@ class OnboardingViewModelTest {
                 )
             val guardedVm = guardedHarness.viewModel
 
-            assertEquals("Step 1 of 3", guardedVm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 3)), guardedVm.uiState.value.stepLabel)
             guardedVm.onRequestInitialSmsRoleClicked()
-            assertEquals("Step 1 of 3", guardedVm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 3)), guardedVm.uiState.value.stepLabel)
 
             guardedVm.onSmsRoleRequestResult()
             assertEquals(OnboardingStep.APP_INFO_UNLOCK, guardedVm.uiState.value.step)
-            assertEquals("Step 2 of 3", guardedVm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(2, 3)), guardedVm.uiState.value.stepLabel)
 
             guardedVm.onOpenAppInfoClicked()
             guardedVm.onForegroundResume()
             assertEquals(OnboardingStep.FINAL_GRANT, guardedVm.uiState.value.step)
-            assertEquals("Step 2 of 3", guardedVm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(2, 3)), guardedVm.uiState.value.stepLabel)
 
             guardedHarness.roleController.roleHeld = true
             guardedVm.onSmsRoleRequestResult()
             assertEquals(OnboardingStep.NOTIFICATIONS, guardedVm.uiState.value.step)
-            assertEquals("Step 3 of 3", guardedVm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(3, 3)), guardedVm.uiState.value.stepLabel)
 
             val standardHarness =
                 createHarness(
@@ -208,14 +209,14 @@ class OnboardingViewModelTest {
                 )
             val standardVm = standardHarness.viewModel
 
-            assertEquals("Step 1 of 2", standardVm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 2)), standardVm.uiState.value.stepLabel)
             standardVm.onRequestInitialSmsRoleClicked()
-            assertEquals("Step 1 of 2", standardVm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 2)), standardVm.uiState.value.stepLabel)
 
             standardHarness.roleController.roleHeld = true
             standardVm.onSmsRoleRequestResult()
             assertEquals(OnboardingStep.NOTIFICATIONS, standardVm.uiState.value.step)
-            assertEquals("Step 2 of 2", standardVm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(2, 2)), standardVm.uiState.value.stepLabel)
         }
 
     @Test
@@ -230,13 +231,13 @@ class OnboardingViewModelTest {
                 )
             val vm = harness.viewModel
 
-            assertEquals("Step 1 of 3", vm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(1, 3)), vm.uiState.value.stepLabel)
             vm.onRequestInitialSmsRoleClicked()
             harness.roleController.roleHeld = true
             vm.onSmsRoleRequestResult()
 
             assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
-            assertEquals("Step 3 of 3", vm.uiState.value.stepLabel)
+            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(3, 3)), vm.uiState.value.stepLabel)
         }
 
     @Test
@@ -263,13 +264,12 @@ class OnboardingViewModelTest {
 
                 vm.onOpenAppInfoFailed()
                 assertFalse(vm.uiState.value.awaitingReturnFromAppInfo)
-                val announcement =
-                    vm.uiState.value.statusAnnouncement
-                        .orEmpty()
-                assertTrue(
-                    "Expected manual Settings fallback guidance in statusAnnouncement, got: $announcement",
-                    announcement.contains("Settings > Apps") &&
-                        announcement.contains("Allow restricted settings"),
+                assertEquals(
+                    OnboardingUiText.Resource(
+                        R.string.onboarding_status_open_app_info_failed,
+                        listOf(AppBrandConfig.DEFAULT_APP_NAME),
+                    ),
+                    vm.uiState.value.statusAnnouncement,
                 )
 
                 // Next foreground resume must NOT auto-launch a role prompt after failed App Info launch

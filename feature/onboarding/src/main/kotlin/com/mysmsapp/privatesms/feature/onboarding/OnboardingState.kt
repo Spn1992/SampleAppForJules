@@ -1,10 +1,38 @@
 package com.mysmsapp.privatesms.feature.onboarding
 
+import android.content.Context
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
+
+/**
+ * Locale-aware UI text model for `:feature:onboarding` so ViewModels and state models
+ * emit typed string resources instead of hardcoded English strings.
+ */
+sealed interface OnboardingUiText {
+    data class Resource(
+        @StringRes val resId: Int,
+        val formatArgs: List<Any> = emptyList(),
+    ) : OnboardingUiText
+
+    data class Plain(
+        val text: String,
+    ) : OnboardingUiText
+
+    fun resolve(context: Context): String =
+        when (this) {
+            is Plain -> text
+            is Resource ->
+                if (formatArgs.isEmpty()) {
+                    context.getString(resId)
+                } else {
+                    context.getString(resId, *formatArgs.toTypedArray())
+                }
+        }
+}
 
 /**
  * Explicit onboarding state machine states (`Requirement 2`):
@@ -33,7 +61,7 @@ data class OnboardingUiState(
     val requiresRuntimeNotificationPrompt: Boolean = false,
     val hasTriggeredInitialRolePrompt: Boolean = false,
     val awaitingReturnFromAppInfo: Boolean = false,
-    val statusAnnouncement: String? = null,
+    val statusAnnouncement: OnboardingUiText? = null,
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
     val cloudBackupEnabled: Boolean = false,
 ) {
@@ -58,12 +86,12 @@ data class OnboardingUiState(
                 -> totalSteps
             }
 
-    val stepLabel: String
+    val stepLabel: OnboardingUiText
         get() =
             when (step) {
-                OnboardingStep.CONTACTS -> "Optional · Contacts"
-                OnboardingStep.BACKUP_RESTORE -> "Optional · Restore"
-                else -> "Step $stepNumber of $totalSteps"
+                OnboardingStep.CONTACTS -> OnboardingUiText.Resource(R.string.onboarding_step_optional_contacts)
+                OnboardingStep.BACKUP_RESTORE -> OnboardingUiText.Resource(R.string.onboarding_step_optional_restore)
+                else -> OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(stepNumber, totalSteps))
             }
 
     val unlockChecklistPhase: UnlockChecklistPhase
