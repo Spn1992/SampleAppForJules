@@ -29,6 +29,14 @@ import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.core.telephony.manifest.MmsDownloadResultReceiver
 import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusReceiver
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsEncodedText
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsRetrieveStatus
+import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.SmilDocumentBuilder
+import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentType
+import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentTypeCodec
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferResultReceiver
@@ -151,6 +159,27 @@ class TelephonyReceiversAsyncOffloadTest {
     @Test
     fun `MmsDownloadResultReceiver offloads completion and retryable updates to IO and returns immediately under slow IO`() =
         runBlocking {
+            val retrieveConfBytes =
+                MmsPduCodec.encode(
+                    RetrieveConfPdu(
+                        transactionId = "dl-offload-42",
+                        messageId = "msg-offload-42",
+                        from = MmsAddress("+919820144510"),
+                        to = listOf(MmsAddress("+919800000001")),
+                        subject = MmsEncodedText.utf8("Offload MMS"),
+                        dateEpochSeconds = 1_750_000_000L,
+                        retrieveStatus = MmsRetrieveStatus.OK,
+                        contentType =
+                            WspContentType(
+                                mimeType = WspContentTypeCodec.MIME_MULTIPART_RELATED,
+                                typeParam = WspContentTypeCodec.MIME_SMIL,
+                                startParam = "<smil>",
+                            ),
+                        parts = SmilDocumentBuilder.assembleMultipartRelatedParts(textBody = "Offload body", attachments = emptyList()),
+                    ),
+                )
+            val stagedFile = java.io.File(context.cacheDir, "dl-offload-42.pdu").apply { writeBytes(retrieveConfBytes) }
+            val stagedUri = Uri.fromFile(stagedFile)
             mmsProvider.updateDelayMs = SIMULATED_IO_DELAY_MS
             val handler = createInboundMmsHandler(sorter = NoOpBackgroundInboxSorter())
             val receiver = MmsDownloadResultReceiver(persistenceHandlerOverride = handler)
@@ -160,7 +189,7 @@ class TelephonyReceiversAsyncOffloadTest {
             val okIntent =
                 Intent().apply {
                     putExtra(MmsDownloadResultReceiver.EXTRA_MMS_ID, 42L)
-                    putExtra(MmsDownloadResultReceiver.EXTRA_STAGING_URI, "content://mms/99")
+                    putExtra(MmsDownloadResultReceiver.EXTRA_STAGING_URI, stagedUri.toString())
                 }
 
             val startNs = System.nanoTime()

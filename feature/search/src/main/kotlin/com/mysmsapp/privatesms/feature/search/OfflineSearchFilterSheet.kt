@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,7 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,14 +38,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import java.time.Instant
 import java.time.LocalDate
@@ -275,6 +278,10 @@ private fun MediaFilterSection(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle(stringResource(R.string.offline_search_filters_section_media))
         FlowRow(
+            modifier =
+                Modifier
+                    .selectableGroup()
+                    .testTag("search_filter_media_group"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -307,6 +314,10 @@ private fun SenderTypeFilterSection(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle(stringResource(R.string.offline_search_filters_section_sender_type))
         FlowRow(
+            modifier =
+                Modifier
+                    .selectableGroup()
+                    .testTag("search_filter_sender_type_group"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -336,7 +347,9 @@ internal fun ContactsPermissionGuidanceNote(modifier: Modifier = Modifier) {
         modifier =
             modifier
                 .fillMaxWidth()
-                .testTag("search_sender_type_permission_guidance"),
+                .semantics(mergeDescendants = true) {
+                    liveRegion = LiveRegionMode.Polite
+                }.testTag("search_sender_type_permission_guidance"),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -380,6 +393,10 @@ private fun DateRangeFilterSection(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle(stringResource(R.string.offline_search_filters_section_date))
         FlowRow(
+            modifier =
+                Modifier
+                    .selectableGroup()
+                    .testTag("search_filter_date_group"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -448,41 +465,37 @@ private fun CustomDateBoundsInputs(
     onApply: () -> Unit,
     onClear: () -> Unit,
 ) {
+    val invalidDateMessage = stringResource(R.string.offline_search_custom_date_invalid)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(
+        PrivateSmsLabeledTextField(
             value = startDateInput,
             onValueChange = onStartDateChange,
+            label = stringResource(R.string.offline_search_custom_date_start_label),
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            colors = PrivateSmsTextFieldDefaults.outlinedColors(),
-            label = { Text(stringResource(R.string.offline_search_custom_date_start_label)) },
             isError = invalidDateInput,
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .testTag("search_custom_date_start_input"),
+                    .let { base ->
+                        if (invalidDateInput) {
+                            base.semantics { error(invalidDateMessage) }
+                        } else {
+                            base
+                        }
+                    }.testTag("search_custom_date_start_input"),
         )
-        OutlinedTextField(
+        PrivateSmsLabeledTextField(
             value = endDateInput,
             onValueChange = onEndDateChange,
+            label = stringResource(R.string.offline_search_custom_date_end_label),
             singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            colors = PrivateSmsTextFieldDefaults.outlinedColors(),
-            label = { Text(stringResource(R.string.offline_search_custom_date_end_label)) },
-            isError = invalidDateInput,
+            errorMessage = if (invalidDateInput) invalidDateMessage else null,
+            errorTestTag = "search_custom_date_error",
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .testTag("search_custom_date_end_input"),
         )
-        if (invalidDateInput) {
-            Text(
-                text = stringResource(R.string.offline_search_custom_date_invalid),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("search_custom_date_error"),
-            )
-        }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -521,6 +534,10 @@ private fun SimFilterSection(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterSectionTitle(stringResource(R.string.offline_search_filters_section_sim))
         FlowRow(
+            modifier =
+                Modifier
+                    .selectableGroup()
+                    .testTag("search_filter_sim_group"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {

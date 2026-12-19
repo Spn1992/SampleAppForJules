@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms
 
 import android.content.Context
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -33,6 +34,8 @@ interface OtpExpiryPreferencesStore {
     fun currentExpiryMillis(): Long = currentExpiryMinutes().toLong() * 60_000L
 
     fun setExpiryMinutes(minutes: Int)
+
+    fun clearAll() = Unit
 }
 
 @Singleton
@@ -62,7 +65,10 @@ class SharedPreferencesOtpExpiryPreferencesStore(
 
     override val expiryMinutes: StateFlow<Int> = expiryMinutesState.asStateFlow()
 
+    private val erasureListener: () -> Unit = { clearAll() }
+
     init {
+        DatabaseDataErasureNotifier.registerListener(erasureListener)
         storeScope.launch {
             val persisted =
                 runCatching {
@@ -100,6 +106,22 @@ class SharedPreferencesOtpExpiryPreferencesStore(
         }
     }
 
+    override fun clearAll() {
+        synchronized(stateLock) {
+            if (!hydrated) {
+                writtenBeforeHydration = true
+            }
+            expiryMinutesState.value = DEFAULT_OTP_EXPIRY_MINUTES
+        }
+        runCatching {
+            appContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .clear()
+                .commit()
+        }
+    }
+
     companion object {
         internal const val PREFS_NAME = "privatesms_otp_expiry_prefs"
         internal const val KEY_OTP_EXPIRY_MINUTES = "recent_otp_expiry_minutes"
@@ -115,5 +137,9 @@ class InMemoryOtpExpiryPreferencesStore(
 
     override fun setExpiryMinutes(minutes: Int) {
         expiryMinutesState.value = normalizeOtpExpiryMinutes(minutes)
+    }
+
+    override fun clearAll() {
+        expiryMinutesState.value = DEFAULT_OTP_EXPIRY_MINUTES
     }
 }

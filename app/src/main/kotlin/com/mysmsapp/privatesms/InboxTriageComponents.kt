@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -474,12 +475,13 @@ internal fun InboxMoveToBottomSheet(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 listOf(
                     SmsCategory.PERSONAL,
@@ -490,7 +492,7 @@ internal fun InboxMoveToBottomSheet(
                     Surface(
                         modifier =
                             Modifier
-                                .weight(1f)
+                                .widthIn(min = 88.dp)
                                 .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .selectable(
@@ -513,7 +515,7 @@ internal fun InboxMoveToBottomSheet(
                             },
                     ) {
                         Box(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -566,18 +568,18 @@ internal fun InboxMoveToBottomSheet(
                 )
             }
 
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
                     onClick = onDismiss,
                     modifier =
                         Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag(InboxTestTags.MOVE_TO_CANCEL_BUTTON),
                 ) {
@@ -590,7 +592,6 @@ internal fun InboxMoveToBottomSheet(
                     onClick = { onConfirmMove(selectedCategory, selectedScope) },
                     modifier =
                         Modifier
-                            .weight(1.5f)
                             .heightIn(min = 48.dp)
                             .testTag(InboxTestTags.MOVE_TO_CONFIRM_BUTTON),
                     shape = CircleShape,

@@ -62,6 +62,7 @@ class ScopedInboxRepository(
         messages: List<IncomingSms>,
         nowEpochMs: Long = System.currentTimeMillis(),
         outboundMessageIds: Set<String> = emptySet(),
+        persistDerivedLedger: Boolean = true,
     ): List<EvaluatedSmsMessage> =
         withContext(ioDispatcher) {
             if (messages.isEmpty()) {
@@ -96,7 +97,12 @@ class ScopedInboxRepository(
                 }
             database.classificationAuditDao().upsertAll(auditRecords)
 
-            val validTxnByMsgId = persistLedgerAndPruneNonTransactions(decisions, nowEpochMs)
+            val validTxnByMsgId =
+                persistLedgerAndPruneNonTransactions(
+                    decisions = decisions,
+                    nowEpochMs = nowEpochMs,
+                    persistDerivedLedger = persistDerivedLedger,
+                )
             extractAndPersistOffers(decisions, nowEpochMs)
 
             decisions.map { (sms, decision) ->
@@ -111,6 +117,7 @@ class ScopedInboxRepository(
     private suspend fun persistLedgerAndPruneNonTransactions(
         decisions: List<Pair<IncomingSms, ClassificationDecision>>,
         nowEpochMs: Long,
+        persistDerivedLedger: Boolean,
     ): Map<String, FinancialTransaction> {
         val smsRecords =
             decisions.map { (sms, decision) ->
@@ -137,21 +144,61 @@ class ScopedInboxRepository(
                 }
             }
 
-        passbookRepository.persistComputedLedger(
-            messages = smsRecords,
-            summary = ledgerSummary,
-            nowMillis = nowEpochMs,
-        )
+        if (persistDerivedLedger) {
+            passbookRepository.persistComputedLedger(
+                messages = smsRecords,
+                summary = ledgerSummary,
+                nowMillis = nowEpochMs,
+            )
+        } else {
+            val suppressedIds = passbookRepository.getSuppressedPassbookSmsIds()
+            val visibleSmsRecords =
+                if (suppressedIds.isEmpty()) {
+                    smsRecords
+                } else {
+                    smsRecords.filter { it.smsId !in suppressedIds }
+                }
+            passbookRepository.upsertSmsMessages(
+                messages = visibleSmsRecords,
+                nowMillis = nowEpochMs,
+            )
+        }
         val nonTransactionIds =
             decisions.mapNotNull { (sms, _) ->
                 sms.messageId.takeIf { it !in linkedSmsIds }
             }
         if (nonTransactionIds.isNotEmpty()) {
             // Ensure messages moved out of Transactions or rejected by anchors do not linger in Passbook
+            // (pruning primary transactions, linked reminders, and orphaned/stale accounts)
             // without deleting primary transactions that paired with a secondary SMS ID in an earlier batch.
-            passbookRepository.deleteTransactionsByPrimarySourceSmsIds(nonTransactionIds)
+            val affectedAccountIds =
+                passbookRepository.pruneNonTransactionDerivedRowsByPrimarySourceSmsIds(nonTransactionIds)
+            if (affectedAccountIds.isNotEmpty()) {
+                recomputeSurvivingAccountsAfterPrune(affectedAccountIds, nowEpochMs)
+            }
         }
         return validTxnByMsgId
+    }
+
+    private suspend fun recomputeSurvivingAccountsAfterPrune(
+        affectedAccountIds: List<String>,
+        nowEpochMs: Long,
+    ) {
+        val remainingTransactions = passbookRepository.getTransactionsByAccountIds(affectedAccountIds)
+        if (remainingTransactions.isEmpty()) return
+        val recomputedAccounts =
+            passbookLedgerEngine
+                .buildSummaryFromPersistedRows(
+                    transactions = remainingTransactions,
+                    referenceTimeEpochMillis = nowEpochMs,
+                ).accounts
+        if (recomputedAccounts.isNotEmpty()) {
+            passbookRepository.persistDerivedLedgerDelta(
+                accounts = recomputedAccounts,
+                nowMillis = nowEpochMs,
+                pruneHiddenSuppressed = false,
+            )
+        }
     }
 
     private suspend fun extractAndPersistOffers(

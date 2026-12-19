@@ -141,6 +141,9 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val releaseApkDirs: ConfigurableFileCollection
 
+    @get:Input
+    abstract val expectedApkCount: Property<Int>
+
     @get:OutputFile
     abstract val reportFile: RegularFileProperty
 
@@ -221,9 +224,10 @@ abstract class VerifyNative16KbAlignmentTask : DefaultTask() {
                 .sortedBy { it.invariantSeparatorsPath }
                 .mapNotNull { dirOrFile -> resolveActiveReleaseApk(dirOrFile, violations) }
 
-        if (resolvedApks.size < 2) {
+        val minApkCount = expectedApkCount.get()
+        if (resolvedApks.size < minApkCount) {
             violations +=
-                "Expected assembled standard and offline release APKs (2 total), found ${resolvedApks.size}: ${resolvedApks.map {
+                "Expected at least $minApkCount assembled release APK(s), found ${resolvedApks.size}: ${resolvedApks.map {
                     it.name
                 }}"
         }
@@ -568,7 +572,21 @@ val verifyNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask
         file("app/build/outputs/apk/standard/release"),
         file("app/build/outputs/apk/offline/release"),
     )
+    expectedApkCount.set(2)
     reportFile.set(layout.buildDirectory.file("reports/native-alignment/16kb-alignment-report.txt"))
+}
+
+val verifyStandardNative16KbAlignment by tasks.registering(VerifyNative16KbAlignmentTask::class) {
+    group = "verification"
+    description =
+        "Verifies 16 KB (0x4000) ELF PT_LOAD alignment and uncompressed 16 KB APK ZIP offsets across standardRelease APK and native AARs."
+    dependsOn(":app:assembleStandardRelease")
+    aarFiles.from(nativeAlignmentAudit)
+    releaseApkDirs.from(
+        file("app/build/outputs/apk/standard/release"),
+    )
+    expectedApkCount.set(1)
+    reportFile.set(layout.buildDirectory.file("reports/native-alignment/standard-16kb-alignment-report.txt"))
 }
 
 @CacheableTask

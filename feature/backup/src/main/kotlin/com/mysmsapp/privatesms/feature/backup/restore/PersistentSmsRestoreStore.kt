@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
@@ -22,6 +23,8 @@ import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
+import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
+import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
@@ -41,6 +44,7 @@ import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
@@ -60,11 +64,13 @@ import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
+import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
@@ -576,6 +582,121 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             }
             entities.size
         }
+    }
+
+    override suspend fun restoreConversationNotificationPreferencesBatch(
+        preferences: List<ConversationNotificationPreferenceBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
+        if (preferences.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val entities =
+                preferences.mapNotNull { record ->
+                    val remappedKey =
+                        remapThreadTriageKey(
+                            rawThreadKey = record.threadKey,
+                            normalizedAddressKey = record.normalizedAddressKey,
+                            resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                        ) ?: return@mapNotNull null
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = remappedKey,
+                        alertLevel = record.alertLevel,
+                        isMuted = record.isMuted,
+                        soundUri = record.soundUri,
+                        vibrationEnabled = record.vibrationEnabled,
+                        bypassDnd = record.bypassDnd,
+                        customChannelId = record.customChannelId,
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
+                    )
+                }
+            if (entities.isEmpty()) return@withContext 0
+            val dao = databaseProvider.get().conversationNotificationPreferenceDao()
+            for (chunk in entities.chunked(DB_BATCH_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
+            }
+            entities.size
+        }
+    }
+
+    override suspend fun restorePendingScheduledSmsBatch(
+        records: List<PendingScheduledSmsBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
+        if (records.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().scheduledMessageLedgerDao()
+            var restoredCount = 0
+            for (record in records) {
+                val (messageEntity, partEntities) =
+                    toRestoredScheduledEntities(record, resolveThreadIdByNormalizedAddress) ?: continue
+                if (partEntities.isNotEmpty()) {
+                    dao.replaceScheduledMessageWithParts(messageEntity, partEntities)
+                } else {
+                    dao.upsertMessage(messageEntity)
+                }
+                restoredCount++
+            }
+            if (restoredCount > 0) {
+                scheduleCoordinatorProvider?.get()?.let { coordinator ->
+                    runCatching {
+                        coordinator.reconcileAll(ReconcileReason.BACKUP_RESTORED)
+                    }.onFailure {
+                        logger.warn(event = "restore_scheduled_sms_reconcile_failed")
+                    }
+                }
+            }
+            restoredCount
+        }
+    }
+
+    private fun toRestoredScheduledEntities(
+        record: PendingScheduledSmsBackupRecord,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Pair<ScheduledMessageEntity, List<ScheduledMessagePartEntity>>? {
+        if (record.scheduleUuid.isBlank() || record.recipientAddress.isBlank()) return null
+        val normalizedAddr =
+            record.normalizedRecipientAddress?.trim()?.takeIf { it.isNotEmpty() }
+                ?: addressNormalizer.normalize(record.recipientAddress).takeIf { it.isNotEmpty() }
+        val remappedConversationId =
+            normalizedAddr?.let { resolveThreadIdByNormalizedAddress(it) }?.takeIf { it > 0L }
+                ?: record.conversationId
+        val messageEntity =
+            ScheduledMessageEntity(
+                scheduleUuid = record.scheduleUuid,
+                conversationId = remappedConversationId,
+                recipientAddress = record.recipientAddress,
+                recipientDisplayName = record.recipientDisplayName,
+                bodyText = record.bodyText,
+                subId = record.subId,
+                simLabel = record.simLabel,
+                scheduledForEpochMillis = record.scheduledForEpochMillis,
+                exactAlarmGranted = record.exactAlarmGranted,
+                state = ScheduledMessageState.SCHEDULED.name,
+                attemptCount = 0,
+                providerMessageUri = null,
+                createdAtEpochMillis = record.createdAtEpochMillis,
+                updatedAtEpochMillis = record.updatedAtEpochMillis,
+            )
+        val partEntities =
+            record.parts.map { part ->
+                ScheduledMessagePartEntity(
+                    scheduleUuid = record.scheduleUuid,
+                    partIndex = part.partIndex,
+                    totalParts = part.totalParts,
+                    charStartOffset = part.charStartOffset,
+                    charEndOffset = part.charEndOffset,
+                    state = part.state,
+                    requestCode = part.requestCode,
+                    attemptCount = 0,
+                    dispatchedAtEpochMillis = null,
+                    completedAtEpochMillis = null,
+                    radioResultCode = null,
+                    failureReason = null,
+                    createdAtEpochMillis = part.createdAtEpochMillis,
+                    updatedAtEpochMillis = part.updatedAtEpochMillis,
+                )
+            }
+        return messageEntity to partEntities
     }
 
     private fun remapThreadTriageKey(

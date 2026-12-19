@@ -150,6 +150,8 @@ fun PassbookScreen(
     onSaveManualCashExpense: ((ManualCashExpense) -> Unit)? = null,
     onDeleteManualCashExpense: ((String) -> Unit)? = null,
     onSaveTransactionAnnotation: ((String, String, List<String>) -> Unit)? = null,
+    onSetAccountHidden: ((String, Boolean) -> Unit)? = null,
+    onRestoreAllHiddenAccounts: (() -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -192,10 +194,20 @@ fun PassbookScreen(
         onSaveTransactionAnnotation ?: { txnId, note, tags ->
             PassbookLocalMetadataStoreRegistry.getOrCreate(context).setAnnotation(txnId, note, tags)
         }
+    val effectiveOnSetAccountHidden: (String, Boolean) -> Unit =
+        onSetAccountHidden ?: { accountId, hidden ->
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).setAccountHidden(accountId, hidden)
+        }
+    val effectiveOnRestoreAllHiddenAccounts: () -> Unit =
+        onRestoreAllHiddenAccounts ?: {
+            PassbookLocalMetadataStoreRegistry.getOrCreate(context).restoreAllHiddenAccounts()
+        }
     var showBudgetEditor by remember { mutableStateOf(false) }
     var budgetEditorInitialCategory by remember { mutableStateOf<PassbookExpenseCategory?>(null) }
     var showManualCashEditor by remember { mutableStateOf(false) }
     var editingManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
+    var pendingDeleteManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
+    var showManageAccountsSheet by remember { mutableStateOf(false) }
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
@@ -585,7 +597,7 @@ fun PassbookScreen(
                     }
                 }
 
-                if (summary.accounts.isNotEmpty()) {
+                if (summary.accounts.isNotEmpty() || state.hiddenAccounts.isNotEmpty()) {
                     item(key = "account_and_card_grid") {
                         Box(modifier = Modifier.padding(top = 16.dp)) {
                             AccountAndCardGrid(
@@ -593,6 +605,8 @@ fun PassbookScreen(
                                 selectedAccountId = state.selectedAccountId,
                                 hideBalances = hideBalances,
                                 onToggleAccountFilter = onToggleAccountFilter,
+                                hiddenAccounts = state.hiddenAccounts,
+                                onOpenManageAccounts = { showManageAccountsSheet = true },
                             )
                         }
                     }
@@ -641,6 +655,40 @@ fun PassbookScreen(
                     },
                     onRowClick = { onSelectTransaction(it.id) },
                 )
+
+                item(key = "category_spend_breakdown") {
+                    PassbookCategorySpendBreakdownCard(
+                        items = state.categorySpendBreakdown,
+                        hideBalances = hideBalances,
+                        onSelectCategory = onToggleCategoryFilter,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 16.dp),
+                    )
+                }
+
+                item(key = "top_merchants_card") {
+                    PassbookTopMerchantsCard(
+                        items = state.topMerchantSpends,
+                        hideBalances = hideBalances,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 12.dp),
+                    )
+                }
+
+                item(key = "spend_trends_card") {
+                    PassbookSpendTrendsCard(
+                        trend = state.spendTrendComparison,
+                        hideBalances = hideBalances,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 12.dp),
+                    )
+                }
             }
         }
 
@@ -678,6 +726,7 @@ fun PassbookScreen(
             PassbookManualCashEditorSheet(
                 existingExpense = editingManualCashExpense,
                 defaultEpochMillis = state.referenceTimeMillis,
+                hideBalances = hideBalances,
                 onDismiss = {
                     showManualCashEditor = false
                     editingManualCashExpense = null
@@ -697,6 +746,16 @@ fun PassbookScreen(
             )
         }
 
+        if (showManageAccountsSheet && !state.isFinanceLocked) {
+            PassbookManageAccountsSheet(
+                visibleAccounts = summary.accounts,
+                hiddenAccounts = state.hiddenAccounts,
+                onSetAccountHidden = effectiveOnSetAccountHidden,
+                onRestoreAllHiddenAccounts = effectiveOnRestoreAllHiddenAccounts,
+                onDismiss = { showManageAccountsSheet = false },
+            )
+        }
+
         if (selectedTxn != null && !state.isFinanceLocked) {
             val selectedManualExpense =
                 remember(state.manualCashExpenses, selectedTxn.id) {
@@ -705,11 +764,25 @@ fun PassbookScreen(
             TransactionDetailOverlay(
                 transaction = selectedTxn,
                 sourceSms = state.selectedSourceSms,
-                currentCategoryOverride = state.categoryOverrides[selectedTxn.id] ?: selectedManualExpense?.category,
+                currentCategoryOverride =
+                    if (selectedManualExpense != null) {
+                        selectedManualExpense.category
+                    } else {
+                        state.categoryOverrides[selectedTxn.id]
+                    },
                 annotation = state.transactionAnnotations[selectedTxn.id],
                 manualCashExpense = selectedManualExpense,
                 onSelectCategoryOverride = { category ->
-                    effectiveOnSetCategoryOverride(selectedTxn.id, category)
+                    if (selectedManualExpense != null) {
+                        if (onSetCategoryOverride != null) {
+                            onSetCategoryOverride(selectedTxn.id, category)
+                        } else {
+                            effectiveOnSaveManualCashExpense(selectedManualExpense.copy(category = category))
+                            PassbookCategoryOverrideStoreRegistry.getOrCreate(context).setCategoryOverride(selectedTxn.id, null)
+                        }
+                    } else {
+                        effectiveOnSetCategoryOverride(selectedTxn.id, category)
+                    }
                 },
                 onSaveAnnotation = { note, tags ->
                     effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
@@ -725,8 +798,7 @@ fun PassbookScreen(
                 onDeleteManualCash =
                     selectedManualExpense?.let { expense ->
                         {
-                            effectiveOnDeleteManualCashExpense(expense.id)
-                            onSelectTransaction(null)
+                            pendingDeleteManualCashExpense = expense
                         }
                     },
                 onDismiss = { onSelectTransaction(null) },
@@ -736,6 +808,22 @@ fun PassbookScreen(
                 },
                 onOpenSourceSms = { smsId ->
                     onOpenSourceSms(smsId)
+                },
+            )
+        }
+
+        val expensePendingDelete = pendingDeleteManualCashExpense
+        if (expensePendingDelete != null && !state.isFinanceLocked) {
+            ManualCashDeleteConfirmDialog(
+                expense = expensePendingDelete,
+                hideBalances = hideBalances,
+                onDismiss = { pendingDeleteManualCashExpense = null },
+                onConfirmDelete = {
+                    effectiveOnDeleteManualCashExpense(expensePendingDelete.id)
+                    pendingDeleteManualCashExpense = null
+                    if (state.selectedTransactionId == expensePendingDelete.id) {
+                        onSelectTransaction(null)
+                    }
                 },
             )
         }

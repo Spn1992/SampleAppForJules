@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
@@ -627,6 +628,7 @@ internal fun SettingsSmartSortingCard(
     onRenameCustomFolder: (oldName: String, newName: String) -> Unit,
     onResortAllMessages: () -> Unit,
     modifier: Modifier = Modifier,
+    onCreateCustomFolder: (String) -> Unit = {},
     savedKeywordRules: List<SavedKeywordRuleSummary> = emptyList(),
     onUpdateMoveRule: (
         ruleId: String,
@@ -645,6 +647,8 @@ internal fun SettingsSmartSortingCard(
     onDeleteKeywordRule: (String) -> Unit = {},
 ) {
     var isManagerExpanded by remember { mutableStateOf(false) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
+    var createFolderInput by remember { mutableStateOf("") }
     var renamingFolder by remember { mutableStateOf<CustomFolderSummary?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var editingMoveRule by remember { mutableStateOf<SavedMoveRuleSummary?>(null) }
@@ -997,6 +1001,24 @@ internal fun SettingsSmartSortingCard(
                         }
                     }
                 }
+
+                OutlinedButton(
+                    onClick = {
+                        createFolderInput = ""
+                        showCreateFolderDialog = true
+                    },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_CREATE_FOLDER_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_smart_sorting_create_folder_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
 
             Button(
@@ -1019,6 +1041,70 @@ internal fun SettingsSmartSortingCard(
                 )
             }
         }
+    }
+
+    if (showCreateFolderDialog) {
+        var createValidationError by remember { mutableStateOf<String?>(null) }
+        val emptyError = stringResource(R.string.settings_smart_sorting_create_folder_empty_error)
+        val duplicateError = stringResource(R.string.settings_smart_sorting_create_folder_duplicate_error)
+        PrivateSmsAlertDialog(
+            onDismissRequest = { showCreateFolderDialog = false },
+            title = stringResource(R.string.settings_smart_sorting_create_folder_dialog_title),
+            modifier = Modifier.padding(horizontal = 24.dp),
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+            text = {
+                Column(modifier = Modifier.imePadding()) {
+                    PrivateSmsLabeledTextField(
+                        value = createFolderInput,
+                        onValueChange = {
+                            createFolderInput = it
+                            createValidationError = null
+                        },
+                        label = stringResource(R.string.settings_smart_sorting_create_folder_input_label),
+                        placeholder = stringResource(R.string.settings_smart_sorting_create_folder_input_placeholder),
+                        errorMessage = createValidationError,
+                        singleLine = true,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(SettingsTestTags.SETTINGS_CREATE_FOLDER_INPUT),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val trimmed = createFolderInput.trim()
+                        when {
+                            trimmed.isEmpty() -> createValidationError = emptyError
+                            customFolders.any { it.displayName.trim().equals(trimmed, ignoreCase = true) } ->
+                                createValidationError = duplicateError
+                            else -> {
+                                onCreateCustomFolder(trimmed)
+                                showCreateFolderDialog = false
+                            }
+                        }
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_CREATE_FOLDER_CONFIRM_BUTTON),
+                ) {
+                    Text(text = stringResource(R.string.settings_smart_sorting_create_folder_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showCreateFolderDialog = false },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_CREATE_FOLDER_CANCEL_BUTTON),
+                ) {
+                    Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
+                }
+            },
+        )
     }
 
     val folderToRename = renamingFolder

@@ -105,66 +105,71 @@ class PerThreadNotificationAndErasureTest {
                         ),
                 )
 
-            // 1. Muted conversation suppresses notification
-            prefDao.upsert(
-                ConversationNotificationPreferenceEntity(
-                    threadKey = "thread:100",
-                    alertLevel = ConversationAlertLevel.MUTED.name,
-                    isMuted = true,
-                    updatedAtEpochMillis = 1_771_000_000_000L,
-                ),
-            )
-            dispatcher.notifyIncomingSmsSuspend(
-                messageUri = Uri.parse("content://sms/100"),
-                sender = "+919820100100",
-                body = "Should be suppressed",
-                threadId = 100L,
-                category = SmsCategory.PERSONAL,
-            )
-            val shadowNm = shadowOf(notificationManager)
-            assertTrue(shadowNm.allNotifications.isEmpty())
-
-            // 2. High-priority conversation routes to dynamic per-thread channel
-            prefDao.upsert(
-                ConversationNotificationPreferenceEntity(
-                    threadKey = "thread:200",
-                    alertLevel = ConversationAlertLevel.HIGH_PRIORITY.name,
-                    isMuted = false,
-                    vibrationEnabled = true,
-                    updatedAtEpochMillis = 1_771_000_001_000L,
-                ),
-            )
-            dispatcher.notifyIncomingSmsSuspend(
-                messageUri = Uri.parse("content://sms/200"),
-                sender = "+919820100200",
-                body = "Urgent family message",
-                threadId = 200L,
-                category = SmsCategory.PERSONAL,
-            )
-            val expectedChannelId = PerThreadNotificationChannelManager.channelIdForThreadKey("thread:200")
-            val posted =
-                shadowNm.allNotifications.firstOrNull {
-                    it.channelId == expectedChannelId && it.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES
-                }
-            assertNotNull(posted)
-            assertNotNull(notificationManager.getNotificationChannel(expectedChannelId))
-
-            // 3. Full data erasure via DatabaseDataErasureNotifier wipes active notifications,
-            // dynamic per-thread channels, and notification-owned SharedPreferences key
-            val prefs =
-                context.getSharedPreferences(
-                    NotificationActionContract.SECURITY_PREFS_NAME,
-                    Context.MODE_PRIVATE,
+            try {
+                // 1. Muted conversation suppresses notification
+                prefDao.upsert(
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = "thread:100",
+                        alertLevel = ConversationAlertLevel.MUTED.name,
+                        isMuted = true,
+                        updatedAtEpochMillis = 1_771_000_000_000L,
+                    ),
                 )
-            prefs
-                .edit()
-                .putInt(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS, 45)
-                .commit()
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/100"),
+                    sender = "+919820100100",
+                    body = "Should be suppressed",
+                    threadId = 100L,
+                    category = SmsCategory.PERSONAL,
+                )
+                val shadowNm = shadowOf(notificationManager)
+                assertTrue(shadowNm.allNotifications.isEmpty())
 
-            DatabaseDataErasureNotifier.notifyAllAppDataErased()
+                // 2. High-priority conversation routes to dynamic per-thread channel
+                prefDao.upsert(
+                    ConversationNotificationPreferenceEntity(
+                        threadKey = "thread:200",
+                        alertLevel = ConversationAlertLevel.HIGH_PRIORITY.name,
+                        isMuted = false,
+                        vibrationEnabled = true,
+                        updatedAtEpochMillis = 1_771_000_001_000L,
+                    ),
+                )
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/200"),
+                    sender = "+919820100200",
+                    body = "Urgent family message",
+                    threadId = 200L,
+                    category = SmsCategory.PERSONAL,
+                )
+                val expectedChannelId = PerThreadNotificationChannelManager.channelIdForThreadKey("thread:200")
+                val posted =
+                    shadowNm.allNotifications.firstOrNull {
+                        it.channelId == expectedChannelId &&
+                            it.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES
+                    }
+                assertNotNull(posted)
+                assertNotNull(notificationManager.getNotificationChannel(expectedChannelId))
 
-            assertNull(notificationManager.getNotificationChannel(expectedChannelId))
-            assertFalse(prefs.contains(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS))
+                // 3. Full data erasure via DatabaseDataErasureNotifier wipes active notifications,
+                // dynamic per-thread channels, and notification-owned SharedPreferences key
+                val prefs =
+                    context.getSharedPreferences(
+                        NotificationActionContract.SECURITY_PREFS_NAME,
+                        Context.MODE_PRIVATE,
+                    )
+                prefs
+                    .edit()
+                    .putInt(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS, 45)
+                    .commit()
+
+                DatabaseDataErasureNotifier.notifyAllAppDataErased()
+
+                assertNull(notificationManager.getNotificationChannel(expectedChannelId))
+                assertFalse(prefs.contains(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS))
+            } finally {
+                dispatcher.unregisterDataErasureListener()
+            }
         }
 
     @Test

@@ -58,6 +58,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
+import java.time.Duration
 import java.time.ZoneOffset
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -212,6 +213,7 @@ class WaveAr3TelephonyArchitectureTest {
             ContentUris.withAppendedId(ContactsContract.Contacts.CONTENT_URI, 1L),
             null,
         )
+        shadowOf(resolver.observerLooper).idleFor(Duration.ofMillis(500L))
 
         // Contact #75 MUST still be served from cache (0 provider queries)
         val unchanged = resolver.lookupByPhoneNumber(addresses[74])

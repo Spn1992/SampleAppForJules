@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -361,7 +360,7 @@ fun RestrictedSettingsUnlockChecklistContent(
                         .fillMaxWidth()
                         .testTag(UnlockGuideTestTags.STATUS_BANNER)
                         .semantics { liveRegion = LiveRegionMode.Polite },
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.secondaryContainer,
             ) {
                 Text(
@@ -403,7 +402,7 @@ fun RestrictedSettingsUnlockChecklistContent(
                     Modifier
                         .fillMaxWidth()
                         .alpha(if (isStepThreeActive) 1f else 0.85f),
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color =
                     if (isStepThreeActive) {
                         MaterialTheme.colorScheme.surfaceContainerLowest
@@ -465,7 +464,7 @@ private fun CompletedChecklistCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
@@ -500,7 +499,7 @@ private fun ActiveStepTwoCard(
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
     ) {
@@ -618,7 +617,7 @@ private fun ActiveStepTwoCard(
 
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
                     ) {
                         Column(
@@ -667,7 +666,7 @@ private fun SimulatedAppInfoDiagram(
                 .semantics(mergeDescendants = true) {
                     contentDescription = diagramCd
                 },
-        shape = RoundedCornerShape(8.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
     ) {
         Column(
@@ -738,7 +737,7 @@ private fun SimulatedAppInfoDiagram(
                                         .size(32.dp)
                                         .background(
                                             color = MaterialTheme.colorScheme.primaryContainer,
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = MaterialTheme.shapes.small,
                                         ),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -764,7 +763,7 @@ private fun SimulatedAppInfoDiagram(
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             border =
                                 BorderStroke(
@@ -808,7 +807,7 @@ private fun SimulatedAppInfoDiagram(
                                         .size(32.dp)
                                         .background(
                                             color = MaterialTheme.colorScheme.primaryContainer,
-                                            shape = RoundedCornerShape(8.dp),
+                                            shape = MaterialTheme.shapes.small,
                                         ),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -838,7 +837,7 @@ private fun SimulatedAppInfoDiagram(
                         Spacer(modifier = Modifier.width(6.dp))
 
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             border =
                                 BorderStroke(

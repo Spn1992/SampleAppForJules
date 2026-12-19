@@ -353,7 +353,7 @@ open class PassbookLedgerEngine(
 
     /**
      * Returns true when [extractedTransactions] contains an out-of-order historical bank transfer
-     * or upcoming mandate older than [maxPersistedTimestampMillis] that could retroactively pair
+     * or upcoming mandate at or before [maxPersistedTimestampMillis] that could retroactively pair
      * with or supersede an already-persisted newer transaction.
      */
     fun requiresFullRebuildForOutOfOrderDelta(
@@ -362,22 +362,54 @@ open class PassbookLedgerEngine(
     ): Boolean {
         if (maxPersistedTimestampMillis <= 0L) return false
         return extractedTransactions.any { txn ->
-            txn.occurredAtEpochMillis < maxPersistedTimestampMillis &&
-                (
-                    txn.state == FinancialTransactionState.UPCOMING_MANDATE ||
-                        (
-                            txn.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-                                txn.accountKind == AccountKind.BANK_ACCOUNT
-                        )
-                )
+            txn.occurredAtEpochMillis <= maxPersistedTimestampMillis &&
+                isOutOfOrderSensitiveTransaction(txn)
         }
     }
 
     /**
+     * Overload of [requiresFullRebuildForOutOfOrderDelta] that avoids relying on pre-mutated
+     * [persistedAccounts] timestamps. When [maxPersistedTransactionTimestampMillis] is provided
+     * (from `financial_transactions` excluding the current delta), it is used as the authoritative
+     * watermark. Otherwise, if any account in [persistedAccounts] was already mutated by a message
+     * in [extractedTransactions] (`lastSmsId`), an out-of-order-sensitive delta safely falls back
+     * to a full rebuild.
+     */
+    fun requiresFullRebuildForOutOfOrderDelta(
+        extractedTransactions: List<FinancialTransaction>,
+        persistedAccounts: List<FinancialAccountRef>,
+        maxPersistedTransactionTimestampMillis: Long? = null,
+    ): Boolean {
+        if (extractedTransactions.none(::isOutOfOrderSensitiveTransaction)) return false
+        if (maxPersistedTransactionTimestampMillis != null) {
+            return requiresFullRebuildForOutOfOrderDelta(
+                extractedTransactions = extractedTransactions,
+                maxPersistedTimestampMillis = maxPersistedTransactionTimestampMillis,
+            )
+        }
+        val extractedSourceIds = extractedTransactions.mapTo(HashSet(extractedTransactions.size)) { it.sourceSmsId }
+        val hasPreMutatedAccount = persistedAccounts.any { it.lastSmsId in extractedSourceIds }
+        if (hasPreMutatedAccount) return true
+        val maxAccountTs = persistedAccounts.maxOfOrNull { it.lastSmsTimestampMillis } ?: 0L
+        return requiresFullRebuildForOutOfOrderDelta(
+            extractedTransactions = extractedTransactions,
+            maxPersistedTimestampMillis = maxAccountTs,
+        )
+    }
+
+    private fun isOutOfOrderSensitiveTransaction(txn: FinancialTransaction): Boolean =
+        txn.state == FinancialTransactionState.UPCOMING_MANDATE ||
+            (
+                txn.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                    txn.accountKind == AccountKind.BANK_ACCOUNT
+            )
+
+    /**
      * Reconciles [extractedTransactions] against only the minimal persisted [reconciliationCandidates]
-     * (RRN matches, 48h/counterparty bank internal transfers, and open upcoming mandates) and derives
-     * updated account snapshots using [existingAccountTransactions] and [existingAccounts], emitting
-     * only the minimal changed/new rows for `OfflinePassbookRepository.persistDerivedLedgerDelta`.
+     * (RRN matches, 48h/counterparty bank internal transfers, and open or unsuperseded expired upcoming
+     * mandates) and derives updated account snapshots using [existingAccountTransactions] and
+     * [existingAccounts], emitting only the minimal changed/new rows for
+     * `OfflinePassbookRepository.persistDerivedLedgerDelta`.
      */
     @Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
     open fun reconcileIncrementalDelta(
@@ -402,9 +434,18 @@ open class PassbookLedgerEngine(
             initialById[row.id] = row
             existingSourceIds.add(row.sourceSmsId)
             row.pairedSourceSmsId?.let(existingSourceIds::add)
+            val candidate =
+                if (row.state == FinancialTransactionState.UPCOMING_MANDATE &&
+                    row.mandateStatus == MandateLifecycleStatus.EXPIRED &&
+                    row.supersededByTransactionId == null
+                ) {
+                    row.copy(mandateStatus = MandateLifecycleStatus.OPEN)
+                } else {
+                    row
+                }
             val idx = ledgerRows.size
-            ledgerRows.add(row)
-            index.registerNewRow(row, idx)
+            ledgerRows.add(candidate)
+            index.registerNewRow(candidate, idx)
         }
         for (row in existingAccountTransactions) {
             existingSourceIds.add(row.sourceSmsId)
@@ -425,6 +466,13 @@ open class PassbookLedgerEngine(
         val obsoleteReminderLinkedTxnIds = LinkedHashSet<String>()
         val affectedAccountIds = LinkedHashSet<String>()
         val visibleReconciledIds = HashSet<String>(overriddenRows.size)
+
+        for (extracted in extractedTransactions) {
+            if (extracted.accountId.isNotBlank()) {
+                affectedAccountIds.add(extracted.accountId)
+            }
+            extracted.counterpartyAccountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
+        }
 
         for (row in overriddenRows) {
             val previous = initialById[row.id] ?: existingAccountTxnsById[row.id]
@@ -451,11 +499,19 @@ open class PassbookLedgerEngine(
             extractedTransactions
                 .mapNotNull { extracted -> extracted.id.takeIf { it !in visibleReconciledIds } }
                 .toCollection(LinkedHashSet())
+        for (deletedId in deletedTransactionIds) {
+            val deletedTxn = initialById[deletedId] ?: existingAccountTxnsById[deletedId]
+            deletedTxn?.accountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
+            deletedTxn?.counterpartyAccountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
+        }
 
         val existingAccountsById = existingAccounts.associateBy { it.accountId }
         val overlaidById = LinkedHashMap<String, FinancialTransaction>(existingAccountTransactions.size + overriddenRows.size)
         for (row in existingAccountTransactions) {
             overlaidById[row.id] = row
+        }
+        for (deletedId in deletedTransactionIds) {
+            overlaidById.remove(deletedId)
         }
         for (row in overriddenRows) {
             overlaidById[row.id] = row

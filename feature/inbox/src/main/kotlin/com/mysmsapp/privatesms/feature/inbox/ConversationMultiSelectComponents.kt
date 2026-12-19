@@ -12,10 +12,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.StarOutline
@@ -68,6 +70,8 @@ internal data class MultiSelectBarCallbacks(
     val onSelectAll: () -> Unit,
     val onBatchToggleStar: () -> Unit,
     val onBatchDeleteRequest: () -> Unit,
+    val onBatchCopy: (() -> Unit)? = null,
+    val onBatchForward: (() -> Unit)? = null,
     val onBlockSender: (() -> Unit)? = null,
     val onReportNotSpam: (() -> Unit)? = null,
 )
@@ -146,6 +150,38 @@ internal fun ConversationMultiSelectTopBar(
                             ),
                         tint = if (allSelected) colors.primary else colors.onSurface,
                     )
+                }
+
+                callbacks.onBatchCopy?.let { onCopy ->
+                    IconButton(
+                        onClick = onCopy,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("multiselect_copy_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = stringResource(R.string.inbox_multiselect_copy_cd),
+                            tint = colors.onSurface,
+                        )
+                    }
+                }
+
+                callbacks.onBatchForward?.let { onForward ->
+                    IconButton(
+                        onClick = onForward,
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("multiselect_forward_btn"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Forward,
+                            contentDescription = stringResource(R.string.inbox_multiselect_forward_cd),
+                            tint = colors.onSurface,
+                        )
+                    }
                 }
 
                 IconButton(

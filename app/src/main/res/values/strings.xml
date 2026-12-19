@@ -5,9 +5,9 @@
     <string name="action_dismiss">Dismiss</string>
     <string name="action_undo">Undo</string>
     <string name="action_retry">Retry</string>
-    <string name="action_open_settings">Open Settings</string>
     <string name="action_set_default_sms">Set as default</string>
     <string name="action_copy">Copy</string>
+    <string name="compose_shared_mms_attachments_label">Shared MMS attachments</string>
 
     <!-- Inbox top bar & FAB -->
     <string name="inbox_open_offers_cd">Open Offers</string>
@@ -183,8 +183,9 @@
 
     <!-- Recent OTPs strip -->
     <string name="recent_otps_header">Recent OTPs</string>
-    <string name="recent_otps_window_label">Last 10 min</string>
     <string name="recent_otps_window_minutes">Last %1$d min</string>
+    <string name="recent_otps_window_expanded_state">Options shown</string>
+    <string name="recent_otps_window_collapsed_state">Options hidden</string>
     <!-- WCAG 2.2 SC 2.5.3 (G208): Translations must begin verbatim with the translated recent_otps_window_minutes label. -->
     <string name="recent_otps_window_selector_cd">Last %1$d min, OTP expiry window. Tap to change.</string>
     <string name="recent_otps_window_option_minutes">%1$d min</string>
@@ -253,7 +254,13 @@
     <!-- Encrypted storage recovery overlay -->
     <string name="database_recovery_title">Encrypted storage recovery needed</string>
     <string name="database_recovery_body">Your device could not unlock the key for your private app storage. Your existing data file was not deleted.</string>
-    <string name="database_recovery_reason">Details: %1$s — %2$s</string>
+    <string name="database_recovery_reason">Cause: %1$s</string>
+    <string name="database_recovery_reason_key_missing">Your device\'s security key is no longer available.</string>
+    <string name="database_recovery_reason_key_mismatch">Your private storage key could not be verified.</string>
+    <string name="database_recovery_reason_envelope_corrupted">Your saved storage key data appears to be damaged.</string>
+    <string name="database_recovery_reason_keystore_error">Your device\'s security hardware could not unlock your key right now.</string>
+    <string name="database_recovery_reason_io_error">Your private storage file could not be read on this device.</string>
+    <string name="database_recovery_resetting_cd">Resetting private storage</string>
     <string name="database_recovery_preserved_notice">Your unreadable local data file has been kept on this device.</string>
     <string name="database_recovery_safe_title">Your SMS and MMS messages are safe</string>
     <string name="database_recovery_safe_body">Resetting private app storage only clears unreadable app-only data (saved rules, Private Vault copies, Recycle Bin, and Passbook records) and creates a new encryption key. Your device\'s SMS and MMS messages are never deleted.</string>

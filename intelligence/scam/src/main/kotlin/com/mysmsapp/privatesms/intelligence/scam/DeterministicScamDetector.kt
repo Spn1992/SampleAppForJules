@@ -9,8 +9,8 @@ import javax.inject.Singleton
  *
  * Detects:
  * 1. Personal-number impersonation of banks, KYC, utilities, couriers, and government agencies.
- * 2. TRAI header-content mismatch (e.g. `-P` promotional sender claiming urgent bank/KYC freeze).
- * 3. Risky URLs (URL shorteners, raw IP literals, punycode `xn--`, insecure `http://`, `.apk`).
+ * 2. TRAI header-content mismatch (e.g. `-P` or `140`-series promotional sender claiming urgent bank/KYC freeze).
+ * 3. Risky URLs (URL shorteners, raw IP literals, `@` userinfo spoofing, punycode `xn--` / non-ASCII lookalikes, insecure `http://`, `.apk`).
  * 4. Urgency/coercion threats (disconnection tonight, account blocked today, immediate KYC).
  *
  * Pre-compiled regexes guarantee sub-millisecond evaluation (< 20 ms budget) with zero network
@@ -58,7 +58,7 @@ class DeterministicScamDetector
                     ScamSignalHit(
                         type = ScamSignalType.HEADER_CONTENT_MISMATCH,
                         weight = WEIGHT_HEADER_MISMATCH,
-                        reason = "Promotional (-P) header sending an urgent bank, KYC, or account-suspension notice.",
+                        reason = "Promotional (-P or 140-series) sender sending an urgent bank, KYC, or account-suspension notice.",
                     )
             } else if (!isPersonalNumber && !isOfficialTransactionalHeader && hasInstitutionLure && hasUrgencyThreat) {
                 hits +=
@@ -116,11 +116,14 @@ class DeterministicScamDetector
             var addedShortener = false
             var addedIp = false
             var addedPunycode = false
+            var addedUserinfoSpoof = false
             var addedHttp = false
             var addedApk = false
 
-            for (url in urls) {
-                val host = extractHost(url)
+            for (rawUrl in urls) {
+                val url = trimTrailingUrlPunctuation(rawUrl)
+                val parsedHost = parseUrlHost(url)
+                val host = parsedHost.host
                 if (!addedApk && APK_URL_REGEX.containsMatchIn(url)) {
                     addedApk = true
                     hits +=
@@ -128,6 +131,15 @@ class DeterministicScamDetector
                             type = ScamSignalType.RISKY_URL_APK_DOWNLOAD,
                             weight = WEIGHT_APK_URL,
                             reason = "Contains a direct Android .apk download link.",
+                        )
+                }
+                if (!addedUserinfoSpoof && parsedHost.hasUserinfo) {
+                    addedUserinfoSpoof = true
+                    hits +=
+                        ScamSignalHit(
+                            type = ScamSignalType.RISKY_URL_USERINFO_SPOOF,
+                            weight = WEIGHT_USERINFO_SPOOF_URL,
+                            reason = "Uses @ userinfo in a URL to disguise the real destination domain.",
                         )
                 }
                 if (!addedIp && IP_HOST_REGEX.matches(host)) {
@@ -139,13 +151,13 @@ class DeterministicScamDetector
                             reason = "Links directly to a raw IP address instead of a verified domain.",
                         )
                 }
-                if (!addedPunycode && host.contains("xn--")) {
+                if (!addedPunycode && isPunycodeOrNonAsciiHost(host)) {
                     addedPunycode = true
                     hits +=
                         ScamSignalHit(
                             type = ScamSignalType.RISKY_URL_PUNYCODE,
                             weight = WEIGHT_PUNYCODE_URL,
-                            reason = "Uses a punycode (xn--) domain commonly abused for lookalike phishing.",
+                            reason = "Uses a punycode (xn--) or non-ASCII lookalike domain commonly abused for phishing.",
                         )
                 }
                 if (!addedShortener && SHORTENER_DOMAINS.any { host == it || host.endsWith(".$it") }) {
@@ -182,32 +194,52 @@ class DeterministicScamDetector
             val digits = compact.removePrefix("+")
             if (digits.length < 10 || digits.length > 15) return false
             if (digits.startsWith("140") || digits.startsWith("160")) return false
+            if (TRAI_PROMO_140_REGEX.matches(compact) || TRAI_SERVICE_160_REGEX.matches(compact)) return false
             return digits.all(Char::isDigit)
         }
 
-        private fun isPromotionalTraiHeader(sender: String): Boolean = TRAI_PROMO_HEADER_REGEX.matches(sender.uppercase(Locale.ROOT))
+        private fun isPromotionalTraiHeader(sender: String): Boolean {
+            if (TRAI_PROMO_HEADER_REGEX.matches(sender.uppercase(Locale.ROOT))) return true
+            val compact = sender.replace(COMPACT_REGEX, "")
+            return TRAI_PROMO_140_REGEX.matches(compact)
+        }
 
         private fun isOfficialNonPromoHeader(sender: String): Boolean = TRAI_NON_PROMO_HEADER_REGEX.matches(sender.uppercase(Locale.ROOT))
 
-        private fun extractHost(url: String): String {
+        private fun trimTrailingUrlPunctuation(rawUrl: String): String = rawUrl.trimEnd { it in TRAILING_URL_PUNCTUATION }
+
+        private fun parseUrlHost(url: String): ParsedUrlHost {
             val withoutScheme =
                 url
                     .removePrefix("https://")
                     .removePrefix("http://")
-            val hostPort = withoutScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-            return hostPort.substringBefore(':').lowercase(Locale.ROOT)
+            val authority = withoutScheme.substringBefore('/').substringBefore('?').substringBefore('#')
+            val hasUserinfo = '@' in authority
+            val hostPort = if (hasUserinfo) authority.substringAfterLast('@') else authority
+            val host = hostPort.substringBefore(':').lowercase(Locale.ROOT)
+            return ParsedUrlHost(host = host, hasUserinfo = hasUserinfo)
         }
+
+        private fun isPunycodeOrNonAsciiHost(host: String): Boolean = host.contains("xn--") || host.any { it.code > MAX_ASCII_CODE }
+
+        private data class ParsedUrlHost(
+            val host: String,
+            val hasUserinfo: Boolean,
+        )
 
         companion object {
             private const val MIN_BODY_LENGTH = 10
             private const val HIGH_THRESHOLD = 65
             private const val MEDIUM_THRESHOLD = 40
+            private const val MAX_ASCII_CODE = 0x7F
+            private const val TRAILING_URL_PUNCTUATION = ".,;:!?'\"`)]}\u201D\u2019\u201C\u2018\u00BB\u203A\u2026\u0964\u0965\u3002\u3001"
 
             private const val WEIGHT_PERSONAL_IMPERSONATION = 45
             private const val WEIGHT_HEADER_MISMATCH = 40
             private const val WEIGHT_APK_URL = 70
             private const val WEIGHT_IP_URL = 55
             private const val WEIGHT_PUNYCODE_URL = 55
+            private const val WEIGHT_USERINFO_SPOOF_URL = 55
             private const val WEIGHT_SHORTENER_URL = 35
             private const val WEIGHT_SHORTENER_TRUSTED_HEADER = 15
             private const val WEIGHT_HTTP_URL = 25
@@ -215,6 +247,8 @@ class DeterministicScamDetector
 
             private val COMPACT_REGEX = Regex("[\\s()-]+")
             private val TRAI_PROMO_HEADER_REGEX = Regex("^[A-Z]{2}-[A-Z0-9]{3,12}-P$")
+            private val TRAI_PROMO_140_REGEX = Regex("""^(?:\+?91)?140\d{7}$""")
+            private val TRAI_SERVICE_160_REGEX = Regex("""^(?:\+?91)?160\d{7}$""")
             private val TRAI_NON_PROMO_HEADER_REGEX = Regex("^[A-Z]{2}-[A-Z0-9]{3,12}-[TSG]$")
 
             private val URL_REGEX =

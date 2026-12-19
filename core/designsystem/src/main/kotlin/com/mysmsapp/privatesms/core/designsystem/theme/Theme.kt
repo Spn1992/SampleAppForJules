@@ -2,7 +2,9 @@ package com.mysmsapp.privatesms.core.designsystem.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -198,6 +200,16 @@ val MySmsShapes =
         medium = RoundedCornerShape(12.dp),
         large = RoundedCornerShape(16.dp),
         extraLarge = RoundedCornerShape(28.dp),
+    )
+
+/**
+ * Returns a copy of this [CornerBasedShape] with [ZeroCornerSize] on both bottom corners,
+ * intended for bottom sheets and bottom-docked reply bars.
+ */
+fun CornerBasedShape.topOnly(): CornerBasedShape =
+    copy(
+        bottomStart = ZeroCornerSize,
+        bottomEnd = ZeroCornerSize,
     )
 
 val LightExtendedColors =

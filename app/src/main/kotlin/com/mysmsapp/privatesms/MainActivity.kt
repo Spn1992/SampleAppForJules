@@ -24,6 +24,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -146,6 +147,7 @@ import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseRecoveryController
 import com.mysmsapp.privatesms.core.database.DefaultInboxTabPreferencesStore
@@ -650,6 +652,23 @@ class MainActivity : FragmentActivity() {
                     activityLifecycleOwner.lifecycle.addObserver(observer)
                     onDispose {
                         activityLifecycleOwner.lifecycle.removeObserver(observer)
+                    }
+                }
+
+                // Clear app-layer caches, preferences, and unlocked session state when "Erase all app data" runs.
+                DisposableEffect(securityPreferencesStore, otpExpiryStore, authSessionManager) {
+                    val erasureListener: () -> Unit = {
+                        InboxAvatarBitmapCache.clear()
+                        securityPreferencesStore.clearAll()
+                        otpExpiryStore.clearAll()
+                        authSessionManager.lockSession()
+                        runCatching { financeAuthSessionManager.get().lockSession() }
+                        isDeviceIntegrityWarningDismissed = false
+                        dismissedKeyRecoveryForSession = false
+                    }
+                    DatabaseDataErasureNotifier.registerListener(erasureListener)
+                    onDispose {
+                        DatabaseDataErasureNotifier.unregisterListener(erasureListener)
                     }
                 }
 
@@ -2984,17 +3003,23 @@ class MainActivity : FragmentActivity() {
         }.getOrDefault(emptyMap())
 
     private suspend fun autoUnarchiveThreadsWithNewActivity(archivedThreads: List<InboxThreadSummary>) {
+        if (archivedThreads.isEmpty()) return
         val dao = runCatching { privateSmsDatabase.get().threadTriageStateDao() }.getOrNull() ?: return
         val now = System.currentTimeMillis()
-        val toUnarchive = mutableListOf<ThreadTriageStateEntity>()
-        for (thread in archivedThreads) {
-            val existing = dao.getByThreadKey(thread.threadKey) ?: continue
-            if (existing.isArchived && thread.timestampEpochMs > existing.updatedAtMillis) {
-                toUnarchive += existing.copy(isArchived = false, updatedAtMillis = now)
+        val existingByKey = dao.getAll().associateBy { it.threadKey }
+        val toUnarchive =
+            archivedThreads.mapNotNull { thread ->
+                val existing = existingByKey[thread.threadKey]
+                if (existing != null && existing.isArchived && thread.timestampEpochMs > existing.updatedAtMillis) {
+                    existing.copy(isArchived = false, updatedAtMillis = now)
+                } else {
+                    null
+                }
             }
-        }
         if (toUnarchive.isNotEmpty()) {
-            dao.upsertAll(toUnarchive)
+            for (chunk in toUnarchive.chunked(TRIAGE_BATCH_UPSERT_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
+            }
             backgroundInboxSorter.refreshInboxIfAuthorized()
         }
     }
@@ -3006,10 +3031,11 @@ class MainActivity : FragmentActivity() {
         if (threads.isEmpty()) return emptyList()
         val dao = privateSmsDatabase.get().threadTriageStateDao()
         val now = System.currentTimeMillis()
+        val existingByKey = dao.getAll().associateBy { it.threadKey }
         val previous = mutableListOf<Pair<String, ThreadTriageStateEntity?>>()
         val updatedEntities = mutableListOf<ThreadTriageStateEntity>()
         for (thread in threads) {
-            val existing = dao.getByThreadKey(thread.threadKey)
+            val existing = existingByKey[thread.threadKey]
             previous += thread.threadKey to existing
             val base =
                 existing ?: ThreadTriageStateEntity(
@@ -3023,18 +3049,27 @@ class MainActivity : FragmentActivity() {
                 )
             updatedEntities += transform(base, now)
         }
-        dao.upsertAll(updatedEntities)
+        for (chunk in updatedEntities.chunked(TRIAGE_BATCH_UPSERT_CHUNK_SIZE)) {
+            dao.upsertAll(chunk)
+        }
         backgroundInboxSorter.refreshInboxIfAuthorized()
         return previous
     }
 
     private suspend fun restoreThreadTriageSnapshots(previous: List<Pair<String, ThreadTriageStateEntity?>>) {
+        if (previous.isEmpty()) return
         val dao = privateSmsDatabase.get().threadTriageStateDao()
+        val toRestore = mutableListOf<ThreadTriageStateEntity>()
         for ((threadKey, snapshot) in previous) {
             if (snapshot == null) {
                 dao.deleteByThreadKey(threadKey)
             } else {
-                dao.upsert(snapshot)
+                toRestore += snapshot
+            }
+        }
+        if (toRestore.isNotEmpty()) {
+            for (chunk in toRestore.chunked(TRIAGE_BATCH_UPSERT_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
             }
         }
         backgroundInboxSorter.refreshInboxIfAuthorized()
@@ -3307,22 +3342,20 @@ internal fun HighlightedAllMessagesSection(
     }
     BackHandler(onBack = onBackToInbox)
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
+        FlowRow(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = stringResource(R.string.highlighted_all_messages_title),
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .semantics { heading() },
+                modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             FilledTonalButton(
@@ -3549,7 +3582,7 @@ internal fun MainWorkspaceShell(
                                         }
                                     }
                                 }
-                            OfflineSearchTab(
+                            FeatureOfflineSearchTab(
                                 results = filtered,
                                 query = query,
                                 onQueryChange = { query = it },
@@ -4463,10 +4496,10 @@ private fun InboxQuickShortcutsRow(
     onOpenBlockingClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    FlowRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         InboxQuickShortcutCard(
             label = stringResource(R.string.inbox_shortcut_reminders),
@@ -4474,7 +4507,6 @@ private fun InboxQuickShortcutsRow(
             clickLabel = stringResource(R.string.inbox_shortcut_reminders_cd),
             testTag = "inbox_open_reminders_card",
             onClick = onOpenRemindersClick,
-            modifier = Modifier.weight(1f),
         )
         InboxQuickShortcutCard(
             label = stringResource(R.string.inbox_shortcut_scheduled),
@@ -4482,7 +4514,6 @@ private fun InboxQuickShortcutsRow(
             clickLabel = stringResource(R.string.inbox_shortcut_scheduled_cd),
             testTag = "inbox_open_scheduler_card",
             onClick = onOpenSchedulerClick,
-            modifier = Modifier.weight(1f),
         )
         InboxQuickShortcutCard(
             label = stringResource(R.string.inbox_shortcut_blocked),
@@ -4490,7 +4521,6 @@ private fun InboxQuickShortcutsRow(
             clickLabel = stringResource(R.string.inbox_shortcut_blocked_cd),
             testTag = InboxTestTags.OPEN_BLOCKING_BUTTON,
             onClick = onOpenBlockingClick,
-            modifier = Modifier.weight(1f),
         )
     }
 }
@@ -4520,8 +4550,7 @@ private fun InboxQuickShortcutCard(
         Row(
             modifier =
                 Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -4540,25 +4569,6 @@ private fun InboxQuickShortcutCard(
             )
         }
     }
-}
-
-@Composable
-internal fun OfflineSearchTab(
-    results: List<MessageMetaRecord>,
-    query: String,
-    onQueryChange: (String) -> Unit,
-    onOpenConversation: (String) -> Unit,
-    onOpenConversationThread: ((String, Long) -> Unit)? = null,
-    onOpenConversationResult: ((String, Long, String?) -> Unit)? = null,
-) {
-    FeatureOfflineSearchTab(
-        results = results,
-        query = query,
-        onQueryChange = onQueryChange,
-        onOpenConversation = onOpenConversation,
-        onOpenConversationThread = onOpenConversationThread,
-        onOpenConversationResult = onOpenConversationResult,
-    )
 }
 
 private fun PrimarySectionTab.toBottomNavTab(): PrimaryBottomNavTab =
@@ -5043,10 +5053,11 @@ internal fun InboxThreadRow(
                     simBadgeLabel != null ||
                     showMmsBadge
             if (hasBadges) {
-                Row(
+                FlowRow(
                     modifier = Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (thread.isArchived) {
                         InboxThreadBadge(
@@ -5241,3 +5252,5 @@ internal fun NavController.navigateToInboxHub() {
         launchSingleTop = true
     }
 }
+
+private const val TRIAGE_BATCH_UPSERT_CHUNK_SIZE = 500
