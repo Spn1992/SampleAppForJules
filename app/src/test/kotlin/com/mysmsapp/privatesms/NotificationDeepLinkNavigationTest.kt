@@ -86,7 +86,13 @@ class NotificationDeepLinkNavigationTest {
             listOf(
                 NotificationActionContract.ACTION_REPLY,
                 NotificationActionContract.ACTION_MARK_AS_READ,
+                NotificationActionContract.ACTION_DELETE,
                 NotificationActionContract.ACTION_COPY_OTP,
+                NotificationActionContract.ACTION_COPY_AND_DELETE_OTP,
+                NotificationActionContract.ACTION_BLOCK_SENDER,
+                NotificationActionContract.ACTION_SNOOZE_REMINDER,
+                NotificationActionContract.ACTION_MARK_REMINDER_DONE,
+                NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS,
             )
         for (action in actions) {
             val receivers =
