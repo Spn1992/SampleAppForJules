@@ -236,4 +236,28 @@
     <string name="inbox_move_rule_similar_loan_offer_subtitle">Matches Loan &amp; Offer templates. Keeps OTPs, debits &amp; balance alerts in Transactions.</string>
     <string name="inbox_move_rule_similar_labeled_subtitle">Matches %1$s templates. Keeps OTPs, debits &amp; balance alerts in Transactions.</string>
     <string name="inbox_move_rule_similar_generic_subtitle">Matches similar message templates. Keeps OTPs, debits &amp; balance alerts in Transactions.</string>
+    <string name="inbox_photo_viewer_load_failed">Unable to load photo</string>
+    <string name="inbox_photo_viewer_default_cd">MMS photo</string>
+    <string name="inbox_photo_viewer_share_chooser_title">Share photo</string>
+    <string name="inbox_sms_send_failed_preserved">Failed to send message. Your draft was preserved so you can retry.</string>
+    <string name="inbox_sms_send_failed_default_role">Set this app as your default SMS app to send messages. Your draft was preserved so you can retry.</string>
+    <string name="inbox_sms_send_failed_missing_fields">Add a recipient and message text before sending. Your draft was preserved so you can retry.</string>
+    <string name="inbox_sms_send_failed_no_signal">Couldn\'t send message because there\'s no mobile signal. Your draft was preserved so you can retry.</string>
+    <string name="inbox_sms_send_failed_permission">SMS permission is required to send messages. Your draft was preserved so you can retry.</string>
+    <plurals name="inbox_batch_deleted_summary">
+        <item quantity="one">Deleted 1 message</item>
+        <item quantity="other">Deleted %1$d messages</item>
+    </plurals>
+    <plurals name="inbox_batch_starred_summary">
+        <item quantity="one">Starred 1 message</item>
+        <item quantity="other">Starred %1$d messages</item>
+    </plurals>
+    <plurals name="inbox_batch_unstarred_summary">
+        <item quantity="one">Removed star from 1 message</item>
+        <item quantity="other">Removed star from %1$d messages</item>
+    </plurals>
+    <plurals name="inbox_cleared_spam_summary">
+        <item quantity="one">Cleared 1 spam message</item>
+        <item quantity="other">Cleared %1$d spam messages</item>
+    </plurals>
 </resources>

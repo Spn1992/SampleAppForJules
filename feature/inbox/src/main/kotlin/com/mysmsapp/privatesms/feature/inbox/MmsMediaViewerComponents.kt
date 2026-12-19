@@ -379,11 +379,12 @@ private fun MmsPhotoViewerPage(
             }
 
             PhotoLoadState.Failed -> {
+                val loadFailedText = stringResource(R.string.inbox_photo_viewer_load_failed)
                 AccessibleStatePlaceholder(
                     kind = AccessibleStatePlaceholderKind.Error,
-                    message = "Unable to load photo",
+                    message = loadFailedText,
                     icon = Icons.Outlined.BrokenImage,
-                    iconContentDescription = "Unable to load photo",
+                    iconContentDescription = loadFailedText,
                     containerColor = Color.Black,
                     contentColor = Color.White,
                     secondaryContentColor = Color.White.copy(alpha = 0.85f),
@@ -398,7 +399,7 @@ private fun MmsPhotoViewerPage(
             is PhotoLoadState.Loaded -> {
                 Image(
                     bitmap = current.bitmap,
-                    contentDescription = part.filename ?: "MMS photo",
+                    contentDescription = part.filename ?: stringResource(R.string.inbox_photo_viewer_default_cd),
                     contentScale = ContentScale.Fit,
                     modifier =
                         Modifier
@@ -947,7 +948,7 @@ internal suspend fun launchMmsMediaWithFileProvider(
     }
 }
 
-private fun buildMmsMediaLaunchIntent(
+internal fun buildMmsMediaLaunchIntent(
     context: Context,
     part: ThreadMmsPart,
     contentUri: Uri,
@@ -974,7 +975,8 @@ private fun buildMmsMediaLaunchIntent(
                     clipData = ClipData.newRawUri(part.filename ?: "photo", contentUri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-            Intent.createChooser(sendIntent, "Share photo").apply {
+            val chooserTitle = context.getString(R.string.inbox_photo_viewer_share_chooser_title)
+            Intent.createChooser(sendIntent, chooserTitle).apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if (context !is Activity) {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

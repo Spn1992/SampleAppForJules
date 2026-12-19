@@ -23,6 +23,22 @@
     <string name="inbox_nudge_snooze_cd">Snooze nudge for 24 hours</string>
     <string name="inbox_feedback_nudge_dismissed">Nudge dismissed</string>
     <string name="inbox_feedback_nudge_snoozed">Nudge snoozed for 24 hours</string>
+    <plurals name="inbox_nudge_reply_label">
+        <item quantity="one">Received 1 day ago · Reply?</item>
+        <item quantity="other">Received %1$d days ago · Reply?</item>
+    </plurals>
+    <plurals name="inbox_nudge_followup_label">
+        <item quantity="one">Sent 1 day ago · Follow up?</item>
+        <item quantity="other">Sent %1$d days ago · Follow up?</item>
+    </plurals>
+    <plurals name="inbox_nudge_reply_cd">
+        <item quantity="one">Reply nudge: received 1 day ago</item>
+        <item quantity="other">Reply nudge: received %1$d days ago</item>
+    </plurals>
+    <plurals name="inbox_nudge_followup_cd">
+        <item quantity="one">Follow-up nudge: sent 1 day ago</item>
+        <item quantity="other">Follow-up nudge: sent %1$d days ago</item>
+    </plurals>
 
     <!-- Feature 3: Tab unread badges & preview density -->
     <string name="inbox_unread_badge_overflow">99+</string>

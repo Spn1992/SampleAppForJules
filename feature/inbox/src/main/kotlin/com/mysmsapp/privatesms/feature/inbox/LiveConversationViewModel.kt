@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.net.Uri
 import android.telephony.SubscriptionManager
+import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -760,6 +761,22 @@ class LiveConversationViewModel(
         appContext?.let { ctx ->
             runCatching {
                 if (formatArgs.isEmpty()) ctx.getString(resId) else ctx.getString(resId, *formatArgs)
+            }.getOrNull()
+        } ?: fallback
+
+    private fun resolveQuantityText(
+        @PluralsRes resId: Int,
+        quantity: Int,
+        fallback: String,
+        vararg formatArgs: Any,
+    ): String =
+        appContext?.let { ctx ->
+            runCatching {
+                if (formatArgs.isEmpty()) {
+                    ctx.resources.getQuantityString(resId, quantity)
+                } else {
+                    ctx.resources.getQuantityString(resId, quantity, *formatArgs)
+                }
             }.getOrNull()
         } ?: fallback
 
@@ -2726,7 +2743,7 @@ class LiveConversationViewModel(
                     if (error is CancellationException) throw error
                     OutboundSmsResult.Failed(
                         failedUris = emptyList(),
-                        reason = error.message ?: "Unable to send message",
+                        reason = if (error is SecurityException) "permission" else "",
                     )
                 }
 
@@ -2766,13 +2783,11 @@ class LiveConversationViewModel(
                 }
             }
             is OutboundSmsResult.Failed -> {
-                val failureDetail = sendResult.reason.trim()
                 val feedbackMessage =
-                    if (failureDetail.isNotEmpty()) {
-                        "Failed to send message ($failureDetail). Your draft was preserved so you can retry."
-                    } else {
-                        "Failed to send message. Your draft was preserved so you can retry."
-                    }
+                    mapOutboundSmsFailureMessage(
+                        rawReason = sendResult.reason,
+                        resolveText = { resId, fallback -> resolveText(resId, fallback) },
+                    )
                 _uiState.update {
                     it.copy(
                         mmsStatusMessage = feedbackMessage,
@@ -3387,9 +3402,20 @@ class LiveConversationViewModel(
         val count = selectedIds.size
         val summary =
             if (applyStarred) {
-                if (count == 1) "Starred 1 message" else "Starred $count messages"
+                resolveQuantityText(
+                    resId = R.plurals.inbox_batch_starred_summary,
+                    quantity = count,
+                    fallback = if (count == 1) "Starred 1 message" else "Starred $count messages",
+                    count,
+                )
             } else {
-                if (count == 1) "Removed star from 1 message" else "Removed star from $count messages"
+                resolveQuantityText(
+                    resId = R.plurals.inbox_batch_unstarred_summary,
+                    quantity = count,
+                    fallback =
+                        if (count == 1) "Removed star from 1 message" else "Removed star from $count messages",
+                    count,
+                )
             }
         _uiState.update { current ->
             val nextStarred =
@@ -3422,7 +3448,13 @@ class LiveConversationViewModel(
             return
         }
         val count = deletedMessages.size
-        val summary = if (count == 1) "Deleted 1 message" else "Deleted $count messages"
+        val summary =
+            resolveQuantityText(
+                resId = R.plurals.inbox_batch_deleted_summary,
+                quantity = count,
+                fallback = if (count == 1) "Deleted 1 message" else "Deleted $count messages",
+                count,
+            )
         _uiState.update { current ->
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in selectedIds },
@@ -4091,6 +4123,7 @@ class LiveConversationViewModel(
             nowMillis = nowMillis,
             nudgesEnabled = cachedUnansweredNudgesEnabled,
             suppression = cachedUnansweredNudgeSuppression,
+            resources = appContext?.resources,
         )
     }
 
@@ -4458,7 +4491,14 @@ class LiveConversationViewModel(
         if (spamMessages.isEmpty()) return
         val spamIds = spamMessages.mapTo(HashSet(spamMessages.size)) { it.sms.messageId }
         val count = spamMessages.size
-        val summary = if (count == 1) "Cleared 1 spam message" else "Cleared $count spam messages"
+        val summary =
+            resolveQuantityText(
+                resId = R.plurals.inbox_cleared_spam_summary,
+                quantity = count,
+                fallback = if (count == 1) "Cleared 1 spam message" else "Cleared $count spam messages",
+                count,
+            )
+        val clearedFeedback = resolveText(R.string.inbox_feedback_spam_cleared, "Spam cleared")
         _uiState.update { current ->
             current.copy(
                 messages = current.messages.filterNot { it.sms.messageId in spamIds },
@@ -4468,7 +4508,7 @@ class LiveConversationViewModel(
                         deletedMessages = spamMessages,
                         summaryMessage = summary,
                     ),
-                actionFeedbackMessage = "Spam cleared",
+                actionFeedbackMessage = clearedFeedback,
             )
         }
         onPersistDelete?.invoke(spamMessages)
@@ -4805,6 +4845,43 @@ class LiveConversationViewModel(
                     date.format(InboxFormattingCache.dateTimeFormatter(DAY_SAME_YEAR_PATTERN, locale))
                 else ->
                     date.format(InboxFormattingCache.dateTimeFormatter(DAY_OTHER_YEAR_PATTERN, locale))
+            }
+        }
+
+        internal fun mapOutboundSmsFailureMessage(
+            rawReason: String?,
+            resolveText: (resId: Int, fallback: String) -> String = { _, fallback -> fallback },
+        ): String {
+            val normalized = rawReason?.trim()?.lowercase(Locale.ROOT).orEmpty()
+            return when {
+                normalized.contains("default sms role") || normalized.contains("role_sms") ->
+                    resolveText(
+                        R.string.inbox_sms_send_failed_default_role,
+                        "Set this app as your default SMS app to send messages. Your draft was preserved so you can retry.",
+                    )
+                normalized.contains("missing recipient") || normalized.contains("missing message") ->
+                    resolveText(
+                        R.string.inbox_sms_send_failed_missing_fields,
+                        "Add a recipient and message text before sending. Your draft was preserved so you can retry.",
+                    )
+                normalized.contains("airplane") ||
+                    normalized.contains("no service") ||
+                    normalized.contains("radio off") ||
+                    normalized.contains("no signal") ->
+                    resolveText(
+                        R.string.inbox_sms_send_failed_no_signal,
+                        "Couldn't send message because there's no mobile signal. Your draft was preserved so you can retry.",
+                    )
+                normalized.contains("permission") || normalized.contains("securityexception") ->
+                    resolveText(
+                        R.string.inbox_sms_send_failed_permission,
+                        "SMS permission is required to send messages. Your draft was preserved so you can retry.",
+                    )
+                else ->
+                    resolveText(
+                        R.string.inbox_sms_send_failed_preserved,
+                        "Failed to send message. Your draft was preserved so you can retry.",
+                    )
             }
         }
     }
