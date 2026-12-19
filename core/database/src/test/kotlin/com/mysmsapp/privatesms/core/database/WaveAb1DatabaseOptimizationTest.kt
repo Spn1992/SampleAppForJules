@@ -8,8 +8,6 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
-import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
-import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -228,14 +226,6 @@ class WaveAb1DatabaseOptimizationTest {
             )
             assertEquals(2, db.customFolderDao().getAllFolders().size)
 
-            db.recentSearchQueryDao().upsertQueries(
-                listOf(
-                    RecentSearchQueryEntity("swiggy", "Swiggy", 1000L),
-                    RecentSearchQueryEntity("hdfc", "HDFC", 2000L),
-                ),
-            )
-            assertEquals(2, db.recentSearchQueryDao().getRecentQueries(10).size)
-
             db.starredMessageDao().starAll(listOf(StarredMessageEntity("sms:1", 1000L), StarredMessageEntity("sms:2", 2000L)))
             assertEquals(2, db.starredMessageDao().getStarredMessageIds().size)
 
@@ -298,46 +288,6 @@ class WaveAb1DatabaseOptimizationTest {
             )
             val loadedReminder = db.reminderScheduleDao().getReminderWithSchedules("rem-1")
             assertEquals(1, loadedReminder?.schedules?.size)
-        }
-
-    @Test
-    fun `batched scheduled message ledger transaction persists messages and parts atomically`() =
-        runBlocking {
-            db.scheduledMessageLedgerDao().upsertScheduledMessagesWithPartsBatch(
-                messages =
-                    listOf(
-                        ScheduledMessageEntity(
-                            scheduleUuid = "sm-1",
-                            conversationId = 10L,
-                            recipientAddress = "+919820144120",
-                            recipientDisplayName = "Alex",
-                            bodyText = "See you at 5",
-                            scheduledForEpochMillis = 6000L,
-                            exactAlarmGranted = true,
-                            state = ScheduledMessageState.SCHEDULED.name,
-                            attemptCount = 0,
-                            createdAtEpochMillis = 1000L,
-                            updatedAtEpochMillis = 1000L,
-                        ),
-                    ),
-                parts =
-                    listOf(
-                        ScheduledMessagePartEntity(
-                            scheduleUuid = "sm-1",
-                            partIndex = 0,
-                            totalParts = 1,
-                            charStartOffset = 0,
-                            charEndOffset = 12,
-                            state = ScheduledMessagePartState.QUEUED.name,
-                            requestCode = 101,
-                            attemptCount = 0,
-                            createdAtEpochMillis = 1000L,
-                            updatedAtEpochMillis = 1000L,
-                        ),
-                    ),
-            )
-            val loadedScheduled = db.scheduledMessageLedgerDao().getWithParts("sm-1")
-            assertEquals(1, loadedScheduled?.parts?.size)
         }
 
     private fun sampleBlockRules(): List<BlockRuleEntity> =

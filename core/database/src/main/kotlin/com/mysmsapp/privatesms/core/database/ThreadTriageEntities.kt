@@ -10,7 +10,8 @@ import androidx.room.Transaction
 import androidx.room.Upsert
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -76,31 +77,6 @@ interface ThreadTriageStateDao {
     suspend fun getByThreadKeysMap(threadKeys: List<String>): Map<String, ThreadTriageStateEntity> =
         getByThreadKeys(threadKeys).associateBy { it.threadKey }
 
-    @Query(
-        """
-        SELECT * FROM thread_triage_state
-        ORDER BY updated_at_millis DESC, thread_key ASC
-        LIMIT :limit OFFSET :offset
-        """,
-    )
-    suspend fun getPage(
-        limit: Int = DEFAULT_PAGE_LIMIT,
-        offset: Int = 0,
-    ): List<ThreadTriageStateEntity>
-
-    @Query(
-        """
-        SELECT * FROM thread_triage_state
-        WHERE updated_at_millis > :afterUpdatedAtMillis
-        ORDER BY updated_at_millis ASC, thread_key ASC
-        LIMIT :limit
-        """,
-    )
-    suspend fun getUpdatedAfterPage(
-        afterUpdatedAtMillis: Long,
-        limit: Int = DEFAULT_PAGE_LIMIT,
-    ): List<ThreadTriageStateEntity>
-
     @Upsert
     suspend fun upsert(entity: ThreadTriageStateEntity)
 
@@ -158,23 +134,23 @@ class SwipeGesturePreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observePreferences(): Flow<SwipeGesturePreferences> =
-            combine(
-                appMetadataDao.observeByKey(KEY_SWIPE_LEFT_ACTION),
-                appMetadataDao.observeByKey(KEY_SWIPE_RIGHT_ACTION),
-            ) { leftEntity, rightEntity ->
-                SwipeGesturePreferences(
-                    leftSwipeAction =
-                        InboxSwipeAction.fromStorageName(
-                            raw = leftEntity?.metadataValue,
-                            defaultValue = InboxSwipeAction.DEFAULT_LEFT,
-                        ),
-                    rightSwipeAction =
-                        InboxSwipeAction.fromStorageName(
-                            raw = rightEntity?.metadataValue,
-                            defaultValue = InboxSwipeAction.DEFAULT_RIGHT,
-                        ),
-                )
-            }
+            appMetadataDao
+                .observeByKeys(ALL_KEYS)
+                .map { entities ->
+                    val valuesByKey = entities.associateBy({ it.metadataKey }, { it.metadataValue })
+                    SwipeGesturePreferences(
+                        leftSwipeAction =
+                            InboxSwipeAction.fromStorageName(
+                                raw = valuesByKey[KEY_SWIPE_LEFT_ACTION],
+                                defaultValue = InboxSwipeAction.DEFAULT_LEFT,
+                            ),
+                        rightSwipeAction =
+                            InboxSwipeAction.fromStorageName(
+                                raw = valuesByKey[KEY_SWIPE_RIGHT_ACTION],
+                                defaultValue = InboxSwipeAction.DEFAULT_RIGHT,
+                            ),
+                    )
+                }.distinctUntilChanged()
 
         suspend fun getPreferences(): SwipeGesturePreferences {
             val left = appMetadataDao.getByKey(KEY_SWIPE_LEFT_ACTION)?.metadataValue
@@ -210,5 +186,6 @@ class SwipeGesturePreferencesStore
         companion object {
             const val KEY_SWIPE_LEFT_ACTION = "inbox_swipe_left_action"
             const val KEY_SWIPE_RIGHT_ACTION = "inbox_swipe_right_action"
+            private val ALL_KEYS = listOf(KEY_SWIPE_LEFT_ACTION, KEY_SWIPE_RIGHT_ACTION)
         }
     }

@@ -47,9 +47,6 @@ interface TrustedSenderDao {
     @Upsert
     suspend fun upsert(entity: TrustedSenderEntity)
 
-    @Query("DELETE FROM trusted_senders WHERE normalized_address = :normalizedAddress")
-    suspend fun deleteByNormalizedAddress(normalizedAddress: String): Int
-
     @Query("DELETE FROM trusted_senders WHERE trusted_id = :trustedId")
     suspend fun deleteById(trustedId: String): Int
 
