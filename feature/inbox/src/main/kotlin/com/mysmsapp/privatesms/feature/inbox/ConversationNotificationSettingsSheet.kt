@@ -49,8 +49,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
 
 /**
  * Per-conversation notification alert style stored locally on device.
@@ -63,10 +65,33 @@ enum class ChatNotificationMode(
     SILENT("SILENT"),
     ;
 
+    fun toAlertLevel(): ConversationAlertLevel =
+        when (this) {
+            DEFAULT -> ConversationAlertLevel.DEFAULT
+            PRIORITY -> ConversationAlertLevel.HIGH_PRIORITY
+            SILENT -> ConversationAlertLevel.SILENT
+        }
+
     companion object {
         fun fromStorageValue(raw: String?): ChatNotificationMode =
-            entries.firstOrNull { it.storageValue.equals(raw?.trim(), ignoreCase = true) }
-                ?: DEFAULT
+            when (raw?.trim()?.uppercase()) {
+                "PRIORITY",
+                ConversationAlertLevel.HIGH_PRIORITY.name,
+                -> PRIORITY
+                "SILENT",
+                ConversationAlertLevel.SILENT.name,
+                -> SILENT
+                else -> DEFAULT
+            }
+
+        fun fromAlertLevel(level: ConversationAlertLevel): ChatNotificationMode =
+            when (level) {
+                ConversationAlertLevel.HIGH_PRIORITY -> PRIORITY
+                ConversationAlertLevel.SILENT -> SILENT
+                ConversationAlertLevel.DEFAULT,
+                ConversationAlertLevel.MUTED,
+                -> DEFAULT
+            }
     }
 }
 
@@ -74,13 +99,25 @@ internal const val PERSONAL_NOTIFICATION_CHANNEL_ID = "messages_personal"
 
 internal fun buildSystemNotificationSettingsIntent(
     context: Context,
-    channelId: String = PERSONAL_NOTIFICATION_CHANNEL_ID,
+    threadId: Long? = null,
+    senderAddress: String? = null,
+    notificationMode: ChatNotificationMode = ChatNotificationMode.DEFAULT,
+    channelId: String? = null,
 ): Intent =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-            putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (channelId != null) {
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            PerThreadNotificationChannelManager.buildChannelSettingsIntent(
+                context = context,
+                threadId = threadId,
+                sender = senderAddress,
+                alertLevel = notificationMode.toAlertLevel(),
+            )
         }
     } else {
         Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
@@ -101,6 +138,8 @@ internal fun ChatNotificationSettingsSheet(
     onOpenSnoozeSheet: () -> Unit,
     onOpenSystemNotificationSettings: (() -> Unit)? = null,
     onDismiss: () -> Unit,
+    threadId: Long? = null,
+    senderAddress: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
@@ -260,7 +299,14 @@ internal fun ChatNotificationSettingsSheet(
                         onOpenSystemNotificationSettings()
                     } else {
                         runCatching {
-                            context.startActivity(buildSystemNotificationSettingsIntent(context))
+                            context.startActivity(
+                                buildSystemNotificationSettingsIntent(
+                                    context = context,
+                                    threadId = threadId,
+                                    senderAddress = senderAddress,
+                                    notificationMode = notificationMode,
+                                ),
+                            )
                         }
                     }
                 },

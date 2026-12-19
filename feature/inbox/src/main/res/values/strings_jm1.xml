@@ -75,4 +75,17 @@
     <string name="inbox_multiselect_copy_cd">Copy selected messages</string>
     <string name="inbox_multiselect_forward_cd">Forward selected messages</string>
     <string name="inbox_menu_export_chat">Export chat</string>
+    <string name="inbox_menu_chat_theme">Change chat color</string>
+    <string name="inbox_chat_theme_sheet_title">Chat color</string>
+    <string name="inbox_chat_theme_sheet_subtitle">Choose a bubble color for this conversation on your device.</string>
+    <string name="inbox_chat_theme_default">Default</string>
+    <string name="inbox_chat_theme_ocean">Ocean</string>
+    <string name="inbox_chat_theme_forest">Forest</string>
+    <string name="inbox_chat_theme_plum">Plum</string>
+    <string name="inbox_chat_theme_sunset">Sunset</string>
+    <string name="inbox_chat_theme_berry">Berry</string>
+    <string name="inbox_chat_theme_slate">Slate</string>
+    <string name="inbox_feedback_chat_theme_updated">Chat color updated</string>
+    <string name="inbox_all_messages_sim_filter_all">All SIMs</string>
+    <string name="inbox_all_messages_delete_unavailable">Delete isn\'t available from this view.</string>
 </resources>

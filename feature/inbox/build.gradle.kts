@@ -15,6 +15,7 @@ android {
 dependencies {
     implementation(project(":feature:compose"))
     implementation(project(":core:database"))
+    implementation(project(":core:notifications"))
     implementation(project(":core:telephony"))
     implementation(project(":intelligence:rules"))
     implementation(project(":intelligence:extractors"))
@@ -23,7 +24,6 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(project(":core:logging"))
-    testImplementation(project(":core:notifications"))
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.test.ext.junit)
     testImplementation(libs.androidx.compose.ui.test.junit4)

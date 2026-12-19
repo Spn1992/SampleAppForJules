@@ -47,6 +47,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -72,6 +73,65 @@ class InboxMessagesRepository
             dao
                 .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
                 .map { it.toDomainModel() }
+
+        /**
+         * Removes any orphaned `vaulted_thread_rule` rows matching the original thread ID,
+         * restored thread ID, or normalized sender address after unvaulting/offboarding so
+         * future incoming messages from the sender do not re-vault or stay muted.
+         */
+        suspend fun cleanupVaultedThreadRulesForUnvaultedThread(
+            originalThreadId: Long? = null,
+            restoredThreadId: Long? = null,
+            senderAddress: String? = null,
+        ): Int {
+            val targetThreadIds =
+                buildSet {
+                    if (originalThreadId != null && originalThreadId > 0L) add(originalThreadId)
+                    if (restoredThreadId != null && restoredThreadId > 0L) add(restoredThreadId)
+                }
+            val trimmedSender = senderAddress.orEmpty().trim()
+            val normalizedSender =
+                if (trimmedSender.isNotEmpty()) {
+                    SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+                } else {
+                    ""
+                }
+            val rulesToDelete =
+                dao.getAllVaultedThreads().filter { rule ->
+                    matchesUnvaultTarget(
+                        rule = rule,
+                        targetThreadIds = targetThreadIds,
+                        trimmedSender = trimmedSender,
+                        normalizedSender = normalizedSender,
+                    )
+                }
+            var deletedCount = 0
+            for (rule in rulesToDelete) {
+                dao.deleteVaultedThread(rule.threadId)
+                deletedCount += 1
+            }
+            for (threadId in targetThreadIds) {
+                if (rulesToDelete.none { it.threadId == threadId }) {
+                    dao.deleteVaultedThread(threadId)
+                }
+            }
+            return deletedCount
+        }
+
+        private fun matchesUnvaultTarget(
+            rule: com.mysmsapp.privatesms.core.database.VaultedThreadEntity,
+            targetThreadIds: Set<Long>,
+            trimmedSender: String,
+            normalizedSender: String,
+        ): Boolean {
+            if (rule.threadId in targetThreadIds) return true
+            val ruleAddress = rule.normalizedAddressKey.trim()
+            if (trimmedSender.isEmpty() || ruleAddress.isEmpty()) return false
+            if (ruleAddress.equals(trimmedSender, ignoreCase = true)) return true
+            if (normalizedSender.isEmpty()) return false
+            return ruleAddress.equals(normalizedSender, ignoreCase = true) ||
+                SenderAddressNormalizer.DEFAULT.normalize(ruleAddress) == normalizedSender
+        }
     }
 
 /**
@@ -88,9 +148,11 @@ fun DefaultSmsRoleBanner(
     onOpenGuidedOffboarding: () -> Unit,
     onRequestDefaultSmsRole: () -> Unit,
     modifier: Modifier = Modifier,
+    isInventoryLoading: Boolean = false,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     if (!isDefaultSmsApp) {
+        val showHiddenInventoryDetails = !isInventoryLoading && inventory.hasHiddenItems
         Surface(
             modifier =
                 modifier
@@ -122,7 +184,7 @@ fun DefaultSmsRoleBanner(
                 }
                 Text(
                     text =
-                        if (inventory.hasHiddenItems) {
+                        if (showHiddenInventoryDetails) {
                             stringResource(
                                 R.string.role_banner_inactive_with_hidden_body,
                                 inventory.totalHiddenMessageCount,
@@ -143,7 +205,7 @@ fun DefaultSmsRoleBanner(
                     ) {
                         Text(text = stringResource(R.string.role_banner_set_default_cta))
                     }
-                    if (inventory.hasHiddenItems) {
+                    if (showHiddenInventoryDetails) {
                         TextButton(
                             onClick = onOpenGuidedOffboarding,
                             modifier = Modifier.heightIn(min = 48.dp),
@@ -157,7 +219,7 @@ fun DefaultSmsRoleBanner(
                 }
             }
         }
-    } else if (inventory.hasHiddenItems) {
+    } else if (!isInventoryLoading && inventory.hasHiddenItems) {
         var isExpanded by rememberSaveable { mutableStateOf(false) }
         val toggleLabel =
             stringResource(
