@@ -18,9 +18,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Share
@@ -37,24 +40,35 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 internal fun OfferDetailSheet(
     offer: OfferCardItem,
     onDismissSheet: () -> Unit,
@@ -66,8 +80,11 @@ internal fun OfferDetailSheet(
     onShareOffer: () -> Unit = {},
     canScheduleReminder: Boolean = false,
     isSchedulingReminder: Boolean = false,
+    reminderSuccessMessage: String? = null,
     reminderErrorMessage: String? = null,
     onRemindBeforeExpiry: () -> Unit = {},
+    dealLinkErrorMessage: String? = null,
+    onRequestOpenDealUrl: (String) -> Unit = {},
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onDismissSheet,
@@ -167,12 +184,58 @@ internal fun OfferDetailSheet(
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    val annotatedPreview =
+                        buildOfferSmsPreviewAnnotatedString(
+                            body = offer.sourceBodyPreview,
+                            linkColor = MaterialTheme.colorScheme.primary,
+                            onUrlClick = onRequestOpenDealUrl,
+                        )
                     Text(
-                        text = offer.sourceBodyPreview,
+                        text = annotatedPreview,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
+            }
+
+            val dealUrl = offer.dealUrl
+            if (dealUrl != null) {
+                val openDealCd = stringResource(R.string.offers_detail_open_deal_cd, offer.merchantDisplayName)
+                val openDealLabel =
+                    if (!offer.couponCode.isNullOrBlank()) {
+                        stringResource(R.string.offers_detail_copy_and_open_deal)
+                    } else {
+                        stringResource(R.string.offers_detail_open_deal_link)
+                    }
+                Button(
+                    onClick = { onRequestOpenDealUrl(dealUrl) },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = openDealCd
+                            }.testTag(OffersTestTags.SHEET_OPEN_DEAL_BUTTON),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = openDealLabel)
+                }
+            }
+
+            if (!dealLinkErrorMessage.isNullOrBlank()) {
+                AccessibleStatusBanner(
+                    message = dealLinkErrorMessage,
+                    severity = AccessibleStatusBannerSeverity.Error,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(OffersTestTags.SHEET_DEAL_LINK_ERROR),
+                )
             }
 
             Button(
@@ -214,6 +277,18 @@ internal fun OfferDetailSheet(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(text = stringResource(R.string.offers_detail_remind_before_expiry))
                 }
+            }
+
+            if (!reminderSuccessMessage.isNullOrBlank()) {
+                AccessibleStatusBanner(
+                    message = reminderSuccessMessage,
+                    severity = AccessibleStatusBannerSeverity.Info,
+                    leadingIcon = Icons.Outlined.CheckCircle,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(OffersTestTags.SHEET_REMINDER_SUCCESS),
+                )
             }
 
             if (!reminderErrorMessage.isNullOrBlank()) {
@@ -414,3 +489,141 @@ internal fun OffersErrorBanner(
         },
     )
 }
+
+@Composable
+internal fun OffersLoadErrorState(
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AccessibleStatePlaceholder(
+        kind = AccessibleStatePlaceholderKind.Error,
+        title = stringResource(R.string.offers_error_load_title),
+        message = stringResource(R.string.offers_error_load_recovery_body),
+        icon = Icons.Outlined.ErrorOutline,
+        actionLabel = stringResource(R.string.offers_error_try_again),
+        onActionClick = onRetry,
+        actionTestTag = OffersTestTags.LOAD_ERROR_RETRY_BUTTON,
+        titleIsHeading = true,
+        modifier = modifier.testTag(OffersTestTags.LOAD_ERROR_STATE),
+    )
+}
+
+@Composable
+internal fun OfferDealLinkConfirmationDialog(
+    url: String,
+    couponCode: String?,
+    onOpenLink: () -> Unit,
+    onCopyCodeAndOpen: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val hasCouponCode = !couponCode.isNullOrBlank()
+    PrivateSmsAlertDialog(
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.offers_deal_link_confirm_title),
+        modifier = Modifier.testTag(OffersTestTags.DEAL_LINK_CONFIRM_DIALOG),
+        confirmButton = {
+            TextButton(
+                onClick = if (hasCouponCode) onCopyCodeAndOpen else onOpenLink,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(OffersTestTags.DEAL_LINK_CONFIRM_OPEN),
+            ) {
+                Text(
+                    text =
+                        if (hasCouponCode) {
+                            stringResource(R.string.offers_deal_link_confirm_copy_and_open)
+                        } else {
+                            stringResource(R.string.offers_deal_link_confirm_open)
+                        },
+                )
+            }
+        },
+        neutralButton =
+            if (hasCouponCode) {
+                {
+                    TextButton(
+                        onClick = onOpenLink,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(OffersTestTags.DEAL_LINK_CONFIRM_OPEN_ONLY),
+                    ) {
+                        Text(text = stringResource(R.string.offers_deal_link_confirm_open_only))
+                    }
+                }
+            } else {
+                null
+            },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(OffersTestTags.DEAL_LINK_CONFIRM_CANCEL),
+            ) {
+                Text(text = stringResource(R.string.offers_deal_link_confirm_cancel))
+            }
+        },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.offers_deal_link_confirm_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant,
+            )
+            Surface(
+                color = colors.surfaceContainerHigh,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    text = url,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = colors.onSurface,
+                    modifier =
+                        Modifier
+                            .padding(10.dp)
+                            .testTag(OffersTestTags.DEAL_LINK_CONFIRM_URL),
+                )
+            }
+        }
+    }
+}
+
+private fun buildOfferSmsPreviewAnnotatedString(
+    body: String,
+    linkColor: Color,
+    onUrlClick: (String) -> Unit,
+): AnnotatedString =
+    buildAnnotatedString {
+        append(body)
+        val spans = OfferDealLinkHelper.detectDealUrlSpans(body)
+        if (spans.isEmpty()) return@buildAnnotatedString
+        val linkStyles =
+            TextLinkStyles(
+                style =
+                    SpanStyle(
+                        color = linkColor,
+                        textDecoration = TextDecoration.Underline,
+                        fontWeight = FontWeight.Medium,
+                    ),
+            )
+        for (span in spans) {
+            addLink(
+                clickable =
+                    LinkAnnotation.Clickable(
+                        tag = span.safeUrl,
+                        styles = linkStyles,
+                        linkInteractionListener = { onUrlClick(span.safeUrl) },
+                    ),
+                start = span.start,
+                end = span.end,
+            )
+        }
+    }

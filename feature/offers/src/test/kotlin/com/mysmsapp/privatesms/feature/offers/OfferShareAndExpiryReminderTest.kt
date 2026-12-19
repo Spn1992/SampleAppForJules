@@ -309,6 +309,60 @@ class OfferShareAndExpiryReminderTest {
     }
 
     @Test
+    fun detailSheet_remindBeforeExpiry_rendersInlineConfirmationBannerInsideSheet_andClearsOnError() {
+        val offer =
+            sampleOffer(
+                offerId = "offer-remind-inline",
+                merchantDisplayName = "Swiggy",
+                discountSummary = "Flat Rs.150 OFF",
+                couponCode = "SWIGGY150",
+                expiryEpochMillis = anchorNowMillis + 48L * 3_600_000L,
+                expiryLabel = "2 days left",
+            )
+        var shouldFail = false
+
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            visibleOffers = listOf(offer),
+                            activeCount = 1,
+                            selectedOffer = offer,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onOpenSourceSms = { _, _ -> },
+                    onScheduleExpiryReminder = {
+                        if (shouldFail) throw IllegalStateException("Scheduler unavailable")
+                    },
+                    nowEpochMillisProvider = { anchorNowMillis },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_SUCCESS).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_SUCCESS).assertIsDisplayed()
+        composeRule.onNodeWithText("Reminder set for Swiggy offer").assertIsDisplayed()
+
+        shouldFail = true
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_SUCCESS).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_ERROR).assertIsDisplayed()
+    }
+
+    @Test
     fun detailSheet_hidesRemindBeforeExpiry_forNullExpiryExpiredOrUsedOffers() {
         val nullExpiryOffer =
             sampleOffer(
