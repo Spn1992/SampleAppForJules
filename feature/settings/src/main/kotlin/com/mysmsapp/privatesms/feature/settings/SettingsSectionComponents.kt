@@ -34,12 +34,30 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
+private val WHITESPACE_REGEX = Regex("\\s+")
+
 internal fun matchesSettingsSearch(
     query: String,
     keywords: String,
+    vararg localizedFields: String,
 ): Boolean {
-    val normalized = query.trim()
-    return normalized.isEmpty() || keywords.contains(normalized, ignoreCase = true)
+    val tokens =
+        query
+            .trim()
+            .split(WHITESPACE_REGEX)
+            .filter { it.isNotEmpty() }
+    if (tokens.isEmpty()) return true
+    val searchableText =
+        buildString {
+            append(keywords)
+            localizedFields.forEach { field ->
+                if (field.isNotBlank()) {
+                    append(' ')
+                    append(field)
+                }
+            }
+        }
+    return tokens.all { token -> searchableText.contains(token, ignoreCase = true) }
 }
 
 @Composable
@@ -191,4 +209,321 @@ internal fun SettingsSearchEmptyState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
+}
+
+internal data class SettingsSearchVisibility(
+    val showAppearance: Boolean,
+    val showDefaultSms: Boolean,
+    val showSwipeGestures: Boolean,
+    val showDefaultTab: Boolean,
+    val showDeliveryReports: Boolean,
+    val showSimpleCharacters: Boolean,
+    val showMmsAutoDownload: Boolean,
+    val showSmsSignature: Boolean,
+    val showQuickReplies: Boolean,
+    val showNotifications: Boolean,
+    val showBatteryExemption: Boolean,
+    val showContacts: Boolean,
+    val showRootWarning: Boolean,
+    val showFlagSecure: Boolean,
+    val showOtpClipboard: Boolean,
+    val showAppLock: Boolean,
+    val showVaultAndBin: Boolean,
+    val showSpamAndBlocked: Boolean,
+    val showBackup: Boolean,
+    val showAutoDelete: Boolean,
+    val showSmartSorting: Boolean,
+    val showDbEncryption: Boolean,
+    val showDataManagement: Boolean,
+    val showAboutLegal: Boolean,
+    val showInstallSummary: Boolean,
+    val showHelpSupport: Boolean,
+) {
+    val showMessagingSection: Boolean
+        get() =
+            showAppearance ||
+                showDefaultSms ||
+                showSwipeGestures ||
+                showDefaultTab ||
+                showDeliveryReports ||
+                showSimpleCharacters ||
+                showMmsAutoDownload ||
+                showSmsSignature ||
+                showQuickReplies
+
+    val showNotificationsPrivacySection: Boolean
+        get() =
+            showNotifications ||
+                showBatteryExemption ||
+                showContacts ||
+                showRootWarning ||
+                showFlagSecure ||
+                showOtpClipboard ||
+                showAppLock ||
+                showVaultAndBin ||
+                showSpamAndBlocked
+
+    val showBackupStorageSection: Boolean
+        get() = showBackup || showAutoDelete || showSmartSorting
+
+    val showAdvancedSection: Boolean
+        get() = showDbEncryption || showDataManagement
+
+    val showAboutSupportSection: Boolean
+        get() = showAboutLegal || showInstallSummary || showHelpSupport
+
+    val hasAnyMatch: Boolean
+        get() =
+            showMessagingSection ||
+                showNotificationsPrivacySection ||
+                showBackupStorageSection ||
+                showAdvancedSection ||
+                showAboutSupportSection
+}
+
+@Composable
+@Suppress("LongMethod")
+internal fun evaluateSettingsSearchVisibility(
+    searchQuery: String,
+    uiState: SettingsUiState,
+    hasAppLockCallback: Boolean,
+    hasVaultAndBinCallback: Boolean,
+    hasSpamAndBlockedCallback: Boolean,
+    hasBackupCallback: Boolean,
+): SettingsSearchVisibility {
+    val showAppearance =
+        matchesSettingsSearch(
+            searchQuery,
+            "appearance theme dark light amoled font text size dynamic color",
+            stringResource(R.string.settings_appearance_title),
+            stringResource(R.string.settings_appearance_subtitle),
+            stringResource(R.string.settings_chat_font_size_title),
+            stringResource(R.string.settings_chat_font_size_subtitle),
+            stringResource(R.string.settings_dynamic_color_title),
+            stringResource(R.string.settings_dynamic_color_subtitle),
+        )
+    val showDefaultSms =
+        matchesSettingsSearch(
+            searchQuery,
+            "default sms app role restore restricted unlock",
+            stringResource(R.string.settings_default_sms_active_title),
+            stringResource(R.string.settings_default_sms_inactive_title),
+            stringResource(R.string.settings_default_sms_restore_cta),
+        )
+    val showSwipeGestures =
+        matchesSettingsSearch(
+            searchQuery,
+            "inbox swipe gestures left right archive pin delete star",
+            stringResource(R.string.settings_swipe_gestures_title),
+            stringResource(R.string.settings_swipe_gestures_subtitle),
+            stringResource(R.string.settings_swipe_left_title),
+            stringResource(R.string.settings_swipe_right_title),
+        )
+    val showDefaultTab =
+        matchesSettingsSearch(
+            searchQuery,
+            "default inbox tab personal transactions promotions starred",
+            stringResource(R.string.settings_default_tab_title),
+            stringResource(R.string.settings_default_tab_subtitle),
+        )
+    val showDeliveryReports =
+        matchesSettingsSearch(
+            searchQuery,
+            "sms delivery reports carrier status",
+            stringResource(R.string.settings_delivery_reports_title),
+            stringResource(R.string.settings_delivery_reports_subtitle),
+            stringResource(R.string.settings_delivery_reports_switch_label),
+        )
+    val showSimpleCharacters =
+        matchesSettingsSearch(
+            searchQuery,
+            "simple characters gsm transliteration unicode sms",
+            stringResource(R.string.settings_simple_characters_title),
+            stringResource(R.string.settings_simple_characters_subtitle),
+            stringResource(R.string.settings_simple_characters_switch_label),
+        )
+    val showMmsAutoDownload =
+        matchesSettingsSearch(
+            searchQuery,
+            "mms auto download roaming media group mass sms",
+            stringResource(R.string.settings_mms_card_title),
+            stringResource(R.string.settings_mms_card_subtitle),
+            stringResource(R.string.settings_mms_auto_download_title),
+            stringResource(R.string.settings_mms_auto_download_roaming_title),
+            stringResource(R.string.settings_group_mms_default_title),
+        )
+    val showSmsSignature =
+        matchesSettingsSearch(
+            searchQuery,
+            "sms signature global sim",
+            stringResource(R.string.settings_sms_signature_title),
+            stringResource(R.string.settings_sms_signature_subtitle),
+        )
+    val showQuickReplies =
+        matchesSettingsSearch(
+            searchQuery,
+            "quick replies templates canned responses fast reply presets",
+            stringResource(R.string.settings_quick_replies_title),
+            stringResource(R.string.settings_quick_replies_subtitle),
+        )
+    val showNotifications =
+        matchesSettingsSearch(
+            searchQuery,
+            "notifications preview hide sensitive alerts channels",
+            stringResource(R.string.settings_notifications_title),
+            stringResource(R.string.settings_notifications_subtitle),
+            stringResource(R.string.settings_notifications_hide_previews_title),
+            stringResource(R.string.settings_notifications_hide_previews_subtitle),
+        )
+    val showBatteryExemption =
+        matchesSettingsSearch(
+            searchQuery,
+            "battery optimization exemption reliability background reminders scheduled sms oem xiaomi samsung oppo vivo unrestricted",
+            stringResource(R.string.settings_battery_exemption_title),
+            stringResource(R.string.settings_battery_exemption_subtitle),
+            stringResource(R.string.settings_battery_oem_guide_header),
+            stringResource(R.string.settings_battery_open_settings_cta),
+        )
+    val showContacts =
+        !uiState.isContactsGranted &&
+            matchesSettingsSearch(
+                searchQuery,
+                "contacts permission names",
+                stringResource(R.string.settings_contacts_title),
+                stringResource(R.string.settings_contacts_subtitle),
+            )
+    val showRootWarning =
+        uiState.rootTamperStatus.isRiskDetected &&
+            !uiState.isRootWarningDismissed &&
+            matchesSettingsSearch(
+                searchQuery,
+                "root tamper security warning device",
+                stringResource(R.string.settings_root_warning_title),
+            )
+    val showFlagSecure =
+        matchesSettingsSearch(
+            searchQuery,
+            "block screenshots screen capture flag secure privacy",
+            stringResource(R.string.settings_whole_app_flag_secure_title),
+            stringResource(R.string.settings_whole_app_flag_secure_body),
+        )
+    val showOtpClipboard =
+        matchesSettingsSearch(
+            searchQuery,
+            "otp clipboard auto clear verification code",
+            stringResource(R.string.settings_otp_clipboard_title),
+            stringResource(R.string.settings_otp_clipboard_body),
+        )
+    val showAppLock =
+        hasAppLockCallback &&
+            matchesSettingsSearch(
+                searchQuery,
+                "app lock pin biometric security",
+                stringResource(R.string.settings_app_lock_title),
+                stringResource(R.string.settings_app_lock_subtitle),
+            )
+    val showVaultAndBin =
+        hasVaultAndBinCallback &&
+            matchesSettingsSearch(
+                searchQuery,
+                "private vault recycle bin hidden trash",
+                stringResource(R.string.settings_vault_bin_card_title),
+                stringResource(R.string.settings_vault_bin_card_subtitle),
+            )
+    val showSpamAndBlocked =
+        hasSpamAndBlockedCallback &&
+            matchesSettingsSearch(
+                searchQuery,
+                "spam blocked numbers sender",
+                stringResource(R.string.settings_spam_and_blocked_title),
+                stringResource(R.string.settings_spam_and_blocked_subtitle),
+            )
+    val showBackup =
+        hasBackupCallback &&
+            matchesSettingsSearch(
+                searchQuery,
+                "encrypted backup restore export import",
+                stringResource(R.string.settings_backup_card_title),
+                stringResource(R.string.settings_backup_card_subtitle),
+            )
+    val showAutoDelete =
+        matchesSettingsSearch(
+            searchQuery,
+            "auto delete cleanup retention otp promotions spam",
+            stringResource(R.string.settings_auto_delete_title),
+            stringResource(R.string.settings_auto_delete_subtitle),
+        )
+    val showSmartSorting =
+        matchesSettingsSearch(
+            searchQuery,
+            "smart sorting rules folders create custom folder keyword move",
+            stringResource(R.string.settings_smart_sorting_title),
+            stringResource(R.string.settings_smart_sorting_subtitle),
+            stringResource(R.string.settings_smart_sorting_create_folder_cta),
+        )
+    val showDbEncryption =
+        matchesSettingsSearch(
+            searchQuery,
+            "database encryption key rotation rekey sqlcipher recovery advanced",
+            stringResource(R.string.settings_db_encryption_title),
+            stringResource(R.string.settings_db_encryption_body),
+        )
+    val showDataManagement =
+        matchesSettingsSearch(
+            searchQuery,
+            "data management maintenance storage vacuum integrity cache erase wipe advanced",
+            stringResource(R.string.settings_data_management_title),
+            stringResource(R.string.settings_data_management_storage_header),
+        )
+    val showAboutLegal =
+        matchesSettingsSearch(
+            searchQuery,
+            "about legal privacy policy licenses offline",
+            stringResource(R.string.settings_about_legal_title),
+            stringResource(R.string.settings_about_legal_subtitle),
+        )
+    val showInstallSummary =
+        matchesSettingsSearch(
+            searchQuery,
+            "install source diagnostics version package network access export",
+            stringResource(R.string.settings_summary_title),
+            stringResource(R.string.settings_summary_copy_diagnostics_cta),
+            stringResource(R.string.settings_export_diagnostics_file_cta),
+        )
+    val showHelpSupport =
+        matchesSettingsSearch(
+            searchQuery,
+            "help support faq troubleshooting diagnostics",
+            stringResource(R.string.settings_help_title),
+            stringResource(R.string.settings_help_subtitle),
+        )
+
+    return SettingsSearchVisibility(
+        showAppearance = showAppearance,
+        showDefaultSms = showDefaultSms,
+        showSwipeGestures = showSwipeGestures,
+        showDefaultTab = showDefaultTab,
+        showDeliveryReports = showDeliveryReports,
+        showSimpleCharacters = showSimpleCharacters,
+        showMmsAutoDownload = showMmsAutoDownload,
+        showSmsSignature = showSmsSignature,
+        showQuickReplies = showQuickReplies,
+        showNotifications = showNotifications,
+        showBatteryExemption = showBatteryExemption,
+        showContacts = showContacts,
+        showRootWarning = showRootWarning,
+        showFlagSecure = showFlagSecure,
+        showOtpClipboard = showOtpClipboard,
+        showAppLock = showAppLock,
+        showVaultAndBin = showVaultAndBin,
+        showSpamAndBlocked = showSpamAndBlocked,
+        showBackup = showBackup,
+        showAutoDelete = showAutoDelete,
+        showSmartSorting = showSmartSorting,
+        showDbEncryption = showDbEncryption,
+        showDataManagement = showDataManagement,
+        showAboutLegal = showAboutLegal,
+        showInstallSummary = showInstallSummary,
+        showHelpSupport = showHelpSupport,
+    )
 }
