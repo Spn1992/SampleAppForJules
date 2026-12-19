@@ -33,7 +33,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -456,7 +455,7 @@ fun PassbookScreen(
                 if (!authFeedbackMessage.isNullOrBlank()) {
                     item(key = "auth_feedback") {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier =
                                 Modifier
@@ -492,7 +491,7 @@ fun PassbookScreen(
                 if (!effectiveCsvFeedback.isNullOrBlank()) {
                     item(key = "csv_export_feedback") {
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.secondaryContainer,
                             modifier =
                                 Modifier
@@ -954,7 +953,7 @@ private fun LockedPassbookCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
@@ -1001,7 +1000,7 @@ private fun LockedPassbookCard(
 
             if (!authFeedbackMessage.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier =
                         Modifier
@@ -1158,7 +1157,7 @@ private fun NetSpendHeroCard(
     onOpenBudgetEditor: () -> Unit = {},
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
@@ -1219,7 +1218,7 @@ private fun NetSpendHeroCard(
                         Modifier
                             .fillMaxWidth()
                             .height(7.dp)
-                            .clip(RoundedCornerShape(50))
+                            .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceContainer)
                             .semantics(mergeDescendants = true) {
                                 contentDescription = breakdownDescription
@@ -1300,7 +1299,7 @@ private fun UpcomingAutoPayBanner(
     if (displayedNotices.isEmpty()) return
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.tertiaryContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
         modifier =
@@ -1528,7 +1527,7 @@ fun StateBadgePill(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(50),
+        shape = CircleShape,
         color = backgroundColor,
         modifier = modifier,
     ) {
@@ -1623,47 +1622,56 @@ private fun TransactionDetailOverlay(
 
             if (manualCashExpense != null) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
+                    FlowRow(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = stringResource(R.string.passbook_detail_cash_entry_header),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.padding(end = 8.dp),
                         )
-                        if (onEditManualCash != null) {
-                            TextButton(
-                                onClick = onEditManualCash,
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("detail_edit_cash_button"),
+                        if (onEditManualCash != null || onDeleteManualCash != null) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                itemVerticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(stringResource(R.string.passbook_detail_edit_cash_button))
-                            }
-                        }
-                        if (onDeleteManualCash != null) {
-                            TextButton(
-                                onClick = onDeleteManualCash,
-                                modifier =
-                                    Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("detail_delete_cash_button"),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.passbook_detail_delete_cash_button),
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                                if (onEditManualCash != null) {
+                                    TextButton(
+                                        onClick = onEditManualCash,
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("detail_edit_cash_button"),
+                                    ) {
+                                        Text(stringResource(R.string.passbook_detail_edit_cash_button))
+                                    }
+                                }
+                                if (onDeleteManualCash != null) {
+                                    TextButton(
+                                        onClick = onDeleteManualCash,
+                                        modifier =
+                                            Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("detail_delete_cash_button"),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.passbook_detail_delete_cash_button),
+                                            color = MaterialTheme.colorScheme.error,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1673,7 +1681,7 @@ private fun TransactionDetailOverlay(
             // Source SMS preview & link
             if (sourceSms != null) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier.fillMaxWidth(),
                 ) {

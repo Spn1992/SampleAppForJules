@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,7 +57,7 @@ internal fun PassbookCategorySpendBreakdownCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
@@ -117,7 +116,7 @@ private fun CategoryBreakdownRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(MaterialTheme.shapes.small)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(vertical = 4.dp)
                 .testTag(PassbookAnalyticsTestTags.categoryRow(item.category))
@@ -164,7 +163,7 @@ internal fun PassbookTopMerchantsCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =
@@ -275,7 +274,7 @@ internal fun PassbookSpendTrendsCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
         modifier =

@@ -16,7 +16,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
@@ -53,6 +53,7 @@ import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -149,7 +150,7 @@ private fun PassbookActivityFiltersBar(
             placeholder = stringResource(R.string.passbook_search_placeholder),
             clearButtonContentDescription = stringResource(R.string.passbook_search_clear_cd),
             clearButtonTestTag = "passbook_search_clear_btn",
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -307,7 +308,7 @@ private fun SettledActivityEmptyCard(
     onClearAllFilters: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier =
@@ -362,9 +363,9 @@ private fun SettledActivityRowSurface(
     val isLast = index == totalCount - 1
     val rowShape =
         when {
-            isFirst && isLast -> RoundedCornerShape(12.dp)
-            isFirst -> RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
-            isLast -> RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+            isFirst && isLast -> MaterialTheme.shapes.medium
+            isFirst -> MaterialTheme.shapes.medium.topOnly()
+            isLast -> MaterialTheme.shapes.medium.copy(topStart = ZeroCornerSize, topEnd = ZeroCornerSize)
             else -> RectangleShape
         }
     val borderColor = MaterialTheme.colorScheme.outline
