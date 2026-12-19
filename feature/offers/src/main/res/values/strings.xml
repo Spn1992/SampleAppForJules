@@ -75,7 +75,7 @@
     <string name="offers_error_mutation">Could not update offer status.</string>
     <string name="offers_detail_open_deal_link">Open deal link</string>
     <string name="offers_detail_copy_and_open_deal">Copy code &amp; open deal</string>
-    <string name="offers_detail_open_deal_cd">Open %1$s deal link after confirmation</string>
+    <string name="offers_detail_open_deal_cd">%1$s for %2$s after confirmation</string>
     <string name="offers_deal_link_confirm_title">Open external link?</string>
     <string name="offers_deal_link_confirm_body">Links from promotional SMS never open automatically. Review the full destination URL before continuing.</string>
     <string name="offers_deal_link_confirm_open">Open link</string>

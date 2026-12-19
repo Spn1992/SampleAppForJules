@@ -61,7 +61,7 @@ class WaveAk4OnboardingTest {
             }
         }
 
-        composeRule.onNodeWithText("Step 1 of 2").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 1 of 4").assertIsDisplayed()
     }
 
     @Test
@@ -87,6 +87,6 @@ class WaveAk4OnboardingTest {
             }
         }
 
-        composeRule.onNodeWithText("Optional · Contacts").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 3 of 4 · Optional").assertIsDisplayed()
     }
 }

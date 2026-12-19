@@ -139,10 +139,17 @@ class WaveEOnboardingContactsTest {
                 )
 
             assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
+            assertEquals(
+                OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(2, 4)),
+                vm.uiState.value.stepLabel,
+            )
 
             vm.onSkipNotificationsClicked()
             assertEquals(OnboardingStep.CONTACTS, vm.uiState.value.step)
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_optional_contacts), vm.uiState.value.stepLabel)
+            assertEquals(
+                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(3, 4)),
+                vm.uiState.value.stepLabel,
+            )
 
             vm.effects.test {
                 vm.onPrimaryContactsActionClicked()
@@ -154,7 +161,10 @@ class WaveEOnboardingContactsTest {
 
             assertEquals(1, contacts.clearCacheCount)
             assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
-            assertEquals(OnboardingUiText.Resource(R.string.onboarding_step_optional_restore), vm.uiState.value.stepLabel)
+            assertEquals(
+                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(4, 4)),
+                vm.uiState.value.stepLabel,
+            )
             assertEquals(0, store.completedCount)
 
             vm.onSkipBackupRestoreClicked()
@@ -212,5 +222,85 @@ class WaveEOnboardingContactsTest {
             vm.onSkipBackupRestoreClicked()
             assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
             assertEquals(1, store.completedCount)
+        }
+
+    @Test
+    fun `back navigation moves from backup restore to contacts and from contacts to notifications`() =
+        runTest {
+            val store = FakeOnboardingStore()
+            val contacts = FakeContactsResolver(permissionGranted = false)
+            val vm =
+                OnboardingViewModel(
+                    installSourceDetector = FakeInstallSourceDetector(),
+                    smsRoleController = FakeRoleController(roleHeld = true, notifGranted = false),
+                    onboardingStateStore = store,
+                    backgroundInboxSorter = FakeInboxSorter(),
+                    contactsResolver = contacts,
+                )
+
+            vm.onSkipNotificationsClicked()
+            assertEquals(OnboardingStep.CONTACTS, vm.uiState.value.step)
+
+            vm.onSkipContactsClicked()
+            assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
+
+            // Contacts was skipped (not granted), so back returns to CONTACTS
+            vm.onBackFromBackupRestoreClicked()
+            assertEquals(OnboardingStep.CONTACTS, vm.uiState.value.step)
+
+            // Back from CONTACTS returns to NOTIFICATIONS
+            vm.onBackFromContactsClicked()
+            assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
+        }
+
+    @Test
+    fun `back from backup restore returns to notifications when contacts were already granted`() =
+        runTest {
+            val store = FakeOnboardingStore()
+            val contacts = FakeContactsResolver(permissionGranted = false)
+            val vm =
+                OnboardingViewModel(
+                    installSourceDetector = FakeInstallSourceDetector(),
+                    smsRoleController = FakeRoleController(roleHeld = true, notifGranted = false),
+                    onboardingStateStore = store,
+                    backgroundInboxSorter = FakeInboxSorter(),
+                    contactsResolver = contacts,
+                )
+
+            vm.onSkipNotificationsClicked()
+            contacts.permissionGranted = true
+            vm.onContactsPermissionResult(granted = true)
+            assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
+
+            // Contacts is now granted, so back skips CONTACTS and returns to NOTIFICATIONS
+            vm.onBackFromBackupRestoreClicked()
+            assertEquals(OnboardingStep.NOTIFICATIONS, vm.uiState.value.step)
+        }
+
+    @Test
+    fun `fast exit from contacts step skips backup restore and completes onboarding`() =
+        runTest {
+            val store = FakeOnboardingStore()
+            val contacts = FakeContactsResolver(permissionGranted = false)
+            val sorter = FakeInboxSorter()
+            val vm =
+                OnboardingViewModel(
+                    installSourceDetector = FakeInstallSourceDetector(),
+                    smsRoleController = FakeRoleController(roleHeld = true, notifGranted = false),
+                    onboardingStateStore = store,
+                    backgroundInboxSorter = sorter,
+                    contactsResolver = contacts,
+                )
+
+            vm.onSkipNotificationsClicked()
+            assertEquals(OnboardingStep.CONTACTS, vm.uiState.value.step)
+
+            vm.effects.test {
+                vm.onSkipToInboxClicked()
+                assertEquals(OnboardingEffect.NavigateToInbox, awaitItem())
+            }
+            assertEquals(OnboardingStep.COMPLETED, vm.uiState.value.step)
+            assertEquals(1, store.completedCount)
+            assertEquals(1, sorter.refreshCount)
         }
 }

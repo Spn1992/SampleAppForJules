@@ -25,8 +25,9 @@
     <string name="onboarding_contacts_private_title">100% private &amp; on-device</string>
     <string name="onboarding_contacts_private_body">Contacts are read locally only to match numbers and never leave your phone.</string>
     <string name="onboarding_step_label_format">Step %1$d of %2$d</string>
-    <string name="onboarding_step_optional_contacts">Optional · Contacts</string>
-    <string name="onboarding_step_optional_restore">Optional · Restore</string>
+    <string name="onboarding_step_optional_label_format">Step %1$d of %2$d · Optional</string>
+    <string name="onboarding_skip_to_inbox_cta">Skip to inbox</string>
+    <string name="onboarding_backup_restore_skip_cta">Skip &amp; open inbox</string>
     <string name="onboarding_backup_restore_headline">Restore or import messages</string>
     <string name="onboarding_backup_restore_body">Bring over your existing message history before opening your inbox, or skip this step and import anytime from Settings.</string>
     <string name="onboarding_backup_restore_primary_cta">Restore or import messages</string>
