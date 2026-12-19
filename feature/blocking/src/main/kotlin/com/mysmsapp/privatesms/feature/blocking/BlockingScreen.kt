@@ -47,7 +47,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -91,8 +90,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -1244,30 +1243,19 @@ private fun AddBlockRuleOverlay(
                     )
                 }
             } else {
-                OutlinedTextField(
+                PrivateSmsLabeledTextField(
                     value = pattern,
                     onValueChange = onPatternChanged,
-                    label = {
-                        Text(
-                            stringResource(
-                                R.string.blocking_rule_value_label_format,
-                                stringResource(selectedKind.labelRes),
-                            ),
-                        )
-                    },
-                    placeholder = {
-                        selectedKind.placeholderRes?.let { Text(stringResource(it)) }
-                    },
-                    isError = errorText != null,
-                    supportingText = {
-                        val helperText = errorText ?: selectedKind.helperHintRes?.let { stringResource(it) }
-                        if (helperText != null) {
-                            Text(helperText)
-                        }
-                    },
+                    label =
+                        stringResource(
+                            R.string.blocking_rule_value_label_format,
+                            stringResource(selectedKind.labelRes),
+                        ),
+                    placeholder = selectedKind.placeholderRes?.let { stringResource(it) },
+                    supportingText = selectedKind.helperHintRes?.let { stringResource(it) },
+                    errorMessage = errorText,
+                    errorTestTag = "add_block_rule_error",
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -1368,39 +1356,35 @@ private fun Report1909ConfirmationOverlay(
             }
             val senderMissing = draft.senderAddress.isBlank()
             val excerptMissing = draft.messageExcerpt.isBlank()
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = draft.senderAddress,
                 onValueChange = onSenderChanged,
-                label = { Text(stringResource(R.string.blocking_report_1909_sender_label)) },
-                isError = senderMissing,
-                supportingText =
+                label = stringResource(R.string.blocking_report_1909_sender_label),
+                errorMessage =
                     if (senderMissing) {
-                        { Text(stringResource(R.string.blocking_report_1909_sender_required)) }
+                        stringResource(R.string.blocking_report_1909_sender_required)
                     } else {
                         null
                     },
+                errorTestTag = "report_1909_sender_error",
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .testTag("report_1909_sender_input"),
             )
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = draft.messageExcerpt,
                 onValueChange = onExcerptChanged,
-                label = { Text(stringResource(R.string.blocking_report_1909_excerpt_label)) },
-                isError = excerptMissing,
-                supportingText =
+                label = stringResource(R.string.blocking_report_1909_excerpt_label),
+                errorMessage =
                     if (excerptMissing) {
-                        { Text(stringResource(R.string.blocking_report_1909_excerpt_required)) }
+                        stringResource(R.string.blocking_report_1909_excerpt_required)
                     } else {
                         null
                     },
+                errorTestTag = "report_1909_excerpt_error",
                 maxLines = 3,
-                shape = RoundedCornerShape(12.dp),
-                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -1411,7 +1395,10 @@ private fun Report1909ConfirmationOverlay(
                     text = stringResource(R.string.blocking_report_1909_validation_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = colors.onSurfaceVariant,
-                    modifier = Modifier.testTag("report_1909_validation_hint"),
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("report_1909_validation_hint"),
                 )
             }
             FlowRow(

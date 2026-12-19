@@ -132,8 +132,6 @@ internal fun ReminderEditorBottomSheet(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
 @Composable
 internal fun ReminderEditorBottomSheet(
     sheetTitle: String,
@@ -145,11 +143,42 @@ internal fun ReminderEditorBottomSheet(
     onDismiss: () -> Unit,
     onSave: (String, ReminderType, Long, String?) -> Unit,
 ) {
+    ReminderEditorBottomSheet(
+        sheetTitle = sheetTitle,
+        initialTitle = initialTitle,
+        initialType = initialType,
+        initialEventEpochMillis = initialEventEpochMillis,
+        initialRecurrenceRule = initialRecurrenceRule,
+        initialAlertOffsetsMillis = listOf(0L),
+        nowProvider = nowProvider,
+        onDismiss = onDismiss,
+        onSave = { title, type, triggerMillis, recurrenceRule, _ ->
+            onSave(title, type, triggerMillis, recurrenceRule)
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
+@Composable
+internal fun ReminderEditorBottomSheet(
+    sheetTitle: String,
+    initialTitle: String,
+    initialType: ReminderType,
+    initialEventEpochMillis: Long? = null,
+    initialRecurrenceRule: String? = null,
+    initialAlertOffsetsMillis: List<Long> = listOf(0L),
+    nowProvider: () -> Long = System::currentTimeMillis,
+    onDismiss: () -> Unit,
+    onSave: (String, ReminderType, Long, String?, List<Long>) -> Unit,
+) {
     val hasExistingTimestamp = initialEventEpochMillis != null && initialEventEpochMillis > 0L
     val normalizedInitialRecurrence =
         remember(initialRecurrenceRule) { ReminderRecurrencePreset.normalizeRule(initialRecurrenceRule) }
     val initialRecurrencePreset =
         remember(normalizedInitialRecurrence) { ReminderRecurrencePreset.fromRecurrenceRule(normalizedInitialRecurrence) }
+    val normalizedInitialAlertsKey =
+        remember(initialAlertOffsetsMillis) { ReminderAlertOffsetMath.serializeOffsets(initialAlertOffsetsMillis) }
     val initialNowMillis = remember { nowProvider() }
     var validationNowMillis by remember { mutableLongStateOf(initialNowMillis) }
     val zone = remember { ZoneId.systemDefault() }
@@ -176,6 +205,9 @@ internal fun ReminderEditorBottomSheet(
     var selectedRecurrenceName by rememberSaveable(normalizedInitialRecurrence, initialEventEpochMillis) {
         mutableStateOf(initialRecurrencePreset?.name)
     }
+    var serializedAlertOffsets by rememberSaveable(normalizedInitialAlertsKey, initialEventEpochMillis) {
+        mutableStateOf(normalizedInitialAlertsKey)
+    }
     var customEpochDay by rememberSaveable(initialEventEpochMillis) {
         mutableLongStateOf(initialCustomZoned.toLocalDate().toEpochDay())
     }
@@ -183,6 +215,11 @@ internal fun ReminderEditorBottomSheet(
     var customMinute by rememberSaveable(initialEventEpochMillis) { mutableIntStateOf(initialCustomZoned.minute) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+
+    val selectedAlertOffsetsMillis =
+        remember(serializedAlertOffsets) {
+            ReminderAlertOffsetMath.deserializeOffsets(serializedAlertOffsets)
+        }
 
     val selectedType = runCatching { ReminderType.valueOf(selectedTypeName) }.getOrDefault(ReminderType.CUSTOM)
     val selectedPreset =
@@ -218,13 +255,21 @@ internal fun ReminderEditorBottomSheet(
             nowMillis = effectiveNowMillis,
             zone = zone,
         )
-    val isPreservingExistingTimestamp = selectedPreset == ReminderTimePreset.KEEP_CURRENT && hasExistingTimestamp
-    val isFutureTimestamp = triggerMillis > effectiveNowMillis
-    val isTimestampValid = isPreservingExistingTimestamp || isFutureTimestamp
-    val formattedTrigger =
-        remember(triggerMillis, zone) {
-            formatReminderTriggerTimestamp(triggerMillis, zone)
+    val resolvedAlertTriggers =
+        remember(triggerMillis, selectedAlertOffsetsMillis) {
+            ReminderAlertOffsetMath.computeTriggerEpochMillisList(triggerMillis, selectedAlertOffsetsMillis)
         }
+    val upcomingAlertTriggers =
+        remember(resolvedAlertTriggers, effectiveNowMillis) {
+            resolvedAlertTriggers.filter { it > effectiveNowMillis }
+        }
+    val pastAlertCount = resolvedAlertTriggers.size - upcomingAlertTriggers.size
+    val hasFutureAlertTrigger = upcomingAlertTriggers.isNotEmpty()
+    val isPreservingExistingTimestamp = selectedPreset == ReminderTimePreset.KEEP_CURRENT && hasExistingTimestamp
+    val alertsUnchanged = serializedAlertOffsets == normalizedInitialAlertsKey
+    val isTimestampValid =
+        (isPreservingExistingTimestamp && alertsUnchanged) ||
+            (triggerMillis > effectiveNowMillis && hasFutureAlertTrigger)
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -298,8 +343,57 @@ internal fun ReminderEditorBottomSheet(
                 onSelectPreset = { selectedRecurrenceName = it.name },
             )
 
+            ReminderAlertOffsetsSection(
+                selectedOffsetsMillis = selectedAlertOffsetsMillis,
+                onToggleOffset = { offsetMillis ->
+                    val current = ReminderAlertOffsetMath.deserializeOffsets(serializedAlertOffsets)
+                    val updated =
+                        if (offsetMillis in current) {
+                            if (current.size > 1) current - offsetMillis else current
+                        } else {
+                            current + offsetMillis
+                        }
+                    serializedAlertOffsets = ReminderAlertOffsetMath.serializeOffsets(updated)
+                },
+                onAddCustomOffset = { customOffsetMillis ->
+                    val current = ReminderAlertOffsetMath.deserializeOffsets(serializedAlertOffsets)
+                    serializedAlertOffsets =
+                        ReminderAlertOffsetMath.serializeOffsets(current + customOffsetMillis)
+                },
+            )
+
+            val nextUpcomingAlertFormatted =
+                remember(upcomingAlertTriggers, zone) {
+                    upcomingAlertTriggers.firstOrNull()?.let { formatReminderTriggerTimestamp(it, zone) }
+                }
+            val previewText =
+                when {
+                    nextUpcomingAlertFormatted == null ->
+                        stringResource(R.string.reminder_sheet_all_alerts_past_preview)
+                    upcomingAlertTriggers.size > 1 && pastAlertCount > 0 ->
+                        stringResource(
+                            R.string.reminder_sheet_multi_upcoming_with_past_format,
+                            upcomingAlertTriggers.size,
+                            nextUpcomingAlertFormatted,
+                            pastAlertCount,
+                        )
+                    upcomingAlertTriggers.size > 1 ->
+                        stringResource(
+                            R.string.reminder_sheet_multi_alerts_format,
+                            upcomingAlertTriggers.size,
+                            nextUpcomingAlertFormatted,
+                        )
+                    pastAlertCount > 0 ->
+                        stringResource(
+                            R.string.reminder_sheet_single_upcoming_with_past_format,
+                            nextUpcomingAlertFormatted,
+                            pastAlertCount,
+                        )
+                    else ->
+                        stringResource(R.string.reminder_sheet_rings_at_format, nextUpcomingAlertFormatted)
+                }
             Text(
-                text = stringResource(R.string.reminder_sheet_rings_at_format, formattedTrigger),
+                text = previewText,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("new_reminder_trigger_preview"),
@@ -333,8 +427,22 @@ internal fun ReminderEditorBottomSheet(
                             nowMillis = saveNowMillis,
                             zone = zone,
                         )
-                    if (isPreservingExistingTimestamp || resolvedTriggerMillis > saveNowMillis) {
-                        onSave(titleInput.trim(), selectedType, resolvedTriggerMillis, resolvedRecurrenceRule)
+                    val preserveExisting = isPreservingExistingTimestamp && alertsUnchanged
+                    val saveAlertTriggers =
+                        ReminderAlertOffsetMath.computeTriggerEpochMillisList(
+                            eventEpochMillis = resolvedTriggerMillis,
+                            offsetsMillis = selectedAlertOffsetsMillis,
+                        )
+                    val hasFutureSaveTrigger =
+                        resolvedTriggerMillis > saveNowMillis && saveAlertTriggers.any { it > saveNowMillis }
+                    if (preserveExisting || hasFutureSaveTrigger) {
+                        onSave(
+                            titleInput.trim(),
+                            selectedType,
+                            resolvedTriggerMillis,
+                            resolvedRecurrenceRule,
+                            selectedAlertOffsetsMillis,
+                        )
                     }
                 },
                 enabled = isTimestampValid,

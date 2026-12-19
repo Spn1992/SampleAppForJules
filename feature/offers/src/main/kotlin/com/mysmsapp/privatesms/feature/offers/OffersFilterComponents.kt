@@ -186,19 +186,28 @@ internal fun OffersBrandFilterSheet(
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            BrandSheetOptionRow(
-                label = stringResource(R.string.offers_filter_all_brands),
-                selected = selectedBrand == null,
-                onClick = { onSelectBrand(null) },
-                testTag = OffersTestTags.brandFilterChip("all"),
-            )
-            brands.forEach { brand ->
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                        .testTag("offers_brand_filter_options_group"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 BrandSheetOptionRow(
-                    label = brand.displayName,
-                    selected = selectedBrand == brand.normalizedKey,
-                    onClick = { onSelectBrand(brand.normalizedKey) },
-                    testTag = OffersTestTags.brandFilterChip(brand.normalizedKey),
+                    label = stringResource(R.string.offers_filter_all_brands),
+                    selected = selectedBrand == null,
+                    onClick = { onSelectBrand(null) },
+                    testTag = OffersTestTags.brandFilterChip("all"),
                 )
+                brands.forEach { brand ->
+                    BrandSheetOptionRow(
+                        label = brand.displayName,
+                        selected = selectedBrand == brand.normalizedKey,
+                        onClick = { onSelectBrand(brand.normalizedKey) },
+                        testTag = OffersTestTags.brandFilterChip(brand.normalizedKey),
+                    )
+                }
             }
         }
     }

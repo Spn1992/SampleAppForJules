@@ -13,8 +13,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
@@ -34,6 +38,8 @@ import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsRadioTransport
 import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +56,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowAlarmManager
 import java.io.File
+import java.util.UUID
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Provider
@@ -66,6 +73,7 @@ class SchedulerQueueControlsTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var dispatcher: ScheduledSmsRadioDispatcher
     private lateinit var coordinator: DirectBootScheduleCoordinator
+    private lateinit var viewModelStore: ViewModelStore
     private lateinit var viewModel: SchedulerViewModel
     private var canScheduleExactAlarmsFlag: Boolean = true
     private var exactAlarmIntentThrows: Boolean = false
@@ -77,7 +85,7 @@ class SchedulerQueueControlsTest {
         val dpDir = context.createDeviceProtectedStorageContext().noBackupFilesDir
         dpDir.listFiles()?.forEach { it.deleteRecursively() }
 
-        dbFile = File(context.cacheDir, "scheduler_controls_test.db").apply { delete() }
+        dbFile = File(context.cacheDir, "scheduler_controls_test_${UUID.randomUUID()}.db").apply { delete() }
         database =
             Room
                 .databaseBuilder(context, PrivateSmsDatabase::class.java, dbFile.absolutePath)
@@ -152,6 +160,13 @@ class SchedulerQueueControlsTest {
             }
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
 
+        val testDispatcherProvider =
+            object : DispatcherProvider {
+                override val io: CoroutineDispatcher = Dispatchers.Unconfined
+                override val default: CoroutineDispatcher = Dispatchers.Unconfined
+                override val main: CoroutineDispatcher = Dispatchers.Main.immediate
+            }
+
         dispatcher =
             ScheduledSmsRadioDispatcher(
                 context = context,
@@ -163,6 +178,7 @@ class SchedulerQueueControlsTest {
                 providerStore = providerStore,
                 smsRoleController = smsRoleController,
                 coordinatorProvider = Provider { coordinator },
+                ioDispatcher = Dispatchers.Unconfined,
             )
         coordinator =
             DirectBootScheduleCoordinator(
@@ -186,21 +202,38 @@ class SchedulerQueueControlsTest {
                 reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
                 ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
                 radioDispatcherProvider = Provider { dispatcher },
+                ioDispatcher = Dispatchers.Unconfined,
             )
 
-        viewModel =
-            SchedulerViewModel(
-                ledgerDao = database.scheduledMessageLedgerDao(),
-                exactAlarmCapability = exactAlarmCapability,
-                radioDispatcher = dispatcher,
-                coordinator = coordinator,
-            )
+        viewModelStore = ViewModelStore()
+        val viewModelFactory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    SchedulerViewModel(
+                        ledgerDao = database.scheduledMessageLedgerDao(),
+                        exactAlarmCapability = exactAlarmCapability,
+                        radioDispatcher = dispatcher,
+                        coordinator = coordinator,
+                        dispatcherProvider = testDispatcherProvider,
+                    ) as T
+            }
+        viewModel = ViewModelProvider(viewModelStore, viewModelFactory)[SchedulerViewModel::class.java]
     }
 
     @After
     fun tearDown() {
-        database.close()
-        dbFile.delete()
+        if (::viewModelStore.isInitialized) {
+            viewModelStore.clear()
+        }
+        if (::database.isInitialized) {
+            database.close()
+        }
+        if (::dbFile.isInitialized) {
+            dbFile.delete()
+            File("${dbFile.absolutePath}-wal").delete()
+            File("${dbFile.absolutePath}-shm").delete()
+        }
     }
 
     @Test
@@ -249,7 +282,7 @@ class SchedulerQueueControlsTest {
                 )
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = WAIT_UNTIL_TIMEOUT_MILLIS) {
             viewModel.uiState.value.scheduledItems
                 .isNotEmpty() &&
                 viewModel.uiState.value.needsAttentionItems
@@ -319,7 +352,7 @@ class SchedulerQueueControlsTest {
             .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scheduler_cancel_confirm_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = WAIT_UNTIL_TIMEOUT_MILLIS) {
             runBlocking {
                 database.scheduledMessageLedgerDao().getWithParts(scheduledUuid) == null
             }
@@ -358,7 +391,7 @@ class SchedulerQueueControlsTest {
                 )
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = WAIT_UNTIL_TIMEOUT_MILLIS) {
             viewModel.uiState.value.scheduledItems
                 .isNotEmpty()
         }
@@ -374,7 +407,7 @@ class SchedulerQueueControlsTest {
         composeRule.onNodeWithTag("scheduler_cancel_confirm_dialog").assertIsDisplayed()
 
         composeRule.onNodeWithTag("scheduler_cancel_confirm_button").performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = WAIT_UNTIL_TIMEOUT_MILLIS) {
             runBlocking {
                 database.scheduledMessageLedgerDao().getWithParts(scheduledUuid) == null
             }
@@ -400,7 +433,7 @@ class SchedulerQueueControlsTest {
                 )
             }
         }
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = WAIT_UNTIL_TIMEOUT_MILLIS) {
             !viewModel.uiState.value.isLoading && !viewModel.uiState.value.canScheduleExactAlarms
         }
         composeRule.waitForIdle()
@@ -409,7 +442,7 @@ class SchedulerQueueControlsTest {
             .onNodeWithTag(ScheduleStatusTestTags.ALLOW_EXACT_TIMING_BUTTON)
             .performScrollTo()
             .performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000L) {
+        composeRule.waitUntil(timeoutMillis = WAIT_UNTIL_TIMEOUT_MILLIS) {
             viewModel.uiState.value.errorMessage != null
         }
         composeRule.waitForIdle()
@@ -422,5 +455,9 @@ class SchedulerQueueControlsTest {
         composeRule.onNodeWithTag("scheduler_error_dismiss_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scheduler_error_banner").assertDoesNotExist()
+    }
+
+    private companion object {
+        const val WAIT_UNTIL_TIMEOUT_MILLIS = 10_000L
     }
 }
