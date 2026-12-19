@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Replay
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Train
 import androidx.compose.material3.Button
@@ -61,6 +62,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -106,6 +108,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessage
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
@@ -143,6 +146,14 @@ object RemindersTestTags {
     const val DELETE_CONFIRM_DIALOG = "reminders_delete_confirm_dialog"
     const val DELETE_CONFIRM_BUTTON = "reminders_delete_confirm_button"
     const val DELETE_DISMISS_BUTTON = "reminders_delete_dismiss_button"
+    const val SEARCH_INPUT = "reminders_search_input"
+    const val SEARCH_CLEAR_BUTTON = "reminders_search_clear_button"
+    const val SEARCH_EMPTY_STATE = "reminders_search_empty_state"
+    const val SEARCH_EMPTY_CLEAR_BUTTON = "reminders_search_empty_clear_button"
+    const val CLEAR_COMPLETED_BUTTON = "reminders_clear_completed_button"
+    const val CLEAR_COMPLETED_CONFIRM_DIALOG = "reminders_clear_completed_confirm_dialog"
+    const val CLEAR_COMPLETED_CONFIRM_BUTTON = "reminders_clear_completed_confirm_button"
+    const val CLEAR_COMPLETED_DISMISS_BUTTON = "reminders_clear_completed_dismiss_button"
 
     fun copyPnrButton(reminderId: String): String = "reminder_copy_pnr_$reminderId"
 }
@@ -218,6 +229,8 @@ data class RemindersUiState(
     val isDirectBootReady: Boolean = true,
     val armedDirectBootCount: Int = 0,
     val isFinanceLocked: Boolean = false,
+    val searchQuery: String = "",
+    val isClearingCompleted: Boolean = false,
     val autoPayNotices: List<SmartReminderItem> = emptyList(),
     val suggestedReminders: List<ReminderCardUiModel> = emptyList(),
     val activeReminders: List<ReminderCardUiModel> = emptyList(),
@@ -435,6 +448,8 @@ fun RemindersRoute(
         onReopenReminderClick = viewModel::onReopenReminder,
         onRestoreSuggestedReminderClick = viewModel::onRestoreSuggestedReminder,
         onDeleteReminderClick = viewModel::onDeleteReminder,
+        onSearchQueryChange = viewModel::onSearchQueryChange,
+        onClearCompletedRemindersClick = viewModel::onClearCompletedReminders,
         onRetryErrorClick = viewModel::onRetryLastError,
         onDismissErrorClick = viewModel::onDismissError,
         onUnlockFinanceClick = onUnlockFinanceClick,
@@ -484,11 +499,14 @@ fun RemindersScreen(
     onCancelStagedReminderCompletionClick: ((String) -> Unit)? = null,
     onCommitStagedReminderCompletionClick: ((String) -> Unit)? = null,
     onCopyPnrClick: ((String) -> Unit)? = null,
+    onSearchQueryChange: (String) -> Unit = {},
+    onClearCompletedRemindersClick: () -> Unit = {},
 ) {
     var showCreateSheet by rememberSaveable { mutableStateOf(false) }
     var editingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
     var snoozingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingReminderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showClearCompletedDialog by rememberSaveable { mutableStateOf(false) }
     var selectedFilterName by rememberSaveable { mutableStateOf(ReminderFilterCategory.ALL.name) }
     var showAutoPayRecoveryGuidance by rememberSaveable { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
@@ -513,6 +531,8 @@ fun RemindersScreen(
         }
 
     val isCompletedFilter = selectedFilter == ReminderFilterCategory.COMPLETED
+    val trimmedSearchQuery = state.searchQuery.trim()
+    val hasActiveSearchQuery = trimmedSearchQuery.isNotEmpty()
     val filteredSuggested =
         remember(state.suggestedReminders, selectedFilter) {
             state.suggestedReminders.filter { selectedFilter.matchesReminderType(it.reminderType) }
@@ -522,7 +542,7 @@ fun RemindersScreen(
             state.activeReminders.filter { selectedFilter.matchesReminderType(it.reminderType) }
         }
     val visibleNeedsAttention =
-        if (selectedFilter == ReminderFilterCategory.ALL) {
+        if (selectedFilter == ReminderFilterCategory.ALL && !hasActiveSearchQuery) {
             state.needsAttentionMessages
         } else {
             emptyList()
@@ -556,6 +576,9 @@ fun RemindersScreen(
     val emptyCompletedBody = stringResource(R.string.reminders_empty_completed_body)
     val emptyUpcomingTitle = stringResource(R.string.reminders_empty_upcoming_title)
     val emptyUpcomingBody = stringResource(R.string.reminders_empty_upcoming_body)
+    val searchEmptyTitle = stringResource(R.string.reminders_search_empty_title)
+    val searchEmptyBody = stringResource(R.string.reminders_search_empty_body, trimmedSearchQuery)
+    val searchClearActionLabel = stringResource(R.string.reminders_search_clear_action)
     val errorStateTitle = stringResource(R.string.reminders_error_state_title)
     val defaultLoadErrorMessage = stringResource(R.string.reminders_error_load)
     val errorRetryLabel = stringResource(R.string.reminders_error_retry_action)
@@ -611,14 +634,22 @@ fun RemindersScreen(
                     Modifier
                         .fillMaxSize()
                         .padding(innerPadding),
-                contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 92.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 92.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item(key = "reminders_filter_chips") {
-                    ReminderCategoryFilterRow(
-                        selectedFilter = selectedFilter,
-                        onSelectFilter = { selectedFilterName = it.name },
-                    )
+                item(key = "reminders_search_and_filters") {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        RemindersSearchBar(
+                            query = state.searchQuery,
+                            onQueryChange = onSearchQueryChange,
+                        )
+                        ReminderCategoryFilterRow(
+                            selectedFilter = selectedFilter,
+                            onSelectFilter = { selectedFilterName = it.name },
+                        )
+                    }
                 }
 
                 if (hasErrorMessage && !showFullErrorState) {
@@ -802,15 +833,32 @@ fun RemindersScreen(
 
                 if (isCompletedFilter && state.completedReminders.isNotEmpty()) {
                     item(key = "completed_reminders_header") {
-                        Text(
-                            text = completedHeader,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .semantics { heading() }
-                                    .testTag(RemindersTestTags.COMPLETED_SECTION_HEADER),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = completedHeader,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .semantics { heading() }
+                                        .testTag(RemindersTestTags.COMPLETED_SECTION_HEADER),
+                            )
+                            TextButton(
+                                onClick = { showClearCompletedDialog = true },
+                                enabled = !state.isClearingCompleted,
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(RemindersTestTags.CLEAR_COMPLETED_BUTTON),
+                            ) {
+                                Text(text = stringResource(R.string.reminders_clear_completed_action))
+                            }
+                        }
                     }
                     items(
                         items = state.completedReminders,
@@ -883,10 +931,28 @@ fun RemindersScreen(
                         )
                     }
                 } else if (!hasErrorMessage) {
+                    val showSearchEmptyState =
+                        hasActiveSearchQuery &&
+                            !state.isLoading &&
+                            if (isCompletedFilter) {
+                                state.completedReminders.isEmpty()
+                            } else {
+                                shouldShowEmptyRemindersState(
+                                    isLoading = state.isLoading,
+                                    filteredActive = filteredActive,
+                                    filteredSuggested = filteredSuggested,
+                                    needsAttention = visibleNeedsAttention,
+                                    visibleAutoPay = visibleAutoPay,
+                                )
+                            }
                     val showCompletedEmptyState =
-                        isCompletedFilter && !state.isLoading && state.completedReminders.isEmpty()
+                        !hasActiveSearchQuery &&
+                            isCompletedFilter &&
+                            !state.isLoading &&
+                            state.completedReminders.isEmpty()
                     val showUpcomingEmptyState =
-                        !isCompletedFilter &&
+                        !hasActiveSearchQuery &&
+                            !isCompletedFilter &&
                             !showLockedAutoPayNotice &&
                             shouldShowEmptyRemindersState(
                                 isLoading = state.isLoading,
@@ -895,7 +961,25 @@ fun RemindersScreen(
                                 needsAttention = visibleNeedsAttention,
                                 visibleAutoPay = visibleAutoPay,
                             )
-                    if (showCompletedEmptyState) {
+                    if (showSearchEmptyState) {
+                        item(key = "empty_search_reminders_card") {
+                            AccessibleStatePlaceholder(
+                                kind = AccessibleStatePlaceholderKind.Empty,
+                                title = searchEmptyTitle,
+                                message = searchEmptyBody,
+                                icon = Icons.Outlined.SearchOff,
+                                titleIsHeading = true,
+                                actionLabel = searchClearActionLabel,
+                                onActionClick = { onSearchQueryChange("") },
+                                actionTestTag = RemindersTestTags.SEARCH_EMPTY_CLEAR_BUTTON,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp)
+                                        .testTag(RemindersTestTags.SEARCH_EMPTY_STATE),
+                            )
+                        }
+                    } else if (showCompletedEmptyState) {
                         scheduleEmptyStateItem(
                             key = "empty_completed_reminders_card",
                             title = emptyCompletedTitle,
@@ -1001,6 +1085,30 @@ fun RemindersScreen(
             )
         }
 
+        if (showClearCompletedDialog && state.completedReminders.isNotEmpty()) {
+            val completedCount = state.completedReminders.size
+            DestructiveActionConfirmDialog(
+                title = stringResource(R.string.reminders_clear_completed_confirm_title),
+                impactSummary = stringResource(R.string.reminders_clear_completed_confirm_body, completedCount),
+                confirmLabel = stringResource(R.string.reminders_clear_completed_confirm_cta),
+                cancelLabel = stringResource(R.string.reminders_clear_completed_cancel_cta),
+                dialogTestTag = RemindersTestTags.CLEAR_COMPLETED_CONFIRM_DIALOG,
+                confirmTestTag = RemindersTestTags.CLEAR_COMPLETED_CONFIRM_BUTTON,
+                dismissTestTag = RemindersTestTags.CLEAR_COMPLETED_DISMISS_BUTTON,
+                onDismiss = { showClearCompletedDialog = false },
+                onConfirm = {
+                    showClearCompletedDialog = false
+                    onClearCompletedRemindersClick()
+                    coroutineScope.launch {
+                        snackbarHostState.showSnackbar(
+                            message = resources.getString(R.string.reminders_cleared_completed_snackbar, completedCount),
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                },
+            )
+        }
+
         snoozingReminder?.let { target ->
             SnoozeDurationBottomSheet(
                 reminderTitle = target.title,
@@ -1037,6 +1145,37 @@ fun RemindersScreen(
             )
         }
     }
+}
+
+@Composable
+private fun RemindersSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    PrivateSmsSearchField(
+        value = query,
+        onValueChange = onQueryChange,
+        label = stringResource(R.string.reminders_search_label),
+        placeholder = stringResource(R.string.reminders_search_placeholder),
+        clearButtonContentDescription = stringResource(R.string.reminders_search_clear_cd),
+        clearButtonTestTag = RemindersTestTags.SEARCH_CLEAR_BUTTON,
+        onClear = { onQueryChange("") },
+        shape = CircleShape,
+        colors =
+            OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                unfocusedBorderColor = extendedColors.controlBorder,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+            ),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp)
+                .testTag(RemindersTestTags.SEARCH_INPUT),
+    )
 }
 
 @Composable

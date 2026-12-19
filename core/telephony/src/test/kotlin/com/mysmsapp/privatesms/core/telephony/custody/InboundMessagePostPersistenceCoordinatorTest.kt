@@ -8,9 +8,15 @@ import android.os.Build
 import android.provider.Telephony
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
@@ -177,6 +183,166 @@ class InboundMessagePostPersistenceCoordinatorTest {
             val mmsTriage = database.threadTriageStateDao().getByThreadKey("thread:89")
             assertTrue(smsTriage != null && smsTriage.isArchived && smsTriage.isMuted)
             assertTrue(mmsTriage != null && mmsTriage.isArchived && mmsTriage.isMuted)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `inbound SMS and MMS skip quarantine for vaulted threads and tombstones while quarantining others`() =
+        runTest {
+            val now = 1_750_000_050_000L
+            val vaultDao = database.vaultTrashDao()
+            vaultDao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 501L,
+                    normalizedAddressKey = "+919800005010",
+                    lockedAtMillis = now,
+                ),
+            )
+            vaultDao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 502L,
+                    normalizedAddressKey = "+919800005020",
+                    lockedAtMillis = now,
+                ),
+            )
+            val tombstonedSmsMetaId =
+                vaultDao.insertMessageMeta(
+                    MessageMetaEntity(
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 903L,
+                        threadId = 503L,
+                        address = "+919800005030",
+                        displayTitle = "Tombstoned",
+                        timestampMillis = now,
+                        isRead = false,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        previewSummary = "Secret",
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                    ),
+                )
+            vaultDao.upsertSuppressionTombstone(
+                SuppressionTombstoneEntity(
+                    messageMetaId = tombstonedSmsMetaId,
+                    protocol = MessageProtocol.SMS,
+                    suppressedProviderId = 903L,
+                    suppressedProviderUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 903L).toString(),
+                    envelopeFingerprint = "fp-903",
+                    ownershipState = MessageStorageState.VAULT_OWNED,
+                    createdAtMillis = now,
+                ),
+            )
+
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
+            val privacyFilter = MessageNotificationPrivacyFilter(vaultDao)
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationPrivacyFilter = privacyFilter,
+                    contactsResolver = ConfigurableContactsResolver(hasPermission = { true }),
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(quarantineUnknownSendersEnabled = true),
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    trustedSenderDao = database.trustedSenderDao(),
+                    vaultTrashDao = vaultDao,
+                    isUserUnlocked = { true },
+                )
+
+            // Vaulted SMS thread
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 901L),
+                    sender = "+919800005010",
+                    body = "Vaulted secret SMS body",
+                    subId = 1,
+                    threadId = 501L,
+                    receivedAtEpochMs = now + 1_000L,
+                ),
+            )
+            // Vaulted MMS thread (matched via normalized sender even with different threadId)
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 902L),
+                    senderAddress = "+91 98000 05020",
+                    subject = "Vaulted secret MMS",
+                    previewText = "Vaulted secret MMS body",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 999L,
+                    receivedAtEpochMs = now + 2_000L,
+                ),
+            )
+            // Tombstoned SMS
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 903L),
+                    sender = "+919800005030",
+                    body = "Auto-vaulted tombstoned SMS",
+                    subId = 1,
+                    threadId = 503L,
+                    receivedAtEpochMs = now + 3_000L,
+                ),
+            )
+            // Non-vaulted unknown sender SMS must still quarantine
+            coordinator.processInboundSms(
+                InboundSmsPostPersistenceRequest(
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 904L),
+                    sender = "+919800005040",
+                    body = "Normal unknown SMS",
+                    subId = 1,
+                    threadId = 504L,
+                    receivedAtEpochMs = now + 4_000L,
+                ),
+            )
+
+            assertTrue(dispatcher.smsCalls.isEmpty())
+            assertTrue(dispatcher.mmsCalls.isEmpty())
+            assertNull("Vaulted SMS must not be written to sms_message_meta", database.passbookDao().getSmsById("sms:901"))
+            assertNull("Vaulted MMS must not be written to sms_message_meta", database.passbookDao().getSmsById("mms:902"))
+            assertNull("Tombstoned SMS must not be written to sms_message_meta", database.passbookDao().getSmsById("sms:903"))
+            assertNull(
+                "Vaulted SMS thread must not be written to thread_triage_state",
+                database.threadTriageStateDao().getByThreadKey("thread:501"),
+            )
+            assertNull(
+                "Vaulted MMS thread must not be written to thread_triage_state",
+                database.threadTriageStateDao().getByThreadKey("thread:999"),
+            )
+            assertNull(
+                "Tombstoned SMS thread must not be written to thread_triage_state",
+                database.threadTriageStateDao().getByThreadKey("thread:503"),
+            )
+
+            assertNotNull("Non-vaulted unknown sender must still quarantine", database.passbookDao().getSmsById("sms:904"))
+            val normalTriage = database.threadTriageStateDao().getByThreadKey("thread:504")
+            assertTrue(normalTriage != null && normalTriage.isArchived && normalTriage.isMuted)
+        }
+
+    @Test
+    fun `shouldQuarantineUnknownSenderSuspend fails closed when VaultTrashDao lookup throws`() =
+        runTest {
+            val failingVaultDao =
+                object : VaultTrashDao by database.vaultTrashDao() {
+                    override suspend fun getVaultedThread(threadId: Long): VaultedThreadEntity? = error("Simulated SQLCipher read failure")
+                }
+
+            val shouldQuarantine =
+                shouldQuarantineUnknownSenderSuspend(
+                    context = context,
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(quarantineUnknownSendersEnabled = true),
+                    contactsResolver = ConfigurableContactsResolver(hasPermission = { true }),
+                    senderAddress = "+919800007777",
+                    trustedSenderDaoProvider = { database.trustedSenderDao() },
+                    vaultTrashDaoProvider = { failingVaultDao },
+                    threadId = 777L,
+                    messageUri = ContentUris.withAppendedId(Telephony.Sms.Inbox.CONTENT_URI, 777L),
+                    isUserUnlocked = { true },
+                )
+
+            assertFalse("Lookup errors in VaultTrashDao must fail closed and skip quarantine", shouldQuarantine)
         }
 
     @Test

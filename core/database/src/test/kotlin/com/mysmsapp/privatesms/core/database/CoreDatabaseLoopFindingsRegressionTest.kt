@@ -2,6 +2,9 @@ package com.mysmsapp.privatesms.core.database
 
 import android.content.Context
 import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -235,5 +238,278 @@ class CoreDatabaseLoopFindingsRegressionTest {
                         ),
                 )
             assertEquals(SmsCategory.TRANSACTIONS, result["sms:1"]?.category)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `Wave T1 - observeRecentQuarantineCandidates hides VAULT_OWNED and TRASH_OWNED SMS and MMS tombstones`() =
+        runTest {
+            val now = 1_766_000_000_000L
+            val passbookDao = db.passbookDao()
+            val vaultDao = db.vaultTrashDao()
+
+            passbookDao.upsertSmsMessages(
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "sms:201",
+                        senderAddress = "+919800000201",
+                        previewBody = "Normal SMS preview",
+                        timestampEpochMillis = now + 1_000L,
+                        simSlot = 0,
+                        category = SmsCategory.GENERAL.name,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "sms:202",
+                        senderAddress = "+919800000202",
+                        previewBody = "Vaulted SMS secret",
+                        timestampEpochMillis = now + 2_000L,
+                        simSlot = 0,
+                        category = SmsCategory.GENERAL.name,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "mms:203",
+                        senderAddress = "+919800000203",
+                        previewBody = "Trashed MMS secret",
+                        timestampEpochMillis = now + 3_000L,
+                        simSlot = 0,
+                        category = SmsCategory.GENERAL.name,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                    SmsMessageMetaEntity(
+                        smsId = "mms:204",
+                        senderAddress = "+919800000204",
+                        previewBody = "Normal MMS preview",
+                        timestampEpochMillis = now + 4_000L,
+                        simSlot = 0,
+                        category = SmsCategory.GENERAL.name,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                ),
+            )
+
+            val vaultedMetaId =
+                vaultDao.insertMessageMeta(
+                    MessageMetaEntity(
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 202L,
+                        threadId = 20L,
+                        address = "+919800000202",
+                        displayTitle = "Vaulted",
+                        timestampMillis = now + 2_000L,
+                        isRead = true,
+                        storageState = MessageStorageState.VAULT_OWNED,
+                        previewSummary = "Vaulted SMS secret",
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                    ),
+                )
+            vaultDao.upsertSuppressionTombstone(
+                SuppressionTombstoneEntity(
+                    messageMetaId = vaultedMetaId,
+                    protocol = MessageProtocol.SMS,
+                    suppressedProviderId = 202L,
+                    suppressedProviderUri = "content://sms/202",
+                    envelopeFingerprint = "fp-202",
+                    ownershipState = MessageStorageState.VAULT_OWNED,
+                    createdAtMillis = now,
+                ),
+            )
+
+            val trashedMetaId =
+                vaultDao.insertMessageMeta(
+                    MessageMetaEntity(
+                        protocol = MessageProtocol.MMS,
+                        providerMessageId = 203L,
+                        threadId = 21L,
+                        address = "+919800000203",
+                        displayTitle = "Trashed",
+                        timestampMillis = now + 3_000L,
+                        isRead = true,
+                        storageState = MessageStorageState.TRASH_OWNED,
+                        previewSummary = "Trashed MMS secret",
+                        createdAtMillis = now,
+                        updatedAtMillis = now,
+                    ),
+                )
+            vaultDao.upsertSuppressionTombstone(
+                SuppressionTombstoneEntity(
+                    messageMetaId = trashedMetaId,
+                    protocol = MessageProtocol.MMS,
+                    suppressedProviderId = 203L,
+                    suppressedProviderUri = "content://mms/203",
+                    envelopeFingerprint = "fp-203",
+                    ownershipState = MessageStorageState.TRASH_OWNED,
+                    createdAtMillis = now,
+                ),
+            )
+
+            val candidates = passbookDao.observeRecentQuarantineCandidates().first()
+            assertEquals(listOf("mms:204", "sms:201"), candidates.map { it.smsId })
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `Wave T1 - MIGRATION_20_21 adds nullable user_modified_at_epoch_millis defaulting existing rows to NULL`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val dbName = "migration_v20_to_v21_test.db"
+            context.deleteDatabase(dbName)
+            context.getDatabasePath(dbName).parentFile?.mkdirs()
+
+            val helper =
+                FrameworkSQLiteOpenHelperFactory().create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(dbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(20) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                    DatabaseMigrations.MIGRATION_6_7.migrate(db)
+                                    DatabaseMigrations.MIGRATION_7_8.migrate(db)
+                                    DatabaseMigrations.MIGRATION_8_9.migrate(db)
+                                    DatabaseMigrations.MIGRATION_9_10.migrate(db)
+                                    DatabaseMigrations.MIGRATION_10_11.migrate(db)
+                                    DatabaseMigrations.MIGRATION_11_12.migrate(db)
+                                    DatabaseMigrations.MIGRATION_12_13.migrate(db)
+                                    DatabaseMigrations.MIGRATION_13_14.migrate(db)
+                                    DatabaseMigrations.MIGRATION_14_15.migrate(db)
+                                    DatabaseMigrations.MIGRATION_15_16.migrate(db)
+                                    DatabaseMigrations.MIGRATION_16_17.migrate(db)
+                                    DatabaseMigrations.MIGRATION_17_18.migrate(db)
+                                    DatabaseMigrations.MIGRATION_18_19.migrate(db)
+                                    DatabaseMigrations.MIGRATION_19_20.migrate(db)
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `reminders` (
+                                            `reminder_id`, `source_message_id`, `reminder_type`, `title`,
+                                            `provider_name`, `event_epoch_millis`, `amount_paise`, `reference_code`,
+                                            `status`, `recurrence_rule`, `created_at_epoch_millis`, `updated_at_epoch_millis`
+                                        ) VALUES (
+                                            'rem-v20-preserved', 555, 'BILL', 'Legacy BESCOM Bill',
+                                            'BESCOM', 1766500000000, 184000, 'REF-20',
+                                            'ACTIVE', 'FREQ=MONTHLY', 1766000000000, 1766000000000
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, dbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                assertFalse("Destructive migration must stay disabled", DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+                val loaded = migratedDb.reminderScheduleDao().getReminderWithSchedules("rem-v20-preserved")
+                assertNotNull(loaded)
+                assertEquals("Legacy BESCOM Bill", loaded!!.reminder.title)
+                assertEquals("FREQ=MONTHLY", loaded.reminder.recurrenceRule)
+                assertNull(
+                    "Existing v20 rows must default user_modified_at_epoch_millis to NULL",
+                    loaded.reminder.userModifiedAtEpochMillis,
+                )
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(dbName)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `Wave T1 - dismissCompletedReminders atomically dismisses completed reminders and deletes their schedules`() =
+        runTest {
+            val now = 1_766_100_000_000L
+            val reminderDao = db.reminderScheduleDao()
+            val passbookDao = db.passbookDao()
+
+            passbookDao.upsertSmsMessages(
+                listOf(
+                    SmsMessageMetaEntity(
+                        smsId = "sms:701",
+                        senderAddress = "AD-BESCOM",
+                        previewBody = "Bill paid",
+                        timestampEpochMillis = now,
+                        simSlot = 0,
+                        category = SmsCategory.TRANSACTIONS.name,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                ),
+            )
+
+            listOf(
+                Triple("rem-completed-1", ReminderStatus.COMPLETED, 701L),
+                Triple("rem-completed-2", ReminderStatus.COMPLETED, null),
+                Triple("rem-active-1", ReminderStatus.ACTIVE, 702L),
+                Triple("rem-suggested-1", ReminderStatus.SUGGESTED, 703L),
+            ).forEach { (id, status, smsId) ->
+                reminderDao.upsertReminderWithSchedule(
+                    reminder =
+                        ReminderEntity(
+                            reminderId = id,
+                            sourceMessageId = smsId,
+                            reminderType = ReminderType.BILL.name,
+                            title = "Title $id",
+                            eventEpochMillis = now + 86_400_000L,
+                            status = status.name,
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        ),
+                    schedule =
+                        ReminderScheduleEntity(
+                            scheduleId = "sched-$id",
+                            reminderId = id,
+                            triggerEpochMillis = now + 3_600_000L,
+                            exactAlarmGranted = true,
+                            createdAtEpochMillis = now,
+                            updatedAtEpochMillis = now,
+                        ),
+                )
+            }
+
+            val dismissedCount = reminderDao.dismissCompletedReminders(updatedAtEpochMillis = now + 5_000L)
+            assertEquals(2, dismissedCount)
+
+            val c1 = reminderDao.getReminderWithSchedules("rem-completed-1")!!
+            val c2 = reminderDao.getReminderWithSchedules("rem-completed-2")!!
+            assertEquals(ReminderStatus.DISMISSED.name, c1.reminder.status)
+            assertEquals(ReminderStatus.DISMISSED.name, c2.reminder.status)
+            assertTrue(c1.schedules.isEmpty())
+            assertTrue(c2.schedules.isEmpty())
+
+            val active = reminderDao.getReminderWithSchedules("rem-active-1")!!
+            val suggested = reminderDao.getReminderWithSchedules("rem-suggested-1")!!
+            assertEquals(ReminderStatus.ACTIVE.name, active.reminder.status)
+            assertEquals(1, active.schedules.size)
+            assertEquals(ReminderStatus.SUGGESTED.name, suggested.reminder.status)
+            assertEquals(1, suggested.schedules.size)
+
+            // Golden Message Safety: source SMS row remains untouched
+            assertNotNull(passbookDao.getSmsById("sms:701"))
         }
 }

@@ -5,15 +5,21 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
+import com.mysmsapp.privatesms.core.database.SmartReminderEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
@@ -110,6 +116,199 @@ class RemindersFilteredQueryTest {
             )
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun remindersViewModel_searchQueryFiltersAcrossSectionsByTitleProviderReferenceAndAmount_whileRespectingFinanceLock() =
+        runBlocking {
+            val reminderDao = database.reminderScheduleDao()
+            reminderDao.upsertReminder(
+                ReminderEntity(
+                    reminderId = "rem-sug-indigo",
+                    reminderType = ReminderType.TRAVEL.name,
+                    title = "IndiGo 6E-204 · BLR to DEL",
+                    providerName = "IndiGo",
+                    referenceCode = "PNR 8421904412",
+                    eventEpochMillis = nowMillis + 7_200_000L,
+                    status = ReminderStatus.SUGGESTED.name,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+            reminderDao.upsertReminder(
+                ReminderEntity(
+                    reminderId = "rem-act-bescom",
+                    reminderType = ReminderType.BILL.name,
+                    title = "BESCOM Electricity Bill",
+                    providerName = "BESCOM",
+                    amountPaise = 184_000L,
+                    eventEpochMillis = nowMillis + 10_800_000L,
+                    status = ReminderStatus.ACTIVE.name,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+            reminderDao.upsertReminder(
+                ReminderEntity(
+                    reminderId = "rem-comp-airtel",
+                    reminderType = ReminderType.BILL.name,
+                    title = "Airtel Broadband Invoice",
+                    providerName = "Airtel",
+                    referenceCode = "INV-778899",
+                    amountPaise = 99_900L,
+                    eventEpochMillis = nowMillis - 3_600_000L,
+                    status = ReminderStatus.COMPLETED.name,
+                    createdAtEpochMillis = nowMillis - 7_200_000L,
+                    updatedAtEpochMillis = nowMillis - 3_600_000L,
+                ),
+            )
+            database.passbookDao().upsertReminders(
+                listOf(
+                    SmartReminderEntity(
+                        reminderId = "autopay_txn-autopay-1",
+                        sourceSmsId = "9001",
+                        linkedTransactionId = "txn-autopay-1",
+                        title = "Netflix AutoPay",
+                        provider = "HDFC Bank",
+                        amountPaise = 64_900L,
+                        dueAtEpochMillis = nowMillis + 86_400_000L,
+                        umnOrMandateRef = "UMN98765",
+                        accountLast4 = "4821",
+                        state = ReminderLifecycleState.ACTIVE,
+                        createdAt = nowMillis,
+                        updatedAt = nowMillis,
+                    ),
+                ),
+            )
+
+            val financeAuth = FinanceAuthSessionManager(pbkdf2Iterations = 10_000)
+            financeAuth.setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+            val viewModel = buildViewModel(reminderDao, database.scheduledMessageLedgerDao(), financeAuth)
+
+            val initial = withTimeout(5_000L) { viewModel.uiState.first { !it.isLoading } }
+            assertEquals(true, initial.isFinanceLocked)
+
+            // Searching for locked AutoPay must not expose AutoPay notices
+            viewModel.onSearchQueryChange("Netflix")
+            val lockedSearch = withTimeout(5_000L) { viewModel.uiState.first { it.searchQuery == "Netflix" } }
+            assertEquals(emptyList<String>(), lockedSearch.autoPayNotices.map { it.reminderId })
+            assertEquals(emptyList<String>(), lockedSearch.activeReminders.map { it.reminderId })
+
+            // Match by PNR / referenceCode (case-insensitive)
+            viewModel.onSearchQueryChange("8421904412")
+            val pnrSearch = withTimeout(5_000L) { viewModel.uiState.first { it.searchQuery == "8421904412" } }
+            assertEquals(listOf("rem-sug-indigo"), pnrSearch.suggestedReminders.map { it.reminderId })
+            assertEquals(emptyList<String>(), pnrSearch.activeReminders.map { it.reminderId })
+            assertEquals(emptyList<String>(), pnrSearch.completedReminders.map { it.reminderId })
+
+            // Match by amount (formatted & ungrouped)
+            viewModel.onSearchQueryChange("1840")
+            val amountSearch = withTimeout(5_000L) { viewModel.uiState.first { it.searchQuery == "1840" } }
+            assertEquals(listOf("rem-act-bescom"), amountSearch.activeReminders.map { it.reminderId })
+
+            // Match by provider on completed reminder
+            viewModel.onSearchQueryChange("airtel")
+            val completedSearch = withTimeout(5_000L) { viewModel.uiState.first { it.searchQuery == "airtel" } }
+            assertEquals(listOf("rem-comp-airtel"), completedSearch.completedReminders.map { it.reminderId })
+
+            // Unlock finance -> AutoPay search now matches by UMN / title
+            financeAuth.setFinanceLockEnabled(enabled = false)
+            viewModel.onSearchQueryChange("umn98765")
+            val unlockedAutoPaySearch =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { it.searchQuery == "umn98765" && !it.isFinanceLocked && it.autoPayNotices.isNotEmpty() }
+                }
+            assertEquals(listOf("autopay_txn-autopay-1"), unlockedAutoPaySearch.autoPayNotices.map { it.reminderId })
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun remindersViewModel_clearCompletedReminders_dismissesCompletedRowsDeletesSchedules_andPreservesActiveAndSourceSms() =
+        runBlocking {
+            val reminderDao = database.reminderScheduleDao()
+            val vaultDao = database.vaultTrashDao()
+            val sourceMetaId =
+                vaultDao.insertMessageMeta(
+                    MessageMetaEntity(
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = 777L,
+                        threadId = 77L,
+                        address = "VK-BESCOM",
+                        displayTitle = "BESCOM",
+                        timestampMillis = nowMillis - 10_000L,
+                        isRead = true,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        previewSummary = "BESCOM bill paid",
+                        createdAtMillis = nowMillis - 10_000L,
+                        updatedAtMillis = nowMillis - 10_000L,
+                    ),
+                )
+
+            reminderDao.upsertReminder(
+                ReminderEntity(
+                    reminderId = "rem-completed-1",
+                    reminderType = ReminderType.BILL.name,
+                    title = "Paid Bill 1",
+                    sourceMessageId = 777L,
+                    eventEpochMillis = nowMillis - 3_600_000L,
+                    status = ReminderStatus.COMPLETED.name,
+                    createdAtEpochMillis = nowMillis - 7_200_000L,
+                    updatedAtEpochMillis = nowMillis - 3_600_000L,
+                ),
+            )
+            reminderDao.upsertSchedules(
+                listOf(
+                    ReminderScheduleEntity(
+                        scheduleId = "sched-comp-1",
+                        reminderId = "rem-completed-1",
+                        triggerEpochMillis = nowMillis - 3_600_000L,
+                        exactAlarmGranted = true,
+                        createdAtEpochMillis = nowMillis - 7_200_000L,
+                        updatedAtEpochMillis = nowMillis - 3_600_000L,
+                    ),
+                ),
+            )
+            reminderDao.upsertReminder(
+                ReminderEntity(
+                    reminderId = "rem-active-keep",
+                    reminderType = ReminderType.CUSTOM.name,
+                    title = "Keep Active",
+                    eventEpochMillis = nowMillis + 3_600_000L,
+                    status = ReminderStatus.ACTIVE.name,
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+            reminderDao.upsertSchedules(
+                listOf(
+                    ReminderScheduleEntity(
+                        scheduleId = "sched-act-keep",
+                        reminderId = "rem-active-keep",
+                        triggerEpochMillis = nowMillis + 3_600_000L,
+                        exactAlarmGranted = true,
+                        createdAtEpochMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    ),
+                ),
+            )
+
+            val viewModel = buildViewModel(reminderDao, database.scheduledMessageLedgerDao())
+            val before = withTimeout(5_000L) { viewModel.uiState.first { !it.isLoading && it.completedReminders.size == 1 } }
+            assertEquals(listOf("rem-completed-1"), before.completedReminders.map { it.reminderId })
+
+            viewModel.onClearCompletedReminders()
+
+            val after = withTimeout(5_000L) { viewModel.uiState.first { !it.isClearingCompleted && it.completedReminders.isEmpty() } }
+            assertEquals(listOf("rem-active-keep"), after.activeReminders.map { it.reminderId })
+            assertEquals(
+                ReminderStatus.DISMISSED.name,
+                reminderDao.getReminderWithSchedules("rem-completed-1")?.reminder?.status,
+            )
+            assertEquals(emptyList<ReminderScheduleEntity>(), reminderDao.getSchedulesByReminderIds(listOf("rem-completed-1")))
+            assertEquals(1, reminderDao.getSchedulesByReminderIds(listOf("rem-active-keep")).size)
+            // Golden Message Safety: source SMS metadata remains intact
+            assertEquals(sourceMetaId, vaultDao.getMessageMetaById(sourceMetaId)?.messageMetaId)
+        }
+
     private suspend fun seedReminders() {
         val dao = database.reminderScheduleDao()
         listOf(
@@ -179,6 +378,7 @@ class RemindersFilteredQueryTest {
     private fun buildViewModel(
         reminderDao: ReminderScheduleDao,
         ledgerDao: ScheduledMessageLedgerDao,
+        financeAuthSessionManager: FinanceAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
     ): RemindersViewModel {
         val context = ApplicationProvider.getApplicationContext<Application>()
         val exactAlarmCapability =
@@ -195,7 +395,7 @@ class RemindersFilteredQueryTest {
             coordinator = coordinator,
             radioDispatcher = radioDispatcher,
             exactAlarmCapability = exactAlarmCapability,
-            financeAuthSessionManager = FinanceAuthSessionManager(pbkdf2Iterations = 10_000),
+            financeAuthSessionManager = financeAuthSessionManager,
         )
     }
 

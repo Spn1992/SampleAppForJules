@@ -10,11 +10,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
@@ -314,6 +316,139 @@ class RemindersScreenComposeAndScreenshotTest {
         val screenshotFile = File("/tmp/reminders_screen_finance_locked.png")
         saveAllRootViewsScreenshot(screenshotFile)
         assertTrue("Locked Reminders screenshot must be non-empty", screenshotFile.length() > 1024)
+    }
+
+    @Test
+    fun remindersScreen_supportsSearchFieldClearButton_andNoMatchesEmptyState() {
+        var latestQuery = ""
+        val trainId = "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb"
+        val billId = "cccccccc-2222-4333-8444-dddddddddddd"
+        val suggestedId = "99999999-1111-4222-8333-eeeeeeeeeeee"
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        buildSmartAssistTestState(suggestedId, trainId, billId).copy(
+                            searchQuery = "BESCOM",
+                            suggestedReminders = emptyList(),
+                            activeReminders = listOf(buildSampleActiveCards(trainId, billId)[1]),
+                            autoPayNotices = emptyList(),
+                        ),
+                    onSearchQueryChange = { latestQuery = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.SEARCH_INPUT).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.SEARCH_CLEAR_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithText("BESCOM Electricity Bill").assertIsDisplayed()
+
+        val searchScreenshot = File("/tmp/reminders_search_and_filter.png")
+        saveAllRootViewsScreenshot(searchScreenshot)
+        assertTrue("Search Reminders screenshot must be non-empty", searchScreenshot.length() > 1024)
+
+        composeRule.onNodeWithTag(RemindersTestTags.SEARCH_CLEAR_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals("", latestQuery)
+    }
+
+    @Test
+    fun remindersScreen_showsNoSearchMatchesEmptyState_andClearsSearchOnAction() {
+        var latestQuery = "nonexistent-bill"
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        RemindersUiState(
+                            isLoading = false,
+                            searchQuery = "nonexistent-bill",
+                        ),
+                    onSearchQueryChange = { latestQuery = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.SEARCH_EMPTY_STATE).assertIsDisplayed()
+        composeRule.onNodeWithText("No matching reminders").assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.SEARCH_EMPTY_CLEAR_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals("", latestQuery)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun remindersScreen_clearCompletedButton_meetsTouchTargetAndOpensGoldenSafetyConfirmDialog() {
+        var clearCompletedClicks = 0
+        val completed1 =
+            ReminderCardUiModel(
+                reminderId = "comp-1",
+                reminderType = ReminderType.BILL,
+                title = "Airtel Broadband Invoice",
+                subtitle = "Completed · Airtel",
+                scheduleSummary = "Completed",
+                providerName = "Airtel",
+                amountPaise = 99_900L,
+                eventEpochMillis = 1_765_700_000_000L,
+                isCompleted = true,
+            )
+        val completed2 =
+            ReminderCardUiModel(
+                reminderId = "comp-2",
+                reminderType = ReminderType.CUSTOM,
+                title = "Renew Passport",
+                subtitle = "Completed",
+                scheduleSummary = "Completed",
+                eventEpochMillis = 1_765_600_000_000L,
+                isCompleted = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        RemindersUiState(
+                            isLoading = false,
+                            completedReminders = listOf(completed1, completed2),
+                        ),
+                    onClearCompletedRemindersClick = { clearCompletedClicks++ },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
+            .performScrollToNode(hasTestTag("reminders_filter_COMPLETED"))
+        composeRule.onNodeWithTag("reminders_filter_COMPLETED").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.COMPLETED_SECTION_HEADER).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.CLEAR_COMPLETED_BUTTON).assertIsDisplayed()
+
+        val clearBounds = composeRule.onNodeWithTag(RemindersTestTags.CLEAR_COMPLETED_BUTTON).fetchSemanticsNode().boundsInRoot
+        val clearHeightDp = with(composeRule.density) { clearBounds.height.toDp() }
+        assertTrue("Clear completed button height ($clearHeightDp) must be >= 48.dp", clearHeightDp >= 48.dp)
+
+        composeRule.onNodeWithTag(RemindersTestTags.CLEAR_COMPLETED_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.CLEAR_COMPLETED_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithText("Clear completed reminders?").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("Clear 2 completed reminders from this list? Source SMS messages stay untouched in your inbox.")
+            .assertIsDisplayed()
+
+        val clearDialogScreenshot = File("/tmp/reminders_clear_completed.png")
+        saveAllRootViewsScreenshot(clearDialogScreenshot)
+        assertTrue("Clear completed dialog screenshot must be non-empty", clearDialogScreenshot.length() > 1024)
+
+        composeRule.onNodeWithTag(RemindersTestTags.CLEAR_COMPLETED_CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, clearCompletedClicks)
     }
 
     private fun buildSmartAssistTestState(
