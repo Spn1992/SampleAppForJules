@@ -21,7 +21,6 @@
     <string name="reminder_repeat_weekly">Weekly</string>
     <string name="reminder_repeat_monthly">Monthly</string>
     <string name="reminder_repeat_yearly">Yearly</string>
-    <string name="reminder_repeat_custom_fallback">Repeats</string>
     <string name="reminder_alerts_label">Alerts</string>
     <string name="reminder_alert_offset_at_event">At event time</string>
     <string name="reminder_alert_offset_15m">15 min before</string>
@@ -50,17 +49,5 @@
     <string name="reminder_snooze_until_format">Snooze until %1$s</string>
     <string name="reminder_snooze_past_error">Choose a future snooze time.</string>
     <string name="reminder_snooze_custom_confirm">Snooze to custom time</string>
-    <string name="reminder_pick_date">Pick date</string>
-    <string name="reminder_pick_time">Pick time</string>
-    <string name="reminder_select_time">Select time</string>
-    <string name="reminder_dialog_ok">OK</string>
     <string name="reminder_dialog_cancel">Cancel</string>
-    <string name="reminder_adjust_minus_1d">-1d</string>
-    <string name="reminder_adjust_plus_1d">+1d</string>
-    <string name="reminder_adjust_minus_1h">-1h</string>
-    <string name="reminder_adjust_plus_1h">+1h</string>
-    <string name="reminder_adjust_minus_15m">-15m</string>
-    <string name="reminder_adjust_plus_15m">+15m</string>
-    <string name="reminder_adjust_minus_1m">-1m</string>
-    <string name="reminder_adjust_plus_1m">+1m</string>
 </resources>
