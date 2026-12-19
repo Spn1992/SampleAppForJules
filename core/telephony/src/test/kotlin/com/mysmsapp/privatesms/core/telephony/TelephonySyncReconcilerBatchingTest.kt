@@ -11,9 +11,11 @@ import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjectio
 import com.mysmsapp.privatesms.core.database.ProviderBackedSimBackfillProjection
 import com.mysmsapp.privatesms.core.database.ProviderBackedSyncKeyProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
+import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import kotlinx.coroutines.test.runTest
@@ -239,8 +241,20 @@ class TelephonySyncReconcilerBatchingTest {
             assertTrue("Expected chunked transactions <= 10, got ${transactionCount.get()}", transactionCount.get() in 1..10)
             assertEquals(1, simMetadataCalls.get())
             assertTrue("Expected deduplicated contact lookups <= 10, got ${contactLookupCalls.get()}", contactLookupCalls.get() <= 10)
+            assertEquals(0, countingDao.findByProviderMessageCalls.get())
+            assertEquals(4, countingDao.findExistingProviderMessageIdsCalls.get())
 
-            seededSmsIds.take(60).forEach { provider.deleteSms(it) }
+            val prunedProviderIds = seededSmsIds.take(60)
+            val prunedMetaIds =
+                prunedProviderIds.mapNotNull { pid ->
+                    database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, pid)?.messageMetaId
+                }
+            val retainedMetaId =
+                database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, seededSmsIds.last())!!.messageMetaId
+            assertEquals(60, prunedMetaIds.size)
+            assertEquals(60, database.vaultTrashDao().getFtsSearchableBodiesByIds(prunedMetaIds).size)
+
+            prunedProviderIds.forEach { provider.deleteSms(it) }
             countingDao.resetCounters()
             transactionCount.set(0)
 
@@ -248,7 +262,142 @@ class TelephonySyncReconcilerBatchingTest {
             assertEquals(60, pruneReport.prunedExternallyDeletedProviderMessages)
             assertEquals(0, countingDao.deleteMessageMetaByIdCalls.get())
             assertTrue(countingDao.deleteMessageMetasByIdsCalls.get() >= 1)
+            assertEquals(0, countingDao.deleteFtsEntryCalls.get())
+            assertTrue(countingDao.deleteFtsEntriesByIdsCalls.get() >= 1)
             assertTrue(transactionCount.get() <= 2)
+            assertTrue(database.vaultTrashDao().getFtsSearchableBodiesByIds(prunedMetaIds).isEmpty())
+            assertEquals(1, database.vaultTrashDao().getFtsSearchableBodiesByIds(listOf(retainedMetaId)).size)
+        }
+
+    @Test
+    fun `batch import keeps duplicate IDs within a chunk and auto-vaulted messages idempotent with zero per-row lookups`() =
+        runTest {
+            val vaultedAddress = "+919899990001"
+            val vaultedSmsId = provider.seedSms(address = vaultedAddress, body = "Vaulted SMS", subId = 1)
+            val normalSmsId = provider.seedSms(address = "+919899990002", body = "Normal SMS", subId = 1)
+            val vaultedMmsId = seedSingleMms(address = vaultedAddress, subject = "Vaulted MMS", text = "Vaulted MMS body")
+            val normalMmsId = seedSingleMms(address = "+919899990003", subject = "Normal MMS", text = "Normal MMS body")
+
+            countingDao.upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 99_999L,
+                    normalizedAddressKey = vaultedAddress,
+                    lockedAtMillis = clock,
+                ),
+            )
+
+            val duplicatingGateway =
+                object : TelephonyProviderGateway by provider {
+                    override fun readSmsEnvelopesByIds(providerSmsIds: Collection<Long>): List<SmsEnvelope> {
+                        val rows = provider.readSmsEnvelopesByIds(providerSmsIds)
+                        return rows + rows
+                    }
+
+                    override fun readMmsRecordsByIds(providerPduIds: Collection<Long>): List<ProviderMmsRecord> {
+                        val rows = provider.readMmsRecordsByIds(providerPduIds)
+                        return rows + rows
+                    }
+                }
+
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = duplicatingGateway,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                )
+            countingDao.resetCounters()
+
+            val report = reconciler.reconcileWithProvider()
+
+            assertEquals(4, report.importedProviderMessages)
+            assertEquals(2, report.autoVaultedIncomingMessages)
+            assertEquals(0, countingDao.findByProviderMessageCalls.get())
+            assertEquals(2, countingDao.findExistingProviderMessageIdsCalls.get())
+            assertEquals(2, database.vaultTrashDao().getMessagesByState(MessageStorageState.PROVIDER_BACKED).size)
+            assertEquals(2, database.vaultTrashDao().getMessagesByState(MessageStorageState.VAULT_OWNED).size)
+            assertTrue(database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, normalSmsId) != null)
+            assertTrue(database.vaultTrashDao().findByProviderMessage(MessageProtocol.MMS, normalMmsId) != null)
+            assertTrue(database.vaultTrashDao().findByProviderMessage(MessageProtocol.SMS, vaultedSmsId) == null)
+            assertTrue(database.vaultTrashDao().findByProviderMessage(MessageProtocol.MMS, vaultedMmsId) == null)
+        }
+
+    @Test
+    fun `batch import skips batch provider lookup when all records in writeChunk are already tracked`() =
+        runTest {
+            val existingSmsId = provider.seedSms(address = "+919899990010", body = "Already tracked SMS", subId = 1)
+            val existingMmsId = seedSingleMms(address = "+919899990011", subject = "Already tracked MMS", text = "Tracked MMS")
+            val existingSmsEnvelope = provider.readSmsEnvelopesByIds(listOf(existingSmsId))
+            val existingMmsRecord = provider.readMmsRecordsByIds(listOf(existingMmsId))
+
+            var returnAlreadyTrackedRows = false
+            val trackedChunkGateway =
+                object : TelephonyProviderGateway by provider {
+                    override fun querySmsSyncDelta(
+                        afterProviderId: Long,
+                        limit: Int,
+                    ): ProviderSyncDelta =
+                        if (returnAlreadyTrackedRows && afterProviderId < existingSmsId + 100L) {
+                            ProviderSyncDelta(
+                                newRows =
+                                    listOf(
+                                        ProviderMessageMetadata(
+                                            providerId = existingSmsId + 100L,
+                                            dateEpochMillis = clock,
+                                            isRead = true,
+                                            subId = 1,
+                                        ),
+                                    ),
+                                totalProviderRowCount = null,
+                            )
+                        } else {
+                            provider.querySmsSyncDelta(afterProviderId, limit)
+                        }
+
+                    override fun queryMmsSyncDelta(
+                        afterProviderId: Long,
+                        limit: Int,
+                    ): ProviderSyncDelta =
+                        if (returnAlreadyTrackedRows && afterProviderId < existingMmsId + 100L) {
+                            ProviderSyncDelta(
+                                newRows =
+                                    listOf(
+                                        ProviderMessageMetadata(
+                                            providerId = existingMmsId + 100L,
+                                            dateEpochMillis = clock,
+                                            isRead = true,
+                                            subId = 1,
+                                        ),
+                                    ),
+                                totalProviderRowCount = null,
+                            )
+                        } else {
+                            provider.queryMmsSyncDelta(afterProviderId, limit)
+                        }
+
+                    override fun readSmsEnvelopesByIds(providerSmsIds: Collection<Long>): List<SmsEnvelope> =
+                        if (returnAlreadyTrackedRows) existingSmsEnvelope else provider.readSmsEnvelopesByIds(providerSmsIds)
+
+                    override fun readMmsRecordsByIds(providerPduIds: Collection<Long>): List<ProviderMmsRecord> =
+                        if (returnAlreadyTrackedRows) existingMmsRecord else provider.readMmsRecordsByIds(providerPduIds)
+                }
+
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = trackedChunkGateway,
+                    stateMachine = stateMachine,
+                    clockMillis = { clock },
+                )
+            assertEquals(2, reconciler.reconcileWithProvider().importedProviderMessages)
+
+            returnAlreadyTrackedRows = true
+            countingDao.resetCounters()
+
+            val secondReport = reconciler.reconcileWithProvider()
+            assertEquals(0, secondReport.importedProviderMessages)
+            assertEquals(0, countingDao.findByProviderMessageCalls.get())
+            assertEquals(0, countingDao.findExistingProviderMessageIdsCalls.get())
         }
 
     @Test
@@ -654,6 +803,10 @@ class TelephonySyncReconcilerBatchingTest {
         val updateMessageMetaCalls = AtomicInteger(0)
         val deleteMessageMetaByIdCalls = AtomicInteger(0)
         val deleteMessageMetasByIdsCalls = AtomicInteger(0)
+        val deleteFtsEntryCalls = AtomicInteger(0)
+        val deleteFtsEntriesByIdsCalls = AtomicInteger(0)
+        val findByProviderMessageCalls = AtomicInteger(0)
+        val findExistingProviderMessageIdsCalls = AtomicInteger(0)
         val perRowTitleAndFtsCalls = AtomicInteger(0)
 
         fun resetCounters() {
@@ -668,6 +821,10 @@ class TelephonySyncReconcilerBatchingTest {
             updateMessageMetaCalls.set(0)
             deleteMessageMetaByIdCalls.set(0)
             deleteMessageMetasByIdsCalls.set(0)
+            deleteFtsEntryCalls.set(0)
+            deleteFtsEntriesByIdsCalls.set(0)
+            findByProviderMessageCalls.set(0)
+            findExistingProviderMessageIdsCalls.set(0)
             perRowTitleAndFtsCalls.set(0)
         }
 
@@ -744,6 +901,32 @@ class TelephonySyncReconcilerBatchingTest {
         override suspend fun deleteMessageMetasByIds(ids: List<Long>) {
             deleteMessageMetasByIdsCalls.incrementAndGet()
             delegate.deleteMessageMetasByIds(ids)
+        }
+
+        override suspend fun deleteFtsEntry(messageMetaId: Long) {
+            deleteFtsEntryCalls.incrementAndGet()
+            delegate.deleteFtsEntry(messageMetaId)
+        }
+
+        override suspend fun deleteFtsEntriesByIds(messageMetaIds: List<Long>) {
+            deleteFtsEntriesByIdsCalls.incrementAndGet()
+            delegate.deleteFtsEntriesByIds(messageMetaIds)
+        }
+
+        override suspend fun findByProviderMessage(
+            protocol: MessageProtocol,
+            providerMessageId: Long,
+        ): MessageMetaEntity? {
+            findByProviderMessageCalls.incrementAndGet()
+            return delegate.findByProviderMessage(protocol, providerMessageId)
+        }
+
+        override suspend fun findExistingProviderMessageIds(
+            protocol: MessageProtocol,
+            providerMessageIds: List<Long>,
+        ): List<Long> {
+            findExistingProviderMessageIdsCalls.incrementAndGet()
+            return delegate.findExistingProviderMessageIds(protocol, providerMessageIds)
         }
     }
 }

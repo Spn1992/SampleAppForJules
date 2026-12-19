@@ -903,9 +903,7 @@ class TelephonySyncReconciler(
             for (chunk in diffState.prunedMetaIds.chunked(BATCH_DELETE_CHUNK_SIZE)) {
                 runInTransaction {
                     dao.deleteMessageMetasByIds(chunk)
-                    for (metaId in chunk) {
-                        dao.deleteFtsEntry(metaId)
-                    }
+                    dao.deleteFtsEntriesByIds(chunk)
                 }
             }
             diffState.prunedMetaIds.clear()
@@ -968,10 +966,23 @@ class TelephonySyncReconciler(
             val envelopes = providerGateway.readSmsEnvelopesByIds(smsIdChunk)
             for (writeChunk in envelopes.chunked(WRITE_BATCH_CHUNK_SIZE)) {
                 runInTransaction {
+                    val untrackedProviderIds =
+                        writeChunk
+                            .map { it.originalProviderId }
+                            .filterNot { trackedSmsMetaByProviderId.containsKey(it) }
+                    if (untrackedProviderIds.isEmpty()) {
+                        return@runInTransaction
+                    }
+                    val existingProviderIds =
+                        dao
+                            .findExistingProviderMessageIds(
+                                protocol = MessageProtocol.SMS,
+                                providerMessageIds = untrackedProviderIds,
+                            ).toHashSet()
                     for (sms in writeChunk) {
                         if (
                             trackedSmsMetaByProviderId.containsKey(sms.originalProviderId) ||
-                            dao.findByProviderMessage(MessageProtocol.SMS, sms.originalProviderId) != null
+                            existingProviderIds.contains(sms.originalProviderId)
                         ) {
                             continue
                         }
@@ -983,6 +994,7 @@ class TelephonySyncReconciler(
                                 hasContactsPermission = hasContactsPermission,
                                 perPassContactCache = perPassContactCache,
                             )
+                        existingProviderIds += sms.originalProviderId
                         importedCount += 1
                         if (isSmsVaulted(sms, vaultedThreadsById, vaultedAddresses)) {
                             pendingAutoVaultIds += insertedId
@@ -1014,10 +1026,23 @@ class TelephonySyncReconciler(
             val records = providerGateway.readMmsRecordsByIds(mmsIdChunk)
             for (writeChunk in records.chunked(WRITE_BATCH_CHUNK_SIZE)) {
                 runInTransaction {
+                    val untrackedProviderIds =
+                        writeChunk
+                            .map { it.pdu.originalPduId }
+                            .filterNot { trackedMmsMetaByProviderId.containsKey(it) }
+                    if (untrackedProviderIds.isEmpty()) {
+                        return@runInTransaction
+                    }
+                    val existingProviderIds =
+                        dao
+                            .findExistingProviderMessageIds(
+                                protocol = MessageProtocol.MMS,
+                                providerMessageIds = untrackedProviderIds,
+                            ).toHashSet()
                     for (mms in writeChunk) {
                         if (
                             trackedMmsMetaByProviderId.containsKey(mms.pdu.originalPduId) ||
-                            dao.findByProviderMessage(MessageProtocol.MMS, mms.pdu.originalPduId) != null
+                            existingProviderIds.contains(mms.pdu.originalPduId)
                         ) {
                             continue
                         }
@@ -1029,6 +1054,7 @@ class TelephonySyncReconciler(
                                 now = now,
                                 slotBySubId = slotBySubId,
                             )
+                        existingProviderIds += mms.pdu.originalPduId
                         importedCount += 1
                         if (isMmsVaulted(mms, parsed, vaultedThreadsById, vaultedAddresses)) {
                             pendingAutoVaultIds += insertedId
