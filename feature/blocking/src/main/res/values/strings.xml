@@ -111,4 +111,24 @@
     <string name="blocking_error_report_1909_incomplete">Enter both the spam sender and a brief complaint description before sending to 1909.</string>
     <string name="blocking_status_report_1909_queued">Spam report SMS queued to 1909.</string>
     <string name="blocking_error_report_1909_failed">Could not queue 1909 report: %1$s</string>
+    <string name="blocking_stats_title">Protection summary</string>
+    <string name="blocking_stats_rule_blocked_label">Rule blocked</string>
+    <string name="blocking_stats_spam_caught_label">Spam caught</string>
+    <string name="blocking_stats_active_rules_label">Active rules</string>
+    <plurals name="blocking_rule_hits_format">
+        <item quantity="one">%1$d hit</item>
+        <item quantity="other">%1$d hits</item>
+    </plurals>
+    <string name="blocking_preview_title">Live match preview</string>
+    <string name="blocking_preview_idle_hint">Enter a rule value to preview matching messages on this device before saving.</string>
+    <string name="blocking_preview_loading">Checking recent messages…</string>
+    <plurals name="blocking_preview_match_count_format">
+        <item quantity="one">Matches %1$d recent message</item>
+        <item quantity="other">Matches %1$d recent messages</item>
+    </plurals>
+    <string name="blocking_preview_legitimate_warning">Includes non-spam messages — review before saving to avoid hiding important alerts.</string>
+    <string name="blocking_preview_more_count_format">+%1$d more matching messages</string>
+    <string name="blocking_preview_category_personal">Personal</string>
+    <string name="blocking_preview_category_transactions">Transactions</string>
+    <string name="blocking_preview_category_promotions">Promotions</string>
 </resources>

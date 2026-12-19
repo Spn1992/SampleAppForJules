@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -509,6 +510,7 @@ private fun BlockingOverlays(
                 selectedKind = activeOverlay.draftRuleKind,
                 pattern = activeOverlay.draftPattern,
                 errorText = activeOverlay.draftErrorRes?.resolve() ?: activeOverlay.draftError,
+                previewState = activeOverlay.previewState,
                 onSelectKind = onDraftRuleKindSelected,
                 onPatternChanged = onDraftPatternChanged,
                 onSave = onSaveDraftRule,
@@ -1089,6 +1091,7 @@ private fun BlockRulesTabContent(
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         BlockRuleCard(
                             rule = rule,
+                            hitCount = state.effectiveSpamStats.ruleHitCounts[rule.ruleId] ?: 0,
                             onRemoveClick = { onRemoveRule(rule) },
                         )
                     }
@@ -1111,6 +1114,7 @@ private fun BlockRulesTabContent(
 @Composable
 private fun BlockRuleCard(
     rule: BlockRuleItem,
+    hitCount: Int,
     onRemoveClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1137,16 +1141,46 @@ private fun BlockRuleCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Surface(
-                    color = colors.secondaryContainer,
-                    shape = CircleShape,
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(
-                        text = stringResource(rule.kind.labelRes),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSecondaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                    )
+                    Surface(
+                        color = colors.secondaryContainer,
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = stringResource(rule.kind.labelRes),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    Surface(
+                        color =
+                            if (hitCount > 0) {
+                                colors.tertiaryContainer
+                            } else {
+                                colors.surfaceContainerHighest
+                            },
+                        shape = CircleShape,
+                        modifier =
+                            Modifier
+                                .semantics(mergeDescendants = true) {}
+                                .testTag("block_rule_hit_badge_${rule.ruleId}"),
+                    ) {
+                        Text(
+                            text = pluralStringResource(R.plurals.blocking_rule_hits_format, hitCount, hitCount),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color =
+                                if (hitCount > 0) {
+                                    colors.onTertiaryContainer
+                                } else {
+                                    colors.onSurfaceVariant
+                                },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
                 }
                 Text(
                     text = displayPattern,
@@ -1174,11 +1208,13 @@ private fun BlockRuleCard(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongParameterList")
 @Composable
 private fun AddBlockRuleOverlay(
     selectedKind: BlockingRuleKind,
     pattern: String,
     errorText: String?,
+    previewState: DraftRulePreviewState,
     onSelectKind: (BlockingRuleKind) -> Unit,
     onPatternChanged: (String) -> Unit,
     onSave: () -> Unit,
@@ -1269,6 +1305,7 @@ private fun AddBlockRuleOverlay(
                     )
                 }
             }
+            DraftRulePreviewSection(previewState = previewState)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),

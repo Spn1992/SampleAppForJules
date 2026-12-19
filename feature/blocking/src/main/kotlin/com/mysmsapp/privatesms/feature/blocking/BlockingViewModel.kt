@@ -104,6 +104,7 @@ sealed interface BlockingOverlayState {
         val draftError: String? = null,
         val draftErrorRes: BlockingTextResource? = null,
         val draftRuleKind: BlockingRuleKind = BlockingRuleKind.fromBlockRuleType(draftRuleType),
+        val previewState: DraftRulePreviewState = DraftRulePreviewState.Idle,
     ) : BlockingOverlayState
 
     data class Report1909(
@@ -143,9 +144,17 @@ data class BlockingUiState(
     val trustedSenderInputErrorRes: BlockingTextResource? = null,
     val selectedRuleKindFilter: BlockingRuleKind? = null,
     val isContactsPermissionPermanentlyDenied: Boolean = false,
+    val spamStats: SpamProtectionStats? = null,
 ) {
     val effectiveFilterKind: BlockingRuleKind?
         get() = selectedRuleKindFilter ?: selectedFilter?.let(BlockingRuleKind::fromBlockRuleType)
+
+    val effectiveSpamStats: SpamProtectionStats
+        get() =
+            spamStats ?: computeSpamProtectionStats(
+                rules = (contentState as? BlockingContentState.Populated)?.rules.orEmpty(),
+                quarantinedMessages = (quarantinedState as? QuarantinedContentState.Populated)?.messages.orEmpty(),
+            )
 }
 
 @HiltViewModel
@@ -172,7 +181,9 @@ class BlockingViewModel(
     private var observeQuarantinedJob: Job? = null
     private var observeUnknownSenderPolicyJob: Job? = null
     private var observeTrustedSendersJob: Job? = null
+    private var previewJob: Job? = null
     private var allRules: List<BlockRuleItem> = emptyList()
+    private var allQuarantinedMessages: List<QuarantinedMessageItem> = emptyList()
     private var pendingEnableUnknownSenderQuarantine: Boolean = false
 
     init {
@@ -453,6 +464,7 @@ class BlockingViewModel(
                 } else {
                     BlockRuleType.SENDER
                 }
+            val inferredKind = BlockingRuleKind.fromBlockRuleType(inferredType)
             _uiState.update {
                 it.copy(
                     selectedTab = BlockingTab.BLOCK_RULES,
@@ -461,9 +473,11 @@ class BlockingViewModel(
                             draftRuleType = inferredType,
                             draftPattern = cleanSender,
                             draftError = null,
+                            draftRuleKind = inferredKind,
                         ),
                 )
             }
+            refreshDraftRulePreview(inferredKind, cleanSender)
         }
     }
 
@@ -518,6 +532,8 @@ class BlockingViewModel(
                             )
                         }
                     }.collect { messages ->
+                        allQuarantinedMessages = messages
+                        val nextStats = computeSpamProtectionStats(allRules, messages)
                         val nextState =
                             if (messages.isEmpty()) {
                                 QuarantinedContentState.Empty
@@ -550,6 +566,7 @@ class BlockingViewModel(
                             current.copy(
                                 quarantinedState = nextState,
                                 activeOverlay = reconciledOverlay,
+                                spamStats = nextStats,
                             )
                         }
                     }
@@ -760,9 +777,12 @@ class BlockingViewModel(
                     ),
             )
         }
+        refreshDraftRulePreview(initialKind, initialPattern)
     }
 
     fun dismissAddRuleOverlay() {
+        previewJob?.cancel()
+        previewJob = null
         _uiState.update { current ->
             if (current.activeOverlay is BlockingOverlayState.AddRule) {
                 current.copy(activeOverlay = BlockingOverlayState.None)
@@ -777,8 +797,10 @@ class BlockingViewModel(
     }
 
     fun onDraftRuleKindSelected(kind: BlockingRuleKind) {
+        var currentPattern: String? = null
         _uiState.update { current ->
             val addRule = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
+            currentPattern = addRule.draftPattern
             current.copy(
                 activeOverlay =
                     addRule.copy(
@@ -789,14 +811,82 @@ class BlockingViewModel(
                     ),
             )
         }
+        currentPattern?.let { pattern ->
+            refreshDraftRulePreview(kind, pattern)
+        }
     }
 
     fun onDraftPatternChanged(pattern: String) {
+        var currentKind: BlockingRuleKind? = null
         _uiState.update { current ->
             val addRule = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
+            currentKind = addRule.draftRuleKind
             current.copy(
                 activeOverlay = addRule.copy(draftPattern = pattern, draftError = null, draftErrorRes = null),
             )
+        }
+        currentKind?.let { kind ->
+            refreshDraftRulePreview(kind, pattern)
+        }
+    }
+
+    private fun refreshDraftRulePreview(
+        kind: BlockingRuleKind,
+        rawPattern: String,
+    ) {
+        previewJob?.cancel()
+        previewJob = null
+        when (val validation = DraftRulePreviewEvaluator.validateDraft(kind, rawPattern)) {
+            DraftPreviewValidation.Idle -> {
+                updateDraftRulePreviewState(kind, rawPattern, DraftRulePreviewState.Idle)
+                return
+            }
+
+            is DraftPreviewValidation.Invalid -> {
+                updateDraftRulePreviewState(
+                    kind,
+                    rawPattern,
+                    DraftRulePreviewState.InvalidPattern(
+                        message = validation.message,
+                        messageRes = validation.messageRes,
+                    ),
+                )
+                return
+            }
+
+            is DraftPreviewValidation.Ready -> Unit
+        }
+        updateDraftRulePreviewState(kind, rawPattern, DraftRulePreviewState.Loading)
+        previewJob =
+            viewModelScope.launch {
+                val preview =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            repository.previewDraftRuleMatches(kind, rawPattern)
+                        }
+                    }.getOrElse { error ->
+                        if (error is CancellationException) throw error
+                        DraftRulePreviewState.Matches(
+                            totalMatchCount = 0,
+                            sampleMessages = emptyList(),
+                            scannedMessageCount = 0,
+                        )
+                    }
+                updateDraftRulePreviewState(kind, rawPattern, preview)
+            }
+    }
+
+    private fun updateDraftRulePreviewState(
+        expectedKind: BlockingRuleKind,
+        expectedPattern: String,
+        previewState: DraftRulePreviewState,
+    ) {
+        _uiState.update { current ->
+            val active = current.activeOverlay as? BlockingOverlayState.AddRule ?: return@update current
+            if (active.draftRuleKind != expectedKind || active.draftPattern != expectedPattern) {
+                return@update current
+            }
+            current.copy(activeOverlay = active.copy(previewState = previewState))
         }
     }
 
@@ -810,6 +900,8 @@ class BlockingViewModel(
                     repository.addRule(kind = draftKind, rawPattern = patternToSave)
                 }
             }.onSuccess {
+                previewJob?.cancel()
+                previewJob = null
                 _uiState.update {
                     it.copy(
                         activeOverlay = BlockingOverlayState.None,
@@ -1047,6 +1139,7 @@ class BlockingViewModel(
             } else {
                 BlockingContentState.Populated(filtered)
             }
+        val nextStats = computeSpamProtectionStats(allRules, allQuarantinedMessages)
         _uiState.update { current ->
             val reconciledOverlay =
                 when (val overlay = current.activeOverlay) {
@@ -1062,6 +1155,7 @@ class BlockingViewModel(
             current.copy(
                 contentState = nextContent,
                 activeOverlay = reconciledOverlay,
+                spamStats = nextStats,
             )
         }
     }
