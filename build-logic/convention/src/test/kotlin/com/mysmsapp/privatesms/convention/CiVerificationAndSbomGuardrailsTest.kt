@@ -63,6 +63,49 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
+    fun `verify_gradle_gates test stage runs both standard and offline debug unit tests in PR mode`() {
+        val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
+        val prUnitTestTasksBody = extractShellArrayBody(script, "PR_UNIT_TEST_TASKS")
+        val testStageBody = extractShellFunctionBody(script, "run_test_stage")
+
+        assertTrue(
+            Regex("""\btestDebugUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
+            "PR_UNIT_TEST_TASKS must include testDebugUnitTest for unflavored Android library modules",
+        )
+        assertTrue(
+            Regex("""\btestStandardDebugUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
+            "PR_UNIT_TEST_TASKS must include testStandardDebugUnitTest for standard-flavor modules",
+        )
+        assertTrue(
+            Regex("""\btestOfflineDebugUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
+            "PR_UNIT_TEST_TASKS must include testOfflineDebugUnitTest for offline-flavor modules",
+        )
+        assertFalse(
+            Regex("""\btestStandardReleaseUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
+            "PR_UNIT_TEST_TASKS should keep standard release unit tests scoped to --full mode",
+        )
+        assertFalse(
+            Regex("""\btestOfflineReleaseUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
+            "PR_UNIT_TEST_TASKS should keep offline release unit tests scoped to --full mode",
+        )
+
+        assertTrue(
+            testStageBody.contains("else"),
+            "run_test_stage() must branch between PR mode and full mode",
+        )
+        val prBranch = testStageBody.substringBefore("else")
+        val fullBranch = testStageBody.substringAfter("else")
+        assertTrue(
+            prBranch.contains("PR_UNIT_TEST_TASKS"),
+            "run_test_stage() PR mode must execute PR_UNIT_TEST_TASKS",
+        )
+        assertTrue(
+            Regex("""\btest\b""").containsMatchIn(fullBranch),
+            "run_test_stage() full mode must execute the root test task",
+        )
+    }
+
+    @Test
     fun `verify_gradle_gates static stage runs lintRelease and lintStandardRelease in PR mode and all lint tasks in full mode`() {
         val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
         val staticStageBody = extractShellFunctionBody(script, "run_static_stage")
@@ -144,6 +187,16 @@ class CiVerificationAndSbomGuardrailsTest {
             exportIndex < staticStageIndex,
             "$workflowPath job '$jobName' must export SOURCE_DATE_EPOCH before running $staticStageCommand",
         )
+    }
+
+    private fun extractShellArrayBody(
+        script: String,
+        arrayName: String,
+    ): String {
+        val match =
+            Regex("""(?ms)^$arrayName=\((.*?)^\)$""").find(script)
+                ?: error("Unable to find shell array '$arrayName' in script")
+        return match.groupValues[1]
     }
 
     private fun extractShellFunctionBody(

@@ -49,8 +49,9 @@ Stages:
                  gates, assemble serialized release APKs, and verify 16 KB alignment
                  (without debug or AndroidTest APKs).
   test           Run `:build-logic:convention:check`, unit tests across all 25 active Gradle
-                 modules (debug-only in --pr mode, full root `test` otherwise), and verify
-                 committed Roborazzi golden screenshots (unless --skip-roborazzi is passed).
+                 modules (debug-only across both `standard` and `offline` flavors in --pr
+                 mode, full root `test` otherwise), and verify committed Roborazzi golden
+                 screenshots (unless --skip-roborazzi is passed).
   roborazzi      Verify committed Roborazzi golden screenshots only.
   static         Run release Android Lint (lintRelease and lintStandardRelease in --pr mode;
                  all 3 lint tasks otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM
@@ -175,6 +176,7 @@ run_release_build_stage() {
 PR_UNIT_TEST_TASKS=(
   testDebugUnitTest
   testStandardDebugUnitTest
+  testOfflineDebugUnitTest
   :core:model:test
   :domain:test
 )
