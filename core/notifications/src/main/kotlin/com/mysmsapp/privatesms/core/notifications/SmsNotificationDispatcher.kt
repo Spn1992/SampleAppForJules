@@ -370,6 +370,7 @@ data class IncomingNotificationRoutingOptions(
     val isMutedSender: Boolean = false,
     val phishingBanner: PhishingBanner? = null,
     val privacyFilterPreVerified: Boolean = false,
+    val isGroupThread: Boolean = false,
 )
 
 @Singleton
@@ -398,6 +399,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         val subId: Int,
         val messages: List<ThreadMessageEntry> = emptyList(),
         val isScamOrPhishing: Boolean = false,
+        val isGroupThread: Boolean = false,
     )
 
     private val threadStates = ConcurrentHashMap<Int, ThreadNotificationState>()
@@ -724,10 +726,12 @@ class AndroidSmsNotificationDispatcher private constructor(
                         senderName = displayTitle,
                     ),
                 isScamOrPhishing = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
+                isGroupThread = routingOptions.isGroupThread,
             )
 
         val isPersonalReplyEligible =
             smartRepliesEnabled &&
+                !routingOptions.isGroupThread &&
                 !scamOrPhishing &&
                 otpCode == null &&
                 baseChannelId == NotificationChannelRouter.CHANNEL_PERSONAL &&
@@ -750,8 +754,9 @@ class AndroidSmsNotificationDispatcher private constructor(
                 otpMetadata = otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
                 allowGeneratedReplies = isPersonalReplyEligible,
-                smartReplyChoices = smartReplyChoices,
-                suppressReplyAction = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
+                smartReplyChoices = if (routingOptions.isGroupThread) emptyList() else smartReplyChoices,
+                suppressReplyAction =
+                    routingOptions.isGroupThread || scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
                 allowSystemGeneratedContextualActions = isPersonalReplyEligible,
                 previewPrivacyMode = previewPrivacyMode,
                 preResolvedClipboardDelaySeconds = configuredClipboardDelaySeconds,
@@ -982,6 +987,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                         senderName = displayTitle,
                     ),
                 isScamOrPhishing = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
+                isGroupThread = routingOptions.isGroupThread,
             )
 
         val notification =
@@ -1002,7 +1008,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                 otpMetadata = otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
                 allowGeneratedReplies = false,
-                suppressReplyAction = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
+                suppressReplyAction =
+                    routingOptions.isGroupThread || scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
                 allowSystemGeneratedContextualActions = false,
                 previewPrivacyMode = previewPrivacyMode,
             )
@@ -1073,7 +1080,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 entries = entries,
                 otpCode = null,
                 silentOverride = true,
-                suppressReplyAction = existing?.isScamOrPhishing == true,
+                suppressReplyAction = existing?.isScamOrPhishing == true || existing?.isGroupThread == true,
                 previewPrivacyMode = previewPrivacyMode,
             )
 
@@ -1467,35 +1474,57 @@ class AndroidSmsNotificationDispatcher private constructor(
                     expiresAtEpochMs = expiresAtEpochMs,
                 ),
             )
-        } else if (canAttachReplyAction(suppressReplyAction, channelId, sender)) {
             builder.addAction(
-                buildReplyAction(
-                    notificationId = notificationId,
-                    sender = sender,
-                    threadId = threadId,
-                    subId = subId,
-                    allowGeneratedReplies = allowGeneratedReplies,
-                    smartReplyChoices = smartReplyChoices,
-                ),
-            )
-        }
-
-        builder.addAction(
-            buildMarkAsReadAction(
-                notificationId = notificationId,
-                sender = sender,
-                threadId = threadId,
-            ),
-        )
-
-        if (otpCode == null && channelId != NotificationChannelRouter.CHANNEL_OTP && sender.isNotBlank()) {
-            builder.addAction(
-                buildBlockSenderAction(
+                buildMarkAsReadAction(
                     notificationId = notificationId,
                     sender = sender,
                     threadId = threadId,
                 ),
             )
+        } else {
+            val replyAttached = canAttachReplyAction(suppressReplyAction, channelId, sender)
+            if (replyAttached) {
+                builder.addAction(
+                    buildReplyAction(
+                        notificationId = notificationId,
+                        sender = sender,
+                        threadId = threadId,
+                        subId = subId,
+                        allowGeneratedReplies = allowGeneratedReplies,
+                        smartReplyChoices = smartReplyChoices,
+                    ),
+                )
+            }
+            builder.addAction(
+                buildMarkAsReadAction(
+                    notificationId = notificationId,
+                    sender = sender,
+                    threadId = threadId,
+                ),
+            )
+            if (messageUri != null) {
+                builder.addAction(
+                    buildDeleteAction(
+                        notificationId = notificationId,
+                        sender = sender,
+                        threadId = threadId,
+                        messageUri = messageUri,
+                    ),
+                )
+            }
+            val canAttachBlockSender =
+                channelId != NotificationChannelRouter.CHANNEL_OTP &&
+                    sender.isNotBlank() &&
+                    (!replyAttached || messageUri == null)
+            if (canAttachBlockSender) {
+                builder.addAction(
+                    buildBlockSenderAction(
+                        notificationId = notificationId,
+                        sender = sender,
+                        threadId = threadId,
+                    ),
+                )
+            }
         }
 
         return builder.build()
@@ -1790,6 +1819,41 @@ class AndroidSmsNotificationDispatcher private constructor(
             .build()
     }
 
+    private fun buildDeleteAction(
+        notificationId: Int,
+        sender: String,
+        threadId: Long?,
+        messageUri: Uri,
+    ): NotificationCompat.Action {
+        val deleteIntent =
+            Intent(NotificationActionContract.ACTION_DELETE).apply {
+                component =
+                    ComponentName(
+                        context.packageName,
+                        NotificationActionContract.ACTION_RECEIVER_CLASS_NAME,
+                    )
+                putExtra(NotificationActionContract.EXTRA_MESSAGE_URI, messageUri.toString())
+                putExtra(NotificationActionContract.EXTRA_THREAD_ID, threadId ?: -1L)
+                putExtra(NotificationActionContract.EXTRA_SENDER, sender)
+                putExtra(NotificationActionContract.EXTRA_NOTIFICATION_ID, notificationId)
+            }
+        val deletePendingIntent =
+            PendingIntent.getBroadcast(
+                context,
+                NotificationChannelSupport.requestCodeForAction(notificationId, ACTION_SALT_DELETE),
+                deleteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        return NotificationCompat.Action
+            .Builder(
+                android.R.drawable.ic_menu_delete,
+                context.getString(R.string.notification_action_delete),
+                deletePendingIntent,
+            ).setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_DELETE)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
     private fun pruneInactiveThreadStates() {
         if (threadStates.isEmpty()) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -1810,6 +1874,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         entry: ThreadMessageEntry,
         isScamOrPhishing: Boolean = false,
+        isGroupThread: Boolean = false,
     ): List<ThreadMessageEntry> {
         pruneInactiveThreadStates()
         val state =
@@ -1825,6 +1890,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     subId = if (subId >= 0) subId else existing.subId,
                     messages = updatedMessages,
                     isScamOrPhishing = existing.isScamOrPhishing || isScamOrPhishing,
+                    isGroupThread = existing.isGroupThread || isGroupThread,
                 ) ?: ThreadNotificationState(
                     channelId = channelId,
                     sender = sender,
@@ -1833,6 +1899,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     subId = subId,
                     messages = updatedMessages,
                     isScamOrPhishing = isScamOrPhishing,
+                    isGroupThread = isGroupThread,
                 )
             }
         return state?.messages ?: listOf(entry)
@@ -1937,6 +2004,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         private const val ACTION_SALT_COPY_OTP = 3
         private const val ACTION_SALT_COPY_AND_DELETE_OTP = 4
         private const val ACTION_SALT_BLOCK_SENDER = 5
+        private const val ACTION_SALT_DELETE = 6
         private val MESSAGE_NOTIFICATION_CHANNEL_IDS =
             setOf(
                 NotificationChannelRouter.CHANNEL_PERSONAL,

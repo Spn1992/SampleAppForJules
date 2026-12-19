@@ -174,76 +174,72 @@ class PerThreadNotificationAndErasureTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `batched privacy filter excludes vaulted, muted triage, muted per-chat preference, and hidden messages`() =
+    fun `incoming privacy filter excludes vaulted, muted triage, muted per-chat preference, and hidden messages`() =
         runTest {
             val vaultDao = database.vaultTrashDao()
             val triageDao = database.threadTriageStateDao()
             val prefDao = database.conversationNotificationPreferenceDao()
 
-            val metaEligible =
-                vaultDao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 10L,
-                        address = "+919800000010",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = 10L,
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        timestampMillis = 1_771_000_000_000L,
-                        isRead = false,
-                        displayTitle = "Alice",
-                        previewSummary = "Hello",
-                        createdAtMillis = 1_771_000_000_000L,
-                        updatedAtMillis = 1_771_000_000_000L,
-                    ),
-                )
-            val metaMutedTriage =
-                vaultDao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 11L,
-                        address = "+919800000011",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = 11L,
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        timestampMillis = 1_771_000_000_000L,
-                        isRead = false,
-                        displayTitle = "Bob",
-                        previewSummary = "Muted triage",
-                        createdAtMillis = 1_771_000_000_000L,
-                        updatedAtMillis = 1_771_000_000_000L,
-                    ),
-                )
-            val metaMutedPref =
-                vaultDao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 12L,
-                        address = "+919800000012",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = 12L,
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        timestampMillis = 1_771_000_000_000L,
-                        isRead = false,
-                        displayTitle = "Charlie",
-                        previewSummary = "Muted pref",
-                        createdAtMillis = 1_771_000_000_000L,
-                        updatedAtMillis = 1_771_000_000_000L,
-                    ),
-                )
-            val metaVaulted =
-                vaultDao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 13L,
-                        address = "+919800000013",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = 13L,
-                        storageState = MessageStorageState.VAULT_OWNED,
-                        timestampMillis = 1_771_000_000_000L,
-                        isRead = false,
-                        displayTitle = "Vault",
-                        previewSummary = "Secret",
-                        createdAtMillis = 1_771_000_000_000L,
-                        updatedAtMillis = 1_771_000_000_000L,
-                    ),
-                )
+            vaultDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 10L,
+                    address = "+919800000010",
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = 10L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = 1_771_000_000_000L,
+                    isRead = false,
+                    displayTitle = "Alice",
+                    previewSummary = "Hello",
+                    createdAtMillis = 1_771_000_000_000L,
+                    updatedAtMillis = 1_771_000_000_000L,
+                ),
+            )
+            vaultDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 11L,
+                    address = "+919800000011",
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = 11L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = 1_771_000_000_000L,
+                    isRead = false,
+                    displayTitle = "Bob",
+                    previewSummary = "Muted triage",
+                    createdAtMillis = 1_771_000_000_000L,
+                    updatedAtMillis = 1_771_000_000_000L,
+                ),
+            )
+            vaultDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 12L,
+                    address = "+919800000012",
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = 12L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = 1_771_000_000_000L,
+                    isRead = false,
+                    displayTitle = "Charlie",
+                    previewSummary = "Muted pref",
+                    createdAtMillis = 1_771_000_000_000L,
+                    updatedAtMillis = 1_771_000_000_000L,
+                ),
+            )
+            vaultDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 13L,
+                    address = "+919800000013",
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = 13L,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    timestampMillis = 1_771_000_000_000L,
+                    isRead = false,
+                    displayTitle = "Vault",
+                    previewSummary = "Secret",
+                    createdAtMillis = 1_771_000_000_000L,
+                    updatedAtMillis = 1_771_000_000_000L,
+                ),
+            )
 
             triageDao.upsert(ThreadTriageStateEntity(threadKey = "thread:11", isMuted = true, updatedAtMillis = 1L))
             prefDao.upsert(
@@ -265,29 +261,37 @@ class PerThreadNotificationAndErasureTest {
                     conversationNotificationPreferenceDao = prefDao,
                 )
 
-            val eligible =
-                filter.filterEligibleNotifications(
-                    listOf(
-                        NotificationPayloadCandidate(metaEligible, 10L, "+919800000010", "Hello", MessageStorageState.PROVIDER_BACKED),
-                        NotificationPayloadCandidate(
-                            metaMutedTriage,
-                            11L,
-                            "+919800000011",
-                            "Muted triage",
-                            MessageStorageState.PROVIDER_BACKED,
-                        ),
-                        NotificationPayloadCandidate(
-                            metaMutedPref,
-                            12L,
-                            "+919800000012",
-                            "Muted pref",
-                            MessageStorageState.PROVIDER_BACKED,
-                        ),
-                        NotificationPayloadCandidate(metaVaulted, 13L, "+919800000013", "Secret", MessageStorageState.PROVIDER_BACKED),
-                    ),
-                )
-
-            assertEquals(1, eligible.size)
-            assertEquals(metaEligible, eligible.single().messageMetaId)
+            assertTrue(
+                filter.shouldPostIncomingNotification(
+                    threadId = 10L,
+                    senderAddress = "+919800000010",
+                    providerMessageUri = "content://sms/10",
+                    messageBody = "Hello",
+                ),
+            )
+            assertFalse(
+                filter.shouldPostIncomingNotification(
+                    threadId = 11L,
+                    senderAddress = "+919800000011",
+                    providerMessageUri = "content://sms/11",
+                    messageBody = "Muted triage",
+                ),
+            )
+            assertFalse(
+                filter.shouldPostIncomingNotification(
+                    threadId = 12L,
+                    senderAddress = "+919800000012",
+                    providerMessageUri = "content://sms/12",
+                    messageBody = "Muted pref",
+                ),
+            )
+            assertFalse(
+                filter.shouldPostIncomingNotification(
+                    threadId = 13L,
+                    senderAddress = "+919800000013",
+                    providerMessageUri = "content://sms/13",
+                    messageBody = "Secret",
+                ),
+            )
         }
 }

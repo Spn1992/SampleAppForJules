@@ -18,6 +18,9 @@ import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
+@Deprecated(
+    message = "Unused in production; kept until :app PrivacySearchNotificationAndArchitectureTest migrates.",
+)
 data class NotificationPayloadCandidate(
     val messageMetaId: Long,
     val threadId: Long,
@@ -132,6 +135,9 @@ class MessageNotificationPrivacyFilter private constructor(
         internalMarker = 0,
     )
 
+    @Deprecated(
+        message = "Unused in production; use shouldPostIncomingNotification. Kept solely for :app follow-up migration.",
+    )
     suspend fun shouldPostNotification(record: MessageMetaRecord): Boolean {
         if (record.storageState != MessageStorageState.PROVIDER_BACKED) {
             return false
@@ -140,16 +146,11 @@ class MessageNotificationPrivacyFilter private constructor(
         if (persisted.storageState != MessageStorageState.PROVIDER_BACKED) {
             return false
         }
-        if (dao.getVaultedThread(record.threadId) != null) {
-            return false
-        }
-        if (isThreadOrSenderMuted(record.threadId, record.address)) {
-            return false
-        }
-        if (blockRuleMatcher?.isBlocked(record.address, record.previewSummary) == true) {
-            return false
-        }
-        return true
+        return shouldPostIncomingNotification(
+            threadId = record.threadId,
+            senderAddress = record.address,
+            messageBody = record.previewSummary,
+        )
     }
 
     /**
@@ -209,89 +210,20 @@ class MessageNotificationPrivacyFilter private constructor(
         return true
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod")
-    suspend fun filterEligibleNotifications(candidates: List<NotificationPayloadCandidate>): List<NotificationPayloadCandidate> {
-        if (candidates.isEmpty()) return emptyList()
-        val vaultedThreadIds = dao.getAllVaultedThreads().map { it.threadId }.toSet()
-        val preFiltered =
-            candidates.filter { candidate ->
-                candidate.storageState == MessageStorageState.PROVIDER_BACKED &&
-                    candidate.threadId !in vaultedThreadIds
-            }
-        if (preFiltered.isEmpty()) return emptyList()
-
-        val persistedById =
-            dao
-                .getMessageMetasByIds(preFiltered.map { it.messageMetaId })
-                .associateBy { it.messageMetaId }
-
-        val nowMillis = clockMillis()
-        val snoozeStatuses =
-            if (appMetadataDao != null) {
-                preFiltered.map { candidate ->
-                    PerThreadNotificationChannelManager.reconcileChatSnoozeState(
-                        appMetadataDao = appMetadataDao,
-                        threadTriageStateDao = threadTriageStateDao,
-                        conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
-                        threadId = candidate.threadId,
-                        sender = candidate.senderDisplay,
-                        nowMillis = nowMillis,
-                    )
-                }
-            } else {
-                List(preFiltered.size) { ChatSnoozeStatus.NONE }
-            }
-
-        val candidateKeysByItem =
-            preFiltered.map { candidate ->
-                PerThreadNotificationChannelManager.candidateThreadKeys(
+    @Deprecated(
+        message = "Unused in production; use shouldPostIncomingNotification. Kept solely for :app follow-up migration.",
+    )
+    @Suppress("DEPRECATION")
+    suspend fun filterEligibleNotifications(candidates: List<NotificationPayloadCandidate>): List<NotificationPayloadCandidate> =
+        candidates.filter { candidate ->
+            candidate.storageState == MessageStorageState.PROVIDER_BACKED &&
+                dao.getMessageMetaById(candidate.messageMetaId)?.storageState == MessageStorageState.PROVIDER_BACKED &&
+                shouldPostIncomingNotification(
                     threadId = candidate.threadId,
-                    sender = candidate.senderDisplay,
+                    senderAddress = candidate.senderDisplay,
+                    messageBody = candidate.bodyPreview,
                 )
-            }
-        val allLookupKeys = candidateKeysByItem.flatten().distinct()
-        val triageByKey =
-            if (threadTriageStateDao != null && allLookupKeys.isNotEmpty()) {
-                threadTriageStateDao.getByThreadKeysMap(allLookupKeys)
-            } else {
-                emptyMap()
-            }
-        val prefByKey =
-            if (conversationNotificationPreferenceDao != null && allLookupKeys.isNotEmpty()) {
-                conversationNotificationPreferenceDao.getByThreadKeys(allLookupKeys).associateBy { it.threadKey }
-            } else {
-                emptyMap()
-            }
-        var cachedMutedSenderRows: List<ThreadTriageStateEntity>? = null
-
-        return preFiltered.filterIndexed { index, candidate ->
-            if (snoozeStatuses[index] == ChatSnoozeStatus.ACTIVE) {
-                return@filterIndexed false
-            }
-            if (persistedById[candidate.messageMetaId]?.storageState != MessageStorageState.PROVIDER_BACKED) {
-                return@filterIndexed false
-            }
-            val keys = candidateKeysByItem[index]
-            if (keys.any { key -> triageByKey[key]?.isMuted == true || prefByKey[key]?.isEffectivelyMuted() == true }) {
-                return@filterIndexed false
-            }
-            if (threadTriageStateDao != null) {
-                val trimmedSender = candidate.senderDisplay.trim()
-                if (trimmedSender.isNotEmpty()) {
-                    val lowerSender = trimmedSender.lowercase(Locale.ROOT)
-                    val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-                    val mutedRows =
-                        cachedMutedSenderRows ?: threadTriageStateDao.getMutedSenderStatesBounded().also {
-                            cachedMutedSenderRows = it
-                        }
-                    if (matchesMutedSenderRows(mutedRows, lowerSender, normalizedSender)) {
-                        return@filterIndexed false
-                    }
-                }
-            }
-            blockRuleMatcher?.isBlocked(candidate.senderDisplay, candidate.bodyPreview) != true
         }
-    }
 
     @Suppress("ReturnCount")
     private suspend fun isThreadOrSenderMuted(
