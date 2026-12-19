@@ -125,7 +125,39 @@ class SettingsDataErasureRegressionTest {
             assertFalse("Staged MMS PDU file must be deleted on cold start", seeded.stagingStore.exists(seeded.stagedSlotId))
         }
 
+    @Test
+    fun `cold start eraseAllAppManagedData deletes unmigrated legacy passbook_local_metadata xml and bak files`() =
+        runTest {
+            val sharedPrefsDir = File(context.applicationInfo.dataDir, "shared_prefs").apply { mkdirs() }
+            val legacyXml =
+                File(sharedPrefsDir, "${SettingsDataMaintenanceController.PASSBOOK_LOCAL_METADATA_PREFS}.xml").apply {
+                    writeText("<map><string name=\"note_1\">unmigrated-secret</string></map>", Charsets.UTF_8)
+                }
+            val legacyBak =
+                File(sharedPrefsDir, "${SettingsDataMaintenanceController.PASSBOOK_LOCAL_METADATA_PREFS}.xml.bak").apply {
+                    writeText("<map><string name=\"note_1\">unmigrated-backup</string></map>", Charsets.UTF_8)
+                }
+            assertTrue("Expected passbook_local_metadata.xml to exist before erasure", legacyXml.exists())
+            assertTrue("Expected passbook_local_metadata.xml.bak to exist before erasure", legacyBak.exists())
+
+            // Cold-start controller without opening or instantiating any legacy passbook metadata store
+            val controller =
+                SettingsDataMaintenanceController(
+                    context = context,
+                    database = database,
+                    contactsResolver = NoOpRegressionContactsResolver(),
+                    scopedMoveRuleDao = database.scopedMoveRuleDao(),
+                    customFolderDao = database.customFolderDao(),
+                )
+
+            controller.eraseAllAppManagedData()
+
+            assertFalse("Unmigrated passbook_local_metadata.xml must be deleted on cold start", legacyXml.exists())
+            assertFalse("Unmigrated passbook_local_metadata.xml.bak must be deleted on cold start", legacyBak.exists())
+        }
+
     private fun seedColdStartStores(): SeededColdStartStores {
+        val sharedPrefsDir = File(context.applicationInfo.dataDir, "shared_prefs").apply { mkdirs() }
         val files =
             linkedMapOf(
                 "passbook_local_metadata.xml" to
@@ -134,40 +166,20 @@ class SettingsDataErasureRegressionTest {
                         "manual_cash_expenses",
                         "[{\"id\":\"cash-1\"}]",
                     ),
+                "passbook_local_metadata.xml.bak" to
+                    writeTextFile(sharedPrefsDir, "${SettingsDataMaintenanceController.PASSBOOK_LOCAL_METADATA_PREFS}.xml.bak", "<map/>"),
                 "privatesms_outbound_sms_trackers.xml" to
-                    seedSharedPrefsFile(
-                        SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
-                        "send_tracker_1",
-                        "{\"totalParts\":1}",
-                    ),
+                    seedSharedPrefsFile(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, "send_tracker_1", "{\"totalParts\":1}"),
                 "mysms_reconciler_collection_watermarks.xml" to
-                    seedSharedPrefsFile(
-                        SettingsDataMaintenanceController.TELEPHONY_RECONCILER_WATERMARKS_PREFS,
-                        "last_sms_id",
-                        "42",
-                    ),
+                    seedSharedPrefsFile(SettingsDataMaintenanceController.TELEPHONY_RECONCILER_WATERMARKS_PREFS, "last_sms_id", "42"),
                 "mysms_telephony_sync_watermarks.xml" to
-                    seedSharedPrefsFile(
-                        SettingsDataMaintenanceController.TELEPHONY_SYNC_WATERMARKS_PREFS,
-                        "last_sms_id",
-                        "84",
-                    ),
+                    seedSharedPrefsFile(SettingsDataMaintenanceController.TELEPHONY_SYNC_WATERMARKS_PREFS, "last_sms_id", "84"),
                 "privatesms_mms_transfer_journal.xml" to
-                    seedSharedPrefsFile(
-                        SharedPreferencesMmsTransferJournal.PREFS_NAME,
-                        "transfer_1",
-                        "{\"slotId\":\"abc\"}",
-                    ),
+                    seedSharedPrefsFile(SharedPreferencesMmsTransferJournal.PREFS_NAME, "transfer_1", "{\"slotId\":\"abc\"}"),
                 "private_sms_offer_bookmarks.txt" to
-                    File(context.filesDir, SettingsDataMaintenanceController.OFFER_BOOKMARKS_FILE_NAME).apply {
-                        parentFile?.mkdirs()
-                        writeText("offer-1\noffer-2", Charsets.UTF_8)
-                    },
+                    writeTextFile(context.filesDir, SettingsDataMaintenanceController.OFFER_BOOKMARKS_FILE_NAME, "offer-1\noffer-2"),
                 "private_sms_offer_bookmarks.txt.tmp" to
-                    File(context.filesDir, SettingsDataMaintenanceController.OFFER_BOOKMARKS_TEMP_FILE_NAME).apply {
-                        parentFile?.mkdirs()
-                        writeText("offer-1", Charsets.UTF_8)
-                    },
+                    writeTextFile(context.filesDir, SettingsDataMaintenanceController.OFFER_BOOKMARKS_TEMP_FILE_NAME, "offer-1"),
             )
         val stagingStore =
             MmsPduStagingStore(
@@ -182,6 +194,16 @@ class SettingsDataErasureRegressionTest {
             stagedSlotId = stagedSlot.slotId,
         )
     }
+
+    private fun writeTextFile(
+        dir: File,
+        name: String,
+        content: String,
+    ): File =
+        File(dir, name).apply {
+            parentFile?.mkdirs()
+            writeText(content, Charsets.UTF_8)
+        }
 
     @Test
     fun `failure in TelephonyDataErasureCleaner still runs remaining wipes and fallback direct boot clear`() =
