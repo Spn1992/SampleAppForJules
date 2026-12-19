@@ -25,7 +25,6 @@ import com.mysmsapp.privatesms.core.model.VaultTrashTransition
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.toHexLower
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -96,7 +95,7 @@ class VaultTrashStateMachine(
     private val databaseCommitInterceptor: DatabaseCommitInterceptor = DatabaseCommitInterceptor.NO_OP,
     private val passbookCleanupHook: PassbookCleanupHook = PassbookCleanupHook.NO_OP,
     private val reminderCleanupHook: ReminderCleanupHook = ReminderCleanupHook.NO_OP,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher? = null,
 ) {
     private val transitionMutex = Mutex()
 
@@ -342,11 +341,12 @@ class VaultTrashStateMachine(
             biometricLockedFlow,
         ) { hiddenEntities, isBiometricLocked ->
             buildInventoryFromEntities(hiddenEntities, isBiometricLocked)
-        }.distinctUntilChanged().flowOn(ioDispatcher)
+        }.distinctUntilChanged().flowOnIoIfConfigured()
 
     /**
      * Builds [VaultTrashInventory] directly from already-observed `VAULT_OWNED` and `TRASH_OWNED`
-     * streams off the main thread, avoiding a duplicate third hidden-row query.
+     * streams off the main thread when [ioDispatcher] is configured, avoiding a duplicate third
+     * hidden-row query.
      */
     fun observeInventoryFromStreams(
         vaultMessagesFlow: Flow<List<MessageMetaEntity>>,
@@ -359,19 +359,23 @@ class VaultTrashStateMachine(
             biometricLockedFlow,
         ) { vaultMessages, trashMessages, isBiometricLocked ->
             buildInventoryFromSplitEntities(vaultMessages, trashMessages, isBiometricLocked)
-        }.distinctUntilChanged().flowOn(ioDispatcher)
+        }.distinctUntilChanged().flowOnIoIfConfigured()
 
     /**
-     * Lightweight SQL aggregate flow emitting only hidden message counts off the main thread.
+     * Lightweight SQL aggregate flow emitting only hidden message counts off the main thread
+     * when [ioDispatcher] is configured.
      */
     fun observeHiddenMessageSummaryCounts(): Flow<HiddenMessageSummaryCounts> =
-        dao.observeHiddenMessageSummaryCounts().distinctUntilChanged().flowOn(ioDispatcher)
+        dao.observeHiddenMessageSummaryCounts().distinctUntilChanged().flowOnIoIfConfigured()
 
     /**
-     * Lightweight SQL aggregate flow emitting vault/recycle-bin inventory metrics off the main thread.
+     * Lightweight SQL aggregate flow emitting vault/recycle-bin inventory metrics off the main thread
+     * when [ioDispatcher] is configured.
      */
     fun observeVaultTrashInventoryMetrics(): Flow<VaultTrashInventoryMetrics> =
-        dao.observeVaultTrashInventoryMetrics().distinctUntilChanged().flowOn(ioDispatcher)
+        dao.observeVaultTrashInventoryMetrics().distinctUntilChanged().flowOnIoIfConfigured()
+
+    private fun <T> Flow<T>.flowOnIoIfConfigured(): Flow<T> = ioDispatcher?.let { dispatcher -> flowOn(dispatcher) } ?: this
 
     suspend fun getCurrentInventory(isBiometricLocked: Boolean = true): VaultTrashInventory {
         val vaultMessages = dao.getMessagesByState(MessageStorageState.VAULT_OWNED)
