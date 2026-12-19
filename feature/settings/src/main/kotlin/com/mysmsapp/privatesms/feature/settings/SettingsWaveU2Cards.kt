@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.WarningAmber
@@ -88,7 +87,7 @@ internal fun SettingsRootTamperWarningBanner(
                 .fillMaxWidth()
                 .testTag(SettingsWaveU2TestTags.ROOT_TAMPER_BANNER)
                 .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.errorContainer,
     ) {
         Column(
@@ -161,7 +160,7 @@ internal fun SettingsWholeAppFlagSecureCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -221,23 +220,23 @@ internal fun SettingsDataManagementCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsWaveU2TestTags.DATA_MANAGEMENT_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
                     text = stringResource(R.string.settings_data_management_title),
                     modifier =
                         Modifier
-                            .weight(1f)
+                            .align(Alignment.CenterVertically)
                             .semantics { heading() },
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -550,7 +549,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsWaveU2TestTags.LEGAL_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(

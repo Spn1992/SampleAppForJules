@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -29,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -56,7 +56,7 @@ internal fun SettingsCustomQuickRepliesCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -78,7 +78,12 @@ internal fun SettingsCustomQuickRepliesCard(
             }
 
             Text(
-                text = stringResource(R.string.settings_quick_replies_count_format, templates.size),
+                text =
+                    pluralStringResource(
+                        R.plurals.settings_quick_replies_count_format,
+                        templates.size,
+                        templates.size,
+                    ),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )

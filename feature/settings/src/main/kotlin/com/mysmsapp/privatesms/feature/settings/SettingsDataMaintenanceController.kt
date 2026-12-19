@@ -142,11 +142,13 @@ class SettingsDataMaintenanceController internal constructor(
                             message = "Integrity check could not verify the database.",
                         )
 
-                    else ->
+                    else -> {
+                        val issueWord = if (results.size == 1) "issue" else "issues"
                         DbMaintenanceResult(
                             status = DbMaintenanceStatus.WARNING,
-                            message = "Integrity check reported ${results.size} issue(s). Consider creating an encrypted backup.",
+                            message = "Integrity check reported ${results.size} $issueWord. Consider creating an encrypted backup.",
                         )
+                    }
                 }
             }.getOrElse {
                 DbMaintenanceResult(

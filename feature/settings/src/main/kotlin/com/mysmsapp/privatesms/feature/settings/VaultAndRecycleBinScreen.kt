@@ -16,8 +16,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -36,9 +37,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
@@ -55,7 +63,7 @@ import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
  */
 @Composable
 fun VaultAndRecycleBinScreen(
-    inventory: VaultTrashInventory,
+    inventory: VaultTrashInventory?,
     statusMessage: String? = null,
     onNavigateBack: () -> Unit,
     onManageVaultClick: () -> Unit,
@@ -64,8 +72,10 @@ fun VaultAndRecycleBinScreen(
     onRestoreOrBackupBeforeSwitchingClick: () -> Unit,
     onCheckDefaultSmsStatusClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isLoading: Boolean = inventory == null,
 ) {
     FlagSecureScreenEffect(enabled = true)
+    val effectiveLoading = isLoading || inventory == null
 
     Scaffold(
         modifier =
@@ -103,15 +113,12 @@ fun VaultAndRecycleBinScreen(
                 }
 
                 PrivateVaultInventoryCard(
-                    conversationCount = inventory.vaultConversationCount,
-                    mmsPhotoCount = inventory.vaultMmsPhotoCount,
-                    isBiometricLocked = inventory.isVaultBiometricLocked,
+                    inventory = if (effectiveLoading) null else inventory,
                     onManageVaultClick = onManageVaultClick,
                 )
 
                 RecycleBinInventoryCard(
-                    messageCount = inventory.recycleBinMessageCount,
-                    leadItemTitle = inventory.recycleBinLeadItemTitle,
+                    inventory = if (effectiveLoading) null else inventory,
                     onReviewClick = onReviewRecycleBinClick,
                     onEmptyBinClick = onEmptyRecycleBinClick,
                 )
@@ -160,7 +167,7 @@ internal fun VaultTopBar(
 private fun AssuranceBannerCard() {
     val extended = LocalPrivateSmsExtendedColors.current
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = extended.primaryFixed.copy(alpha = 0.30f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
         modifier =
@@ -178,7 +185,7 @@ private fun AssuranceBannerCard() {
                     Modifier
                         .padding(top = 2.dp)
                         .size(36.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(MaterialTheme.shapes.small)
                         .background(extended.primaryFixed.copy(alpha = 0.60f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -207,21 +214,33 @@ private fun AssuranceBannerCard() {
 
 @Composable
 private fun PrivateVaultInventoryCard(
-    conversationCount: Int,
-    mmsPhotoCount: Int,
-    isBiometricLocked: Boolean,
+    inventory: VaultTrashInventory?,
     onManageVaultClick: () -> Unit,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
+    val isLoading = inventory == null
     val countSubtitle =
-        if (conversationCount == 1) {
-            stringResource(R.string.private_vault_counts_singular_format, conversationCount, mmsPhotoCount)
+        if (inventory != null) {
+            val conversationsLabel =
+                pluralStringResource(
+                    R.plurals.private_vault_conversations_count,
+                    inventory.vaultConversationCount,
+                    inventory.vaultConversationCount,
+                )
+            val mmsPhotosLabel =
+                pluralStringResource(
+                    R.plurals.private_vault_mms_photos_count,
+                    inventory.vaultMmsPhotoCount,
+                    inventory.vaultMmsPhotoCount,
+                )
+            stringResource(R.string.private_vault_counts_format, conversationsLabel, mmsPhotosLabel)
         } else {
-            stringResource(R.string.private_vault_counts_format, conversationCount, mmsPhotoCount)
+            null
         }
+    val loadingStatusText = stringResource(R.string.private_vault_badge_loading)
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = extended.surfaceLowest,
         border = BorderStroke(1.dp, extended.cardBorder),
         modifier =
@@ -237,15 +256,29 @@ private fun PrivateVaultInventoryCard(
                 icon = Icons.Outlined.Lock,
                 title = stringResource(R.string.private_vault_title),
                 subtitle = countSubtitle,
+                loadingSubtitleWidth = 160.dp,
+                loadingSubtitleTag = "private_vault_loading_placeholder",
             )
-            StatusPillBadge(
-                label =
-                    if (isBiometricLocked) {
-                        stringResource(R.string.private_vault_badge_locked)
-                    } else {
-                        stringResource(R.string.private_vault_badge_unlocked)
-                    },
-            )
+            if (isLoading) {
+                StatusPillBadge(
+                    label = loadingStatusText,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("private_vault_loading_badge"),
+                )
+            } else {
+                StatusPillBadge(
+                    label =
+                        if (inventory.isVaultBiometricLocked) {
+                            stringResource(R.string.private_vault_badge_locked)
+                        } else {
+                            stringResource(R.string.private_vault_badge_unlocked)
+                        },
+                )
+            }
             Text(
                 text = stringResource(R.string.private_vault_description),
                 style = MaterialTheme.typography.bodySmall,
@@ -271,31 +304,38 @@ private fun PrivateVaultInventoryCard(
 
 @Composable
 private fun RecycleBinInventoryCard(
-    messageCount: Int,
-    leadItemTitle: String?,
+    inventory: VaultTrashInventory?,
     onReviewClick: () -> Unit,
     onEmptyBinClick: () -> Unit,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
+    val isLoading = inventory == null
+    val messageCount = inventory?.recycleBinMessageCount ?: 0
+    val leadItemTitle = inventory?.recycleBinLeadItemTitle
     val countSubtitle =
-        if (messageCount == 1) {
-            stringResource(R.string.recycle_bin_counts_singular_format, messageCount)
+        if (inventory != null) {
+            pluralStringResource(R.plurals.recycle_bin_counts_format, messageCount, messageCount)
         } else {
-            stringResource(R.string.recycle_bin_counts_format, messageCount)
+            null
         }
+    val loadingStatusText = stringResource(R.string.recycle_bin_loading_status)
 
     val description =
-        when {
-            messageCount <= 0 || leadItemTitle.isNullOrBlank() ->
-                stringResource(R.string.recycle_bin_empty_description)
-            messageCount == 1 ->
-                stringResource(R.string.recycle_bin_single_item_format, leadItemTitle)
-            else ->
-                stringResource(R.string.recycle_bin_lead_and_others_format, leadItemTitle, messageCount - 1)
+        if (inventory != null) {
+            when {
+                messageCount <= 0 || leadItemTitle.isNullOrBlank() ->
+                    stringResource(R.string.recycle_bin_empty_description)
+                messageCount == 1 ->
+                    stringResource(R.string.recycle_bin_single_item_format, leadItemTitle)
+                else ->
+                    stringResource(R.string.recycle_bin_lead_and_others_format, leadItemTitle, messageCount - 1)
+            }
+        } else {
+            null
         }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = extended.surfaceLowest,
         border = BorderStroke(1.dp, extended.cardBorder),
         modifier =
@@ -311,20 +351,51 @@ private fun RecycleBinInventoryCard(
                 icon = Icons.Outlined.AutoDelete,
                 title = stringResource(R.string.recycle_bin_title),
                 subtitle = countSubtitle,
+                loadingSubtitleWidth = 120.dp,
+                loadingSubtitleTag = "recycle_bin_loading_placeholder",
             )
-            StatusPillBadge(label = stringResource(R.string.recycle_bin_badge_encrypted))
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            StatusPillBadge(
+                label = stringResource(R.string.recycle_bin_badge_encrypted),
+                containerColor =
+                    if (isLoading) {
+                        MaterialTheme.colorScheme.surfaceContainer
+                    } else {
+                        extended.primaryFixed.copy(alpha = 0.45f)
+                    },
+                contentColor =
+                    if (isLoading) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
             )
+            if (isLoading) {
+                Box(
+                    modifier =
+                        Modifier
+                            .height(16.dp)
+                            .width(220.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .semantics {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = loadingStatusText
+                            }.testTag("recycle_bin_loading_description_placeholder"),
+                )
+            } else if (description != null) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
                     onClick = onReviewClick,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, extended.controlBorder),
                     colors =
                         ButtonDefaults.outlinedButtonColors(
@@ -343,10 +414,11 @@ private fun RecycleBinInventoryCard(
                     )
                 }
 
+                val canEmptyBin = !isLoading && messageCount > 0
                 TextButton(
                     onClick = onEmptyBinClick,
-                    enabled = messageCount > 0,
-                    shape = RoundedCornerShape(12.dp),
+                    enabled = canEmptyBin,
+                    shape = MaterialTheme.shapes.medium,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                     modifier =
                         Modifier
@@ -357,7 +429,7 @@ private fun RecycleBinInventoryCard(
                         text = stringResource(R.string.recycle_bin_empty_cta),
                         style = MaterialTheme.typography.labelLarge,
                         color =
-                            if (messageCount > 0) {
+                            if (canEmptyBin) {
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.outline
@@ -376,7 +448,7 @@ private fun DefaultSmsOffboardingCard(
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = extended.secondaryFixed.copy(alpha = 0.40f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.20f)),
         modifier =
@@ -403,7 +475,7 @@ private fun DefaultSmsOffboardingCard(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 PrivateSmsPrimaryButton(
                     onClick = onRestoreOrBackupClick,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -416,7 +488,7 @@ private fun DefaultSmsOffboardingCard(
                 }
                 TextButton(
                     onClick = onCheckDefaultStatusClick,
-                    shape = RoundedCornerShape(8.dp),
+                    shape = MaterialTheme.shapes.small,
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -438,7 +510,9 @@ private fun DefaultSmsOffboardingCard(
 private fun InventoryCardHeader(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String?,
+    loadingSubtitleWidth: Dp,
+    loadingSubtitleTag: String,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     Row(
@@ -446,7 +520,7 @@ private fun InventoryCardHeader(
         verticalAlignment = Alignment.Top,
     ) {
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = MaterialTheme.shapes.small,
             color = extended.surfaceContainerLow,
             border = BorderStroke(1.dp, extended.cardBorder),
             modifier = Modifier.size(40.dp),
@@ -466,26 +540,44 @@ private fun InventoryCardHeader(
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Box(
+                    modifier =
+                        Modifier
+                            .padding(vertical = 3.dp)
+                            .height(14.dp)
+                            .width(loadingSubtitleWidth)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .testTag(loadingSubtitleTag),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun StatusPillBadge(label: String) {
-    val extended = LocalPrivateSmsExtendedColors.current
+private fun StatusPillBadge(
+    label: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = LocalPrivateSmsExtendedColors.current.primaryFixed.copy(alpha = 0.45f),
+    contentColor: Color = MaterialTheme.colorScheme.primary,
+) {
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = extended.primaryFixed.copy(alpha = 0.45f),
+        shape = MaterialTheme.shapes.small,
+        color = containerColor,
+        modifier = modifier,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
+            color = contentColor,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }

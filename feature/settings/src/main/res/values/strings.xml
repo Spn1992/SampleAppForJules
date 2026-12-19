@@ -6,17 +6,28 @@
     <string name="assurance_card_body">Vaulted and trashed chats are encrypted inside this app with attachments protected on device.</string>
 
     <string name="private_vault_title">Private Vault</string>
-    <string name="private_vault_counts_format">%1$d conversations · %2$d MMS photos</string>
-    <string name="private_vault_counts_singular_format">%1$d conversation · %2$d MMS photos</string>
+    <string name="private_vault_counts_format">%1$s · %2$s</string>
+    <plurals name="private_vault_conversations_count">
+        <item quantity="one">%1$d conversation</item>
+        <item quantity="other">%1$d conversations</item>
+    </plurals>
+    <plurals name="private_vault_mms_photos_count">
+        <item quantity="one">%1$d MMS photo</item>
+        <item quantity="other">%1$d MMS photos</item>
+    </plurals>
     <string name="private_vault_badge_locked">Biometric locked</string>
     <string name="private_vault_badge_unlocked">Unlocked session</string>
+    <string name="private_vault_badge_loading">Loading vault status</string>
     <string name="private_vault_description">Removed from Android SMS storage and OS backups</string>
     <string name="private_vault_manage_cta">Manage vault</string>
 
     <string name="recycle_bin_title">Recycle Bin</string>
-    <string name="recycle_bin_counts_format">%1$d messages · Auto-purges in 30 days</string>
-    <string name="recycle_bin_counts_singular_format">%1$d message · Auto-purges in 30 days</string>
+    <plurals name="recycle_bin_counts_format">
+        <item quantity="one">%1$d message · Auto-purges in 30 days</item>
+        <item quantity="other">%1$d messages · Auto-purges in 30 days</item>
+    </plurals>
     <string name="recycle_bin_badge_encrypted">Encrypted locally</string>
+    <string name="recycle_bin_loading_status">Loading Recycle Bin status</string>
     <string name="recycle_bin_lead_and_others_format">%1$s and %2$d others can be restored anytime</string>
     <string name="recycle_bin_single_item_format">%1$s can be restored anytime</string>
     <string name="recycle_bin_empty_description">Deleted chats stay encrypted here for 30 days before permanent purge</string>
@@ -36,6 +47,9 @@
     <string name="offboarding_restore_and_switch_cta">Restore %1$d selected &amp; switch SMS app</string>
     <string name="offboarding_switch_without_restore_cta">Keep encrypted &amp; open SMS app picker</string>
     <string name="offboarding_no_hidden_items">No hidden or trashed messages remain outside Android SMS storage. It is safe to switch default SMS apps.</string>
+    <string name="offboarding_loading_summary">Loading hidden message inventory…</string>
+    <string name="offboarding_loading_title">Loading hidden conversations</string>
+    <string name="offboarding_loading_body">Checking encrypted Private Vault and Recycle Bin items on this device.</string>
 
     <string name="vault_detail_locked_title">Authenticate to open Private Vault</string>
     <string name="vault_detail_locked_body">Biometric or Vault PIN unlocks hidden messages.</string>
@@ -82,22 +96,67 @@
     <string name="bin_detail_empty_action">Empty</string>
     <string name="bin_detail_restore_inbox_cta">Restore to Inbox</string>
     <string name="bin_detail_restore_vault_cta">Restore to Vault</string>
-    <string name="bin_detail_days_left_format">%1$d days left</string>
-    <string name="bin_locked_vault_single_title">1 locked Private Vault item</string>
-    <string name="bin_locked_vault_plural_title">%1$d locked Private Vault items</string>
+    <plurals name="bin_detail_days_left">
+        <item quantity="one">%1$d day left</item>
+        <item quantity="other">%1$d days left</item>
+    </plurals>
+    <plurals name="bin_locked_vault_title">
+        <item quantity="one">%1$d locked Private Vault item</item>
+        <item quantity="other">%1$d locked Private Vault items</item>
+    </plurals>
     <string name="bin_locked_vault_body">Authenticate with biometrics or Vault PIN to view, restore, or purge private trash.</string>
     <string name="bin_locked_vault_unlock_cta">Unlock Vault</string>
-    <string name="bin_standard_section_single">Standard Recycle Bin (1 message)</string>
-    <string name="bin_standard_section_plural">Standard Recycle Bin (%1$d messages)</string>
+    <plurals name="bin_standard_section_header">
+        <item quantity="one">Standard Recycle Bin (%1$d message)</item>
+        <item quantity="other">Standard Recycle Bin (%1$d messages)</item>
+    </plurals>
     <string name="bin_locked_purge_requires_unlock">Unlock Private Vault to purge private Recycle Bin items.</string>
 
     <string name="recycle_bin_empty_confirm_title">Empty Recycle Bin?</string>
-    <string name="recycle_bin_empty_confirm_body_singular">Permanently delete 1 trashed message? This action cannot be undone.</string>
-    <string name="recycle_bin_empty_confirm_body_plural">Permanently delete %1$d trashed messages? This action cannot be undone.</string>
-    <string name="recycle_bin_empty_confirm_body_locked_partial_singular">Permanently delete 1 standard trashed message? This cannot be undone. %2$d locked Private Vault item(s) will remain until Private Vault is unlocked.</string>
-    <string name="recycle_bin_empty_confirm_body_locked_partial_plural">Permanently delete %1$d standard trashed messages? This cannot be undone. %2$d locked Private Vault item(s) will remain until Private Vault is unlocked.</string>
+    <plurals name="recycle_bin_empty_confirm_body">
+        <item quantity="one">Permanently delete %1$d trashed message? This action cannot be undone.</item>
+        <item quantity="other">Permanently delete %1$d trashed messages? This action cannot be undone.</item>
+    </plurals>
+    <string name="recycle_bin_empty_confirm_body_locked_partial_format">Permanently delete %1$s? This cannot be undone. %2$s will remain until Private Vault is unlocked.</string>
+    <plurals name="recycle_bin_standard_trashed_messages_count">
+        <item quantity="one">%1$d standard trashed message</item>
+        <item quantity="other">%1$d standard trashed messages</item>
+    </plurals>
+    <plurals name="recycle_bin_locked_private_items_count">
+        <item quantity="one">%1$d locked Private Vault item</item>
+        <item quantity="other">%1$d locked Private Vault items</item>
+    </plurals>
     <string name="recycle_bin_empty_confirm_cta">Empty bin</string>
     <string name="recycle_bin_empty_cancel_cta">Cancel</string>
+
+    <string name="vault_detail_loading_title">Loading Private Vault</string>
+    <string name="vault_detail_loading_body">Decrypting your private conversations on this device.</string>
+    <string name="bin_detail_loading_title">Loading Recycle Bin</string>
+    <string name="bin_detail_loading_body">Checking encrypted deleted items on this device.</string>
+    <string name="vault_status_default_sms_active">Default SMS status: Active</string>
+    <string name="vault_status_default_sms_inactive">Default SMS status: Inactive (message sync is paused until re-enabled)</string>
+    <string name="vault_status_conversation_restored">Conversation restored to Android SMS storage.</string>
+    <string name="vault_status_moved_to_bin">Moved private message to encrypted Recycle Bin.</string>
+    <string name="bin_status_restored_to_sms">Message restored to Android SMS storage.</string>
+    <string name="bin_status_restored_to_vault">Message restored to Private Vault.</string>
+    <string name="offboarding_status_restored_format">Restored %1$s (%2$s) to Android SMS storage.</string>
+    <plurals name="offboarding_restored_hidden_messages_count">
+        <item quantity="one">%1$d hidden message</item>
+        <item quantity="other">%1$d hidden messages</item>
+    </plurals>
+    <plurals name="bin_status_purged_items">
+        <item quantity="one">Permanently deleted %1$d Recycle Bin item.</item>
+        <item quantity="other">Permanently deleted %1$d Recycle Bin items.</item>
+    </plurals>
+    <string name="bin_status_purged_partial_format">%1$s Unlock Private Vault to delete %2$s.</string>
+    <plurals name="bin_status_purged_standard_items">
+        <item quantity="one">Permanently deleted %1$d standard Recycle Bin item.</item>
+        <item quantity="other">Permanently deleted %1$d standard Recycle Bin items.</item>
+    </plurals>
+    <plurals name="bin_status_remaining_private_items">
+        <item quantity="one">%1$d private item</item>
+        <item quantity="other">%1$d private items</item>
+    </plurals>
 
     <string name="settings_appearance_title">Appearance</string>
     <string name="settings_appearance_subtitle">Choose how MySMSApp looks on this device.</string>
@@ -428,7 +487,10 @@
 
     <string name="settings_quick_replies_title">Quick Replies</string>
     <string name="settings_quick_replies_subtitle">Customize one-tap reply templates for fast SMS responses.</string>
-    <string name="settings_quick_replies_count_format">%1$d quick reply templates</string>
+    <plurals name="settings_quick_replies_count_format">
+        <item quantity="one">%1$d quick reply template</item>
+        <item quantity="other">%1$d quick reply templates</item>
+    </plurals>
     <string name="settings_quick_replies_manage_cta">Manage quick replies</string>
     <string name="settings_quick_replies_hide_cta">Hide quick replies</string>
     <string name="settings_quick_replies_empty">No quick replies yet. Add a template or reset to defaults.</string>

@@ -6,7 +6,6 @@ import android.content.ContextWrapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -118,7 +117,7 @@ internal fun SettingsMmsAutoDownloadCard(
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_CARD),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
@@ -320,16 +319,14 @@ internal fun KeywordRuleEditorSheet(
                 },
             )
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
                 }
@@ -349,7 +346,6 @@ internal fun KeywordRuleEditorSheet(
                     },
                     modifier =
                         Modifier
-                            .weight(1.4f)
                             .heightIn(min = 48.dp)
                             .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_SAVE_BUTTON),
                     shape = CircleShape,
@@ -448,16 +444,14 @@ internal fun EditMoveRuleSheet(
                 }
             }
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
                     onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
                 }
@@ -467,7 +461,6 @@ internal fun EditMoveRuleSheet(
                     },
                     modifier =
                         Modifier
-                            .weight(1.4f)
                             .heightIn(min = 48.dp)
                             .testTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_SAVE_BUTTON),
                     shape = CircleShape,

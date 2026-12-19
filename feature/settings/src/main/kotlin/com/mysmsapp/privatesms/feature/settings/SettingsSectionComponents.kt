@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -101,7 +100,7 @@ internal fun SettingsSearchBar(
             } else {
                 null
             },
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
     )
 }
 
@@ -148,7 +147,7 @@ internal fun SettingsCollapsibleAdvancedHeader(
                     role = Role.Button,
                     onClick = onToggle,
                 ),
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
@@ -199,7 +198,7 @@ internal fun SettingsSearchEmptyState(
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_SEARCH_EMPTY_STATE)
                 .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Text(

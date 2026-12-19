@@ -19,7 +19,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
@@ -41,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -49,6 +49,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -67,11 +69,11 @@ import com.mysmsapp.privatesms.core.telephony.HiddenThreadSelectionKey
  */
 @Composable
 fun DefaultSmsOffboardingScreen(
-    inventory: VaultTrashInventory,
+    inventory: VaultTrashInventory?,
     onNavigateBack: () -> Unit,
     onSaveEncryptedBackupClick: () -> Unit,
     onRestoreSelectedAndLaunchSystemPicker: (Set<HiddenThreadSelectionKey>) -> Unit,
-    isVaultUnlocked: Boolean = !inventory.isVaultBiometricLocked,
+    isVaultUnlocked: Boolean = !(inventory?.isVaultBiometricLocked ?: true),
     isPinConfigured: Boolean = false,
     hasPinStorageReadError: Boolean = false,
     isBiometricAvailable: Boolean = true,
@@ -86,24 +88,36 @@ fun DefaultSmsOffboardingScreen(
     onSubmitPinForUnlock: (CharArray) -> Unit = {},
     onConfigureNewPin: (CharArray) -> Unit = {},
     modifier: Modifier = Modifier,
+    isLoading: Boolean = inventory == null,
 ) {
     // Always enforce FLAG_SECURE on offboarding screen so vaulted metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
-    val vaultAuthRequired = OffboardingSelectionRules.requiresVaultAuth(inventory, isVaultUnlocked)
+    val effectiveLoading = isLoading || inventory == null
+    val readyInventory = if (effectiveLoading) null else inventory
+    val vaultAuthRequired =
+        readyInventory != null && OffboardingSelectionRules.requiresVaultAuth(readyInventory, isVaultUnlocked)
 
-    var selectedIndices by rememberSaveable(inventory.hiddenThreads.size, isVaultUnlocked) {
+    var selectedIndices by rememberSaveable(readyInventory?.hiddenThreads?.size ?: -1, isVaultUnlocked) {
         mutableStateOf(
-            OffboardingSelectionRules.selectableHiddenThreadIndices(inventory.hiddenThreads, isVaultUnlocked),
+            if (readyInventory != null) {
+                OffboardingSelectionRules.selectableHiddenThreadIndices(readyInventory.hiddenThreads, isVaultUnlocked)
+            } else {
+                emptyList()
+            },
         )
     }
     var blockedRestoreNotice by rememberSaveable(isVaultUnlocked) { mutableStateOf<String?>(null) }
 
     val selectedKeys =
-        OffboardingSelectionRules.resolveSelectedHiddenThreadKeys(
-            hiddenThreads = inventory.hiddenThreads,
-            selectedIndices = selectedIndices,
-            isVaultUnlocked = isVaultUnlocked,
-        )
+        if (readyInventory != null) {
+            OffboardingSelectionRules.resolveSelectedHiddenThreadKeys(
+                hiddenThreads = readyInventory.hiddenThreads,
+                selectedIndices = selectedIndices,
+                isVaultUnlocked = isVaultUnlocked,
+            )
+        } else {
+            emptySet()
+        }
     val blockedNoticeText = stringResource(R.string.offboarding_vault_restore_blocked)
     val pinSheetMode =
         OffboardingSelectionRules.resolvePinSheetMode(
@@ -139,7 +153,7 @@ fun DefaultSmsOffboardingScreen(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                OffboardingInventorySummaryCard(inventory = inventory)
+                OffboardingInventorySummaryCard(inventory = readyInventory)
 
                 if (vaultAuthRequired) {
                     OffboardingVaultAuthGateCard(
@@ -167,7 +181,7 @@ fun DefaultSmsOffboardingScreen(
                     )
                 } else {
                     OffboardingHiddenThreadsSection(
-                        inventory = inventory,
+                        inventory = readyInventory,
                         vaultAuthRequired = vaultAuthRequired,
                         isVaultUnlocked = isVaultUnlocked,
                         selectedIndices = selectedIndices,
@@ -176,10 +190,14 @@ fun DefaultSmsOffboardingScreen(
                                 blockedRestoreNotice = blockedNoticeText
                             }
                             selectedIndices =
-                                OffboardingSelectionRules.selectableHiddenThreadIndices(
-                                    inventory.hiddenThreads,
-                                    isVaultUnlocked,
-                                )
+                                if (readyInventory != null) {
+                                    OffboardingSelectionRules.selectableHiddenThreadIndices(
+                                        readyInventory.hiddenThreads,
+                                        isVaultUnlocked,
+                                    )
+                                } else {
+                                    emptyList()
+                                }
                         },
                         onClearSelection = { selectedIndices = emptyList() },
                         onToggleRow = { idx, isLockedVaultRow, checked ->
@@ -202,6 +220,7 @@ fun DefaultSmsOffboardingScreen(
 
             OffboardingFooterActions(
                 selectedCount = selectedKeys.size,
+                isLoading = effectiveLoading,
                 onSaveEncryptedBackupClick = onSaveEncryptedBackupClick,
                 onConfirmRestoreAndSwitch = {
                     onRestoreSelectedAndLaunchSystemPicker(selectedKeys)
@@ -238,6 +257,7 @@ fun PrivateVaultManagementScreen(
     onSubmitPinForUnlock: (CharArray) -> Unit = {},
     onConfigureNewPin: (CharArray) -> Unit = {},
     modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
@@ -299,6 +319,17 @@ fun PrivateVaultManagementScreen(
                     onConfigureNewPin = onConfigureNewPin,
                 )
             }
+        } else if (isLoading) {
+            AccessibleStatePlaceholder(
+                kind = AccessibleStatePlaceholderKind.Loading,
+                title = stringResource(R.string.vault_detail_loading_title),
+                message = stringResource(R.string.vault_detail_loading_body),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .testTag("private_vault_loading_state"),
+            )
         } else {
             LazyColumn(
                 modifier =
@@ -312,7 +343,7 @@ fun PrivateVaultManagementScreen(
                     item(key = "unlocked_pin_setup_header") {
                         OutlinedButton(
                             onClick = onOpenPinSheet,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.medium,
                             border = BorderStroke(1.dp, extended.controlBorder),
                             modifier =
                                 Modifier
@@ -330,7 +361,7 @@ fun PrivateVaultManagementScreen(
                 if (vaultMessages.isEmpty()) {
                     item(key = "vault_empty_state") {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.medium,
                             color = extended.surfaceLowest,
                             border = BorderStroke(1.dp, extended.cardBorder),
                             modifier =
@@ -359,7 +390,7 @@ fun PrivateVaultManagementScreen(
                 }
                 items(vaultMessages, key = { it.messageMetaId }) { item ->
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.medium,
                         color = extended.surfaceLowest,
                         border = BorderStroke(1.dp, extended.cardBorder),
                         modifier =
@@ -486,7 +517,7 @@ private fun LockedPrivateVaultContent(
             if (!effectiveLockedFeedback.isNullOrBlank() && !canShowLockedPinSheet) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier =
                         Modifier
@@ -506,7 +537,7 @@ private fun LockedPrivateVaultContent(
             Spacer(modifier = Modifier.height(20.dp))
             PrivateSmsPrimaryButton(
                 onClick = onRequestBiometricUnlock,
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -527,7 +558,7 @@ private fun LockedPrivateVaultContent(
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedButton(
                     onClick = onOpenPinSheet,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, extended.controlBorder),
                     modifier =
                         Modifier
@@ -606,6 +637,7 @@ fun RecycleBinReviewScreen(
     onSubmitPinForUnlock: (CharArray) -> Unit = {},
     onConfigureNewPin: (CharArray) -> Unit = {},
     modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
 ) {
     // Always enforce FLAG_SECURE on Recycle Bin so trashed metadata cannot be captured
     FlagSecureScreenEffect(enabled = true)
@@ -625,7 +657,7 @@ fun RecycleBinReviewScreen(
                 trashedMessages.count { it.originBeforeTrash == MessageStorageState.VAULT_OWNED },
             )
         }
-    val hasAnyTrash = visibleMessages.isNotEmpty() || hiddenVaultCount > 0
+    val hasAnyTrash = !isLoading && (visibleMessages.isNotEmpty() || hiddenVaultCount > 0)
 
     Scaffold(
         modifier =
@@ -660,255 +692,268 @@ fun RecycleBinReviewScreen(
             )
         },
     ) { innerPadding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (hiddenVaultCount > 0 && !isVaultUnlocked) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("recycle_bin_locked_vault_card"),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+        if (isLoading) {
+            AccessibleStatePlaceholder(
+                kind = AccessibleStatePlaceholderKind.Loading,
+                title = stringResource(R.string.bin_detail_loading_title),
+                message = stringResource(R.string.bin_detail_loading_body),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .testTag("recycle_bin_loading_state"),
+            )
+        } else {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (hiddenVaultCount > 0 && !isVaultUnlocked) {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("recycle_bin_locked_vault_card"),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier =
-                                    Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(extended.accentForeground.copy(alpha = 0.12f)),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier =
+                                        Modifier
+                                            .size(40.dp)
+                                            .clip(MaterialTheme.shapes.small)
+                                            .background(extended.accentForeground.copy(alpha = 0.12f)),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                Text(
+                                    text =
+                                        pluralStringResource(
+                                            R.plurals.bin_locked_vault_title,
+                                            hiddenVaultCount,
+                                            hiddenVaultCount,
+                                        ),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.semantics { heading() },
                                 )
                             }
                             Text(
-                                text =
-                                    if (hiddenVaultCount == 1) {
-                                        stringResource(R.string.bin_locked_vault_single_title)
-                                    } else {
-                                        stringResource(R.string.bin_locked_vault_plural_title, hiddenVaultCount)
-                                    },
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                text = stringResource(R.string.bin_locked_vault_body),
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.semantics { heading() },
                             )
-                        }
-                        Text(
-                            text = stringResource(R.string.bin_locked_vault_body),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        if (!authFeedbackMessage.isNullOrBlank() && !showPinSheet) {
-                            Text(
-                                text = authFeedbackMessage,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                                modifier =
-                                    Modifier
-                                        .semantics { liveRegion = LiveRegionMode.Polite }
-                                        .testTag("recycle_bin_auth_feedback"),
-                            )
-                        }
-                        PrivateSmsPrimaryButton(
-                            onClick = onRequestBiometricUnlock,
-                            shape = RoundedCornerShape(percent = 50),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag("recycle_bin_unlock_vault_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Fingerprint,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = stringResource(R.string.bin_locked_vault_unlock_cta),
-                                style = MaterialTheme.typography.labelLarge,
-                            )
-                        }
-                        if (!authFeedbackMessage.isNullOrBlank() && isPinConfigured && !showPinSheet) {
-                            TextButton(
-                                onClick = onOpenPinSheet,
+                            if (!authFeedbackMessage.isNullOrBlank() && !showPinSheet) {
+                                Text(
+                                    text = authFeedbackMessage,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier =
+                                        Modifier
+                                            .semantics { liveRegion = LiveRegionMode.Polite }
+                                            .testTag("recycle_bin_auth_feedback"),
+                                )
+                            }
+                            PrivateSmsPrimaryButton(
+                                onClick = onRequestBiometricUnlock,
+                                shape = CircleShape,
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("recycle_bin_use_pin_btn"),
+                                        .testTag("recycle_bin_unlock_vault_btn"),
                             ) {
-                                Text(
-                                    text = stringResource(R.string.vault_detail_use_pin_cta),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
+                                Icon(
+                                    imageVector = Icons.Outlined.Fingerprint,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
                                 )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.bin_locked_vault_unlock_cta),
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                            }
+                            if (!authFeedbackMessage.isNullOrBlank() && isPinConfigured && !showPinSheet) {
+                                TextButton(
+                                    onClick = onOpenPinSheet,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("recycle_bin_use_pin_btn"),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.vault_detail_use_pin_cta),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            val hasLockedVaultItems = hiddenVaultCount > 0 && !isVaultUnlocked
-            if (hasLockedVaultItems && showPinSheet && isPinConfigured) {
-                VaultPinSheet(
-                    isPinConfigured = true,
-                    remainingThrottleSeconds = remainingThrottleSeconds,
-                    errorMessage = authFeedbackMessage,
-                    isBusy = isVerifyingPin,
-                    isBiometricAvailable = isBiometricAvailable,
-                    onClose = onClosePinSheet,
-                    onRequestBiometricUnlock = onRequestBiometricUnlock,
-                    onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
-                    onSubmitPinForUnlock = onSubmitPinForUnlock,
-                    onConfigureNewPin = onConfigureNewPin,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-            } else {
-                if (visibleMessages.isNotEmpty()) {
-                    Text(
-                        text =
-                            if (visibleMessages.size == 1) {
-                                stringResource(R.string.bin_standard_section_single)
-                            } else {
-                                stringResource(R.string.bin_standard_section_plural, visibleMessages.size)
-                            },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier =
-                            Modifier
-                                .padding(horizontal = 4.dp)
-                                .semantics { heading() }
-                                .testTag("recycle_bin_standard_section_header"),
+                val hasLockedVaultItems = hiddenVaultCount > 0 && !isVaultUnlocked
+                if (hasLockedVaultItems && showPinSheet && isPinConfigured) {
+                    VaultPinSheet(
+                        isPinConfigured = true,
+                        remainingThrottleSeconds = remainingThrottleSeconds,
+                        errorMessage = authFeedbackMessage,
+                        isBusy = isVerifyingPin,
+                        isBiometricAvailable = isBiometricAvailable,
+                        onClose = onClosePinSheet,
+                        onRequestBiometricUnlock = onRequestBiometricUnlock,
+                        onRequestDeviceLockRecovery = onRequestDeviceLockRecovery,
+                        onSubmitPinForUnlock = onSubmitPinForUnlock,
+                        onConfigureNewPin = onConfigureNewPin,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
-                }
+                } else {
+                    if (visibleMessages.isNotEmpty()) {
+                        Text(
+                            text =
+                                pluralStringResource(
+                                    R.plurals.bin_standard_section_header,
+                                    visibleMessages.size,
+                                    visibleMessages.size,
+                                ),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier =
+                                Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .semantics { heading() }
+                                    .testTag("recycle_bin_standard_section_header"),
+                        )
+                    }
 
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (visibleMessages.isEmpty() && hiddenVaultCount == 0) {
-                        item(key = "recycle_bin_empty_state") {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (visibleMessages.isEmpty() && hiddenVaultCount == 0) {
+                            item(key = "recycle_bin_empty_state") {
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = extended.surfaceLowest,
+                                    border = BorderStroke(1.dp, extended.cardBorder),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .testTag("recycle_bin_empty_state"),
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(20.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.bin_detail_empty_title),
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.semantics { heading() },
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.bin_detail_empty_body),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        items(visibleMessages, key = { it.messageMetaId }) { item ->
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.medium,
                                 color = extended.surfaceLowest,
                                 border = BorderStroke(1.dp, extended.cardBorder),
                                 modifier =
                                     Modifier
                                         .fillMaxWidth()
-                                        .testTag("recycle_bin_empty_state"),
+                                        .testTag("trash_item_${item.messageMetaId}"),
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = item.displayTitle,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        val remainingDays = item.remainingDaysUntilPurge(nowMillis)
+                                        Text(
+                                            text =
+                                                pluralStringResource(
+                                                    R.plurals.bin_detail_days_left,
+                                                    remainingDays,
+                                                    remainingDays,
+                                                ),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                        )
+                                    }
                                     Text(
-                                        text = stringResource(R.string.bin_detail_empty_title),
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.semantics { heading() },
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.bin_detail_empty_body),
+                                        text = "${item.protocol.name} · ${item.previewSummary}",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                }
-                            }
-                        }
-                    }
-                    items(visibleMessages, key = { it.messageMetaId }) { item ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = extended.surfaceLowest,
-                            border = BorderStroke(1.dp, extended.cardBorder),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .testTag("trash_item_${item.messageMetaId}"),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.Top,
-                                ) {
-                                    Text(
-                                        text = item.displayTitle,
-                                        modifier = Modifier.weight(1f),
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                    Text(
-                                        text =
-                                            stringResource(
-                                                R.string.bin_detail_days_left_format,
-                                                item.remainingDaysUntilPurge(nowMillis),
-                                            ),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                    )
-                                }
-                                Text(
-                                    text = "${item.protocol.name} · ${item.previewSummary}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    OutlinedButton(
-                                        onClick = { onRestoreToInbox(item.messageMetaId) },
-                                        shape = RoundedCornerShape(percent = 50),
-                                        border = BorderStroke(1.dp, extended.controlBorder),
-                                        modifier =
-                                            Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("restore_inbox_btn_${item.messageMetaId}"),
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Text(
-                                            text = stringResource(R.string.bin_detail_restore_inbox_cta),
-                                            style = MaterialTheme.typography.labelLarge,
-                                        )
-                                    }
-                                    TextButton(
-                                        onClick = { onRestoreToVault(item.messageMetaId) },
-                                        shape = RoundedCornerShape(percent = 50),
-                                        modifier =
-                                            Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("restore_vault_btn_${item.messageMetaId}"),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.bin_detail_restore_vault_cta),
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.secondary,
-                                        )
+                                        OutlinedButton(
+                                            onClick = { onRestoreToInbox(item.messageMetaId) },
+                                            shape = CircleShape,
+                                            border = BorderStroke(1.dp, extended.controlBorder),
+                                            modifier =
+                                                Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("restore_inbox_btn_${item.messageMetaId}"),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.bin_detail_restore_inbox_cta),
+                                                style = MaterialTheme.typography.labelLarge,
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { onRestoreToVault(item.messageMetaId) },
+                                            shape = CircleShape,
+                                            modifier =
+                                                Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("restore_vault_btn_${item.messageMetaId}"),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.bin_detail_restore_vault_cta),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                            )
+                                        }
                                     }
                                 }
                             }
