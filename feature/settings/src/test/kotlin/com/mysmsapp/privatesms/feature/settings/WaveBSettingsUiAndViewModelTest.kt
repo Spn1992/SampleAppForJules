@@ -146,6 +146,7 @@ class WaveBSettingsUiAndViewModelTest {
 
                 val viewModel =
                     SettingsViewModel(
+                        context = ApplicationProvider.getApplicationContext(),
                         installSourceDetector = detector,
                         smsRoleController = roleController,
                         backgroundInboxSorter = sorter,

@@ -447,7 +447,7 @@ private fun OffboardingHiddenThreadRow(
             thread.mmsAttachmentCount,
             thread.mmsAttachmentCount,
         )
-    val subtitle = "$badgeText · $msgLabel · $attLabel"
+    val subtitle = stringResource(R.string.offboarding_thread_subtitle_format, badgeText, msgLabel, attLabel)
     val rowTag = "offboarding_thread_row_${thread.storageState.name}_${thread.threadId}"
     if (isLockedVaultRow) {
         Surface(
@@ -467,7 +467,7 @@ private fun OffboardingHiddenThreadRow(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Lock,
-                    contentDescription = stringResource(R.string.offboarding_locked_vault_thread_title),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(12.dp),
                 )

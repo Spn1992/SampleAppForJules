@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.Context
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
 import com.mysmsapp.privatesms.core.database.DatabaseRecoveryController
 import com.mysmsapp.privatesms.core.database.SqlCipherRekeyCoordinator
@@ -11,6 +12,7 @@ import com.mysmsapp.privatesms.core.security.WrappingKeyRotationResult
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -27,7 +29,7 @@ enum class DatabaseKeyOperationStatus {
 }
 
 data class DatabaseEncryptionUiState(
-    val statusLabel: String = "Checking encryption status…",
+    val statusLabel: String = "",
     val wrappingKeyVersion: Int? = null,
     val wrappingKeyAlias: String? = null,
     val hasOrphanedStagingEnvelope: Boolean = false,
@@ -60,6 +62,7 @@ interface SettingsDatabaseEncryptionGateway {
 
 @Singleton
 class SettingsDatabaseEncryptionController(
+    private val context: Context,
     private val keyProvider: DatabaseKeyProvider,
     private val rekeyCoordinator: SqlCipherRekeyCoordinator,
     private val recoveryController: DatabaseRecoveryController,
@@ -67,10 +70,12 @@ class SettingsDatabaseEncryptionController(
 ) : SettingsDatabaseEncryptionGateway {
     @Inject
     constructor(
+        @ApplicationContext context: Context,
         keyProvider: DatabaseKeyProvider,
         rekeyCoordinator: SqlCipherRekeyCoordinator,
         recoveryController: DatabaseRecoveryController,
     ) : this(
+        context = context,
         keyProvider = keyProvider,
         rekeyCoordinator = rekeyCoordinator,
         recoveryController = recoveryController,
@@ -82,17 +87,25 @@ class SettingsDatabaseEncryptionController(
             when (val recoveryState = recoveryController.recoveryState.value) {
                 is DatabaseKeyRecoveryState.KeyUnwrapFailed ->
                     DatabaseEncryptionUiState(
-                        statusLabel = "Recovery required: ${describeFailureReason(recoveryState.reason)}",
+                        statusLabel =
+                            context.getString(
+                                R.string.settings_db_encryption_recovery_required_format,
+                                describeFailureReason(recoveryState.reason),
+                            ),
                         isRecoveryMode = true,
                         operationMessage = recoveryGuidanceFor(recoveryState.reason),
                     )
 
                 is DatabaseKeyRecoveryState.ResetCompleted ->
                     DatabaseEncryptionUiState(
-                        statusLabel = "Database reset complete (Key v${recoveryState.newWrappingKeyVersion}) — restart required",
+                        statusLabel =
+                            context.getString(
+                                R.string.settings_db_encryption_reset_complete_format,
+                                recoveryState.newWrappingKeyVersion,
+                            ),
                         wrappingKeyVersion = recoveryState.newWrappingKeyVersion,
                         isResetPendingRestart = true,
-                        operationMessage = "Restart the app to initialize the new encrypted database.",
+                        operationMessage = context.getString(R.string.settings_db_encryption_restart_to_initialize),
                     )
 
                 DatabaseKeyRecoveryState.Healthy -> inspectHealthyKeyStatus()
@@ -105,9 +118,15 @@ class SettingsDatabaseEncryptionController(
                 DatabaseEncryptionUiState(
                     statusLabel =
                         if (health.hasOrphanedStagingEnvelope) {
-                            "AES-256 encryption active (Key v${health.wrappingKeyVersion}, update pending)"
+                            context.getString(
+                                R.string.settings_db_encryption_active_update_pending_format,
+                                health.wrappingKeyVersion,
+                            )
                         } else {
-                            "AES-256 encryption active (Key v${health.wrappingKeyVersion})"
+                            context.getString(
+                                R.string.settings_db_encryption_active_format,
+                                health.wrappingKeyVersion,
+                            )
                         },
                     wrappingKeyVersion = health.wrappingKeyVersion,
                     wrappingKeyAlias = health.wrappingKeyAlias,
@@ -116,12 +135,16 @@ class SettingsDatabaseEncryptionController(
 
             DatabaseKeyHealth.Uninitialized ->
                 DatabaseEncryptionUiState(
-                    statusLabel = "Database encryption key not initialized yet",
+                    statusLabel = context.getString(R.string.settings_db_encryption_not_initialized),
                 )
 
             is DatabaseKeyHealth.Corrupted ->
                 DatabaseEncryptionUiState(
-                    statusLabel = "Encryption key error: ${describeFailureReason(health.reason)}",
+                    statusLabel =
+                        context.getString(
+                            R.string.settings_db_encryption_key_error_format,
+                            describeFailureReason(health.reason),
+                        ),
                     wrappingKeyVersion = health.wrappingKeyVersion,
                     wrappingKeyAlias = health.wrappingKeyAlias,
                     isRecoveryMode = true,
@@ -133,17 +156,15 @@ class SettingsDatabaseEncryptionController(
         withContext(ioDispatcher) {
             when (val result = keyProvider.rotateWrappingKey()) {
                 is WrappingKeyRotationResult.Rotated -> {
-                    val retiredNote =
+                    val messageRes =
                         if (result.previousAliasRetired) {
-                            " Previous key retired."
+                            R.string.settings_db_encryption_rotated_retired_format
                         } else {
-                            ""
+                            R.string.settings_db_encryption_rotated_format
                         }
                     DatabaseEncryptionOperationOutcome(
                         success = true,
-                        message =
-                            "Rotated device protection key from v${result.previousVersion} " +
-                                "to v${result.newVersion}.$retiredNote",
+                        message = context.getString(messageRes, result.previousVersion, result.newVersion),
                     )
                 }
 
@@ -151,8 +172,10 @@ class SettingsDatabaseEncryptionController(
                     DatabaseEncryptionOperationOutcome(
                         success = false,
                         message =
-                            "Could not rotate the device protection key: " +
-                                "${describeFailureReason(result.reason)}. Try again after restarting the app.",
+                            context.getString(
+                                R.string.settings_db_encryption_rotate_failed_format,
+                                describeFailureReason(result.reason),
+                            ),
                     )
             }
         }
@@ -164,20 +187,22 @@ class SettingsDatabaseEncryptionController(
                     DatabaseEncryptionOperationOutcome(
                         success = true,
                         message =
-                            "Encrypted database re-keyed with a fresh 256-bit key " +
-                                "(Key v${result.wrappingKeyVersion}).",
+                            context.getString(
+                                R.string.settings_db_encryption_rekeyed_format,
+                                result.wrappingKeyVersion,
+                            ),
                     )
 
                 is SqlCipherRekeyResult.Failed -> {
-                    val stagingNote =
+                    val messageRes =
                         if (result.stagingPreservedForRecovery) {
-                            " Your existing data is safe and the pending key update will be recovered automatically on next launch."
+                            R.string.settings_db_encryption_rekey_failed_recovery
                         } else {
-                            " Your existing encrypted database was not changed."
+                            R.string.settings_db_encryption_rekey_failed_unchanged
                         }
                     DatabaseEncryptionOperationOutcome(
                         success = false,
-                        message = "Could not re-key the encrypted database.$stagingNote",
+                        message = context.getString(messageRes),
                     )
                 }
             }
@@ -185,25 +210,30 @@ class SettingsDatabaseEncryptionController(
 
     private fun describeFailureReason(reason: DatabaseKeyFailureReason): String =
         when (reason) {
-            DatabaseKeyFailureReason.KEYSTORE_KEY_MISSING -> "device encryption key is missing"
-            DatabaseKeyFailureReason.AEAD_TAG_MISMATCH -> "encryption key verification failed"
-            DatabaseKeyFailureReason.ENVELOPE_CORRUPTED -> "saved encryption key data is damaged"
-            DatabaseKeyFailureReason.KEYSTORE_ERROR -> "device security storage is unavailable"
-            DatabaseKeyFailureReason.IO_ERROR -> "could not read encryption key storage"
+            DatabaseKeyFailureReason.KEYSTORE_KEY_MISSING ->
+                context.getString(R.string.settings_db_encryption_reason_key_missing)
+            DatabaseKeyFailureReason.AEAD_TAG_MISMATCH ->
+                context.getString(R.string.settings_db_encryption_reason_verification_failed)
+            DatabaseKeyFailureReason.ENVELOPE_CORRUPTED ->
+                context.getString(R.string.settings_db_encryption_reason_data_damaged)
+            DatabaseKeyFailureReason.KEYSTORE_ERROR ->
+                context.getString(R.string.settings_db_encryption_reason_storage_unavailable)
+            DatabaseKeyFailureReason.IO_ERROR ->
+                context.getString(R.string.settings_db_encryption_reason_io_error)
         }
 
     private fun recoveryGuidanceFor(reason: DatabaseKeyFailureReason): String =
         when (reason) {
             DatabaseKeyFailureReason.KEYSTORE_KEY_MISSING ->
-                "Your device security key could not be found. Restart the app or reset encrypted local storage from recovery."
+                context.getString(R.string.settings_db_encryption_guidance_key_missing)
             DatabaseKeyFailureReason.AEAD_TAG_MISMATCH ->
-                "The saved encryption key could not be verified. Restart the app or restore from an encrypted backup."
+                context.getString(R.string.settings_db_encryption_guidance_verification_failed)
             DatabaseKeyFailureReason.ENVELOPE_CORRUPTED ->
-                "The saved encryption key file is damaged. Restore from an encrypted backup or reset local storage."
+                context.getString(R.string.settings_db_encryption_guidance_data_damaged)
             DatabaseKeyFailureReason.KEYSTORE_ERROR ->
-                "Device security storage is temporarily unavailable. Restart your phone and try again."
+                context.getString(R.string.settings_db_encryption_guidance_storage_unavailable)
             DatabaseKeyFailureReason.IO_ERROR ->
-                "Could not access local encryption key storage. Free up storage space and try again."
+                context.getString(R.string.settings_db_encryption_guidance_io_error)
         }
 }
 

@@ -196,12 +196,14 @@ class SettingsNetworkSummaryTest {
 
         return if (distributionFlavor == null) {
             SettingsViewModel(
+                context = ApplicationProvider.getApplicationContext(),
                 installSourceDetector = detector,
                 smsRoleController = roleController,
                 backgroundInboxSorter = sorter,
             )
         } else {
             SettingsViewModel(
+                context = ApplicationProvider.getApplicationContext(),
                 installSourceDetector = detector,
                 smsRoleController = roleController,
                 backgroundInboxSorter = sorter,

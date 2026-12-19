@@ -473,6 +473,7 @@ class WaveAm1SettingsTest {
                 override fun detectOemSkin(): OemSkin = OemSkin.PIXEL
             }
         return SettingsViewModel(
+            context = ApplicationProvider.getApplicationContext(),
             installSourceDetector = detector,
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,

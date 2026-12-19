@@ -421,7 +421,12 @@ fun PrivateVaultManagementScreen(
                                 style = MaterialTheme.typography.headlineSmall,
                             )
                             Text(
-                                text = "${item.protocol.name} · ${item.previewSummary}",
+                                text =
+                                    stringResource(
+                                        R.string.vault_item_subtitle_format,
+                                        item.protocol.name,
+                                        item.previewSummary,
+                                    ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -937,7 +942,12 @@ fun RecycleBinReviewScreen(
                                         )
                                     }
                                     Text(
-                                        text = "${item.protocol.name} · ${item.previewSummary}",
+                                        text =
+                                            stringResource(
+                                                R.string.vault_item_subtitle_format,
+                                                item.protocol.name,
+                                                item.previewSummary,
+                                            ),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

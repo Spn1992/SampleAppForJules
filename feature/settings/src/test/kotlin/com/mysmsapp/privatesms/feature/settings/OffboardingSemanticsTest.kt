@@ -88,4 +88,64 @@ class OffboardingSemanticsTest {
         composeRule.waitForIdle()
         row.assertIsOff()
     }
+
+    @Test
+    fun offboardingHiddenThreadRow_lockedVaultRowDoesNotDuplicateTitleOnDecorativeLockIcon() {
+        val lockedVaultThread =
+            HiddenThreadSummary(
+                threadId = 99L,
+                storageState = MessageStorageState.VAULT_OWNED,
+                displayTitle = "Secret Chat",
+                addressSummary = "+919800000099",
+                messageIds = listOf(10L),
+                messageCount = 1,
+                mmsAttachmentCount = 0,
+                latestTimestampMillis = 1_764_500_000_000L,
+                hasVaultOrigin = true,
+            )
+        val inventory =
+            VaultTrashInventory(
+                vaultConversationCount = 1,
+                vaultMessageCount = 1,
+                vaultMmsPhotoCount = 0,
+                isVaultBiometricLocked = true,
+                recycleBinMessageCount = 0,
+                recycleBinMmsCount = 0,
+                recycleBinLeadItemTitle = null,
+                hiddenThreads = listOf(lockedVaultThread),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                DefaultSmsOffboardingScreen(
+                    inventory = inventory,
+                    onNavigateBack = {},
+                    onSaveEncryptedBackupClick = {},
+                    onRestoreSelectedAndLaunchSystemPicker = {},
+                    isVaultUnlocked = false,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val row = composeRule.onNodeWithTag("offboarding_thread_row_VAULT_OWNED_99")
+        row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+
+        // Unmerged tree must have zero nodes with ContentDescription matching the locked title
+        // because the Lock icon is decorative (contentDescription = null) and Text provides the label.
+        val duplicateIconNodes =
+            composeRule
+                .onAllNodes(
+                    SemanticsMatcher.expectValue(
+                        SemanticsProperties.ContentDescription,
+                        listOf("Locked Private Vault conversation"),
+                    ),
+                    useUnmergedTree = true,
+                ).fetchSemanticsNodes()
+        assertEquals(
+            "Decorative Lock icon in locked offboarding row must have contentDescription = null",
+            0,
+            duplicateIconNodes.size,
+        )
+    }
 }

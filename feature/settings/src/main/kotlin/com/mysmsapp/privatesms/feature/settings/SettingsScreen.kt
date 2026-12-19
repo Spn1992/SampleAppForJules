@@ -1484,7 +1484,7 @@ private fun SwipeActionSelectorRow(
     val selectedLabel = swipeActionUiLabel(selectedOption)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = "$title · $selectedLabel",
+            text = stringResource(R.string.settings_selector_header_format, title, selectedLabel),
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -1785,13 +1785,17 @@ private fun shareDiagnosticsReport(
         val sendIntent =
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "MySMSApp Privacy-Safe Diagnostics")
+                putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.settings_diagnostics_share_subject))
                 putExtra(Intent.EXTRA_TEXT, report)
             }
         val chooser =
-            Intent.createChooser(sendIntent, "Share privacy-safe diagnostics").apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
+            Intent
+                .createChooser(
+                    sendIntent,
+                    context.getString(R.string.settings_diagnostics_share_chooser_title),
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
         context.startActivity(chooser)
         true
     }.getOrDefault(false)

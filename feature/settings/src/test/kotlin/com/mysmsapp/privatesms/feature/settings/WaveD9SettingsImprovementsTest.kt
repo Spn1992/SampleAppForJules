@@ -268,7 +268,10 @@ class WaveD9SettingsImprovementsTest {
             assertEquals(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, fallbackIntent.action)
 
             OemSkin.entries.forEach { skin ->
-                assertTrue("Expected battery guidance for $skin", OemBatteryGuidance.stepsFor(skin).isNotEmpty())
+                assertTrue(
+                    "Expected battery guidance for $skin",
+                    OemBatteryGuidance.stepsFor(ApplicationProvider.getApplicationContext(), skin).isNotEmpty(),
+                )
             }
 
             var currentStatus = BatteryOptimizationStatus.RESTRICTED
@@ -532,6 +535,7 @@ class WaveD9SettingsImprovementsTest {
                 override fun detectOemSkin(): OemSkin = OemSkin.PIXEL
             }
         return SettingsViewModel(
+            context = ApplicationProvider.getApplicationContext(),
             installSourceDetector = detector,
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,

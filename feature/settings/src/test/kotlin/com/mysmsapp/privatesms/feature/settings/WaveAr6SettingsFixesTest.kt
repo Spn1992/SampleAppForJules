@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -265,6 +266,7 @@ class WaveAr6SettingsFixesTest {
                 ioDispatcher = testDispatcher,
             )
         return SettingsViewModel(
+            context = ApplicationProvider.getApplicationContext(),
             installSourceDetector = FakeInstallSourceDetector(),
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,

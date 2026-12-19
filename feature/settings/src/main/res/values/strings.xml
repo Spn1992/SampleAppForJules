@@ -523,4 +523,195 @@
     <string name="settings_iphone_reactions_subtitle">Fold SMS tapback texts like \"Liked…\" into emoji chips on the matching message offline.</string>
     <string name="settings_unanswered_nudges_title">Unanswered message nudges</string>
     <string name="settings_unanswered_nudges_subtitle">Show gentle on-device reminders for personal conversations waiting for a reply or follow-up.</string>
+
+    <!-- Wave N2: Localization, pluralization, and plain-language status copy -->
+    <string name="offboarding_thread_subtitle_format">%1$s · %2$s · %3$s</string>
+    <string name="vault_item_subtitle_format">%1$s · %2$s</string>
+    <string name="settings_selector_header_format">%1$s · %2$s</string>
+    <string name="settings_rule_mapping_format">%1$s -> %2$s</string>
+    <string name="settings_keyword_rule_mapping_format">\"%1$s\" -> %2$s</string>
+    <string name="settings_numbered_step_format">%1$d. %2$s</string>
+    <string name="settings_diagnostics_share_subject">MySMSApp Privacy-Safe Diagnostics</string>
+    <string name="settings_diagnostics_share_chooser_title">Share privacy-safe diagnostics</string>
+
+    <!-- Notification channel titles & statuses -->
+    <string name="settings_notification_channel_personal">Personal Messages</string>
+    <string name="settings_notification_channel_transactions">Transactions &amp; Service Alerts</string>
+    <string name="settings_notification_channel_otp">One-Time Passwords (OTP)</string>
+    <string name="settings_notification_channel_promotions">Promotions</string>
+    <string name="settings_notification_status_alerting">Alerting</string>
+    <string name="settings_notification_status_silent">Silent</string>
+    <string name="settings_notification_status_muted">Muted</string>
+
+    <!-- OTP clipboard delay labels -->
+    <string name="settings_otp_clipboard_delay_off">Off</string>
+    <string name="settings_otp_clipboard_delay_seconds_format">%1$ds</string>
+    <string name="settings_otp_clipboard_delay_minutes_format">%1$d min</string>
+
+    <!-- Data maintenance & integrity check -->
+    <string name="settings_db_integrity_running">Running encrypted database integrity check…</string>
+    <string name="settings_db_integrity_passed">Encrypted database integrity check passed.</string>
+    <string name="settings_db_integrity_unverified">Integrity check could not verify the database.</string>
+    <plurals name="settings_db_integrity_issues_reported">
+        <item quantity="one">Integrity check reported %1$d issue. Consider creating an encrypted backup.</item>
+        <item quantity="other">Integrity check reported %1$d issues. Consider creating an encrypted backup.</item>
+    </plurals>
+    <string name="settings_db_integrity_failed">Integrity check failed to run on encrypted database.</string>
+    <string name="settings_db_compact_running">Compacting encrypted database…</string>
+    <string name="settings_db_compact_reclaimed_format">Database compacted. Reclaimed %1$s.</string>
+    <string name="settings_db_compact_optimal">Database compacted. Storage is already optimal.</string>
+    <string name="settings_db_compact_failed">Database compaction failed.</string>
+    <string name="settings_clear_caches_result_format">Cleared contact, image, and temporary attachment caches (%1$s freed).</string>
+    <string name="settings_selective_clear_none_selected">No data categories selected.</string>
+    <string name="settings_selective_clear_label_caches">caches</string>
+    <string name="settings_selective_clear_label_move_rules">saved move rules</string>
+    <string name="settings_selective_clear_label_custom_folders">custom folders</string>
+    <string name="settings_selective_clear_result_format">Cleared %1$s. Android system SMS/MMS messages remain intact.</string>
+    <string name="settings_erase_all_result">Erased all app-managed data, vault attachments, and caches. Android system SMS/MMS messages remain intact.</string>
+
+    <!-- Database encryption status, rotation & re-key -->
+    <string name="settings_db_encryption_status_checking">Checking encryption status…</string>
+    <string name="settings_db_encryption_status_inspect_error">Unable to inspect database key status.</string>
+    <string name="settings_db_encryption_operation_inspect_error">Could not inspect device encryption key status.</string>
+    <string name="settings_db_encryption_recovery_required_format">Recovery required: %1$s</string>
+    <string name="settings_db_encryption_reset_complete_format">Database reset complete (Key v%1$d) — restart required</string>
+    <string name="settings_db_encryption_restart_to_initialize">Restart the app to initialize the new encrypted database.</string>
+    <string name="settings_db_encryption_active_format">AES-256 encryption active (Key v%1$d)</string>
+    <string name="settings_db_encryption_active_update_pending_format">AES-256 encryption active (Key v%1$d, update pending)</string>
+    <string name="settings_db_encryption_not_initialized">Database encryption key not initialized yet</string>
+    <string name="settings_db_encryption_key_error_format">Encryption key error: %1$s</string>
+    <string name="settings_db_encryption_rotating_progress">Rotating device protection key…</string>
+    <string name="settings_db_encryption_rotated_format">Rotated device protection key from v%1$d to v%2$d.</string>
+    <string name="settings_db_encryption_rotated_retired_format">Rotated device protection key from v%1$d to v%2$d. Previous key retired.</string>
+    <string name="settings_db_encryption_rotate_failed_format">Could not rotate the device protection key: %1$s. Try again after restarting the app.</string>
+    <string name="settings_db_encryption_rotate_failed_unexpected">Device protection key rotation failed. Please try again.</string>
+    <string name="settings_db_encryption_rekeying_progress">Refreshing encrypted database with a fresh 256-bit key…</string>
+    <string name="settings_db_encryption_rekeyed_format">Encrypted database re-keyed with a fresh 256-bit key (Key v%1$d).</string>
+    <string name="settings_db_encryption_rekey_failed_recovery">Could not refresh the encrypted database key. Your existing data is safe and the pending key update will be recovered automatically on next launch.</string>
+    <string name="settings_db_encryption_rekey_failed_unchanged">Could not refresh the encrypted database key. Your existing encrypted database was not changed.</string>
+    <string name="settings_db_encryption_rekey_failed_unexpected">Encrypted database key refresh failed. Please try again.</string>
+    <string name="settings_db_encryption_reason_key_missing">device encryption key is missing</string>
+    <string name="settings_db_encryption_reason_verification_failed">encryption key verification failed</string>
+    <string name="settings_db_encryption_reason_data_damaged">saved encryption key data is damaged</string>
+    <string name="settings_db_encryption_reason_storage_unavailable">device security storage is unavailable</string>
+    <string name="settings_db_encryption_reason_io_error">could not read encryption key storage</string>
+    <string name="settings_db_encryption_guidance_key_missing">Your device security key could not be found. Restart the app or reset encrypted local storage from recovery.</string>
+    <string name="settings_db_encryption_guidance_verification_failed">The saved encryption key could not be verified. Restart the app or restore from an encrypted backup.</string>
+    <string name="settings_db_encryption_guidance_data_damaged">The saved encryption key file is damaged. Restore from an encrypted backup or reset local storage.</string>
+    <string name="settings_db_encryption_guidance_storage_unavailable">Device security storage is temporarily unavailable. Restart your phone and try again.</string>
+    <string name="settings_db_encryption_guidance_io_error">Could not access local encryption key storage. Free up storage space and try again.</string>
+
+    <!-- Settings status announcements & snackbar messages -->
+    <string name="settings_status_requesting_default_sms">Requesting default SMS access.</string>
+    <string name="settings_status_default_sms_restored">Default SMS access restored. Background inbox sorting resumed.</string>
+    <string name="settings_status_restricted_settings_blocked">Android restricted settings blocked default SMS access. Unlock restricted settings in App Info below.</string>
+    <string name="settings_status_default_sms_not_granted">Default SMS access was not granted. Tap Restore Default SMS to try again.</string>
+    <string name="settings_status_opening_app_info_restricted">Opening App Info. Enable Allow restricted settings and return here.</string>
+    <string name="settings_status_returned_from_app_info">Returned from App Info. Confirm default SMS access.</string>
+    <string name="settings_status_retrying_default_sms">Retrying default SMS prompt.</string>
+    <string name="settings_status_requesting_contacts">Requesting contacts permission.</string>
+    <string name="settings_status_contacts_granted">Contacts access granted. Updating conversation names offline.</string>
+    <string name="settings_status_contacts_not_granted">Contacts permission was not granted. Open App Info to enable Contacts.</string>
+    <string name="settings_status_opening_app_info_contacts">Opening App Info. Enable Contacts permission and return here.</string>
+    <string name="settings_status_diagnostics_copied">Privacy-safe diagnostics copied to clipboard.</string>
+    <string name="settings_status_diagnostics_exported">Redacted diagnostics exported to file.</string>
+    <string name="settings_status_diagnostics_export_failed">Could not export diagnostics file.</string>
+    <string name="settings_status_screenshot_protection_enabled">Whole-app screenshot protection enabled.</string>
+    <string name="settings_status_screenshot_protection_disabled">Whole-app screenshot protection disabled. Sensitive screens remain protected.</string>
+    <string name="settings_status_root_notice_dismissed">Rooted-device security notice dismissed.</string>
+    <string name="settings_status_erase_pin_storage_error">Unable to verify Vault or Finance Passbook PIN storage. App-managed data was not erased.</string>
+    <string name="settings_status_erase_verify_identity">Verify your identity to confirm erasing all app-managed data.</string>
+    <string name="settings_status_erase_auth_cancelled">Authentication cancelled. App-managed data was not erased.</string>
+    <string name="settings_status_erase_auth_failed">Authentication failed. App-managed data was not erased.</string>
+    <string name="settings_status_otp_clipboard_disabled">OTP clipboard auto-clear disabled.</string>
+    <string name="settings_status_otp_clipboard_set_format">OTP clipboard auto-clear set to %1$s.</string>
+    <string name="settings_status_sms_signatures_enabled">SMS signatures enabled.</string>
+    <string name="settings_status_sms_signatures_disabled">SMS signatures disabled.</string>
+    <string name="settings_status_global_signature_cleared">Global SMS signature cleared.</string>
+    <string name="settings_status_global_signature_saved">Global SMS signature saved.</string>
+    <string name="settings_status_sim_fallback_label">SIM</string>
+    <string name="settings_status_per_sim_signature_cleared_format">%1$s signature cleared.</string>
+    <string name="settings_status_per_sim_signature_saved_format">%1$s signature saved.</string>
+    <string name="settings_status_left_swipe_set_format">Left swipe set to %1$s.</string>
+    <string name="settings_status_right_swipe_set_format">Right swipe set to %1$s.</string>
+    <string name="settings_status_lock_screen_previews_hidden">Lock-screen message previews hidden.</string>
+    <string name="settings_status_lock_screen_previews_shown">Lock-screen message previews shown.</string>
+    <string name="settings_status_chat_text_size_set_format">Chat text size set to %1$s.</string>
+    <string name="settings_status_simple_chars_enabled">Simple characters conversion enabled for outgoing SMS.</string>
+    <string name="settings_status_simple_chars_disabled">Simple characters conversion disabled.</string>
+    <string name="settings_status_iphone_reactions_emoji">iPhone SMS reactions shown as emoji.</string>
+    <string name="settings_status_iphone_reactions_original">iPhone SMS reactions shown as original text.</string>
+    <string name="settings_status_unanswered_nudges_enabled">Unanswered message nudges enabled.</string>
+    <string name="settings_status_unanswered_nudges_disabled">Unanswered message nudges disabled.</string>
+    <string name="settings_status_inbox_preview_density_set_format">Inbox preview density set to %1$s.</string>
+    <string name="settings_status_delivery_reports_enabled">SMS delivery reports enabled.</string>
+    <string name="settings_status_delivery_reports_disabled">SMS delivery reports disabled.</string>
+    <string name="settings_status_mms_auto_download_enabled">Auto-download MMS enabled.</string>
+    <string name="settings_status_mms_auto_download_disabled">Auto-download MMS disabled.</string>
+    <string name="settings_status_mms_roaming_enabled">Auto-download MMS when roaming enabled.</string>
+    <string name="settings_status_mms_roaming_disabled">Auto-download MMS when roaming disabled.</string>
+    <string name="settings_status_group_mms_default_enabled">Default multi-recipient send mode set to Group MMS.</string>
+    <string name="settings_status_group_mms_default_disabled">Default multi-recipient send mode set to Mass SMS.</string>
+    <string name="settings_status_default_tab_set_format">Default inbox tab set to %1$s.</string>
+    <string name="settings_status_otp_auto_delete_set_format">OTP auto-delete set to %1$s.</string>
+    <string name="settings_status_promotions_auto_delete_set_format">Promotions auto-delete set to %1$s.</string>
+    <string name="settings_status_blocked_auto_delete_set_format">Blocked messages auto-delete set to %1$s.</string>
+    <string name="settings_status_spam_auto_delete_set_format">Spam auto-delete set to %1$s.</string>
+    <string name="settings_status_retention_cleanup_scheduled">Cleanup scheduled. Expired messages will move to the 30-day Recycle Bin.</string>
+    <string name="settings_status_move_rule_deleted">Saved move rule deleted.</string>
+    <string name="settings_status_move_rule_updated">Saved move rule updated.</string>
+    <string name="settings_status_keyword_min_length">Keyword must be at least 2 characters.</string>
+    <string name="settings_status_keyword_rule_updated">Keyword rule updated.</string>
+    <string name="settings_status_keyword_rule_created">Keyword rule created.</string>
+    <string name="settings_status_keyword_rule_enabled">Keyword rule enabled.</string>
+    <string name="settings_status_keyword_rule_paused">Keyword rule paused.</string>
+    <string name="settings_status_keyword_rule_deleted">Keyword rule deleted.</string>
+    <string name="settings_status_folder_name_empty">Enter a folder name before creating.</string>
+    <string name="settings_status_folder_duplicate_format">A folder named \"%1$s\" already exists.</string>
+    <string name="settings_status_folder_created_format">Custom folder \"%1$s\" created.</string>
+    <string name="settings_status_battery_settings_unavailable">Battery optimization settings are not available on this device.</string>
+    <string name="settings_status_quick_reply_added">Quick reply added.</string>
+    <string name="settings_status_quick_reply_updated">Quick reply updated.</string>
+    <string name="settings_status_quick_reply_deleted">Quick reply deleted.</string>
+    <string name="settings_status_quick_replies_reset">Quick replies reset to defaults.</string>
+    <string name="settings_status_quick_reply_empty">Enter quick reply text before saving.</string>
+    <string name="settings_status_quick_reply_duplicate">This quick reply already exists.</string>
+    <string name="settings_status_quick_reply_too_long_format">Quick reply must be %1$d characters or fewer.</string>
+    <string name="settings_status_quick_reply_limit_reached_format">You can save up to %1$d quick replies.</string>
+    <string name="settings_status_folder_deleted">Custom folder deleted and associated rules cleaned up.</string>
+    <string name="settings_status_folder_renamed_format">Custom folder renamed to %1$s.</string>
+    <string name="settings_status_resorting_inbox">Re-sorting inbox messages offline.</string>
+
+    <!-- OEM battery guidance steps -->
+    <string-array name="settings_battery_oem_steps_xiaomi">
+        <item>Open App info -> Battery saver and select \"No restrictions\".</item>
+        <item>Enable \"Autostart\" (or Background autostart) in MIUI / HyperOS security settings.</item>
+        <item>Lock the app in Recents if reminders or scheduled SMS are still delayed.</item>
+    </string-array>
+    <string-array name="settings_battery_oem_steps_samsung">
+        <item>Open App info -> Battery and choose \"Unrestricted\".</item>
+        <item>In Device care -> Battery -> Background usage limits, add the app to \"Never auto sleeping apps\".</item>
+    </string-array>
+    <string-array name="settings_battery_oem_steps_oneplus">
+        <item>Open App info -> Battery usage and enable \"Allow background activity\" and \"Allow auto-launch\".</item>
+        <item>In OxygenOS / ColorOS Battery settings, disable \"Optimize battery use\" for this app.</item>
+    </string-array>
+    <string-array name="settings_battery_oem_steps_vivo">
+        <item>Open App info -> Battery and select \"Unrestricted\" or \"High background power consumption\".</item>
+        <item>In iManager -> App manager -> Autostart, allow this app to start in the background.</item>
+    </string-array>
+    <string-array name="settings_battery_oem_steps_pixel">
+        <item>Open Battery Optimization Settings, find this app, and set App battery usage to \"Unrestricted\".</item>
+        <item>Keep Background usage allowed so reminders and scheduled SMS fire reliably on time.</item>
+    </string-array>
+
+    <!-- Offline Privacy Policy sections -->
+    <string name="settings_privacy_policy_offline_title">100% Offline-First Operation</string>
+    <string name="settings_privacy_policy_offline_body">MySMSApp works 100% offline in both the offline and standard distribution flavors. All message classification, smart sorting, spam filtering, OTP extraction, reminders, and financial passbook summaries run strictly on-device with zero analytics, zero ads, and zero telemetry servers.</string>
+    <string name="settings_privacy_policy_provider_title">Android System SMS Provider Notice</string>
+    <string name="settings_privacy_policy_provider_body">MySMSApp does NOT encrypt the Android system SMS/MMS provider (TelephonyProvider). Standard SMS and MMS messages stored in Android\'s system provider remain managed by Android so carrier delivery and switching default SMS apps continue to work. App-managed data (classifications, rules, Private Vault entries, Recycle Bin copies, and Passbook records) is encrypted locally on this device.</string>
+    <string name="settings_privacy_policy_cloud_title">Optional Cloud Backup (Standard Flavor Only)</string>
+    <string name="settings_privacy_policy_cloud_body">The offline flavor has no internet permission and cannot make any network requests. In the standard flavor, network access is used solely if you explicitly sign in to Google Drive to upload or restore end-to-end encrypted (.psmsbak) backup archives.</string>
+    <string name="settings_privacy_policy_diagnostics_title">Diagnostics &amp; Redacted Logs</string>
+    <string name="settings_privacy_policy_diagnostics_body">When you copy or export diagnostics, all message bodies, OTPs, phone numbers, sender headers, currency amounts, and recovery keys are automatically scrubbed before export.</string>
 </resources>

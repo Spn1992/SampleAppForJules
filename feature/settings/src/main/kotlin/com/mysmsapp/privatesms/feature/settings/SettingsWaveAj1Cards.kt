@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -130,7 +131,10 @@ internal fun SettingsDatabaseEncryptionCard(
                 }
 
             Text(
-                text = encryptionState.statusLabel,
+                text =
+                    encryptionState.statusLabel.ifBlank {
+                        stringResource(R.string.settings_db_encryption_status_checking)
+                    },
                 modifier =
                     Modifier
                         .testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_STATUS)
@@ -267,6 +271,7 @@ internal fun SettingsOtpClipboardAutoClearCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            val context = LocalContext.current
             FlowRow(
                 modifier =
                     Modifier
@@ -277,7 +282,7 @@ internal fun SettingsOtpClipboardAutoClearCard(
             ) {
                 OtpClipboardAutoClearPreferencesStore.SUPPORTED_DELAY_OPTIONS_SECONDS.forEach { seconds ->
                     SettingsSelectablePill(
-                        label = OtpClipboardAutoClearPreferencesStore.formatDelayLabel(seconds),
+                        label = OtpClipboardAutoClearPreferencesStore.formatDelayLabel(context, seconds),
                         selected = selectedDelaySeconds == seconds,
                         onClick = { onSelectDelaySeconds(seconds) },
                         testTag = SettingsWaveAj1TestTags.otpClipboardAutoClearOption(seconds),

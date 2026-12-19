@@ -230,6 +230,7 @@ class SettingsAuditFindingsTest {
                 ioDispatcher = testDispatcher,
             )
         return SettingsViewModel(
+            context = ApplicationProvider.getApplicationContext(),
             installSourceDetector = AuditFakeInstallSourceDetector(),
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
 import app.cash.turbine.test
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -80,6 +81,7 @@ class SettingsRecoveryTest {
 
             val vm =
                 SettingsViewModel(
+                    context = ApplicationProvider.getApplicationContext(),
                     installSourceDetector = detector,
                     smsRoleController = roleController,
                     backgroundInboxSorter = sorter,
