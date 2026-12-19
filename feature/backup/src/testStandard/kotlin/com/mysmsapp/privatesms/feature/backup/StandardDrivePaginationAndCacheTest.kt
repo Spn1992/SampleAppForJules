@@ -81,11 +81,16 @@ class StandardDrivePaginationAndCacheTest {
                     httpClient = OkHttpClient(),
                 )
 
-            // Only 1 root folder lookup + 1 blobs subfolder lookup for 3 consecutive blob uploads.
+            // Only 1 root folder lookup + 1 blobs subfolder lookup for 3 consecutive blob uploads (2 requests per resumable upload).
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_c", "name": "PrivateSMS Backups"}]}"""))
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "blobs_c", "name": "blobs"}]}"""))
             for (i in 1..3) {
                 val sha = "%064x".format(i)
+                server.enqueue(
+                    MockResponse()
+                        .setResponseCode(200)
+                        .addHeader("Location", server.url("/upload/session/cached-$i").toString()),
+                )
                 server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "blob_$i", "name": "$sha.psmsblob"}"""))
             }
 
@@ -103,6 +108,6 @@ class StandardDrivePaginationAndCacheTest {
                 assertTrue(outcome is DriveUploadOutcome.Success)
             }
 
-            assertEquals(5, server.requestCount)
+            assertEquals(8, server.requestCount)
         }
 }

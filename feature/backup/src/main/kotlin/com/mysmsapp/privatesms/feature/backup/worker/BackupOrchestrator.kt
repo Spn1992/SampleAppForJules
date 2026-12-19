@@ -6,7 +6,6 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
-import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.MmsPartRecord
@@ -19,31 +18,20 @@ import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
+import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
-import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.restore.MessageDeduplicator
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
-import com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex
 import com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult
-import com.mysmsapp.privatesms.feature.backup.ui.DriveTokenResolution
-import com.mysmsapp.privatesms.feature.backup.ui.resolveValidDriveAccessToken
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 
 interface BackupConfigRepository {
     fun getSafFolderConfig(): SafFolderConfig?
@@ -110,6 +98,7 @@ data class BackupExecutionReport(
     val safResult: SafWriteAndVerifyResult,
     val driveMirrored: Boolean,
     val driveError: DriveOAuthErrorType = DriveOAuthErrorType.NONE,
+    val driveErrorDiagnosticCode: String? = null,
     val newBlobsEncrypted: Int = 0,
     val existingBlobsSkipped: Int = 0,
     val driveBlobsUploaded: Int = 0,
@@ -171,7 +160,7 @@ class BackupOrchestrator
 
                 try {
                     val driveStatus = configRepository.getDriveSyncStatus()
-                    val driveNeedsConfirmedRefs = driveStatus.enabled && driveSyncClient.isSupportedInFlavor
+                    val driveSyncEnabled = driveStatus.enabled && driveSyncClient.isSupportedInFlavor
                     val blobIndex = safStorage.openBlobIndex(safConfig.treeUri)
                     val preScannedArchiveBlobs =
                         safStorage.scanRetainedArchiveBlobs(
@@ -180,7 +169,6 @@ class BackupOrchestrator
                             recoveryKey = recoveryKey,
                             blobIndex = blobIndex,
                             retainedOlderArchiveLimit = (schedule.keepLastN - 1).coerceAtLeast(0),
-                            requireConfirmedReferencedBlobs = driveNeedsConfirmedRefs,
                         )
                     val existingBlobRefs = preScannedArchiveBlobs.existingBlobRefs
                     val safResult =
@@ -196,7 +184,6 @@ class BackupOrchestrator
                                 blobIndex = blobIndex,
                                 preScannedArchiveBlobs = preScannedArchiveBlobs,
                                 newArchiveReferencedBlobShasProvider = { referencedBlobTable.keys.toSet() },
-                                requireConfirmedReferencedBlobs = driveNeedsConfirmedRefs,
                             ) { plaintextOut ->
                                 val ndjsonWriter = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
                                 val allowedSettings =
@@ -217,33 +204,78 @@ class BackupOrchestrator
 
                                 val starredMessages = dataSource.starredMessages().toList()
                                 val singleMessageOverrides = dataSource.singleMessageOverrides().toList()
+                                val savedOfferBookmarks = dataSource.savedOfferBookmarks().toList()
+                                val reminders =
+                                    if (contentSelection.includeReminders) {
+                                        dataSource.reminders().toList()
+                                    } else {
+                                        emptyList()
+                                    }
+                                val passbookTransactionOverrides =
+                                    if (contentSelection.includeFinance) {
+                                        dataSource.passbookTransactionOverrides().toList()
+                                    } else {
+                                        emptyList()
+                                    }
+                                val passbookCategoryOverrides =
+                                    if (contentSelection.includeFinance) {
+                                        dataSource.passbookCategoryOverrides().toList()
+                                    } else {
+                                        emptyList()
+                                    }
                                 val referencedSmsProviderIds = HashSet<Long>()
                                 val referencedMmsProviderIds = HashSet<Long>()
                                 for (starred in starredMessages) {
                                     if (starred.messageFingerprint.isNullOrBlank()) {
-                                        val parsed = CanonicalMessageIdCodec.parse(starred.messageId) ?: continue
-                                        if (parsed.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS) {
-                                            referencedMmsProviderIds.add(parsed.providerId)
-                                        } else {
-                                            referencedSmsProviderIds.add(parsed.providerId)
-                                            if (parsed.prefix.isEmpty()) {
-                                                referencedMmsProviderIds.add(parsed.providerId)
-                                            }
-                                        }
+                                        collectReferencedProviderId(
+                                            CanonicalMessageIdCodec.parse(starred.messageId),
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
                                     }
                                 }
                                 for (overrideRecord in singleMessageOverrides) {
                                     if (overrideRecord.messageFingerprint.isNullOrBlank()) {
-                                        val parsed = CanonicalMessageIdCodec.parse(overrideRecord.messageId) ?: continue
-                                        if (parsed.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS) {
-                                            referencedMmsProviderIds.add(parsed.providerId)
-                                        } else {
-                                            referencedSmsProviderIds.add(parsed.providerId)
-                                            if (parsed.prefix.isEmpty()) {
-                                                referencedMmsProviderIds.add(parsed.providerId)
-                                            }
-                                        }
+                                        collectReferencedProviderId(
+                                            CanonicalMessageIdCodec.parse(overrideRecord.messageId),
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
                                     }
+                                }
+                                for (savedOffer in savedOfferBookmarks) {
+                                    if (savedOffer.sourceMessageFingerprint.isNullOrBlank()) {
+                                        collectReferencedProviderId(
+                                            CanonicalMessageIdCodec.parse(savedOffer.sourceSmsId),
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
+                                    }
+                                }
+                                for (txOverride in passbookTransactionOverrides) {
+                                    if (txOverride.sourceMessageFingerprint.isNullOrBlank()) {
+                                        collectReferencedProviderId(
+                                            CanonicalMessageIdCodec.parseTransactionId(txOverride.transactionId),
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
+                                    }
+                                }
+                                for (categoryOverride in passbookCategoryOverrides) {
+                                    if (categoryOverride.sourceMessageFingerprint.isNullOrBlank()) {
+                                        collectReferencedProviderId(
+                                            CanonicalMessageIdCodec.parseTransactionId(categoryOverride.transactionId),
+                                            referencedSmsProviderIds,
+                                            referencedMmsProviderIds,
+                                        )
+                                    }
+                                }
+                                val reminderSourceMessageIds = HashMap<String, Long>()
+                                for (reminder in reminders) {
+                                    val srcId = dataSource.reminderSourceMessageId(reminder.id)?.takeIf { it > 0L } ?: continue
+                                    reminderSourceMessageIds[reminder.id] = srcId
+                                    referencedSmsProviderIds.add(srcId)
+                                    referencedMmsProviderIds.add(srcId)
                                 }
                                 val smsFingerprintsByProviderId = HashMap<Long, String>(referencedSmsProviderIds.size)
                                 val mmsFingerprintsByProviderId = HashMap<Long, String>(referencedMmsProviderIds.size)
@@ -447,12 +479,48 @@ class BackupOrchestrator
                                 for (scheduledSms in dataSource.pendingScheduledSms()) {
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.PendingScheduledSms(scheduledSms))
                                 }
-                                for (savedOffer in dataSource.savedOfferBookmarks()) {
-                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.SavedOfferBookmark(savedOffer))
+                                for (savedOffer in savedOfferBookmarks) {
+                                    val enriched =
+                                        if (!savedOffer.sourceMessageFingerprint.isNullOrBlank()) {
+                                            savedOffer
+                                        } else {
+                                            val (resolvedFp, resolvedProtocol) =
+                                                resolveFingerprintAndProtocol(
+                                                    parsed = CanonicalMessageIdCodec.parse(savedOffer.sourceSmsId),
+                                                    existingProtocol = savedOffer.protocol,
+                                                    smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                    mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                                )
+                                            savedOffer.copy(
+                                                sourceMessageFingerprint = resolvedFp,
+                                                protocol = resolvedProtocol,
+                                            )
+                                        }
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.SavedOfferBookmark(enriched))
                                 }
                                 if (contentSelection.includeReminders) {
-                                    for (reminder in dataSource.reminders()) {
-                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.Reminder(reminder))
+                                    for (reminder in reminders) {
+                                        val srcId = reminderSourceMessageIds[reminder.id]
+                                        val (resolvedFp, resolvedProtocol) =
+                                            if (srcId != null) {
+                                                val smsFp = smsFingerprintsByProviderId[srcId]
+                                                val mmsFp = mmsFingerprintsByProviderId[srcId]
+                                                when {
+                                                    smsFp != null -> smsFp to CanonicalMessageIdCodec.PROTOCOL_SMS
+                                                    mmsFp != null -> mmsFp to CanonicalMessageIdCodec.PROTOCOL_MMS
+                                                    else -> null to null
+                                                }
+                                            } else {
+                                                null to null
+                                            }
+                                        ndjsonWriter.writeRecord(
+                                            NdjsonArchiveRecord.Reminder(
+                                                record = reminder,
+                                                sourceMessageId = srcId,
+                                                sourceMessageFingerprint = resolvedFp,
+                                                protocol = resolvedProtocol,
+                                            ),
+                                        )
                                     }
                                 }
                                 if (contentSelection.includeFinance) {
@@ -460,11 +528,43 @@ class BackupOrchestrator
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.Finance(finance))
                                         financeRecordCount++
                                     }
-                                    for (txOverride in dataSource.passbookTransactionOverrides()) {
-                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookTransactionOverride(txOverride))
+                                    for (txOverride in passbookTransactionOverrides) {
+                                        val enriched =
+                                            if (!txOverride.sourceMessageFingerprint.isNullOrBlank()) {
+                                                txOverride
+                                            } else {
+                                                val (resolvedFp, resolvedProtocol) =
+                                                    resolveFingerprintAndProtocol(
+                                                        parsed = CanonicalMessageIdCodec.parseTransactionId(txOverride.transactionId),
+                                                        existingProtocol = txOverride.protocol,
+                                                        smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                        mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                                    )
+                                                txOverride.copy(
+                                                    sourceMessageFingerprint = resolvedFp,
+                                                    protocol = resolvedProtocol,
+                                                )
+                                            }
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookTransactionOverride(enriched))
                                     }
-                                    for (categoryOverride in dataSource.passbookCategoryOverrides()) {
-                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCategoryOverride(categoryOverride))
+                                    for (categoryOverride in passbookCategoryOverrides) {
+                                        val enriched =
+                                            if (!categoryOverride.sourceMessageFingerprint.isNullOrBlank()) {
+                                                categoryOverride
+                                            } else {
+                                                val (resolvedFp, resolvedProtocol) =
+                                                    resolveFingerprintAndProtocol(
+                                                        parsed = CanonicalMessageIdCodec.parseTransactionId(categoryOverride.transactionId),
+                                                        existingProtocol = categoryOverride.protocol,
+                                                        smsFingerprintsByProviderId = smsFingerprintsByProviderId,
+                                                        mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
+                                                    )
+                                                categoryOverride.copy(
+                                                    sourceMessageFingerprint = resolvedFp,
+                                                    protocol = resolvedProtocol,
+                                                )
+                                            }
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookCategoryOverride(enriched))
                                     }
                                     for (monthlyBudget in dataSource.passbookMonthlyBudgets()) {
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookMonthlyBudget(monthlyBudget))
@@ -500,7 +600,7 @@ class BackupOrchestrator
                         ),
                     )
 
-                    if (!driveNeedsConfirmedRefs) {
+                    if (!driveSyncEnabled) {
                         return@withContext BackupExecutionReport(
                             safResult = safResult,
                             driveMirrored = false,
@@ -537,226 +637,77 @@ class BackupOrchestrator
                         )
                     }
 
-                    var activeDriveStatus = driveStatus
-                    val resolvedTokenResult =
-                        resolveValidDriveAccessToken(
-                            configRepository = configRepository,
-                            driveOAuthClient = driveOAuthClient,
-                            driveStatus = activeDriveStatus,
-                            nowEpochMs = nowEpochMs,
-                        )
-                    val token =
-                        when (resolvedTokenResult) {
-                            is DriveTokenResolution.Valid -> {
-                                activeDriveStatus = resolvedTokenResult.updatedStatus
-                                resolvedTokenResult.accessToken
-                            }
-                            is DriveTokenResolution.Failure -> {
-                                configRepository.updateDriveSyncStatus(
-                                    activeDriveStatus.copy(lastErrorType = resolvedTokenResult.errorType),
-                                )
-                                return@withContext BackupExecutionReport(
-                                    safResult = safResult,
-                                    driveMirrored = false,
-                                    driveError = resolvedTokenResult.errorType,
-                                    newBlobsEncrypted = newBlobsEncrypted,
-                                    existingBlobsSkipped = existingBlobsSkipped,
-                                    messageCount = messageCount,
-                                    senderRuleCount = senderRuleCount,
-                                    financeRecordCount = financeRecordCount,
-                                )
-                            }
-                        }
-
-                    // Mirror only missing encrypted sidecar blobs to Drive blobs/ subfolder before uploading archive.
-                    var driveBlobsUploaded = 0
-                    var driveBlobsSkipped = 0
-                    var knownRemoteBlobs: MutableSet<String>? = null
-                    if (referencedBlobTable.isNotEmpty()) {
-                        val remoteBlobs =
-                            driveSyncClient
-                                .listRemoteBlobs(token, activeDriveStatus.scopeMode)
-                                .mapTo(HashSet()) { it.lowercase() }
-                        knownRemoteBlobs = remoteBlobs
-                        val uploadSummary =
-                            uploadMissingDriveBlobs(
-                                token = token,
-                                scopeMode = activeDriveStatus.scopeMode,
-                                referencedBlobTable = referencedBlobTable,
-                                remoteBlobs = remoteBlobs,
-                                blobIndex = blobIndex,
-                            )
-                        driveBlobsUploaded = uploadSummary.uploadedCount
-                        driveBlobsSkipped = uploadSummary.skippedCount
-                        val failure = uploadSummary.failure
-                        if (failure != null) {
-                            configRepository.updateDriveSyncStatus(
-                                activeDriveStatus.copy(lastErrorType = failure.errorType),
-                            )
-                            return@withContext BackupExecutionReport(
-                                safResult = safResult,
-                                driveMirrored = false,
-                                driveError = failure.errorType,
+                    mirrorBackupToDrive(
+                        configRepository = configRepository,
+                        safStorage = safStorage,
+                        driveSyncClient = driveSyncClient,
+                        driveOAuthClient = driveOAuthClient,
+                        logger = logger,
+                        maxConcurrentDriveBlobUploads = maxConcurrentDriveBlobUploads,
+                        safConfig = safConfig,
+                        schedule = schedule,
+                        driveStatus = driveStatus,
+                        safResult = safResult,
+                        referencedBlobTable = referencedBlobTable,
+                        blobIndex = blobIndex,
+                        passphrase = passphrase,
+                        recoveryKey = recoveryKey,
+                        nowEpochMs = nowEpochMs,
+                        counts =
+                            BackupExecutionCounts(
                                 newBlobsEncrypted = newBlobsEncrypted,
                                 existingBlobsSkipped = existingBlobsSkipped,
-                                driveBlobsUploaded = driveBlobsUploaded,
-                                driveBlobsSkipped = driveBlobsSkipped,
                                 messageCount = messageCount,
                                 senderRuleCount = senderRuleCount,
                                 financeRecordCount = financeRecordCount,
-                            )
-                        }
-                    }
-
-                    when (
-                        val upload =
-                            driveSyncClient.uploadEncryptedArchiveStream(
-                                accessToken = token,
-                                scopeMode = activeDriveStatus.scopeMode,
-                                fileName = safResult.writtenEntry.name,
-                                archiveSizeBytes = safResult.writtenEntry.sizeBytes,
-                                openArchiveStream = {
-                                    safStorage.openBackupStream(safConfig.treeUri, safResult.writtenEntry.uriString)
-                                },
-                                keepLastN = schedule.keepLastN,
-                            )
-                    ) {
-                        is DriveUploadOutcome.Success -> {
-                            val confirmedRefs = safResult.confirmedReferencedBlobShas
-                            val needsRemotePrune =
-                                confirmedRefs != null &&
-                                    (
-                                        knownRemoteBlobs == null ||
-                                            confirmedRefs
-                                                .mapTo(HashSet()) { it.lowercase() }
-                                                .let { normalizedConfirmed -> knownRemoteBlobs.any { it !in normalizedConfirmed } }
-                                    )
-                            val drivePruned =
-                                if (needsRemotePrune) {
-                                    driveSyncClient.pruneUnreferencedBlobs(
-                                        accessToken = token,
-                                        scopeMode = activeDriveStatus.scopeMode,
-                                        referencedBlobShas = requireNotNull(confirmedRefs),
-                                    )
-                                } else {
-                                    0
-                                }
-                            configRepository.updateDriveSyncStatus(
-                                activeDriveStatus.copy(
-                                    lastSyncedEpochMs = nowEpochMs,
-                                    lastErrorType = DriveOAuthErrorType.NONE,
-                                    remoteFolderId = upload.folderId ?: activeDriveStatus.remoteFolderId,
-                                ),
-                            )
-                            BackupExecutionReport(
-                                safResult = safResult,
-                                driveMirrored = true,
-                                driveError = DriveOAuthErrorType.NONE,
-                                newBlobsEncrypted = newBlobsEncrypted,
-                                existingBlobsSkipped = existingBlobsSkipped,
-                                driveBlobsUploaded = driveBlobsUploaded,
-                                driveBlobsSkipped = driveBlobsSkipped,
-                                driveBlobsPruned = drivePruned,
-                                messageCount = messageCount,
-                                senderRuleCount = senderRuleCount,
-                                financeRecordCount = financeRecordCount,
-                            )
-                        }
-                        is DriveUploadOutcome.Failure -> {
-                            configRepository.updateDriveSyncStatus(
-                                activeDriveStatus.copy(lastErrorType = upload.errorType),
-                            )
-                            BackupExecutionReport(
-                                safResult = safResult,
-                                driveMirrored = false,
-                                driveError = upload.errorType,
-                                newBlobsEncrypted = newBlobsEncrypted,
-                                existingBlobsSkipped = existingBlobsSkipped,
-                                driveBlobsUploaded = driveBlobsUploaded,
-                                driveBlobsSkipped = driveBlobsSkipped,
-                                messageCount = messageCount,
-                                senderRuleCount = senderRuleCount,
-                                financeRecordCount = financeRecordCount,
-                            )
-                        }
-                    }
+                            ),
+                    )
                 } finally {
                     SecretMemory.zeroize(passphrase)
                 }
             }
 
-        private suspend fun uploadMissingDriveBlobs(
-            token: String,
-            scopeMode: DriveSyncScopeMode,
-            referencedBlobTable: Map<String, SidecarBlobReference>,
-            remoteBlobs: MutableSet<String>,
-            blobIndex: SafBlobIndex,
-        ): BlobUploadBatchResult {
-            val (alreadyRemote, pendingUploads) =
-                referencedBlobTable.entries.partition { (sha256, _) -> sha256.lowercase() in remoteBlobs }
-            val skippedCount = alreadyRemote.size
-            if (pendingUploads.isEmpty()) {
-                return BlobUploadBatchResult(uploadedCount = 0, skippedCount = skippedCount, failure = null)
-            }
-
-            val semaphore = Semaphore(maxConcurrentDriveBlobUploads)
-            val uploadedCount = AtomicInteger(0)
-            val uploadedShas = ConcurrentHashMap.newKeySet<String>()
-            val firstFailure = AtomicReference<DriveUploadOutcome.Failure?>(null)
-
-            val failure =
-                try {
-                    coroutineScope {
-                        for ((sha256, ref) in pendingUploads) {
-                            launch {
-                                semaphore.withPermit {
-                                    ensureActive()
-                                    val outcome =
-                                        driveSyncClient.uploadEncryptedBlobStream(
-                                            accessToken = token,
-                                            scopeMode = scopeMode,
-                                            sha256Hex = sha256,
-                                            encryptedSizeBytes = ref.encryptedSizeBytes.takeIf { it > 0L } ?: -1L,
-                                            openBlobStream = { blobIndex.openInputStream(sha256) },
-                                        )
-                                    when (outcome) {
-                                        is DriveUploadOutcome.Success -> {
-                                            uploadedCount.incrementAndGet()
-                                            uploadedShas.add(sha256.lowercase())
-                                        }
-                                        is DriveUploadOutcome.Failure -> {
-                                            firstFailure.compareAndSet(null, outcome)
-                                            throw BlobUploadFailureException(outcome)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    null
-                } catch (abort: BlobUploadFailureException) {
-                    firstFailure.get() ?: abort.failure
-                }
-
-            remoteBlobs.addAll(uploadedShas)
-            return BlobUploadBatchResult(
-                uploadedCount = uploadedCount.get(),
-                skippedCount = skippedCount,
-                failure = failure,
-            )
-        }
-
-        private data class BlobUploadBatchResult(
-            val uploadedCount: Int,
-            val skippedCount: Int,
-            val failure: DriveUploadOutcome.Failure?,
-        )
-
-        private class BlobUploadFailureException(
-            val failure: DriveUploadOutcome.Failure,
-        ) : RuntimeException("Drive blob upload failed: ${failure.diagnosticCode}")
-
         companion object {
             const val DEFAULT_MAX_CONCURRENT_DRIVE_UPLOADS = 4
         }
     }
+
+private fun collectReferencedProviderId(
+    parsed: ParsedCanonicalMessageId?,
+    referencedSmsProviderIds: MutableSet<Long>,
+    referencedMmsProviderIds: MutableSet<Long>,
+) {
+    if (parsed == null) return
+    if (parsed.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS) {
+        referencedMmsProviderIds.add(parsed.providerId)
+    } else {
+        referencedSmsProviderIds.add(parsed.providerId)
+        if (parsed.prefix.isEmpty() || parsed.prefix.equals("txn_", ignoreCase = true)) {
+            referencedMmsProviderIds.add(parsed.providerId)
+        }
+    }
+}
+
+internal fun resolveFingerprintAndProtocol(
+    parsed: ParsedCanonicalMessageId?,
+    existingProtocol: String?,
+    smsFingerprintsByProviderId: Map<Long, String>,
+    mmsFingerprintsByProviderId: Map<Long, String>,
+): Pair<String?, String?> {
+    if (parsed == null) return null to existingProtocol
+    if (parsed.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS) {
+        return mmsFingerprintsByProviderId[parsed.providerId] to CanonicalMessageIdCodec.PROTOCOL_MMS
+    }
+    val smsFingerprint = smsFingerprintsByProviderId[parsed.providerId]
+    if (smsFingerprint != null) {
+        return smsFingerprint to CanonicalMessageIdCodec.PROTOCOL_SMS
+    }
+    val isProtocolAmbiguous = parsed.prefix.isEmpty() || parsed.prefix.equals("txn_", ignoreCase = true)
+    if (isProtocolAmbiguous) {
+        val mmsFingerprint = mmsFingerprintsByProviderId[parsed.providerId]
+        if (mmsFingerprint != null) {
+            return mmsFingerprint to CanonicalMessageIdCodec.PROTOCOL_MMS
+        }
+    }
+    return null to (existingProtocol ?: parsed.protocol)
+}

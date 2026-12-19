@@ -236,4 +236,67 @@ class CoreDatabaseLoopFindingsRegressionTest {
                 )
             assertEquals(SmsCategory.TRANSACTIONS, result["sms:1"]?.category)
         }
+
+    @Test
+    fun `ReminderScheduleDao snoozeSchedule updates only targeted schedule on multi-trigger reminder`() =
+        runTest {
+            val now = 1_765_000_000_000L
+            val dayMs = 86_400_000L
+            val reminderDao = db.reminderScheduleDao()
+            reminderDao.upsertReminder(
+                ReminderEntity(
+                    reminderId = "rem-multi",
+                    reminderType = ReminderType.BILL.name,
+                    title = "Credit card due",
+                    eventEpochMillis = now + 7 * dayMs,
+                    status = ReminderStatus.ACTIVE.name,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+
+            fun schedule(
+                id: String,
+                triggerMs: Long,
+                firedMs: Long? = null,
+                directBoot: Boolean = false,
+            ) = ReminderScheduleEntity(
+                scheduleId = id,
+                reminderId = "rem-multi",
+                triggerEpochMillis = triggerMs,
+                exactAlarmGranted = true,
+                firedAtEpochMillis = firedMs,
+                firedInDirectBoot = directBoot,
+                createdAtEpochMillis = now - 100_000L,
+                updatedAtEpochMillis = firedMs ?: (now - 100_000L),
+            )
+            reminderDao.upsertSchedules(
+                listOf(
+                    schedule("sched-past", now - dayMs, firedMs = now - dayMs, directBoot = true),
+                    schedule("sched-current", now - 60_000L, firedMs = now - 30_000L, directBoot = true),
+                    schedule("sched-future", now + dayMs),
+                ),
+            )
+
+            val snoozedUntil = now + 3_600_000L
+            assertEquals(1, reminderDao.snoozeSchedule("sched-current", snoozedUntil, now))
+
+            val reloadedPast = reminderDao.getScheduleById("sched-past")!!
+            assertEquals(now - dayMs, reloadedPast.firedAtEpochMillis)
+            assertTrue(reloadedPast.firedInDirectBoot)
+            assertNull(reloadedPast.snoozedUntilMillis)
+
+            val reloadedCurrent = reminderDao.getScheduleById("sched-current")!!
+            assertNull(reloadedCurrent.firedAtEpochMillis)
+            assertFalse(reloadedCurrent.firedInDirectBoot)
+            assertEquals(snoozedUntil, reloadedCurrent.snoozedUntilMillis)
+
+            val reloadedFuture = reminderDao.getScheduleById("sched-future")!!
+            assertNull(reloadedFuture.firedAtEpochMillis)
+            assertNull(reloadedFuture.snoozedUntilMillis)
+            assertEquals(now + dayMs, reloadedFuture.triggerEpochMillis)
+
+            val pendingIds = reminderDao.getPendingActiveSchedulesWithReminderType().map { it.schedule.scheduleId }
+            assertEquals(listOf("sched-current", "sched-future"), pendingIds)
+        }
 }

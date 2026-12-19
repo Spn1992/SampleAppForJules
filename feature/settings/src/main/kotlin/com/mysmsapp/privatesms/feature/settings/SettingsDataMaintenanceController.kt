@@ -319,14 +319,24 @@ class SettingsDataMaintenanceController internal constructor(
             context.deleteSharedPreferences(prefsName)
         }
         runCatching {
-            val sharedPrefsDir = File(context.applicationInfo.dataDir, "shared_prefs")
-            val prefsFile = File(sharedPrefsDir, "$prefsName.xml")
-            if (prefsFile.exists()) {
-                prefsFile.delete()
-            }
-            val backupPrefsFile = File(sharedPrefsDir, "$prefsName.xml.bak")
-            if (backupPrefsFile.exists()) {
-                backupPrefsFile.delete()
+            val sharedPrefsDirs =
+                listOfNotNull(
+                    context.applicationInfo
+                        ?.dataDir
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { File(it, "shared_prefs") },
+                    runCatching { File(context.dataDir, "shared_prefs") }.getOrNull(),
+                    context.filesDir.parentFile?.let { File(it, "shared_prefs") },
+                ).distinctBy { it.absolutePath }
+            sharedPrefsDirs.forEach { sharedPrefsDir ->
+                val prefsFile = File(sharedPrefsDir, "$prefsName.xml")
+                if (prefsFile.exists()) {
+                    prefsFile.delete()
+                }
+                val backupPrefsFile = File(sharedPrefsDir, "$prefsName.xml.bak")
+                if (backupPrefsFile.exists()) {
+                    backupPrefsFile.delete()
+                }
             }
         }
     }
@@ -337,8 +347,9 @@ class SettingsDataMaintenanceController internal constructor(
         const val ATTACHMENT_TEMP_DIR = "attachment_temp"
         const val LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS = "passbook_category_overrides"
 
-        // Mirrors SharedPreferencesPassbookLocalMetadataStore.DEFAULT_PREFS_NAME in :feature:finance
-        // so cold-start erasure deletes passbook_local_metadata.xml without adding a module dependency.
+        // Mirrors LEGACY_PREFS_NAME in :feature:finance PassbookLocalMetadataStore so cold-start
+        // erasure deletes any unmigrated passbook_local_metadata.xml and .xml.bak files on disk
+        // without adding a module dependency or instantiating the legacy store.
         const val PASSBOOK_LOCAL_METADATA_PREFS = "passbook_local_metadata"
         const val BACKUP_CONFIG_PREFS = "privatesms_backup_prefs"
         const val DRIVE_OAUTH_REDIRECT_PREFS = "privatesms_drive_oauth_redirect"

@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.core.common
 
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -14,6 +13,8 @@ import java.util.Locale
 object ScheduleTimeFormatter {
     private const val TIME_PATTERN = "h:mm a"
     private const val DATE_TIME_PATTERN = "MMM d, h:mm a"
+    internal val timeOnlyFormatters = LocaleDateTimeFormatterCache(TIME_PATTERN)
+    internal val dateTimeFormatters = LocaleDateTimeFormatterCache(DATE_TIME_PATTERN)
 
     fun formatTimeOnly(
         epochMillis: Long,
@@ -22,7 +23,7 @@ object ScheduleTimeFormatter {
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
-            .format(DateTimeFormatter.ofPattern(TIME_PATTERN, Locale.getDefault()))
+            .format(timeOnlyFormatters.forLocale(Locale.getDefault()))
 
     fun formatDateTime(
         epochMillis: Long,
@@ -31,5 +32,5 @@ object ScheduleTimeFormatter {
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
-            .format(DateTimeFormatter.ofPattern(DATE_TIME_PATTERN, Locale.getDefault()))
+            .format(dateTimeFormatters.forLocale(Locale.getDefault()))
 }

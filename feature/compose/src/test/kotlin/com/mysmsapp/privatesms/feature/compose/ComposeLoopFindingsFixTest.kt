@@ -18,6 +18,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -38,8 +41,11 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -131,18 +137,21 @@ class ComposeLoopFindingsFixTest {
             CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
                 MySmsTheme {
                     Box(modifier = Modifier.width(320.dp)) {
-                        ComposeScheduleSendModalSheet(
-                            selectedPreset = SchedulePresetOption.CUSTOM,
-                            customScheduledEpochMillis = 1_800_003_600_000L,
-                            simAndPartSummary = "SIM 1 · 1 SMS part · 141 left (Standard)",
-                            canScheduleExactAlarms = true,
-                            confirmButtonText = "Schedule",
-                            validationError = "Choose a future date and time",
-                            onSelectPreset = {},
-                            onAdjustCustomSchedule = { _, _ -> },
-                            onSetCustomScheduleEpochMillis = {},
-                            onConfirmClick = {},
-                            onCancelClick = {},
+                        ComposeScreen(
+                            uiState =
+                                ComposeUiState(
+                                    recipients = "+15551234567",
+                                    body = "Hello schedule",
+                                    showScheduleSheet = true,
+                                    selectedPreset = SchedulePresetOption.CUSTOM,
+                                    customScheduledEpochMillis = 1_800_003_600_000L,
+                                    canScheduleExactAlarms = true,
+                                    scheduleValidationError = "Choose a future date and time",
+                                ),
+                            onRecipientsChanged = {},
+                            onBodyChanged = {},
+                            onSendClick = {},
+                            onBackClick = {},
                         )
                     }
                 }
@@ -165,6 +174,83 @@ class ComposeLoopFindingsFixTest {
             .onNodeWithTag(ComposeTestTags.CONFIRM_SCHEDULE_BUTTON)
             .performScrollTo()
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun decodeCustomQuickRepliesOrDefault_parsesValidJsonAndFallsBackOnAbsentEmptyOrInvalid() {
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault(null))
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault(""))
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("   "))
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("[]"))
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("""["  ", ""]"""))
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("not-valid-json"))
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, decodeCustomQuickRepliesOrDefault("{}"))
+        assertEquals(
+            listOf("In a meeting", "Call you back soon"),
+            decodeCustomQuickRepliesOrDefault("""["  In a meeting  ", "", "Call you back soon"]"""),
+        )
+    }
+
+    @Test
+    fun composeViewModel_readsCustomQuickRepliesFromAppMetadataDaoAndFallsBackGracefully() {
+        val quickRepliesFlow =
+            MutableStateFlow<AppMetadataEntity?>(
+                AppMetadataEntity(
+                    metadataKey = KEY_CUSTOM_QUICK_REPLIES,
+                    metadataValue = """["Be right there","Running 5 mins late"]""",
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                ),
+            )
+        val fakeDao =
+            object : AppMetadataDao {
+                override fun observeByKey(key: String): Flow<AppMetadataEntity?> =
+                    if (key == KEY_CUSTOM_QUICK_REPLIES) quickRepliesFlow else flowOf(null)
+
+                override suspend fun getByKey(key: String): AppMetadataEntity? =
+                    if (key == KEY_CUSTOM_QUICK_REPLIES) quickRepliesFlow.value else null
+
+                override suspend fun upsert(entity: AppMetadataEntity) = Unit
+
+                override suspend fun deleteByKey(key: String) = Unit
+            }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val viewModel = buildRejectingMmsViewModel(context, appMetadataDao = fakeDao)
+        assertEquals(
+            listOf("Be right there", "Running 5 mins late"),
+            viewModel.uiState.value.quickReplyTemplates,
+        )
+
+        quickRepliesFlow.value =
+            AppMetadataEntity(
+                metadataKey = KEY_CUSTOM_QUICK_REPLIES,
+                metadataValue = "[]",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 2L,
+            )
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, viewModel.uiState.value.quickReplyTemplates)
+
+        quickRepliesFlow.value =
+            AppMetadataEntity(
+                metadataKey = KEY_CUSTOM_QUICK_REPLIES,
+                metadataValue = "{invalid",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 3L,
+            )
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, viewModel.uiState.value.quickReplyTemplates)
+
+        quickRepliesFlow.value =
+            AppMetadataEntity(
+                metadataKey = KEY_CUSTOM_QUICK_REPLIES,
+                metadataValue = """["Custom reply 1"]""",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 4L,
+            )
+        assertEquals(listOf("Custom reply 1"), viewModel.uiState.value.quickReplyTemplates)
+
+        quickRepliesFlow.value = null
+        assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, viewModel.uiState.value.quickReplyTemplates)
     }
 
     @Test
@@ -285,7 +371,10 @@ class ComposeLoopFindingsFixTest {
         assertTrue(status.contains("mobile network", ignoreCase = true))
     }
 
-    private fun buildRejectingMmsViewModel(context: Context): ComposeViewModel {
+    private fun buildRejectingMmsViewModel(
+        context: Context,
+        appMetadataDao: AppMetadataDao? = null,
+    ): ComposeViewModel {
         val rejectingCoordinator =
             object : MmsTransportCoordinator {
                 override val transferStates: StateFlow<Map<String, MmsTransferState>> = MutableStateFlow(emptyMap())
@@ -428,6 +517,7 @@ class ComposeLoopFindingsFixTest {
                 ),
             mmsTransportCoordinator = rejectingCoordinator,
             mmsAttachmentUriLoader = attachmentLoader,
+            appMetadataDao = appMetadataDao,
             ioDispatcher = Dispatchers.Unconfined,
         )
     }

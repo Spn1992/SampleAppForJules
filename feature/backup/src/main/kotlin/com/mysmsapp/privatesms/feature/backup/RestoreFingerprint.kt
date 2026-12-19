@@ -64,6 +64,28 @@ data class MmsPartDigest(
 )
 
 /**
+ * Metadata-only descriptor of an individual `Telephony.Mms.Part` row used for coarse
+ * pre-indexing before streaming and hashing binary part payloads.
+ */
+data class MmsPartMetadataDescriptor(
+    val contentType: String,
+    val fileName: String? = null,
+)
+
+/**
+ * Canonical metadata-only input fields for computing a coarse MMS index key
+ * (`restore-fingerprint:v2:mms-meta`) without hashing binary attachment streams.
+ */
+data class MmsMetadataKeyInput(
+    val messageId: String? = null,
+    val timestamp: EpochMillis,
+    val messageBox: Int = Telephony.Mms.MESSAGE_BOX_INBOX,
+    val subject: String? = null,
+    val addresses: List<MmsAddressRole>,
+    val parts: List<MmsPartMetadataDescriptor>,
+)
+
+/**
  * Canonical input fields for hashing an MMS message row and its `Addr` and `Part` child tables
  * (`restore-fingerprint:v2:mms`).
  */

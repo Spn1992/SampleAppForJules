@@ -37,7 +37,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val originalToRestoredMetaId = HashMap<Long, Long>()
-    private var existingMmsProviderIdByFingerprint: MutableMap<String, Long>? = null
+    private var lazyProviderMmsIndex: LazyProviderMmsIndex? = null
     private var existingVaultTrashSmsByKey: MutableMap<String, Long>? = null
     private var existingVaultTrashMmsByKey: MutableMap<String, Long>? = null
 
@@ -45,25 +45,22 @@ internal class PersistentMmsAndVaultRestoreHelper(
 
     fun beginSession() {
         originalToRestoredMetaId.clear()
-        existingMmsProviderIdByFingerprint = null
+        lazyProviderMmsIndex = null
         existingVaultTrashSmsByKey = null
         existingVaultTrashMmsByKey = null
     }
 
     fun endSession() {
         originalToRestoredMetaId.clear()
-        existingMmsProviderIdByFingerprint = null
+        lazyProviderMmsIndex = null
         existingVaultTrashSmsByKey = null
         existingVaultTrashMmsByKey = null
     }
 
     fun findMmsProviderIdByFingerprint(fingerprint: String): Long? {
-        val cached = existingMmsProviderIdByFingerprint
-        if (cached != null) return cached[fingerprint]
         val gateway = providerGateway ?: return null
-        val loaded = buildExistingProviderMmsProviderIdsByFingerprint(gateway)
-        existingMmsProviderIdByFingerprint = loaded
-        return loaded[fingerprint]
+        val index = lazyProviderMmsIndex ?: LazyProviderMmsIndex(gateway).also { lazyProviderMmsIndex = it }
+        return index.findProviderIdByFingerprint(fingerprint)
     }
 
     fun insertRestoredMms(
@@ -76,11 +73,9 @@ internal class PersistentMmsAndVaultRestoreHelper(
             logger.warn(event = "restore_mms_skipped_not_default_role")
             return MmsRestoreRecordResult()
         }
-        val providerIdByFingerprint =
-            existingMmsProviderIdByFingerprint
-                ?: buildExistingProviderMmsProviderIdsByFingerprint(gateway).also { existingMmsProviderIdByFingerprint = it }
+        val mmsIndex = lazyProviderMmsIndex ?: LazyProviderMmsIndex(gateway).also { lazyProviderMmsIndex = it }
         val fp = MessageDeduplicator.mmsFingerprint(record)
-        if (providerIdByFingerprint.containsKey(fp)) {
+        if (mmsIndex.containsDuplicate(record, fp)) {
             return MmsRestoreRecordResult(inserted = false, duplicateSkipped = true)
         }
 
@@ -104,7 +99,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
                 }
                 attachmentsRestored++
             }
-        providerIdByFingerprint[fp] = inserted.providerId
+        mmsIndex.recordInserted(fp, inserted.providerId)
         return MmsRestoreRecordResult(
             inserted = true,
             duplicateSkipped = false,
@@ -163,6 +158,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
                 existingMetaId = existingMetaId,
                 blobTable = blobTable,
                 blobSource = blobSource,
+                ioDispatcher = ioDispatcher,
             )
         }
 
@@ -170,10 +166,10 @@ internal class PersistentMmsAndVaultRestoreHelper(
             if (blobSource != null && blobSource.supportsConcurrentDownloads) {
                 val shas = record.parts.mapNotNullTo(HashSet()) { it.blobSha256 }
                 prefetchSidecarBlobs(shas, blobTable, blobSource, ioDispatcher = ioDispatcher).use { prefetched ->
-                    restoreVaultTrashMmsParts(record.parts, blobTable, prefetched, attachmentCrypto)
+                    restoreVaultTrashMmsParts(record.parts, blobTable, prefetched, attachmentCrypto, ioDispatcher)
                 }
             } else {
-                restoreVaultTrashMmsParts(record.parts, blobTable, blobSource, attachmentCrypto)
+                restoreVaultTrashMmsParts(record.parts, blobTable, blobSource, attachmentCrypto, ioDispatcher)
             }
         val (meta, pdu) = record.toMetaAndPduEntities(state)
         val addrs = record.toArchivedAddrEntities()
@@ -290,6 +286,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
                             existingMetaId = existingMetaId,
                             blobTable = blobTable,
                             blobSource = effectiveBlobSource,
+                            ioDispatcher = ioDispatcher,
                         )
                     attachmentsRestored += backfill.attachmentsRestored
                     missingAttachments += backfill.missingAttachments
@@ -297,7 +294,14 @@ internal class PersistentMmsAndVaultRestoreHelper(
                     continue
                 }
                 if (!pendingKeys.add(key)) continue
-                val partsResult = restoreVaultTrashMmsParts(record.parts, blobTable, effectiveBlobSource, attachmentCrypto)
+                val partsResult =
+                    restoreVaultTrashMmsParts(
+                        parts = record.parts,
+                        blobTable = blobTable,
+                        blobSource = effectiveBlobSource,
+                        attachmentCrypto = attachmentCrypto,
+                        ioDispatcher = ioDispatcher,
+                    )
                 allWrittenTinkPaths.addAll(partsResult.entities.mapNotNull { it.encryptedFileRelativePath })
                 attachmentsRestored += partsResult.attachmentsRestored
                 missingAttachments += partsResult.missingAttachments
@@ -559,13 +563,14 @@ private suspend fun appendMmsDedupKeys(
     }
 }
 
-@Suppress("TooGenericExceptionCaught")
+@Suppress("TooGenericExceptionCaught", "LongParameterList")
 private suspend fun backfillMissingVaultTrashMmsParts(
     database: PrivateSmsDatabase,
     attachmentCrypto: TinkStreamingAttachmentCrypto?,
     existingMetaId: Long,
     blobTable: Map<String, SidecarBlobReference>,
     blobSource: SidecarBlobSource?,
+    ioDispatcher: CoroutineDispatcher,
 ): VaultTrashRestoreItemResult {
     val crypto = attachmentCrypto
     if (blobSource == null || crypto == null) return VaultTrashRestoreItemResult(inserted = false)
@@ -582,7 +587,7 @@ private suspend fun backfillMissingVaultTrashMmsParts(
     var missingAttachments = 0
     try {
         for (part in missingParts) {
-            val restored = tryBackfillSinglePart(part, blobTable, blobSource, crypto, warnings)
+            val restored = tryBackfillSinglePart(part, blobTable, blobSource, crypto, warnings, ioDispatcher)
             if (restored != null) {
                 writtenPaths.add(requireNotNull(restored.encryptedFileRelativePath))
                 updatedParts.add(restored)
@@ -605,12 +610,14 @@ private suspend fun backfillMissingVaultTrashMmsParts(
     )
 }
 
-private fun tryBackfillSinglePart(
+@Suppress("LongParameterList")
+private suspend fun tryBackfillSinglePart(
     part: ArchivedMmsPartEntity,
     blobTable: Map<String, SidecarBlobReference>,
     blobSource: SidecarBlobSource,
     crypto: TinkStreamingAttachmentCrypto,
     warnings: MutableList<String>,
+    ioDispatcher: CoroutineDispatcher,
 ): ArchivedMmsPartEntity? {
     val sha =
         part.plaintextSha256
@@ -623,7 +630,7 @@ private fun tryBackfillSinglePart(
         return null
     }
     val aad = part.associatedData?.takeIf { it.isNotBlank() } ?: "restored:vault-mms:$sha:${part.seqOrder}"
-    val encryptedMeta = streamSidecarBlobToTinkAttachment(blobSource, blobRef, sha, crypto, aad)
+    val encryptedMeta = streamSidecarBlobToTinkAttachment(blobSource, blobRef, sha, crypto, aad, ioDispatcher)
     return part.copy(
         encryptedFileRelativePath = encryptedMeta.relativeFilePath,
         plaintextSha256 = encryptedMeta.plaintextSha256,

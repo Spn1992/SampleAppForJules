@@ -58,44 +58,8 @@ interface ThreadTriageStateDao {
     @Query("SELECT * FROM thread_triage_state WHERE is_muted = 1")
     suspend fun getMutedStates(): List<ThreadTriageStateEntity>
 
-    @Query(
-        """
-        SELECT * FROM thread_triage_state
-        WHERE is_muted = 1
-        ORDER BY updated_at_millis DESC
-        LIMIT :limit
-        """,
-    )
-    suspend fun getMutedStatesBounded(limit: Int = DEFAULT_PAGE_LIMIT): List<ThreadTriageStateEntity>
-
-    @Query(
-        """
-        SELECT * FROM thread_triage_state
-        WHERE is_muted = 1
-          AND LOWER(thread_key) NOT LIKE 'thread:%'
-        ORDER BY updated_at_millis DESC
-        LIMIT :limit
-        """,
-    )
-    suspend fun getMutedSenderStatesBounded(limit: Int = DEFAULT_PAGE_LIMIT): List<ThreadTriageStateEntity>
-
     @Query("SELECT * FROM thread_triage_state WHERE thread_key = :threadKey LIMIT 1")
     suspend fun getByThreadKey(threadKey: String): ThreadTriageStateEntity?
-
-    @Query("SELECT * FROM thread_triage_state WHERE thread_key IN (:threadKeys)")
-    suspend fun getByThreadKeysChunk(threadKeys: List<String>): List<ThreadTriageStateEntity>
-
-    suspend fun getByThreadKeys(threadKeys: List<String>): List<ThreadTriageStateEntity> {
-        if (threadKeys.isEmpty()) return emptyList()
-        val distinctKeys = threadKeys.distinct()
-        if (distinctKeys.size <= BATCH_CHUNK_SIZE) {
-            return getByThreadKeysChunk(distinctKeys)
-        }
-        return distinctKeys.chunked(BATCH_CHUNK_SIZE).flatMap { chunk -> getByThreadKeysChunk(chunk) }
-    }
-
-    suspend fun getByThreadKeysMap(threadKeys: List<String>): Map<String, ThreadTriageStateEntity> =
-        getByThreadKeys(threadKeys).associateBy { it.threadKey }
 
     @Query(
         """

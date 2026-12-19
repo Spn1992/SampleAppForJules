@@ -714,6 +714,23 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         return "$THREAD_KEY_PREFIX$targetThreadId"
     }
 
+    private fun resolveProviderIdByFingerprint(
+        fingerprint: String?,
+        protocol: String?,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Long? {
+        val fp = fingerprint?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when {
+            protocol.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true) ->
+                mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
+            protocol.equals(CanonicalMessageIdCodec.PROTOCOL_SMS, ignoreCase = true) ->
+                resolveSmsProviderId(fp)
+            protocol.isNullOrBlank() ->
+                resolveSmsProviderId(fp) ?: mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
+            else -> null
+        }
+    }
+
     private fun resolveRelinkedMessageId(
         originalMessageId: String,
         fingerprint: String?,
@@ -724,15 +741,27 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         if (fp == null) {
             return originalMessageId.trim().takeIf { it.isNotEmpty() }
         }
-        val resolvedProviderId =
-            if (protocol.equals(CanonicalMessageIdCodec.PROTOCOL_MMS, ignoreCase = true)) {
-                mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
-            } else {
-                resolveSmsProviderId(fp) ?: mmsAndVaultHelper.findMmsProviderIdByFingerprint(fp)
-            }
-        if (resolvedProviderId == null) return null
+        val resolvedProviderId = resolveProviderIdByFingerprint(fp, protocol, resolveSmsProviderId) ?: return null
         return CanonicalMessageIdCodec.formatForProtocol(
             originalMessageId = originalMessageId,
+            protocol = protocol,
+            newProviderId = resolvedProviderId,
+        )
+    }
+
+    private fun resolveRelinkedTransactionId(
+        originalTransactionId: String,
+        fingerprint: String?,
+        protocol: String?,
+        resolveSmsProviderId: (String) -> Long?,
+    ): String? {
+        val fp = fingerprint?.trim()?.takeIf { it.isNotEmpty() }
+        if (fp == null) {
+            return originalTransactionId.trim().takeIf { it.isNotEmpty() }
+        }
+        val resolvedProviderId = resolveProviderIdByFingerprint(fp, protocol, resolveSmsProviderId) ?: return null
+        return CanonicalMessageIdCodec.formatTransactionIdForProtocol(
+            originalTransactionId = originalTransactionId,
             protocol = protocol,
             newProviderId = resolvedProviderId,
         )
@@ -1220,6 +1249,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
 
     override suspend fun replaceReminders(reminders: List<ReminderRecord>) {
+        replaceRemindersWithSourceLinks(
+            reminders = reminders.map { RestorableReminderRecord(it) },
+            resolveSmsProviderId = { null },
+        )
+    }
+
+    override suspend fun replaceRemindersWithSourceLinks(
+        reminders: List<RestorableReminderRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ) {
         if (reminders.isEmpty()) return
         withContext(dispatcherProvider.io) {
             val dao = databaseProvider.get().reminderScheduleDao()
@@ -1232,12 +1271,29 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             for (chunk in reminders.chunked(DB_BATCH_CHUNK_SIZE)) {
                 val reminderEntities = ArrayList<ReminderEntity>(chunk.size)
                 val scheduleEntities = ArrayList<ReminderScheduleEntity>(chunk.size)
-                for (record in chunk) {
+                for (item in chunk) {
+                    val record = item.record
                     val existingBundle = existingById[record.id]
                     val resolvedType = parseReminderType(record.reminderType)
                     val resolvedStatus = parseReminderStatus(record.status)
+                    val resolvedSourceMessageId =
+                        if (!item.sourceMessageFingerprint.isNullOrBlank()) {
+                            resolveProviderIdByFingerprint(
+                                fingerprint = item.sourceMessageFingerprint,
+                                protocol = item.protocol,
+                                resolveSmsProviderId = resolveSmsProviderId,
+                            )
+                        } else {
+                            existingBundle?.reminder?.sourceMessageId
+                        }
                     reminderEntities.add(
-                        buildRestoredReminderEntity(record, existingBundle?.reminder, resolvedType, resolvedStatus),
+                        buildRestoredReminderEntity(
+                            record = record,
+                            existing = existingBundle?.reminder,
+                            resolvedType = resolvedType,
+                            resolvedStatus = resolvedStatus,
+                            resolvedSourceMessageId = resolvedSourceMessageId,
+                        ),
                     )
                     scheduleEntities.addAll(
                         buildRestoredReminderScheduleEntities(record, existingBundle?.schedules.orEmpty(), resolvedStatus),
@@ -1262,9 +1318,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         existing: ReminderEntity?,
         resolvedType: ReminderType,
         resolvedStatus: ReminderStatus,
+        resolvedSourceMessageId: Long?,
     ): ReminderEntity =
         if (existing != null) {
             existing.copy(
+                sourceMessageId = resolvedSourceMessageId,
                 reminderType = resolvedType.name,
                 title = record.title,
                 providerName = record.providerName ?: existing.providerName,
@@ -1278,7 +1336,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         } else {
             ReminderEntity(
                 reminderId = record.id,
-                sourceMessageId = null,
+                sourceMessageId = resolvedSourceMessageId,
                 reminderType = resolvedType.name,
                 title = record.title,
                 providerName = record.providerName,
@@ -1369,15 +1427,23 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override suspend fun restorePassbookTransactionOverridesBatch(overrides: List<PassbookTransactionOverrideBackupRecord>): Int {
+    override suspend fun restorePassbookTransactionOverridesBatch(
+        overrides: List<PassbookTransactionOverrideBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
         if (overrides.isEmpty()) return 0
         return withContext(dispatcherProvider.io) {
             val dao = databaseProvider.get().passbookDao()
             val existingByTxId = dao.getOverridesSnapshot().associateBy { it.transactionId }
             val entities =
                 overrides.mapNotNull { record ->
-                    val txId = record.transactionId.trim()
-                    if (txId.isEmpty()) return@mapNotNull null
+                    val txId =
+                        resolveRelinkedTransactionId(
+                            originalTransactionId = record.transactionId,
+                            fingerprint = record.sourceMessageFingerprint,
+                            protocol = record.protocol,
+                            resolveSmsProviderId = resolveSmsProviderId,
+                        ) ?: return@mapNotNull null
                     val existing = existingByTxId[txId]
                     if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
                         return@mapNotNull null
@@ -1403,16 +1469,25 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override suspend fun restorePassbookCategoryOverridesBatch(overrides: List<PassbookCategoryOverrideBackupRecord>): Int {
+    override suspend fun restorePassbookCategoryOverridesBatch(
+        overrides: List<PassbookCategoryOverrideBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
         if (overrides.isEmpty()) return 0
         return withContext(dispatcherProvider.io) {
             val dao = databaseProvider.get().passbookCategoryOverrideDao()
             val existingByTxId = dao.getAllSnapshot().associateBy { it.transactionId }
             val entities =
                 overrides.mapNotNull { record ->
-                    val txId = record.transactionId.trim()
+                    val txId =
+                        resolveRelinkedTransactionId(
+                            originalTransactionId = record.transactionId,
+                            fingerprint = record.sourceMessageFingerprint,
+                            protocol = record.protocol,
+                            resolveSmsProviderId = resolveSmsProviderId,
+                        ) ?: return@mapNotNull null
                     val category = record.categoryName.trim()
-                    if (txId.isEmpty() || category.isEmpty()) return@mapNotNull null
+                    if (category.isEmpty()) return@mapNotNull null
                     val existing = existingByTxId[txId]
                     if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) {
                         return@mapNotNull null
@@ -1490,7 +1565,10 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
-    override suspend fun restoreSavedOfferBookmarksBatch(offers: List<SavedOfferBookmarkBackupRecord>): Int {
+    override suspend fun restoreSavedOfferBookmarksBatch(
+        offers: List<SavedOfferBookmarkBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
         if (offers.isEmpty()) return 0
         return withContext(dispatcherProvider.io) {
             val db = databaseProvider.get()
@@ -1500,7 +1578,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             val parentMetas = mutableListOf<SmsMessageMetaEntity>()
             val entities = mutableListOf<ExtractedOfferEntity>()
             for (record in offers) {
-                val mapped = mapRestorableSavedOffer(record, existingById) ?: continue
+                val mapped = mapRestorableSavedOffer(record, existingById, resolveSmsProviderId) ?: continue
                 parentMetas += mapped.first
                 entities += mapped.second
             }
@@ -1513,17 +1591,31 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private fun mapRestorableSavedOffer(
         record: SavedOfferBookmarkBackupRecord,
         existingById: Map<String, ExtractedOfferEntity>,
+        resolveSmsProviderId: (String) -> Long?,
     ): Pair<SmsMessageMetaEntity, ExtractedOfferEntity>? {
-        val offerId = record.offerId.trim()
-        val sourceSmsId = record.sourceSmsId.trim()
-        if (offerId.isEmpty() || sourceSmsId.isEmpty() || !record.isSaved) return null
-        val existing = existingById[offerId]
+        val originalOfferId = record.offerId.trim()
+        val originalSourceSmsId = record.sourceSmsId.trim()
+        if (originalOfferId.isEmpty() || originalSourceSmsId.isEmpty() || !record.isSaved) return null
+        val resolvedSourceSmsId =
+            resolveRelinkedMessageId(
+                originalMessageId = originalSourceSmsId,
+                fingerprint = record.sourceMessageFingerprint,
+                protocol = record.protocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        val resolvedOfferId =
+            if (resolvedSourceSmsId != originalSourceSmsId) {
+                ExtractedOfferEntity.deterministicOfferId(resolvedSourceSmsId, record.couponCode)
+            } else {
+                originalOfferId
+            }
+        val existing = existingById[resolvedOfferId]
         if (existing != null && existing.updatedAtEpochMillis > record.updatedAtEpochMillis) return null
-        val parentMeta = buildRestoredParentSmsMeta(sourceSmsId, record.senderAddress, record.receivedAtEpochMillis)
+        val parentMeta = buildRestoredParentSmsMeta(resolvedSourceSmsId, record.senderAddress, record.receivedAtEpochMillis)
         val entity =
             ExtractedOfferEntity(
-                offerId = offerId,
-                sourceSmsId = sourceSmsId,
+                offerId = resolvedOfferId,
+                sourceSmsId = resolvedSourceSmsId,
                 senderAddress = record.senderAddress,
                 merchantNormalized = record.merchantNormalized,
                 merchantDisplayName = record.merchantDisplayName,

@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Shared thread-safe time and date-time formatters for telephony schedule and reminder surfaces.
@@ -11,14 +12,15 @@ import java.util.Locale
 object TelephonyTimeFormatters {
     private const val TIME_ONLY_PATTERN = "h:mm a"
     private const val DATE_TIME_PATTERN = "MMM d, h:mm a"
+    private val timeOnlyFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+    private val dateTimeFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
     fun formatTimeOnly(
         epochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
     ): String =
-        DateTimeFormatter
-            .ofPattern(TIME_ONLY_PATTERN, locale)
+        timeOnlyFormatter(locale)
             .format(Instant.ofEpochMilli(epochMillis).atZone(zoneId))
 
     fun formatDateTime(
@@ -26,7 +28,12 @@ object TelephonyTimeFormatters {
         zoneId: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
     ): String =
-        DateTimeFormatter
-            .ofPattern(DATE_TIME_PATTERN, locale)
+        dateTimeFormatter(locale)
             .format(Instant.ofEpochMilli(epochMillis).atZone(zoneId))
+
+    internal fun timeOnlyFormatter(locale: Locale): DateTimeFormatter =
+        timeOnlyFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(TIME_ONLY_PATTERN, it) }
+
+    internal fun dateTimeFormatter(locale: Locale): DateTimeFormatter =
+        dateTimeFormatters.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(DATE_TIME_PATTERN, it) }
 }

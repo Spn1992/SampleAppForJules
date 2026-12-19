@@ -568,8 +568,7 @@ class SafBackupStorage(
      *
      * Collects both incremental per-blob key references (for blobs already on disk) and per-archive
      * referenced blob SHA-256 sets so post-rotation mark-and-sweep GC never re-decrypts retained
-     * archives. Returns immediately with zero archive reads when `blobs/` is empty and
-     * [requireConfirmedReferencedBlobs] is false.
+     * archives. Returns immediately with zero archive reads when `blobs/` is empty.
      */
     @Suppress("LongParameterList", "TooGenericExceptionCaught")
     fun scanRetainedArchiveBlobs(
@@ -578,10 +577,9 @@ class SafBackupStorage(
         recoveryKey: RecoveryKey,
         blobIndex: SafBlobIndex? = null,
         retainedOlderArchiveLimit: Int = Int.MAX_VALUE,
-        requireConfirmedReferencedBlobs: Boolean = false,
     ): RetainedArchiveBlobScan {
         val existingOnDisk = blobIndex?.listBlobs() ?: gateway.listBlobs(treeUri)
-        if (existingOnDisk.isEmpty() && !requireConfirmedReferencedBlobs) {
+        if (existingOnDisk.isEmpty()) {
             return RetainedArchiveBlobScan()
         }
 
@@ -640,7 +638,6 @@ class SafBackupStorage(
         blobIndex: SafBlobIndex? = null,
         preScannedArchiveBlobs: RetainedArchiveBlobScan? = null,
         newArchiveReferencedBlobShasProvider: (() -> Set<String>)? = null,
-        requireConfirmedReferencedBlobs: Boolean = false,
         writePlaintextNdjson: (OutputStream) -> Unit,
     ): SafWriteAndVerifyResult {
         require(keepLastN >= 1) { "keepLastN must be at least 1" }
@@ -688,7 +685,6 @@ class SafBackupStorage(
                 blobIndex = blobIndex,
                 preScannedArchiveBlobs = preScannedArchiveBlobs,
                 newArchiveReferencedBlobShas = newArchiveReferencedBlobShasProvider?.invoke(),
-                requireConfirmedReferencedBlobs = requireConfirmedReferencedBlobs,
             )
 
         logBackupVerifiedAndRotated(finalizedEntry.sizeBytes, rotatedCount, retainedArchives.size, prunedBlobCount)
@@ -772,9 +768,10 @@ class SafBackupStorage(
      * Mark-and-sweep garbage collection for `blobs/<sha256>.psmsblob`.
      *
      * Marks every blob SHA-256 referenced by ANY retained `.psmsbak` archive. Returns early when
-     * `blobs/` is empty and no Drive pruning requires confirmed references. Reuses in-memory
-     * references for the newly verified archive and pre-scanned results for older retained archives.
-     * If ANY retained archive fails authentication or parsing, aborts sweep and deletes zero blobs.
+     * `blobs/` is empty or all blobs on disk are already referenced by the newly written archive.
+     * Reuses in-memory references for the newly verified archive and pre-scanned results for older
+     * retained archives. If ANY retained archive fails authentication or parsing, aborts sweep and
+     * deletes zero blobs.
      */
     @Suppress("LongParameterList", "TooGenericExceptionCaught")
     private fun markAndSweepSidecarBlobs(
@@ -786,14 +783,12 @@ class SafBackupStorage(
         blobIndex: SafBlobIndex? = null,
         preScannedArchiveBlobs: RetainedArchiveBlobScan? = null,
         newArchiveReferencedBlobShas: Set<String>? = null,
-        requireConfirmedReferencedBlobs: Boolean = false,
     ): Pair<Int, Set<String>?> {
         val existingBlobs = blobIndex?.listBlobs() ?: gateway.listBlobs(treeUri)
-        if (existingBlobs.isEmpty() && !requireConfirmedReferencedBlobs) {
+        if (existingBlobs.isEmpty()) {
             return 0 to null
         }
-        if (!requireConfirmedReferencedBlobs &&
-            newArchiveReferencedBlobShas != null &&
+        if (newArchiveReferencedBlobShas != null &&
             existingBlobs.all { it in newArchiveReferencedBlobShas }
         ) {
             return 0 to null

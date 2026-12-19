@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -204,7 +203,7 @@ internal fun ComposeRecipientChipsField(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color = colors.surface,
         border = BorderStroke(1.dp, borderColor),
     ) {
@@ -387,7 +386,7 @@ private fun RecipientChipAvatar(
             }
     }
 
-    val avatarSize = if (LocalDensity.current.fontScale > 1.3f) 32.dp else 24.dp
+    val avatarSize = 24.dp * LocalDensity.current.fontScale.coerceIn(1f, 2f)
     Box(
         modifier =
             Modifier

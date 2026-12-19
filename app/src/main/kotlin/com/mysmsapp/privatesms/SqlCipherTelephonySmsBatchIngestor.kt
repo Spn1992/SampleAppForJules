@@ -17,12 +17,14 @@ import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.core.telephony.schedule.ExtractedReminderRequest
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicSmartCardExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.ExtractionConfidence
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.Locale
 import java.util.UUID
@@ -107,6 +109,8 @@ class SqlCipherTelephonySmsBatchIngestor(
                 messages = incoming,
                 nowEpochMs = nowMs,
                 persistDerivedLedger = false,
+                suppressedSmsIds = suppressedIds,
+                pruneHiddenSuppressed = false,
             )
         val decisionById = evaluated.associate { it.sms.messageId to it.decision }
         recordPassbookDirtyState(evaluated, previouslyFinancialSmsIds)
@@ -239,6 +243,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         val coordinator = scheduleCoordinator ?: return
         if (!capabilities.nonAutoPayTravelAndBillRemindersEnabled) return
 
+        val requests = mutableListOf<ExtractedReminderRequest>()
         for (record in evaluated) {
             if (record.decision.phishingBanner != null) continue
             val header = TraiHeaderParser.parse(record.sms.sender)
@@ -266,8 +271,8 @@ class SqlCipherTelephonySmsBatchIngestor(
                     ExtractionConfidence.HIGH -> ReminderStatus.ACTIVE
                     ExtractionConfidence.MEDIUM -> ReminderStatus.SUGGESTED
                 }
-            runCatching {
-                coordinator.scheduleExtractedReminder(
+            requests +=
+                ExtractedReminderRequest(
                     reminderId = reminderId,
                     sourceMessageId = extracted.sourceMessageNumericId,
                     reminderType = extracted.reminderType,
@@ -278,9 +283,16 @@ class SqlCipherTelephonySmsBatchIngestor(
                     amountPaise = extracted.amountPaise,
                     referenceCode = extracted.referenceCode,
                     status = status,
-                    nowEpochMillis = nowMs,
                 )
-            }
+        }
+        if (requests.isEmpty()) return
+        runCatching {
+            coordinator.scheduleExtractedReminders(
+                requests = requests,
+                nowEpochMillis = nowMs,
+            )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
     }
 
