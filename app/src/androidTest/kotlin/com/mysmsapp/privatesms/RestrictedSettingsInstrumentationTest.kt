@@ -3,11 +3,14 @@ package com.mysmsapp.privatesms
 import android.content.Context
 import android.content.pm.PackageInstaller
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,7 +26,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.regex.Pattern
 
 /**
  * End-to-end instrumentation verification invoked by `scripts/ci/verify_restricted_onboarding.sh`
@@ -62,19 +64,13 @@ class RestrictedSettingsInstrumentationTest {
             composeRule.onNodeWithTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON).assertIsDisplayed()
             composeRule.onNodeWithTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON).performClick()
 
-            // Wait for the external system RoleManager / Restricted setting dialog window before dismissing
-            val externalPkgPattern = Pattern.compile("^(?!${Pattern.quote(context.packageName)}$).+")
-            device.wait(Until.hasObject(By.pkg(externalPkgPattern)), 5_000L)
-            device.waitForIdle()
-            if (device.currentPackageName != context.packageName) {
-                device.pressBack()
-                device.wait(Until.hasObject(By.pkg(context.packageName)), 5_000L)
-            }
-            device.waitForIdle()
+            // Wait for any external system RoleManager / Restricted setting dialog and dismiss it reliably
+            dismissExternalRoleDialog(device = device, appPackage = context.packageName)
+            waitForMainActivityResumed(device = device, appPackage = context.packageName)
 
             // Step 2: App transitions to guided AppInfoUnlock checklist
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Unlock default SMS access").assertIsDisplayed()
+            waitForTextDisplayed("Unlock default SMS access")
             composeRule.onNodeWithTag(UnlockGuideTestTags.OPEN_APP_INFO_BUTTON).assertIsDisplayed()
 
             // Simulate user unlocking restricted settings and granting ROLE_SMS in system settings
@@ -88,7 +84,7 @@ class RestrictedSettingsInstrumentationTest {
             // Trigger manual/resume recheck and verify progression to Notifications -> Inbox
             composeRule.onNodeWithTag(UnlockGuideTestTags.RETRY_ROLE_BUTTON).performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText("Instant OTP & personal alerts").assertIsDisplayed()
+            waitForTextDisplayed("Instant OTP & personal alerts")
         } else {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 assertFalse(
@@ -98,5 +94,81 @@ class RestrictedSettingsInstrumentationTest {
             }
             composeRule.onNodeWithTag(OnboardingTestTags.REQUEST_SMS_ROLE_BUTTON).assertIsDisplayed()
         }
+    }
+
+    private fun dismissExternalRoleDialog(
+        device: UiDevice,
+        appPackage: String,
+    ) {
+        // Poll foreground package directly so system UI bars do not trigger premature dismissal.
+        waitUntilCondition(timeoutMs = EXTERNAL_WINDOW_WAIT_TIMEOUT_MS) {
+            val foregroundPkg = device.currentPackageName
+            !foregroundPkg.isNullOrEmpty() && foregroundPkg != appPackage
+        }
+
+        repeat(MAX_DISMISS_ATTEMPTS) {
+            device.waitForIdle()
+            val foregroundPkg = device.currentPackageName
+            if (foregroundPkg == appPackage) {
+                return
+            }
+            if (!foregroundPkg.isNullOrEmpty()) {
+                device.pressBack()
+            }
+            val returnedToApp = device.wait(Until.hasObject(By.pkg(appPackage)), RETURN_TO_APP_WAIT_TIMEOUT_MS)
+            if (returnedToApp && device.currentPackageName == appPackage) {
+                return
+            }
+        }
+    }
+
+    private fun waitForMainActivityResumed(
+        device: UiDevice,
+        appPackage: String,
+    ) {
+        device.waitForIdle()
+        val resumed =
+            waitUntilCondition(timeoutMs = RESUME_WAIT_TIMEOUT_MS) {
+                device.currentPackageName == appPackage &&
+                    composeRule.activityRule.scenario.state == Lifecycle.State.RESUMED
+            }
+        val currentPackage = device.currentPackageName
+        val lifecycleState = composeRule.activityRule.scenario.state
+        assertTrue(
+            "Expected MainActivity to resume in foreground ($appPackage, RESUMED) after dismissing role dialog, " +
+                "but foregroundPackage=$currentPackage, lifecycleState=$lifecycleState",
+            resumed && currentPackage == appPackage && lifecycleState == Lifecycle.State.RESUMED,
+        )
+    }
+
+    private fun waitForTextDisplayed(text: String) {
+        composeRule.waitUntil(timeoutMillis = COMPOSE_NODE_WAIT_TIMEOUT_MS) {
+            composeRule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithText(text).assertIsDisplayed()
+    }
+
+    private fun waitUntilCondition(
+        timeoutMs: Long,
+        pollIntervalMs: Long = POLL_INTERVAL_MS,
+        condition: () -> Boolean,
+    ): Boolean {
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (condition()) {
+                return true
+            }
+            SystemClock.sleep(pollIntervalMs)
+        }
+        return condition()
+    }
+
+    private companion object {
+        const val EXTERNAL_WINDOW_WAIT_TIMEOUT_MS = 5_000L
+        const val RETURN_TO_APP_WAIT_TIMEOUT_MS = 5_000L
+        const val RESUME_WAIT_TIMEOUT_MS = 10_000L
+        const val COMPOSE_NODE_WAIT_TIMEOUT_MS = 10_000L
+        const val POLL_INTERVAL_MS = 100L
+        const val MAX_DISMISS_ATTEMPTS = 3
     }
 }
