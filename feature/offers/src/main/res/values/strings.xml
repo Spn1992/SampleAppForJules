@@ -20,7 +20,6 @@
     <string name="offers_filter_brand_chip">Brand</string>
     <string name="offers_filter_brand_selected">Brand: %1$s</string>
     <string name="offers_filter_brand_sheet_title">Filter by brand</string>
-    <string name="offers_filter_all_categories">All Categories</string>
     <string name="offers_category_food">Food &amp; Dining</string>
     <string name="offers_category_shopping">Shopping</string>
     <string name="offers_category_travel">Travel</string>

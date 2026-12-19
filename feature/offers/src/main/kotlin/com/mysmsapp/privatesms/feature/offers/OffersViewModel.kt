@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.offers
 
+import android.content.Context
+import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -7,6 +9,7 @@ import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -143,11 +146,13 @@ class OffersViewModel
         private val computationDispatcher: CoroutineDispatcher = Dispatchers.Default,
         private val mapper: OffersStateMapper = OffersUiStateMapper,
         private val bookmarkStore: OfferBookmarkStore = InMemoryOfferBookmarkStore(),
+        private val resources: Resources? = null,
     ) : ViewModel() {
         @Inject
         constructor(
             extractedOfferDao: ExtractedOfferDao,
             bookmarkStore: OfferBookmarkStore,
+            @ApplicationContext context: Context,
         ) : this(
             extractedOfferDao = extractedOfferDao,
             clockMillis = { System.currentTimeMillis() },
@@ -156,6 +161,7 @@ class OffersViewModel
             computationDispatcher = Dispatchers.Default,
             mapper = OffersUiStateMapper,
             bookmarkStore = bookmarkStore,
+            resources = context.resources,
         )
 
         private data class FailedStatusMutation(
@@ -293,6 +299,7 @@ class OffersViewModel
                                         entities = streamState.entities,
                                         nowMillis = nowMillis,
                                         zoneId = zoneId(),
+                                        resources = resources,
                                     )
                                 },
                         )

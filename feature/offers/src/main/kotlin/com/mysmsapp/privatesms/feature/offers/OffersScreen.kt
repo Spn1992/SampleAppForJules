@@ -35,7 +35,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bookmark
@@ -754,7 +753,7 @@ private fun ExpiringTonightBanner(
         Column(
             modifier =
                 infoModifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(MaterialTheme.shapes.small)
                     .clickable(
                         role = Role.Button,
                         onClickLabel = inspectLabel,
@@ -836,7 +835,7 @@ private fun ExpiringTonightBanner(
         }
     }
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.tertiaryContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
         modifier = Modifier.fillMaxWidth(),
@@ -890,7 +889,7 @@ private fun CouponGridCard(
         }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, extendedColors.controlBorder),
         modifier = Modifier.fillMaxWidth(),
@@ -906,7 +905,7 @@ private fun CouponGridCard(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(MaterialTheme.shapes.small)
                         .clickable(
                             role = Role.Button,
                             onClickLabel = viewDetailsLabel,
@@ -1088,7 +1087,7 @@ internal fun DashedCouponCodePill(
         modifier =
             modifier
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(MaterialTheme.shapes.small)
                 .background(pillBg)
                 .clickable(
                     role = Role.Button,
@@ -1153,16 +1152,9 @@ private fun resolveOfferExpiryLabelForShare(
     resources: android.content.res.Resources,
     offer: OfferCardItem,
 ): String =
-    when (val display = offer.expiryDisplay) {
-        null -> offer.expiryLabel
-        OfferExpiryDisplay.NoExpiry -> resources.getString(R.string.offers_expiry_none)
-        OfferExpiryDisplay.Expired -> resources.getString(R.string.offers_expiry_expired)
-        OfferExpiryDisplay.ExpiresTonight -> resources.getString(R.string.offers_expiry_tonight)
-        is OfferExpiryDisplay.DaysLeft ->
-            resources.getQuantityString(R.plurals.offers_expiry_days_left, display.days, display.days)
-        is OfferExpiryDisplay.OnDate ->
-            resources.getString(R.string.offers_expiry_on_date, display.formattedDate)
-    }
+    offer.expiryDisplay?.let { display ->
+        OffersUiStateMapper.resolveExpiryLabel(display, resources)
+    } ?: offer.expiryLabel
 
 private fun launchShareOfferChooser(
     context: Context,
