@@ -52,7 +52,6 @@ internal class QuarantinedRuleMatchCache(
 
     private var cachedRuleSignatures: List<RuleSignature>? = null
     private var hasKeywordRules: Boolean = false
-    private var compiledExtendedRules: CompiledExtendedBlockRules = CompiledExtendedBlockRules.EMPTY
     private val messageMatchCache = HashMap<MessageMatchKey, CachedRuleMatch>()
     private val senderMatchCache = HashMap<String, CachedRuleMatch>()
 
@@ -144,7 +143,6 @@ internal class QuarantinedRuleMatchCache(
         if (signatures != cachedRuleSignatures) {
             cachedRuleSignatures = signatures
             hasKeywordRules = rules.any { it.ruleType == BlockRuleType.KEYWORD.name }
-            compiledExtendedRules = ExtendedBlockRuleMatcher.compile(rules)
             messageMatchCache.clear()
             senderMatchCache.clear()
         }
@@ -170,7 +168,7 @@ internal class QuarantinedRuleMatchCache(
                 rules = rules,
                 senderAddress = message.senderAddress,
                 messageBody = message.previewBody,
-            ) ?: compiledExtendedRules.findMatchingRule(message.senderAddress)
+            )
         val cached = CachedRuleMatch(matched)
         messageMatchCache[key] = cached
         if (!hasKeywordRules) {

@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
+import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -176,6 +177,124 @@ class RetentionCleanupWorkerTest {
             assertEquals(MessageStorageState.VAULT_OWNED, db.vaultTrashDao().getMessageMetaById(vaultedId)!!.storageState)
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `moves expired extended block rule messages to Trash while sparing allowlisted trusted senders`() =
+        runTest {
+            retentionStore.setBlockedRetention(FolderRetentionWindow.DAYS_7)
+
+            db.blockRuleDao().upsertRules(
+                listOf(
+                    BlockRuleEntity("blk-prefix", BlockRuleType.PREFIX.name, "+919820", "+919820", 1L, 1L),
+                    BlockRuleEntity("blk-keyword", BlockRuleType.KEYWORD.name, "instant loan", "instant loan", 2L, 2L),
+                    BlockRuleEntity("blk-wild", "WILDCARD", "+1800*", "+1800*", 3L, 3L),
+                    BlockRuleEntity(
+                        "blk-nonnum",
+                        "NON_NUMERIC",
+                        BlockRuleMatcher.NON_NUMERIC_PATTERN,
+                        BlockRuleMatcher.NON_NUMERIC_PATTERN,
+                        4L,
+                        4L,
+                    ),
+                    BlockRuleEntity("blk-intl", "INTERNATIONAL_PREFIX", "+44", "+44", 5L, 5L),
+                ),
+            )
+            db.trustedSenderDao().upsert(
+                TrustedSenderEntity(
+                    trustedId = "ts-prefix",
+                    displayAddress = "+91 98201 44120",
+                    normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress("+91 98201 44120"),
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                ),
+            )
+            db.trustedSenderDao().upsert(
+                TrustedSenderEntity(
+                    trustedId = "ts-bank",
+                    displayAddress = "AD-HDFCBK-S",
+                    normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress("AD-HDFCBK-S"),
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                ),
+            )
+            db.trustedSenderDao().upsert(
+                TrustedSenderEntity(
+                    trustedId = "ts-uk",
+                    displayAddress = "+44 7700 900123",
+                    normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress("+44 7700 900123"),
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                ),
+            )
+
+            // Untrusted expired messages matching WILDCARD, NON_NUMERIC, and INTERNATIONAL_PREFIX -> TRASH_OWNED
+            val expiredWildcardId =
+                seedSms(
+                    providerId = 11L,
+                    address = "+1 800 555 0199",
+                    body = "Toll-free spam",
+                    ageDays = 10,
+                    category = SmsCategory.PERSONAL,
+                )
+            val expiredNonNumericId =
+                seedSms(
+                    providerId = 12L,
+                    address = "VM-SPAMCO-P",
+                    body = "Alphanumeric spam",
+                    ageDays = 10,
+                    category = SmsCategory.PERSONAL,
+                )
+            val expiredIntlId =
+                seedSms(
+                    providerId = 13L,
+                    address = "+44 7700 900999",
+                    body = "Overseas spam",
+                    ageDays = 10,
+                    category = SmsCategory.PERSONAL,
+                )
+
+            // Allowlisted trusted senders matching PREFIX, KEYWORD, NON_NUMERIC, and INTERNATIONAL_PREFIX -> PROVIDER_BACKED
+            val trustedPrefixAndKeywordId =
+                seedSms(
+                    providerId = 14L,
+                    address = "9820144120",
+                    body = "Pre-approved instant loan info",
+                    ageDays = 14,
+                    category = SmsCategory.PERSONAL,
+                )
+            val trustedNonNumericId =
+                seedSms(
+                    providerId = 15L,
+                    address = "AD-HDFCBK-S",
+                    body = "Your instant loan statement",
+                    ageDays = 14,
+                    category = SmsCategory.TRANSACTIONS,
+                )
+            val trustedIntlId =
+                seedSms(
+                    providerId = 16L,
+                    address = "+447700900123",
+                    body = "Family update",
+                    ageDays = 14,
+                    category = SmsCategory.PERSONAL,
+                )
+
+            val coordinator = buildCoordinator(roleHeld = { true })
+            val report = coordinator.runCleanup()
+
+            assertEquals(3, report.movedToTrashCount)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(expiredWildcardId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(expiredNonNumericId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(expiredIntlId)!!.storageState)
+
+            assertEquals(
+                MessageStorageState.PROVIDER_BACKED,
+                db.vaultTrashDao().getMessageMetaById(trustedPrefixAndKeywordId)!!.storageState,
+            )
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(trustedNonNumericId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(trustedIntlId)!!.storageState)
+        }
+
     @Suppress("LongParameterList")
     private suspend fun seedSms(
         providerId: Long,
@@ -250,7 +369,7 @@ class RetentionCleanupWorkerTest {
             boundedMessageQueryDao = db.boundedMessageQueryDao(),
             classificationAuditDao = db.classificationAuditDao(),
             starredMessageDao = db.starredMessageDao(),
-            blockRuleMatcher = BlockRuleMatcher(db.blockRuleDao()),
+            blockRuleMatcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()),
             vaultTrashStateMachine = stateMachine,
             clockMillis = { nowMillis },
         )

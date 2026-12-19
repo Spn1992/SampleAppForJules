@@ -8,7 +8,10 @@ import android.net.Uri
 import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import kotlinx.coroutines.runBlocking
@@ -136,4 +139,75 @@ class MessageNotificationPrivacyFilterFailClosedTest {
             shadowOf(manager).allNotifications.size,
         )
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `shouldPostIncomingNotification suppresses extended block rules and exempts allowlisted trusted senders`() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val now = 1_765_000_000_000L
+                db.blockRuleDao().upsertRules(
+                    listOf(
+                        BlockRuleEntity("r-wild", "WILDCARD", "+1800*", "+1800*", now, now),
+                        BlockRuleEntity(
+                            "r-nonnum",
+                            "NON_NUMERIC",
+                            BlockRuleMatcher.NON_NUMERIC_PATTERN,
+                            BlockRuleMatcher.NON_NUMERIC_PATTERN,
+                            now,
+                            now,
+                        ),
+                        BlockRuleEntity("r-intl", "INTERNATIONAL_PREFIX", "+44", "+44", now, now),
+                    ),
+                )
+                db.trustedSenderDao().upsert(
+                    TrustedSenderEntity(
+                        trustedId = "ts-bank",
+                        displayAddress = "AD-HDFCBK-S",
+                        normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress("AD-HDFCBK-S"),
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+                db.trustedSenderDao().upsert(
+                    TrustedSenderEntity(
+                        trustedId = "ts-uk-family",
+                        displayAddress = "+44 7700 900123",
+                        normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress("+44 7700 900123"),
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+
+                val matcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao())
+                val filter =
+                    MessageNotificationPrivacyFilter(
+                        dao = db.vaultTrashDao(),
+                        threadTriageStateDao = db.threadTriageStateDao(),
+                        blockRuleMatcher = matcher,
+                    )
+
+                // Extended rules suppress notifications for untrusted senders
+                assertFalse(filter.shouldPostIncomingNotification(201L, "+1 800 555 0199", null, "Toll-free spam"))
+                assertFalse(filter.shouldPostIncomingNotification(202L, "VM-SPAMCO-P", null, "Alphanumeric spam"))
+                assertFalse(filter.shouldPostIncomingNotification(203L, "+44 7700 900999", null, "UK spam"))
+
+                // Allowlisted trusted senders still trigger notifications despite matching extended rules
+                assertTrue(filter.shouldPostIncomingNotification(204L, "AD-HDFCBK-S", null, "Account alert"))
+                assertTrue(filter.shouldPostIncomingNotification(205L, "+447700900123", null, "Family message"))
+
+                // Unmatched numeric local sender continues to trigger notifications
+                assertTrue(filter.shouldPostIncomingNotification(206L, "+919900001111", null, "Normal SMS"))
+            } finally {
+                db.close()
+            }
+        }
 }
