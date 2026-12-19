@@ -39,6 +39,10 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -335,8 +339,8 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
         object : StreamingBackupDataSource {
             override val createdAtEpochMs: Long = 1_770_000_000_000L
 
-            override fun smsMessages(): Sequence<SmsMessageRecord> =
-                sequenceOf(
+            override fun smsMessages(): Flow<SmsMessageRecord> =
+                flowOf(
                     SmsMessageRecord(
                         address = "+919876543210",
                         timestampEpochMs = 1_769_000_000_000L,
@@ -345,8 +349,8 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
                     ),
                 )
 
-            override fun mmsMessages(): Sequence<MmsMessageBackupSource> =
-                indices.asSequence().map { idx ->
+            override fun mmsMessages(): Flow<MmsMessageBackupSource> =
+                indices.asFlow().map { idx ->
                     val bytes = payloadsByIndex.getValue(idx)
                     MmsMessageBackupSource(
                         timestampEpochMs = 1_769_000_000_000L + idx * 1000L,

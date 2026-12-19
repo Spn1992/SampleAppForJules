@@ -2,14 +2,18 @@ package com.mysmsapp.privatesms.feature.backup.drive
 
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.restore.SidecarBlobSource
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.InputStream
 
 /**
  * [SidecarBlobSource] backed by Google Drive (`blobs/<sha256>.psmsblob`).
- * Pre-loads the remote blob SHA index once via [DriveSyncClient.listRemoteBlobs] and streams
+ * Pre-loads the remote blob SHA index once via [DriveSyncClient.listRemoteBlobs] using a
+ * single-flight [CompletableDeferred] (never holding [indexMutex] across network I/O) and streams
  * encrypted sidecar blobs on demand via [DriveSyncClient.openRemoteBlobInputStream].
  */
 class DriveSidecarBlobSource(
@@ -22,24 +26,66 @@ class DriveSidecarBlobSource(
     @Volatile
     private var cachedRemoteBlobShas: Set<String>? = null
 
+    private var inFlightIndex: CompletableDeferred<Set<String>>? = null
+
     override val supportsConcurrentDownloads: Boolean = true
 
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun ensureRemoteBlobShas(): Set<String> {
         cachedRemoteBlobShas?.let { return it }
-        return indexMutex.withLock {
-            cachedRemoteBlobShas?.let { return it }
-            driveSyncClient
-                .listRemoteBlobs(
-                    accessToken = accessToken,
-                    scopeMode = scopeMode,
-                ).map { it.lowercase() }
-                .toSet()
-                .also { cachedRemoteBlobShas = it }
+
+        val (deferred, isLeader) =
+            indexMutex.withLock {
+                cachedRemoteBlobShas?.let { return it }
+                val existing = inFlightIndex
+                if (existing != null) {
+                    existing to false
+                } else {
+                    val created = CompletableDeferred<Set<String>>()
+                    inFlightIndex = created
+                    created to true
+                }
+            }
+
+        if (!isLeader) {
+            return deferred.await()
+        }
+
+        return try {
+            val loaded =
+                driveSyncClient
+                    .listRemoteBlobs(
+                        accessToken = accessToken,
+                        scopeMode = scopeMode,
+                    ).mapTo(HashSet()) { it.lowercase() }
+            indexMutex.withLock {
+                cachedRemoteBlobShas = loaded
+                if (inFlightIndex === deferred) {
+                    inFlightIndex = null
+                }
+            }
+            deferred.complete(loaded)
+            loaded
+        } catch (t: Throwable) {
+            withContext(NonCancellable) {
+                indexMutex.withLock {
+                    if (inFlightIndex === deferred) {
+                        inFlightIndex = null
+                    }
+                }
+            }
+            deferred.completeExceptionally(t)
+            throw t
         }
     }
 
     override fun blobExists(sha256Hex: String): Boolean {
         val shas = cachedRemoteBlobShas ?: runBlocking { ensureRemoteBlobShas() }
+        return sha256Hex.lowercase() in shas
+    }
+
+    override suspend fun blobExistsSuspend(sha256Hex: String): Boolean {
+        val shas = ensureRemoteBlobShas()
         return sha256Hex.lowercase() in shas
     }
 

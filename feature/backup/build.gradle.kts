@@ -49,7 +49,7 @@ android {
     }
 }
 
-val standardImplementation by configurations
+val standardImplementation = configurations.getByName("standardImplementation")
 
 dependencies {
     api(project(":core:telephony"))

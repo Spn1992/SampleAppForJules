@@ -593,7 +593,7 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
     }
 
     if (showPrivacyPolicy) {
-        val sections = remember { SettingsLegalContent.privacyPolicySections() }
+        val sections = remember(context) { SettingsLegalContent.privacyPolicySections(context) }
         PrivateSmsAlertDialog(
             modifier = Modifier.testTag(SettingsWaveU2TestTags.PRIVACY_POLICY_DIALOG),
             onDismissRequest = { showPrivacyPolicy = false },

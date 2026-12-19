@@ -115,11 +115,13 @@ class WaveN3RemindersEnhancementsTest {
     }
 
     @Test
-    fun snoozeSheet_supportsMultipleDurations_andUndoRestoresPriorTimestamp() {
+    fun snoozeSheet_supportsMultipleDurations_andUndoCancelsStagedSnoozeWithoutEditing() {
         val originalTrigger = System.currentTimeMillis() + 7_200_000L
         val billId = "11111111-2222-4333-8444-cccccccccccc"
-        var snoozedUntil: Long? = null
-        var undoneTarget: Pair<String, Long>? = null
+        var stagedSnooze: Pair<String, Long>? = null
+        var cancelledId: String? = null
+        var committedId: String? = null
+        var editCalled = 0
 
         composeRule.setContent {
             MySmsTheme {
@@ -129,8 +131,10 @@ class WaveN3RemindersEnhancementsTest {
                             isLoading = false,
                             activeReminders = listOf(sampleBillCard(billId, originalTrigger)),
                         ),
-                    onSnoozeReminderWithDuration = { _, durationMillis -> snoozedUntil = durationMillis },
-                    onUndoSnoozeClick = { item, prior -> undoneTarget = item.reminderId to prior },
+                    onEditReminderClick = { _, _, _, _ -> editCalled++ },
+                    onStageReminderSnoozeClick = { id, durationMillis -> stagedSnooze = id to durationMillis },
+                    onCancelStagedReminderSnoozeClick = { id -> cancelledId = id },
+                    onCommitStagedReminderSnoozeClick = { id -> committedId = id },
                 )
             }
         }
@@ -141,10 +145,12 @@ class WaveN3RemindersEnhancementsTest {
         composeRule.onNodeWithTag("snooze_option_3h").performClick()
         composeRule.waitForIdle()
 
-        assertEquals(3L * 3_600_000L, snoozedUntil)
+        assertEquals(billId to 3L * 3_600_000L, stagedSnooze)
         composeRule.onNodeWithText("Undo").performClick()
         composeRule.waitForIdle()
-        assertEquals(billId to originalTrigger, undoneTarget)
+        assertEquals(billId, cancelledId)
+        assertEquals(null, committedId)
+        assertEquals(0, editCalled)
     }
 
     @Test

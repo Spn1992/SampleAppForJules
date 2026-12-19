@@ -11,6 +11,8 @@ import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 
@@ -70,6 +72,18 @@ data class PendingRestoreConfirmation(
         get() = (archiveSource as? RestoreArchiveSource.InMemoryBytes)?.bytes
 }
 
+data class PendingRestorePreview(
+    val archiveSource: RestoreArchiveSource,
+    val displayName: String,
+    val verifiedPayloadSha256: String,
+    val preview: RestoreArchivePreview,
+    val selection: RestoreContentSelection = preview.defaultSelection(),
+    val overwriteExistingConflicts: Boolean = false,
+    val credential: BackupUnlockCredential,
+    val restoreSession: PendingStreamingRestoreSession? = null,
+    val blobTreeUri: String? = null,
+)
+
 sealed interface BackupRetryOperation {
     data object LocalBackup : BackupRetryOperation
 
@@ -128,6 +142,7 @@ data class BackupSettingsUiState(
     val showPlaintextExportDialog: Boolean = false,
     val pendingRestoreUnlock: PendingRestoreUnlock? = null,
     val pendingRestoreConfirmation: PendingRestoreConfirmation? = null,
+    val pendingRestorePreview: PendingRestorePreview? = null,
     val lastRestoreSummary: RestoreSummary? = null,
     val lastRestoreOrganizationCounts: RestoredOrganizationCounts? = null,
     val statusMessage: String? = null,

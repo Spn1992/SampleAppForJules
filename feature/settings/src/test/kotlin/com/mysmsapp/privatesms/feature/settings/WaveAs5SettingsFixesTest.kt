@@ -347,6 +347,7 @@ class WaveAs5SettingsFixesTest {
                 ioDispatcher = testDispatcher,
             )
         return SettingsViewModel(
+            context = ApplicationProvider.getApplicationContext(),
             installSourceDetector = FakeInstallSourceDetector(),
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,

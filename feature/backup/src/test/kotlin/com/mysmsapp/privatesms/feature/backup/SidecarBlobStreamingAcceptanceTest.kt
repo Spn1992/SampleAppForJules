@@ -46,6 +46,9 @@ import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -117,10 +120,10 @@ class SidecarBlobStreamingAcceptanceTest {
                 object : StreamingBackupDataSource {
                     override val createdAtEpochMs: Long = 1_765_000_000_000L
 
-                    override fun smsMessages(): Sequence<SmsMessageRecord> =
-                        sequence {
+                    override fun smsMessages(): Flow<SmsMessageRecord> =
+                        flow {
                             for (i in 0 until smsCount) {
-                                yield(
+                                emit(
                                     SmsMessageRecord(
                                         address = "+9198765${String.format("%05d", i % 10_000)}",
                                         timestampEpochMs = 1_760_000_000_000L + i * 1000L,
@@ -131,11 +134,11 @@ class SidecarBlobStreamingAcceptanceTest {
                             }
                         }
 
-                    override fun mmsMessages(): Sequence<MmsMessageBackupSource> =
-                        sequence {
+                    override fun mmsMessages(): Flow<MmsMessageBackupSource> =
+                        flow {
                             for (m in 0 until partCount) {
                                 val seed = m.toLong() + 1L
-                                yield(
+                                emit(
                                     MmsMessageBackupSource(
                                         timestampEpochMs = 1_764_000_000_000L + m * 1000L,
                                         messageBox = 1,
@@ -367,13 +370,13 @@ class SidecarBlobStreamingAcceptanceTest {
                         object : StreamingBackupDataSource {
                             override val createdAtEpochMs: Long = now
 
-                            override fun smsMessages(): Sequence<SmsMessageRecord> =
-                                sequenceOf(
+                            override fun smsMessages(): Flow<SmsMessageRecord> =
+                                flowOf(
                                     SmsMessageRecord(address = "+919876543210", timestampEpochMs = now, body = "Snapshot at $now"),
                                 )
 
-                            override fun mmsMessages(): Sequence<MmsMessageBackupSource> =
-                                sequenceOf(
+                            override fun mmsMessages(): Flow<MmsMessageBackupSource> =
+                                flowOf(
                                     MmsMessageBackupSource(
                                         timestampEpochMs = now,
                                         messageBox = 1,
@@ -473,13 +476,13 @@ class SidecarBlobStreamingAcceptanceTest {
                         object : StreamingBackupDataSource {
                             override val createdAtEpochMs: Long = now
 
-                            override fun smsMessages(): Sequence<SmsMessageRecord> =
-                                sequenceOf(
+                            override fun smsMessages(): Flow<SmsMessageRecord> =
+                                flowOf(
                                     SmsMessageRecord(address = "+919876543210", timestampEpochMs = now, body = "Hello SMS"),
                                 )
 
-                            override fun mmsMessages(): Sequence<MmsMessageBackupSource> =
-                                sequenceOf(
+                            override fun mmsMessages(): Flow<MmsMessageBackupSource> =
+                                flowOf(
                                     MmsMessageBackupSource(
                                         timestampEpochMs = now + 1000L,
                                         messageBox = 1,
@@ -499,11 +502,11 @@ class SidecarBlobStreamingAcceptanceTest {
                                     ),
                                 )
 
-                            override fun senderRules(): Sequence<SenderRuleRecord> =
-                                sequenceOf(SenderRuleRecord("VM-HDFCBK-T", "Transactions", now))
+                            override fun senderRules(): Flow<SenderRuleRecord> =
+                                flowOf(SenderRuleRecord("VM-HDFCBK-T", "Transactions", now))
 
-                            override fun reminders(): Sequence<ReminderRecord> =
-                                sequenceOf(
+                            override fun reminders(): Flow<ReminderRecord> =
+                                flowOf(
                                     ReminderRecord(
                                         "rem-1",
                                         "Rent",
@@ -511,8 +514,8 @@ class SidecarBlobStreamingAcceptanceTest {
                                     ),
                                 )
 
-                            override fun financeTransactions(): Sequence<FinanceTransactionRecord> =
-                                sequenceOf(FinanceTransactionRecord("fin-1", "HDFC", false, 10000L, "INR", "1234", now, "fp1"))
+                            override fun financeTransactions(): Flow<FinanceTransactionRecord> =
+                                flowOf(FinanceTransactionRecord("fin-1", "HDFC", false, 10000L, "INR", "1234", now, "fp1"))
                         }
                     },
                 )

@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
@@ -108,7 +109,10 @@ class SettingsWaveU2Test {
     @Test
     fun `privacy policy explicitly documents system SMS provider and offline operation`() {
         val fullText =
-            SettingsLegalContent.privacyPolicySections().joinToString("\n") { "${it.first}\n${it.second}" }
+            SettingsLegalContent
+                .privacyPolicySections(
+                    ApplicationProvider.getApplicationContext(),
+                ).joinToString("\n") { "${it.first}\n${it.second}" }
         assertTrue(
             "Privacy policy must state app does not encrypt Android system SMS provider",
             fullText.contains("does NOT encrypt", ignoreCase = true) &&
@@ -186,6 +190,7 @@ class SettingsWaveU2Test {
 
             val viewModel =
                 SettingsViewModel(
+                    context = ApplicationProvider.getApplicationContext(),
                     installSourceDetector = detector,
                     smsRoleController = roleController,
                     backgroundInboxSorter = sorter,

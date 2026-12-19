@@ -38,6 +38,7 @@ import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.InboundSmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
@@ -116,6 +117,7 @@ class WaveD8TelephonyReliabilityTest {
     private lateinit var database: PrivateSmsDatabase
     private lateinit var smsProvider: ControlledSmsProvider
     private lateinit var mmsProvider: ControlledMmsProvider
+    private lateinit var threadsProvider: ControlledThreadsProvider
     private lateinit var contactsProvider: CountingContactsProvider
 
     @Before
@@ -128,9 +130,11 @@ class WaveD8TelephonyReliabilityTest {
                 .build()
         smsProvider = Robolectric.setupContentProvider(ControlledSmsProvider::class.java, "sms")
         mmsProvider = Robolectric.setupContentProvider(ControlledMmsProvider::class.java, "mms")
+        threadsProvider = Robolectric.setupContentProvider(ControlledThreadsProvider::class.java, "mms-sms")
         contactsProvider = Robolectric.setupContentProvider(CountingContactsProvider::class.java, ContactsContract.AUTHORITY)
         smsProvider.reset()
         mmsProvider.reset()
+        threadsProvider.reset()
         contactsProvider.reset()
     }
 
@@ -249,56 +253,118 @@ class WaveD8TelephonyReliabilityTest {
     @Test
     fun `fallback InboundMmsPersistenceHandler decodes RetrieveConfPdu and persists addr and part rows before deleting staging file`() {
         val retrieveConfBytes =
-            MmsPduCodec.encode(
-                RetrieveConfPdu(
-                    transactionId = "tx-d8-ok",
-                    messageId = "msg-d8-ok",
-                    dateEpochSeconds = 1_750_000_000L,
-                    from = MmsAddress("+919811112222"),
-                    to = listOf(MmsAddress("+919800001111")),
-                    cc = listOf(MmsAddress("+919800002222")),
-                    subject = MmsEncodedText.utf8("Fallback MMS"),
-                    retrieveStatus = MmsRetrieveStatus.OK,
-                    contentType =
-                        WspContentType(
-                            mimeType = WspContentTypeCodec.MIME_MULTIPART_MIXED,
-                        ),
-                    parts =
-                        listOf(
-                            MmsPart(
-                                contentType = "text/plain",
-                                payload = "Hello fallback MMS".toByteArray(),
-                            ),
-                        ),
-                ),
+            encodeFallbackRetrieveConf(
+                transactionId = "tx-d8-ok",
+                messageId = "msg-d8-ok",
+                dateEpochSeconds = 1_750_000_000L,
+                from = "+919811112222",
+                to = listOf("+919800001111"),
+                cc = listOf("+919800002222"),
+                subject = "Fallback MMS",
+                body = "Hello fallback MMS",
             )
         val stagedFile = File(app.cacheDir, "d8-mms-ok.pdu").apply { writeBytes(retrieveConfBytes) }
         val stagedUri = Uri.fromFile(stagedFile)
         val logger = RecordingLogger()
         val sorter = RecordingInboxSorter()
-        val handler = createFallbackMmsHandler(sorter = sorter, logger = logger)
+        val dispatcher = RecordingNotificationDispatcher()
+        threadsProvider.threadIdToReturn = 404L
+        val handler =
+            createFallbackMmsHandler(
+                sorter = sorter,
+                logger = logger,
+                notificationDispatcher = dispatcher,
+                activeSimProvider = singleSimProvider(phoneNumber = "+919800001111"),
+            )
 
         handler.markMmsDownloadCompleted(mmsId = 77L, stagingUri = stagedUri)
 
         assertTrue("Addr rows must be persisted", mmsProvider.insertedAddrRows.isNotEmpty())
         assertTrue("Part rows must be persisted", mmsProvider.insertedPartRows.isNotEmpty())
-        assertEquals(
-            "Hello fallback MMS",
-            mmsProvider.insertedPartRows.first().getAsString(Telephony.Mms.Part.TEXT),
-        )
+        assertEquals("Hello fallback MMS", mmsProvider.insertedPartRows.first().getAsString(Telephony.Mms.Part.TEXT))
         assertEquals(
             TelephonyCustodyContract.MMS_MESSAGE_TYPE_RETRIEVE_CONF,
             mmsProvider.lastUpdatedValues?.getAsInteger(Telephony.Mms.MESSAGE_TYPE),
         )
+        assertEquals(listOf("+919811112222", "+919800002222"), threadsProvider.lastQueriedRecipients)
+        assertEquals(404L, mmsProvider.lastUpdatedValues?.getAsLong(Telephony.Mms.THREAD_ID))
+        assertEquals(1, dispatcher.mmsCalls.size)
+        val notification = dispatcher.mmsCalls.single()
+        assertEquals(404L, notification.threadId)
+        assertFalse(notification.retryableDownloadPending)
+        assertNull("Group MMS fallback notification must clear 1-to-1 reply sender", notification.sender)
+        assertEquals("+919811112222", notification.senderDisplayName)
         assertEquals(1, sorter.refreshCalls.get())
     }
+
+    @Test
+    fun `fallback InboundMmsPersistenceHandler evaluates downloaded text body for OTP and scam signals`() =
+        runTest {
+            val retrieveConfBytes =
+                MmsPduCodec.encode(
+                    RetrieveConfPdu(
+                        transactionId = "tx-d8-otp-scam",
+                        messageId = "msg-d8-otp-scam",
+                        dateEpochSeconds = 1_750_000_050L,
+                        from = MmsAddress("+919811113333"),
+                        to = listOf(MmsAddress("+919800001111")),
+                        cc = emptyList(),
+                        subject = MmsEncodedText.utf8("Security alert"),
+                        retrieveStatus = MmsRetrieveStatus.OK,
+                        contentType = WspContentType(mimeType = WspContentTypeCodec.MIME_MULTIPART_MIXED),
+                        parts =
+                            listOf(
+                                MmsPart(
+                                    contentType = "text/plain",
+                                    payload =
+                                        "Urgent! Your KYC is suspended. Verify immediately at http://bit.ly/fake-kyc OTP 482910"
+                                            .toByteArray(),
+                                ),
+                            ),
+                    ),
+                )
+            val stagedFile = File(app.cacheDir, "d8-mms-scam.pdu").apply { writeBytes(retrieveConfBytes) }
+            val stagedUri = Uri.fromFile(stagedFile)
+            val sorter = RecordingInboxSorter()
+            val dispatcher = RecordingNotificationDispatcher()
+            threadsProvider.threadIdToReturn = 505L
+            val handler =
+                createFallbackMmsHandler(
+                    sorter = sorter,
+                    logger = RecordingLogger(),
+                    notificationDispatcher = dispatcher,
+                )
+
+            handler.markMmsDownloadCompletedSuspend(
+                mmsId = 78L,
+                stagingUri = stagedUri,
+                subId = 2,
+                receivedAtEpochMs = 1_750_000_050_000L,
+            )
+
+            assertEquals(1, dispatcher.mmsCalls.size)
+            val notification = dispatcher.mmsCalls.single()
+            assertEquals(505L, notification.threadId)
+            assertEquals(2, notification.subId)
+            assertEquals("+919811113333", notification.sender)
+            assertEquals(1_750_000_050_000L, notification.otpMetadata.receivedAtEpochMs)
+            assertTrue("Downloaded scam body must be flagged by post-persistence pipeline", notification.isScamFlagged)
+            assertEquals(1, sorter.refreshCalls.get())
+        }
 
     @Test
     fun `fallback InboundMmsPersistenceHandler preserves staging payload and marks retryable when payload is corrupt or missing`() {
         val corruptFile = File(app.cacheDir, "d8-mms-corrupt.pdu").apply { writeBytes(byteArrayOf(0x01, 0x02, 0x03)) }
         val corruptUri = Uri.fromFile(corruptFile)
         val logger = RecordingLogger()
-        val handler = createFallbackMmsHandler(sorter = RecordingInboxSorter(), logger = logger)
+        val sorter = RecordingInboxSorter()
+        val dispatcher = RecordingNotificationDispatcher()
+        val handler =
+            createFallbackMmsHandler(
+                sorter = sorter,
+                logger = logger,
+                notificationDispatcher = dispatcher,
+            )
 
         handler.markMmsDownloadCompleted(mmsId = 88L, stagingUri = corruptUri)
 
@@ -308,6 +374,8 @@ class WaveD8TelephonyReliabilityTest {
             TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE,
             mmsProvider.lastUpdatedValues?.getAsInteger(Telephony.Mms.STATUS),
         )
+        assertTrue("Corrupt payload must NOT trigger post-persistence notifications", dispatcher.mmsCalls.isEmpty())
+        assertEquals(0, sorter.refreshCalls.get())
         assertTrue(logger.warnEvents.any { it == LogEvent.INBOUND_MMS_DOWNLOAD_FAILED })
     }
 
@@ -318,11 +386,20 @@ class WaveD8TelephonyReliabilityTest {
     @Test
     fun `DefaultMmsTransferLifecycleHooks suspend path runs without runBlocking and propagates CancellationException`() =
         runTest {
+            val dispatcher = RecordingNotificationDispatcher()
+            val sorter = RecordingInboxSorter()
             val hooks =
                 DefaultMmsTransferLifecycleHooks(
-                    notificationDispatcher = RecordingNotificationDispatcher(),
-                    backgroundInboxSorter = RecordingInboxSorter(),
-                    notificationAllowPredicate = { _, _, _ -> throw CancellationException("Test cancel") },
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = null,
+                            notificationDispatcher = dispatcher,
+                            backgroundInboxSorter = sorter,
+                            notificationAllowPredicate = { _, _, _ -> throw CancellationException("Test cancel") },
+                            isUserUnlocked = { true },
+                        ),
                 )
 
             var caughtCancellation = false
@@ -528,9 +605,56 @@ class WaveD8TelephonyReliabilityTest {
             override fun createAppInfoSettingsIntent(): Intent = Intent()
         }
 
+    @Suppress("LongParameterList")
+    private fun encodeFallbackRetrieveConf(
+        transactionId: String,
+        messageId: String,
+        dateEpochSeconds: Long,
+        from: String,
+        to: List<String>,
+        cc: List<String>,
+        subject: String,
+        body: String,
+    ): ByteArray =
+        MmsPduCodec.encode(
+            RetrieveConfPdu(
+                transactionId = transactionId,
+                messageId = messageId,
+                dateEpochSeconds = dateEpochSeconds,
+                from = MmsAddress(from),
+                to = to.map(::MmsAddress),
+                cc = cc.map(::MmsAddress),
+                subject = MmsEncodedText.utf8(subject),
+                retrieveStatus = MmsRetrieveStatus.OK,
+                contentType = WspContentType(mimeType = WspContentTypeCodec.MIME_MULTIPART_MIXED),
+                parts = listOf(MmsPart(contentType = "text/plain", payload = body.toByteArray())),
+            ),
+        )
+
+    private fun singleSimProvider(phoneNumber: String): ActiveSimProvider =
+        object : ActiveSimProvider {
+            override fun hasReadPhoneStatePermission(): Boolean = true
+
+            override fun getDefaultSmsSubscriptionId(): Int = 1
+
+            override fun getActiveSims(): List<ActiveSimSlot> =
+                listOf(
+                    ActiveSimSlot(
+                        subscriptionId = 1,
+                        simSlotIndex = 0,
+                        carrierName = "Airtel",
+                        displayName = "Airtel",
+                        isDefaultSms = true,
+                        phoneNumber = phoneNumber,
+                    ),
+                )
+        }
+
     private fun createFallbackMmsHandler(
         sorter: BackgroundInboxSorter,
         logger: AppLogger,
+        notificationDispatcher: SmsNotificationDispatcher = RecordingNotificationDispatcher(),
+        activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     ): InboundMmsPersistenceHandler =
         InboundMmsPersistenceHandler(
             context = app,
@@ -554,9 +678,16 @@ class WaveD8TelephonyReliabilityTest {
                 object : MobileDataAvailabilityChecker {
                     override fun isMobileDataAvailable(): Boolean = true
                 },
-            notificationDispatcher = RecordingNotificationDispatcher(),
-            backgroundInboxSorter = sorter,
             logger = logger,
+            postPersistenceCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = app,
+                    notificationDispatcher = notificationDispatcher,
+                    backgroundInboxSorter = sorter,
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    isUserUnlocked = { true },
+                ),
+            activeSimProvider = activeSimProvider,
         )
 
     private fun createScheduledDispatcher(onRadioSend: () -> Unit): ScheduledSmsRadioDispatcher {
@@ -711,8 +842,22 @@ class WaveD8TelephonyReliabilityTest {
         }
     }
 
+    private data class RecordedMmsCall(
+        val mmsUri: Uri?,
+        val sender: String?,
+        val senderDisplayName: String?,
+        val subject: String?,
+        val retryableDownloadPending: Boolean,
+        val subId: Int,
+        val threadId: Long?,
+        val otpMetadata: OtpNotificationMetadata,
+        val isScamFlagged: Boolean,
+        val routingOptions: IncomingNotificationRoutingOptions,
+    )
+
     private class RecordingNotificationDispatcher : SmsNotificationDispatcher {
         val smsCalls = AtomicInteger(0)
+        val mmsCalls = CopyOnWriteArrayList<RecordedMmsCall>()
 
         override fun ensureChannelsRegistered() = Unit
 
@@ -749,7 +894,49 @@ class WaveD8TelephonyReliabilityTest {
             retryableDownloadPending: Boolean,
             subId: Int,
             threadId: Long?,
-        ) = Unit
+        ) {
+            mmsCalls +=
+                RecordedMmsCall(
+                    mmsUri = mmsUri,
+                    sender = sender,
+                    senderDisplayName = null,
+                    subject = subject,
+                    retryableDownloadPending = retryableDownloadPending,
+                    subId = subId,
+                    threadId = threadId,
+                    otpMetadata = OtpNotificationMetadata(),
+                    isScamFlagged = false,
+                    routingOptions = IncomingNotificationRoutingOptions(),
+                )
+        }
+
+        override fun notifyIncomingMms(
+            mmsUri: Uri?,
+            sender: String?,
+            subject: String?,
+            retryableDownloadPending: Boolean,
+            subId: Int,
+            threadId: Long?,
+            senderDisplayName: String?,
+            category: SmsCategory?,
+            otpMetadata: OtpNotificationMetadata,
+            isScamFlagged: Boolean,
+            routingOptions: IncomingNotificationRoutingOptions,
+        ) {
+            mmsCalls +=
+                RecordedMmsCall(
+                    mmsUri = mmsUri,
+                    sender = sender,
+                    senderDisplayName = senderDisplayName,
+                    subject = subject,
+                    retryableDownloadPending = retryableDownloadPending,
+                    subId = subId,
+                    threadId = threadId,
+                    otpMetadata = otpMetadata,
+                    isScamFlagged = isScamFlagged,
+                    routingOptions = routingOptions,
+                )
+        }
 
         override fun notifyFailedMessage(
             messageUri: Uri?,
@@ -933,6 +1120,54 @@ class WaveD8TelephonyReliabilityTest {
             lastUpdatedValues = values?.let { ContentValues(it) }
             return 1
         }
+    }
+
+    class ControlledThreadsProvider : ContentProvider() {
+        @Volatile
+        var threadIdToReturn: Long = 303L
+
+        @Volatile
+        var lastQueriedRecipients: List<String> = emptyList()
+
+        fun reset() {
+            threadIdToReturn = 303L
+            lastQueriedRecipients = emptyList()
+        }
+
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor {
+            lastQueriedRecipients = uri.getQueryParameters("recipient")
+            return MatrixCursor(arrayOf(BaseColumns._ID)).apply {
+                addRow(arrayOf<Any>(threadIdToReturn))
+            }
+        }
+
+        override fun getType(uri: Uri): String = "vnd.android-dir/mms-sms"
+
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri? = null
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
+
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = 0
     }
 
     class CountingContactsProvider : ContentProvider() {

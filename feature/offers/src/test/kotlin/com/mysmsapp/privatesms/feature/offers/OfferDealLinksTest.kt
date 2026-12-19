@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -22,6 +23,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -140,6 +142,10 @@ class OfferDealLinksTest {
         val openDealButton = composeRule.onNodeWithTag(OffersTestTags.SHEET_OPEN_DEAL_BUTTON)
         openDealButton.assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         composeRule.onNodeWithText("Copy code & open deal").assertIsDisplayed()
+        assertOpenDealButtonLabelInName(
+            expectedVisibleLabel = "Copy code & open deal",
+            expectedMerchant = "Swiggy",
+        )
 
         // Tapping opens confirmation dialog and MUST NOT auto-launch ACTION_VIEW
         openDealButton.performClick()
@@ -198,10 +204,15 @@ class OfferDealLinksTest {
 
         setDetailSheetContent(offer = offer)
 
-        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPEN_DEAL_BUTTON).assertIsDisplayed()
+        val openDealButton = composeRule.onNodeWithTag(OffersTestTags.SHEET_OPEN_DEAL_BUTTON)
+        openDealButton.assertIsDisplayed()
         composeRule.onNodeWithText("Open deal link").assertIsDisplayed()
+        assertOpenDealButtonLabelInName(
+            expectedVisibleLabel = "Open deal link",
+            expectedMerchant = "Amazon",
+        )
 
-        composeRule.onNodeWithTag(OffersTestTags.SHEET_OPEN_DEAL_BUTTON).performClick()
+        openDealButton.performClick()
         composeRule.waitForIdle()
 
         assertNull(shadowApp.nextStartedActivity)
@@ -230,6 +241,26 @@ class OfferDealLinksTest {
         setDetailSheetContent(offer = offer)
 
         composeRule.onNodeWithTag(OffersTestTags.SHEET_OPEN_DEAL_BUTTON).assertDoesNotExist()
+    }
+
+    private fun assertOpenDealButtonLabelInName(
+        expectedVisibleLabel: String,
+        expectedMerchant: String,
+    ) {
+        val accessibleName =
+            composeRule
+                .onNodeWithTag(OffersTestTags.SHEET_OPEN_DEAL_BUTTON)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription]
+                .joinToString(" ")
+        assertTrue(
+            "Accessible name '$accessibleName' must start with visible label '$expectedVisibleLabel' (WCAG 2.5.3)",
+            accessibleName.startsWith(expectedVisibleLabel),
+        )
+        assertTrue(
+            "Accessible name '$accessibleName' must contain merchant name '$expectedMerchant'",
+            accessibleName.contains(expectedMerchant),
+        )
     }
 
     private fun setDetailSheetContent(

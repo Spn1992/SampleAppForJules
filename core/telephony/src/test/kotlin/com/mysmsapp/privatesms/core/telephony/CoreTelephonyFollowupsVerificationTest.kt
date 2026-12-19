@@ -37,7 +37,7 @@ import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
-import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPostPersistenceCoordinator
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPostPersistenceRequest
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
@@ -445,14 +445,14 @@ class CoreTelephonyFollowupsVerificationTest {
                 ),
             )
 
-            // 2. InboundMmsPostPersistenceCoordinator suppresses inline reply on group MMS notification
+            // 2. InboundMessagePostPersistenceCoordinator suppresses inline reply on group MMS notification
             val dispatcher =
                 AndroidSmsNotificationDispatcher(
                     context = context,
                     privacyFilter = MessageNotificationPrivacyFilter(database.vaultTrashDao()),
                 )
             val coordinator =
-                InboundMmsPostPersistenceCoordinator(
+                InboundMessagePostPersistenceCoordinator(
                     context = context,
                     notificationDispatcher = dispatcher,
                     backgroundInboxSorter = FakeBackgroundInboxSorter(),

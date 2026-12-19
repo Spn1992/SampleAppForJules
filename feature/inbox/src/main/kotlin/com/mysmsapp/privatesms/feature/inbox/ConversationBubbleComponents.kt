@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -117,7 +118,7 @@ internal fun IncomingMmsDownloadStatusCard(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.WarningAmber,
-                    contentDescription = cardTitle,
+                    contentDescription = null,
                     tint = colors.error,
                     modifier =
                         Modifier
@@ -202,7 +203,7 @@ internal fun IncomingBubbleFooter(
         }
     val hasTrailingMeta = item.sms.formattedTime.isNotBlank() || isStarred || incomingSimColors != null
 
-    Row(
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement =
             if (isHighlighted && !isOtpMessage) {
@@ -210,7 +211,8 @@ internal fun IncomingBubbleFooter(
             } else {
                 Arrangement.SpaceBetween
             },
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         if (isOtpMessage && extractedOtpCode != null) {
             IncomingOtpCopyChip(
@@ -218,15 +220,14 @@ internal fun IncomingBubbleFooter(
                 otpCode = extractedOtpCode,
                 otpCopied = otpCopied,
                 onClick = { onCopyOtpClick(extractedOtpCode) },
+                modifier = if (hasTrailingMeta) Modifier.padding(end = 12.dp) else Modifier,
             )
-            if (hasTrailingMeta) {
-                Spacer(modifier = Modifier.width(12.dp))
-            }
         } else if (!isHighlighted) {
             Surface(
                 color = colors.surfaceContainerLowest.copy(alpha = 0.85f),
                 shape = CircleShape,
                 border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                modifier = if (hasTrailingMeta) Modifier.padding(end = 12.dp) else Modifier,
             ) {
                 Text(
                     text = item.decision.category.displayName,
@@ -235,14 +236,12 @@ internal fun IncomingBubbleFooter(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
-            if (hasTrailingMeta) {
-                Spacer(modifier = Modifier.width(12.dp))
-            }
         }
 
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             IncomingSimIndicatorBadge(
                 messageId = item.sms.messageId,
@@ -321,13 +320,14 @@ private fun IncomingOtpCopyChip(
     otpCode: String,
     otpCopied: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
         color = colors.secondaryContainer,
         shape = CircleShape,
         modifier =
-            Modifier
+            modifier
                 .heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClick = onClick)
                 .testTag("copy_otp_chip_$messageId")
@@ -407,7 +407,7 @@ internal fun OutboundFailedFooter(
         ) {
             Icon(
                 imageVector = Icons.Outlined.ErrorOutline,
-                contentDescription = stringResource(R.string.inbox_failed_to_send),
+                contentDescription = null,
                 tint = colors.error,
                 modifier = Modifier.size(18.dp),
             )

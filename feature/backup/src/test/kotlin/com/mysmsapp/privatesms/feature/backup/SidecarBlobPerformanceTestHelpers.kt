@@ -24,6 +24,9 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flowOf
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -129,17 +132,17 @@ internal fun twoMessageSource(
     object : StreamingBackupDataSource {
         override val createdAtEpochMs: Long = nowMs
 
-        override fun smsMessages(): Sequence<SmsMessageRecord> = sequenceOf(sms1, sms2)
+        override fun smsMessages(): Flow<SmsMessageRecord> = flowOf(sms1, sms2)
 
-        override fun mmsMessages(): Sequence<MmsMessageBackupSource> = emptySequence()
+        override fun mmsMessages(): Flow<MmsMessageBackupSource> = emptyFlow()
     }
 
 internal fun smsOnlySource(nowMs: Long): StreamingBackupDataSource =
     object : StreamingBackupDataSource {
         override val createdAtEpochMs: Long = nowMs
 
-        override fun smsMessages(): Sequence<SmsMessageRecord> =
-            sequenceOf(
+        override fun smsMessages(): Flow<SmsMessageRecord> =
+            flowOf(
                 SmsMessageRecord(
                     address = "+15550009999",
                     timestampEpochMs = nowMs,
@@ -148,7 +151,7 @@ internal fun smsOnlySource(nowMs: Long): StreamingBackupDataSource =
                 ),
             )
 
-        override fun mmsMessages(): Sequence<MmsMessageBackupSource> = emptySequence()
+        override fun mmsMessages(): Flow<MmsMessageBackupSource> = emptyFlow()
     }
 
 internal fun mmsGenerationSource(
@@ -158,8 +161,8 @@ internal fun mmsGenerationSource(
     object : StreamingBackupDataSource {
         override val createdAtEpochMs: Long = nowMs
 
-        override fun smsMessages(): Sequence<SmsMessageRecord> =
-            sequenceOf(
+        override fun smsMessages(): Flow<SmsMessageRecord> =
+            flowOf(
                 SmsMessageRecord(
                     address = "+15550008888",
                     timestampEpochMs = nowMs,
@@ -168,8 +171,8 @@ internal fun mmsGenerationSource(
                 ),
             )
 
-        override fun mmsMessages(): Sequence<MmsMessageBackupSource> =
-            sequenceOf(
+        override fun mmsMessages(): Flow<MmsMessageBackupSource> =
+            flowOf(
                 MmsMessageBackupSource(
                     timestampEpochMs = nowMs,
                     messageBox = 1,

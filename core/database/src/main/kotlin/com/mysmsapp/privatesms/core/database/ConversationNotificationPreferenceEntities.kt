@@ -89,11 +89,7 @@ data class ConversationNotificationPreferenceEntity(
 }
 
 @Dao
-@Suppress("TooManyFunctions")
 interface ConversationNotificationPreferenceDao {
-    @Query("SELECT * FROM conversation_notification_preferences WHERE thread_key = :threadKey LIMIT 1")
-    fun observeByThreadKey(threadKey: String): Flow<ConversationNotificationPreferenceEntity?>
-
     @Query("SELECT * FROM conversation_notification_preferences WHERE thread_key = :threadKey LIMIT 1")
     suspend fun getByThreadKey(threadKey: String): ConversationNotificationPreferenceEntity?
 
@@ -108,26 +104,6 @@ interface ConversationNotificationPreferenceDao {
         }
         return distinctKeys.chunked(SQLITE_IN_CHUNK_SIZE).flatMap { chunk -> getByThreadKeysChunk(chunk) }
     }
-
-    @Query(
-        """
-        SELECT * FROM conversation_notification_preferences
-        WHERE is_muted = 1 OR alert_level = 'MUTED'
-        ORDER BY updated_at_epoch_millis DESC
-        LIMIT :limit
-        """,
-    )
-    suspend fun getMutedPreferences(limit: Int = DEFAULT_PAGE_LIMIT): List<ConversationNotificationPreferenceEntity>
-
-    @Query(
-        """
-        SELECT * FROM conversation_notification_preferences
-        WHERE custom_channel_id IS NOT NULL
-        ORDER BY updated_at_epoch_millis DESC
-        LIMIT :limit
-        """,
-    )
-    suspend fun getCustomChannelPreferences(limit: Int = DEFAULT_PAGE_LIMIT): List<ConversationNotificationPreferenceEntity>
 
     @Query(
         """

@@ -27,6 +27,7 @@ internal data class TelephonyReceiverFallbackBundle(
     val vaultAuthSessionManager: VaultAuthSessionManager,
     val notificationDispatcher: AndroidSmsNotificationDispatcher,
     val smsTransportGateway: AndroidSmsTransportGateway,
+    val activeSimProvider: ActiveSimProvider,
 )
 
 internal object TelephonyReceiverFallbackFactory {
@@ -81,6 +82,7 @@ internal object TelephonyReceiverFallbackFactory {
             vaultAuthSessionManager = authSessionManager,
             notificationDispatcher = notifications,
             smsTransportGateway = transport,
+            activeSimProvider = activeSimProvider,
         )
     }
 }

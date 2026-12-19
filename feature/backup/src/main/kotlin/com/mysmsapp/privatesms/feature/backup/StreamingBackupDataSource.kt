@@ -11,6 +11,10 @@ import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.SuppressionTombstoneRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultedThreadRecord
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import java.io.InputStream
 
 /**
@@ -93,63 +97,64 @@ interface StreamingBackupDataSource : AutoCloseable {
     val schemaVersion: Int get() = BackupPayload.CURRENT_SCHEMA_VERSION
     val createdAtEpochMs: Long
     val appVersion: String get() = "1.0.0"
-    val settings: Map<String, String> get() = emptyMap()
 
-    fun smsMessages(): Sequence<SmsMessageRecord>
+    suspend fun loadSettings(): Map<String, String> = emptyMap()
 
-    fun mmsMessages(): Sequence<MmsMessageBackupSource> = emptySequence()
+    fun smsMessages(): Flow<SmsMessageRecord>
 
-    fun senderRules(): Sequence<SenderRuleRecord> = emptySequence()
+    fun mmsMessages(): Flow<MmsMessageBackupSource> = emptyFlow()
 
-    fun scopedSenderRules(): Sequence<ScopedSenderRuleBackupRecord> = emptySequence()
+    fun senderRules(): Flow<SenderRuleRecord> = emptyFlow()
+
+    fun scopedSenderRules(): Flow<ScopedSenderRuleBackupRecord> = emptyFlow()
 
     fun smsCustomFolderName(providerMessageId: Long): String? = null
 
     fun smsThreadId(providerMessageId: Long): Long? = null
 
-    fun blockRules(): Sequence<BlockRuleBackupRecord> = emptySequence()
+    fun blockRules(): Flow<BlockRuleBackupRecord> = emptyFlow()
 
-    fun keywordSortingRules(): Sequence<KeywordSortingRuleBackupRecord> = emptySequence()
+    fun keywordSortingRules(): Flow<KeywordSortingRuleBackupRecord> = emptyFlow()
 
-    fun customFolders(): Sequence<CustomFolderBackupRecord> = emptySequence()
+    fun customFolders(): Flow<CustomFolderBackupRecord> = emptyFlow()
 
-    fun starredMessages(): Sequence<StarredMessageBackupRecord> = emptySequence()
+    fun starredMessages(): Flow<StarredMessageBackupRecord> = emptyFlow()
 
-    fun singleMessageOverrides(): Sequence<SingleMessageOverrideBackupRecord> = emptySequence()
+    fun singleMessageOverrides(): Flow<SingleMessageOverrideBackupRecord> = emptyFlow()
 
-    fun threadTriageStates(): Sequence<ThreadTriageStateBackupRecord> = emptySequence()
+    fun threadTriageStates(): Flow<ThreadTriageStateBackupRecord> = emptyFlow()
 
-    fun conversationNotificationPreferences(): Sequence<ConversationNotificationPreferenceBackupRecord> = emptySequence()
+    fun conversationNotificationPreferences(): Flow<ConversationNotificationPreferenceBackupRecord> = emptyFlow()
 
-    fun pendingScheduledSms(): Sequence<PendingScheduledSmsBackupRecord> = emptySequence()
+    fun pendingScheduledSms(): Flow<PendingScheduledSmsBackupRecord> = emptyFlow()
 
-    fun reminders(): Sequence<ReminderRecord> = emptySequence()
+    fun reminders(): Flow<ReminderRecord> = emptyFlow()
 
     fun reminderSourceMessageId(reminderId: String): Long? = null
 
-    fun financeTransactions(): Sequence<FinanceTransactionRecord> = emptySequence()
+    fun financeTransactions(): Flow<FinanceTransactionRecord> = emptyFlow()
 
-    fun passbookTransactionOverrides(): Sequence<PassbookTransactionOverrideBackupRecord> = emptySequence()
+    fun passbookTransactionOverrides(): Flow<PassbookTransactionOverrideBackupRecord> = emptyFlow()
 
-    fun passbookCategoryOverrides(): Sequence<PassbookCategoryOverrideBackupRecord> = emptySequence()
+    fun passbookCategoryOverrides(): Flow<PassbookCategoryOverrideBackupRecord> = emptyFlow()
 
-    fun trustedSenders(): Sequence<TrustedSenderBackupRecord> = emptySequence()
+    fun trustedSenders(): Flow<TrustedSenderBackupRecord> = emptyFlow()
 
-    fun passbookMonthlyBudgets(): Sequence<PassbookMonthlyBudgetBackupRecord> = emptySequence()
+    fun passbookMonthlyBudgets(): Flow<PassbookMonthlyBudgetBackupRecord> = emptyFlow()
 
-    fun passbookManualCashExpenses(): Sequence<PassbookManualCashExpenseBackupRecord> = emptySequence()
+    fun passbookManualCashExpenses(): Flow<PassbookManualCashExpenseBackupRecord> = emptyFlow()
 
-    fun passbookTransactionAnnotations(): Sequence<PassbookTransactionAnnotationBackupRecord> = emptySequence()
+    fun passbookTransactionAnnotations(): Flow<PassbookTransactionAnnotationBackupRecord> = emptyFlow()
 
-    fun savedOfferBookmarks(): Sequence<SavedOfferBookmarkBackupRecord> = emptySequence()
+    fun savedOfferBookmarks(): Flow<SavedOfferBookmarkBackupRecord> = emptyFlow()
 
-    fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> = emptySequence()
+    fun vaultTrashSmsMessages(): Flow<VaultTrashSmsRecord> = emptyFlow()
 
-    fun vaultTrashMmsMessages(): Sequence<VaultTrashMmsBackupSource> = emptySequence()
+    fun vaultTrashMmsMessages(): Flow<VaultTrashMmsBackupSource> = emptyFlow()
 
-    fun vaultedThreads(): Sequence<VaultedThreadRecord> = emptySequence()
+    fun vaultedThreads(): Flow<VaultedThreadRecord> = emptyFlow()
 
-    fun suppressionTombstones(): Sequence<SuppressionTombstoneRecord> = emptySequence()
+    fun suppressionTombstones(): Flow<SuppressionTombstoneRecord> = emptyFlow()
 
     override fun close() = Unit
 
@@ -159,12 +164,13 @@ interface StreamingBackupDataSource : AutoCloseable {
                 override val schemaVersion: Int = payload.schemaVersion
                 override val createdAtEpochMs: Long = payload.createdAtEpochMs
                 override val appVersion: String = payload.appVersion
-                override val settings: Map<String, String> = payload.settings
 
-                override fun smsMessages(): Sequence<SmsMessageRecord> = payload.messages.asSequence()
+                override suspend fun loadSettings(): Map<String, String> = payload.settings
 
-                override fun mmsMessages(): Sequence<MmsMessageBackupSource> =
-                    payload.mmsMessages.asSequence().map { mms ->
+                override fun smsMessages(): Flow<SmsMessageRecord> = payload.messages.asFlow()
+
+                override fun mmsMessages(): Flow<MmsMessageBackupSource> =
+                    payload.mmsMessages.asFlow().map { mms ->
                         MmsMessageBackupSource(
                             timestampEpochMs = mms.timestampEpochMs,
                             messageBox = mms.messageBox,
@@ -189,16 +195,16 @@ interface StreamingBackupDataSource : AutoCloseable {
                         )
                     }
 
-                override fun senderRules(): Sequence<SenderRuleRecord> = payload.senderRules.asSequence()
+                override fun senderRules(): Flow<SenderRuleRecord> = payload.senderRules.asFlow()
 
-                override fun reminders(): Sequence<ReminderRecord> = payload.reminders.asSequence()
+                override fun reminders(): Flow<ReminderRecord> = payload.reminders.asFlow()
 
-                override fun financeTransactions(): Sequence<FinanceTransactionRecord> = payload.financeTransactions.asSequence()
+                override fun financeTransactions(): Flow<FinanceTransactionRecord> = payload.financeTransactions.asFlow()
 
-                override fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> = payload.vaultTrashSmsMessages.asSequence()
+                override fun vaultTrashSmsMessages(): Flow<VaultTrashSmsRecord> = payload.vaultTrashSmsMessages.asFlow()
 
-                override fun vaultTrashMmsMessages(): Sequence<VaultTrashMmsBackupSource> =
-                    payload.vaultTrashMmsMessages.asSequence().map { mms ->
+                override fun vaultTrashMmsMessages(): Flow<VaultTrashMmsBackupSource> =
+                    payload.vaultTrashMmsMessages.asFlow().map { mms ->
                         VaultTrashMmsBackupSource(
                             originalMessageMetaId = mms.originalMessageMetaId,
                             threadId = mms.threadId,
@@ -243,9 +249,9 @@ interface StreamingBackupDataSource : AutoCloseable {
                         )
                     }
 
-                override fun vaultedThreads(): Sequence<VaultedThreadRecord> = payload.vaultedThreads.asSequence()
+                override fun vaultedThreads(): Flow<VaultedThreadRecord> = payload.vaultedThreads.asFlow()
 
-                override fun suppressionTombstones(): Sequence<SuppressionTombstoneRecord> = payload.suppressionTombstones.asSequence()
+                override fun suppressionTombstones(): Flow<SuppressionTombstoneRecord> = payload.suppressionTombstones.asFlow()
             }
     }
 }

@@ -6,30 +6,16 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
-import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
-import com.mysmsapp.privatesms.core.database.PassbookDao
-import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
-import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
-import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
-import com.mysmsapp.privatesms.core.database.TrustedSenderDao
-import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
-import com.mysmsapp.privatesms.core.telephony.ContactsResolver
-import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
-import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
-import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPostPersistenceCoordinator
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPostPersistenceRequest
-import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.PersistedMmsTransferRow
-import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
-import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
-import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -263,12 +249,11 @@ object NoOpMmsTransferLifecycleHooks : MmsTransferLifecycleHooks
  * notifications, failed-message alerts, and debounced inbox refresh.
  */
 @Singleton
-@Suppress("LongParameterList")
-class DefaultMmsTransferLifecycleHooks private constructor(
+class DefaultMmsTransferLifecycleHooks internal constructor(
     private val notificationDispatcher: SmsNotificationDispatcher,
     private val backgroundInboxSorter: BackgroundInboxSorter,
-    private val postPersistenceCoordinator: InboundMmsPostPersistenceCoordinator,
-    private val hookDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val postPersistenceCoordinator: InboundMessagePostPersistenceCoordinator,
+    private val hookDispatcher: CoroutineDispatcher,
 ) : MmsTransferLifecycleHooks {
     private val legacyHookScope =
         CoroutineScope(SupervisorJob() + hookDispatcher + CoroutineExceptionHandler { _, _ -> })
@@ -277,56 +262,12 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     internal constructor(
         notificationDispatcher: SmsNotificationDispatcher,
         backgroundInboxSorter: BackgroundInboxSorter,
-        postPersistenceCoordinator: InboundMmsPostPersistenceCoordinator,
+        postPersistenceCoordinator: InboundMessagePostPersistenceCoordinator,
     ) : this(
         notificationDispatcher = notificationDispatcher,
         backgroundInboxSorter = backgroundInboxSorter,
         postPersistenceCoordinator = postPersistenceCoordinator,
         hookDispatcher = Dispatchers.IO,
-    )
-
-    constructor(
-        notificationDispatcher: SmsNotificationDispatcher,
-        backgroundInboxSorter: BackgroundInboxSorter,
-        notificationPrivacyFilter: MessageNotificationPrivacyFilter? = null,
-        telephonySyncReconciler: TelephonySyncReconciler? = null,
-        contactsResolver: ContactsResolver = EmptyContactsResolver,
-        smsScorer: JointSmsScorer = JointSmsScorer(),
-        notificationAllowPredicate: (suspend (threadId: Long?, senderAddress: String?, providerMessageUri: String?) -> Boolean)? = null,
-        preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
-        scamDetector: ScamSignalBoundary = DeterministicScamDetector(),
-        passbookDao: PassbookDao? = null,
-        threadTriageStateDao: ThreadTriageStateDao? = null,
-        scopedMoveRuleDao: ScopedMoveRuleDao? = null,
-        keywordSortingRuleDao: KeywordSortingRuleDao? = null,
-        trustedSenderDao: TrustedSenderDao? = null,
-        singleMessageOverrideDao: SingleMessageOverrideDao? = null,
-        isUserUnlocked: () -> Boolean = { true },
-        hookDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    ) : this(
-        notificationDispatcher = notificationDispatcher,
-        backgroundInboxSorter = backgroundInboxSorter,
-        postPersistenceCoordinator =
-            InboundMmsPostPersistenceCoordinator(
-                context = null,
-                notificationDispatcher = notificationDispatcher,
-                backgroundInboxSorter = backgroundInboxSorter,
-                notificationPrivacyFilter = notificationPrivacyFilter,
-                telephonySyncReconciler = telephonySyncReconciler,
-                contactsResolver = contactsResolver,
-                smsScorer = smsScorer,
-                notificationAllowPredicate = notificationAllowPredicate,
-                preferenceReader = preferenceReader,
-                scamDetector = scamDetector,
-                passbookDao = passbookDao,
-                threadTriageStateDao = threadTriageStateDao,
-                scopedMoveRuleDao = scopedMoveRuleDao,
-                keywordSortingRuleDao = keywordSortingRuleDao,
-                trustedSenderDao = trustedSenderDao,
-                singleMessageOverrideDao = singleMessageOverrideDao,
-                isUserUnlocked = isUserUnlocked,
-            ),
-        hookDispatcher = hookDispatcher,
     )
 
     override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) {

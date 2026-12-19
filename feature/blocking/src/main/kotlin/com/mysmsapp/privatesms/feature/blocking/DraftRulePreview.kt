@@ -66,6 +66,11 @@ sealed interface DraftRulePreviewState {
     }
 }
 
+internal data class DraftRulePreviewSnapshot(
+    val candidates: List<QuarantineCandidateMessageProjection>,
+    val compiledTrustedSenders: CompiledTrustedSenders,
+)
+
 internal sealed interface DraftPreviewValidation {
     data object Idle : DraftPreviewValidation
 
@@ -167,6 +172,21 @@ internal object DraftRulePreviewEvaluator {
         messages: List<QuarantineCandidateMessageProjection>,
         matcher: BlockRuleMatcher,
         trustedSenders: List<String> = emptyList(),
+    ): DraftRulePreviewState =
+        evaluate(
+            kind = kind,
+            rawPattern = rawPattern,
+            messages = messages,
+            matcher = matcher,
+            compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders),
+        )
+
+    fun evaluate(
+        kind: BlockingRuleKind,
+        rawPattern: String,
+        messages: List<QuarantineCandidateMessageProjection>,
+        matcher: BlockRuleMatcher,
+        compiledTrustedSenders: CompiledTrustedSenders,
     ): DraftRulePreviewState {
         val draftEntity =
             when (val validation = validateDraft(kind, rawPattern)) {
@@ -180,12 +200,11 @@ internal object DraftRulePreviewEvaluator {
                 is DraftPreviewValidation.Ready -> validation.entity
             }
 
-        val compiledTrusted = TrustedSenderMatcher.compile(trustedSenders)
         val compiledDraft = BlockRuleMatcher.compileRules(listOf(draftEntity))
 
         val matched = ArrayList<DraftRulePreviewMessage>()
         for (message in messages) {
-            if (compiledTrusted.isTrusted(message.senderAddress)) continue
+            if (compiledTrustedSenders.isTrusted(message.senderAddress)) continue
             val isMatch =
                 matcher.findMatchingRule(
                     compiledRules = compiledDraft,

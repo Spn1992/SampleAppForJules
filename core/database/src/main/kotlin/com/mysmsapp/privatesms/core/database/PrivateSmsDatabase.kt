@@ -30,7 +30,9 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import net.zetetic.database.sqlcipher.SQLiteDatabase
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.io.File
@@ -53,13 +55,65 @@ data class AppMetadataEntity(
     val updatedAtEpochMillis: Long,
 )
 
+/**
+ * Computes the exact exclusive UTF-8/ASCII upper bound for a half-open SQLite B-tree range scan
+ * (`metadata_key >= :prefixStart AND metadata_key < :prefixEnd`).
+ *
+ * Increments the last character below [Char.MAX_VALUE] (skipping the UTF-16 surrogate gap
+ * `0xD800..0xDFFF` so the resulting bound remains valid UTF-8).
+ */
+fun computeMetadataPrefixUpperBound(prefix: String): String {
+    require(prefix.isNotEmpty()) { "Metadata key prefix must not be empty." }
+    for (index in prefix.lastIndex downTo 0) {
+        val code = prefix[index].code
+        if (code < Char.MAX_VALUE.code) {
+            val nextCode = if (code == 0xD7FF) 0xE000 else code + 1
+            return prefix.substring(0, index) + nextCode.toChar()
+        }
+    }
+    throw IllegalArgumentException("Cannot compute exclusive upper bound for prefix consisting solely of U+FFFF.")
+}
+
 @Dao
+@Suppress("TooManyFunctions")
 interface AppMetadataDao {
     @Query("SELECT * FROM app_metadata WHERE metadata_key = :key LIMIT 1")
     fun observeByKey(key: String): Flow<AppMetadataEntity?>
 
+    fun observeByKeys(keys: List<String>): Flow<List<AppMetadataEntity>> {
+        val distinctKeys = keys.distinct()
+        if (distinctKeys.isEmpty()) return flowOf(emptyList())
+        return combine(distinctKeys.map { key -> observeByKey(key) }) { entities ->
+            entities.filterNotNull()
+        }
+    }
+
     @Query("SELECT * FROM app_metadata WHERE metadata_key = :key LIMIT 1")
     suspend fun getByKey(key: String): AppMetadataEntity?
+
+    suspend fun getByKeyPrefixRange(
+        prefixStart: String,
+        prefixEnd: String,
+    ): List<AppMetadataEntity> = emptyList()
+
+    fun observeByKeyPrefixRange(
+        prefixStart: String,
+        prefixEnd: String,
+    ): Flow<List<AppMetadataEntity>> = flowOf(emptyList())
+
+    suspend fun getByKeyPrefix(prefix: String): List<AppMetadataEntity> {
+        if (prefix.isEmpty()) return emptyList()
+        val prefixEnd = computeMetadataPrefixUpperBound(prefix)
+        return getByKeyPrefixRange(prefixStart = prefix, prefixEnd = prefixEnd)
+            .filter { it.metadataKey.startsWith(prefix) }
+    }
+
+    fun observeByKeyPrefixIndexed(prefix: String): Flow<List<AppMetadataEntity>> {
+        if (prefix.isEmpty()) return flowOf(emptyList())
+        val prefixEnd = computeMetadataPrefixUpperBound(prefix)
+        return observeByKeyPrefixRange(prefixStart = prefix, prefixEnd = prefixEnd)
+            .map { rows -> rows.filter { it.metadataKey.startsWith(prefix) } }
+    }
 
     @Upsert
     suspend fun upsert(entity: AppMetadataEntity)
@@ -95,6 +149,33 @@ interface AppMetadataDao {
 @Dao
 @Suppress("OptionalAbstractKeyword")
 internal interface RoomAppMetadataDao : AppMetadataDao {
+    @Query("SELECT * FROM app_metadata WHERE metadata_key IN (:keys)")
+    abstract override fun observeByKeys(keys: List<String>): Flow<List<AppMetadataEntity>>
+
+    @Query(
+        """
+        SELECT * FROM app_metadata
+        WHERE metadata_key >= :prefixStart AND metadata_key < :prefixEnd
+        ORDER BY metadata_key ASC
+        """,
+    )
+    abstract override suspend fun getByKeyPrefixRange(
+        prefixStart: String,
+        prefixEnd: String,
+    ): List<AppMetadataEntity>
+
+    @Query(
+        """
+        SELECT * FROM app_metadata
+        WHERE metadata_key >= :prefixStart AND metadata_key < :prefixEnd
+        ORDER BY metadata_key ASC
+        """,
+    )
+    abstract override fun observeByKeyPrefixRange(
+        prefixStart: String,
+        prefixEnd: String,
+    ): Flow<List<AppMetadataEntity>>
+
     @Query("SELECT * FROM app_metadata WHERE metadata_key LIKE :prefixPattern ORDER BY metadata_key ASC")
     abstract override fun observeByKeyPrefix(prefixPattern: String): Flow<List<AppMetadataEntity>>
 }
@@ -1359,6 +1440,22 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration from v19 to v20: adds composite index `idx_sched_state_conv_time`
+     * on `scheduled_messages (state, conversation_id, scheduled_for_epoch_millis)` so conversation
+     * view can observe only scheduled messages for the active thread without hydrating
+     * `scheduled_message_parts`.
+     */
+    val MIGRATION_19_20: Migration =
+        object : Migration(19, 20) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_sched_state_conv_time` " +
+                        "ON `scheduled_messages` (`state`, `conversation_id`, `scheduled_for_epoch_millis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1379,6 +1476,7 @@ object DatabaseMigrations {
             MIGRATION_16_17,
             MIGRATION_17_18,
             MIGRATION_18_19,
+            MIGRATION_19_20,
         )
 }
 
@@ -1418,7 +1516,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 19,
+    version = 20,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

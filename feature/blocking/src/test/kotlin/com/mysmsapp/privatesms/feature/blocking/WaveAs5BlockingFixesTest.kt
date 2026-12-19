@@ -145,12 +145,6 @@ class WaveAs5BlockingFixesTest {
             state.value = state.value.filterNot { it.trustedId == entity.trustedId } + entity
         }
 
-        override suspend fun deleteByNormalizedAddress(normalizedAddress: String): Int {
-            val before = state.value.size
-            state.value = state.value.filterNot { it.normalizedAddress == normalizedAddress }
-            return before - state.value.size
-        }
-
         override suspend fun deleteById(trustedId: String): Int {
             val before = state.value.size
             state.value = state.value.filterNot { it.trustedId == trustedId }

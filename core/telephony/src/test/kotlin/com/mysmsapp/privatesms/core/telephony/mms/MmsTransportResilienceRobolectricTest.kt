@@ -34,6 +34,7 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingCompletionState
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfigResolver
@@ -369,7 +370,14 @@ class MmsTransportResilienceRobolectricTest {
                 DefaultMmsTransferLifecycleHooks(
                     notificationDispatcher = notifications,
                     backgroundInboxSorter = sorter,
-                    notificationAllowPredicate = { _, _, _ -> allowNotification },
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = null,
+                            notificationDispatcher = notifications,
+                            backgroundInboxSorter = sorter,
+                            notificationAllowPredicate = { _, _, _ -> allowNotification },
+                            isUserUnlocked = { true },
+                        ),
                 )
             val coordinator = createCoordinator(hooks = hooks)
 
@@ -422,8 +430,15 @@ class MmsTransportResilienceRobolectricTest {
                 DefaultMmsTransferLifecycleHooks(
                     notificationDispatcher = notifications,
                     backgroundInboxSorter = sorter,
-                    notificationAllowPredicate = { _, _, _ -> allowNotification },
-                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(otpClipboardAutoClearSeconds = 60),
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = null,
+                            notificationDispatcher = notifications,
+                            backgroundInboxSorter = sorter,
+                            notificationAllowPredicate = { _, _, _ -> allowNotification },
+                            preferenceReader = TelephonyMetadataPreferenceReader.fixed(otpClipboardAutoClearSeconds = 60),
+                            isUserUnlocked = { true },
+                        ),
                 )
             val observingHooks =
                 object : MmsTransferLifecycleHooks by defaultHooks {

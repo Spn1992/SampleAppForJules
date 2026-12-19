@@ -330,6 +330,7 @@ class WaveO1SettingsContactsHelpDiagnosticsTest {
             }
 
         return SettingsViewModel(
+            context = ApplicationProvider.getApplicationContext(),
             installSourceDetector = detector,
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,

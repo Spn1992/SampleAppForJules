@@ -1,3 +1,5 @@
+import com.mysmsapp.privatesms.convention.configureRoborazziTestScoping
+
 plugins {
     alias(libs.plugins.privatesms.android.feature)
     alias(libs.plugins.roborazzi)
@@ -12,6 +14,10 @@ android {
         }
     }
 }
+
+configureRoborazziTestScoping(
+    "com.mysmsapp.privatesms.feature.finance.PassbookComposeUiAndScreenshotTest",
+)
 
 dependencies {
     implementation(project(":core:database"))

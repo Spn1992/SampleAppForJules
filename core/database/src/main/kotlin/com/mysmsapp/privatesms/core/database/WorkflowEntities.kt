@@ -171,11 +171,6 @@ interface RecentSearchQueryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertQuery(entity: RecentSearchQueryEntity)
 
-    @Transaction
-    suspend fun upsertQueries(entities: List<RecentSearchQueryEntity>) {
-        entities.forEach { upsertQuery(it) }
-    }
-
     @Query("DELETE FROM recent_search_queries WHERE normalized_query = :normalizedQuery")
     suspend fun deleteByNormalizedQuery(normalizedQuery: String)
 

@@ -22,6 +22,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
@@ -311,8 +312,12 @@ class TelephonyReceiversAsyncOffloadTest {
                 object : MobileDataAvailabilityChecker {
                     override fun isMobileDataAvailable(): Boolean = true
                 },
-            notificationDispatcher = NoOpNotificationDispatcher(),
-            backgroundInboxSorter = sorter,
+            postPersistenceCoordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = context,
+                    notificationDispatcher = NoOpNotificationDispatcher(),
+                    backgroundInboxSorter = sorter,
+                ),
         )
 
     private fun createOutboundSmsHandler(notifications: SmsNotificationDispatcher): OutboundSmsCustodyHandler =

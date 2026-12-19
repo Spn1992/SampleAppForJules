@@ -87,6 +87,7 @@ class OnboardingViewModel private constructor(
                 isSmsRoleHeld = initialRoleHeld,
                 isNotificationsGranted = initialNotifGranted,
                 isContactsGranted = initialContactsGranted,
+                includesContactsStep = contactsResolver != null && !initialContactsGranted,
                 requiresRuntimeNotificationPrompt =
                     smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !initialNotifGranted,
                 sortingState = backgroundInboxSorter.sortingState.value,
@@ -119,7 +120,7 @@ class OnboardingViewModel private constructor(
             current.copy(
                 step = OnboardingStep.ROLE_TRIGGER,
                 hasTriggeredInitialRolePrompt = true,
-                statusAnnouncement = "Opening Android default SMS prompt.",
+                statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_opening_sms_prompt),
             )
         }
         _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
@@ -146,10 +147,9 @@ class OnboardingViewModel private constructor(
                     awaitingReturnFromAppInfo = false,
                     statusAnnouncement =
                         if (returnedFromFinalAttempt) {
-                            "Restricted settings are still blocked. Open App Info, " +
-                                "enable Allow restricted settings from the menu, then return here."
+                            OnboardingUiText.Resource(R.string.onboarding_status_restricted_still_blocked)
                         } else {
-                            "Android blocked the first prompt. Follow the steps below to unlock restricted settings in App Info."
+                            OnboardingUiText.Resource(R.string.onboarding_status_first_prompt_blocked)
                         },
                 )
             } else {
@@ -159,8 +159,10 @@ class OnboardingViewModel private constructor(
                     step = OnboardingStep.EXPLANATION,
                     awaitingReturnFromAppInfo = false,
                     statusAnnouncement =
-                        "${current.appName} must be set as your default SMS app to organize messages offline. " +
-                            "Tap below to try again.",
+                        OnboardingUiText.Resource(
+                            R.string.onboarding_status_default_sms_required,
+                            listOf(current.appName),
+                        ),
                 )
             }
         }
@@ -179,7 +181,11 @@ class OnboardingViewModel private constructor(
         _uiState.update {
             it.copy(
                 awaitingReturnFromAppInfo = true,
-                statusAnnouncement = "Opening App Info for ${it.appName}. Enable Allow restricted settings, then come back.",
+                statusAnnouncement =
+                    OnboardingUiText.Resource(
+                        R.string.onboarding_status_opening_app_info,
+                        listOf(it.appName),
+                    ),
             )
         }
         _effects.trySend(OnboardingEffect.OpenAppInfoSettings)
@@ -194,8 +200,10 @@ class OnboardingViewModel private constructor(
             current.copy(
                 awaitingReturnFromAppInfo = false,
                 statusAnnouncement =
-                    "Couldn't open App Info automatically. Open Settings > Apps > ${current.appName}, " +
-                        "enable Allow restricted settings from the menu, then return here and tap 'I enabled it, try again'.",
+                    OnboardingUiText.Resource(
+                        R.string.onboarding_status_open_app_info_failed,
+                        listOf(current.appName),
+                    ),
             )
         }
     }
@@ -244,7 +252,11 @@ class OnboardingViewModel private constructor(
                 it.copy(
                     step = OnboardingStep.FINAL_GRANT,
                     awaitingReturnFromAppInfo = false,
-                    statusAnnouncement = "Welcome back. Confirm ${it.appName} as your default SMS app.",
+                    statusAnnouncement =
+                        OnboardingUiText.Resource(
+                            R.string.onboarding_status_welcome_back_confirm,
+                            listOf(it.appName),
+                        ),
                 )
             }
             _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
@@ -264,7 +276,7 @@ class OnboardingViewModel private constructor(
             it.copy(
                 step = OnboardingStep.FINAL_GRANT,
                 awaitingReturnFromAppInfo = false,
-                statusAnnouncement = "Checking default SMS permission.",
+                statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_checking_sms_permission),
             )
         }
         _effects.trySend(OnboardingEffect.LaunchSmsRoleRequest)
@@ -338,12 +350,43 @@ class OnboardingViewModel private constructor(
         advanceToBackupRestoreStep(refreshContactTitles = false)
     }
 
+    fun onBackFromContactsClicked() {
+        _uiState.update {
+            it.copy(
+                step = OnboardingStep.NOTIFICATIONS,
+                statusAnnouncement = null,
+            )
+        }
+    }
+
     fun onPrimaryBackupRestoreActionClicked() {
         _effects.trySend(OnboardingEffect.OpenBackupRestore)
     }
 
     fun onSkipBackupRestoreClicked() {
         completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefreshContactTitlesOnCompletion)
+    }
+
+    fun onBackFromBackupRestoreClicked() {
+        val current = _uiState.value
+        val previousStep =
+            if (current.includesContactsStep && !current.isContactsGranted) {
+                OnboardingStep.CONTACTS
+            } else {
+                OnboardingStep.NOTIFICATIONS
+            }
+        _uiState.update {
+            it.copy(
+                step = previousStep,
+                statusAnnouncement = null,
+            )
+        }
+    }
+
+    fun onSkipToInboxClicked() {
+        val shouldRefresh =
+            shouldRefreshContactTitlesOnCompletion || (contactsResolver?.hasReadContactsPermission() == true)
+        completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefresh)
     }
 
     fun onBackupRestoreCompleted() {
@@ -357,7 +400,7 @@ class OnboardingViewModel private constructor(
                 it.copy(
                     step = OnboardingStep.CONTACTS,
                     isContactsGranted = false,
-                    statusAnnouncement = "Optional: allow contacts to see saved names instead of numbers.",
+                    statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_optional_contacts),
                 )
             }
         } else {
@@ -370,7 +413,7 @@ class OnboardingViewModel private constructor(
         _uiState.update {
             it.copy(
                 step = OnboardingStep.BACKUP_RESTORE,
-                statusAnnouncement = "Optional: restore an encrypted backup or import SMS history.",
+                statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_optional_restore),
             )
         }
     }
@@ -385,7 +428,7 @@ class OnboardingViewModel private constructor(
                     smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !notifGranted,
                 step = OnboardingStep.NOTIFICATIONS,
                 awaitingReturnFromAppInfo = false,
-                statusAnnouncement = "Default SMS access granted.",
+                statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_sms_access_granted),
             )
         }
     }
@@ -408,7 +451,7 @@ class OnboardingViewModel private constructor(
                     step = OnboardingStep.COMPLETED,
                     isSmsRoleHeld = true,
                     sortingState = backgroundInboxSorter.sortingState.value,
-                    statusAnnouncement = "Setup complete. Organizing your inbox offline.",
+                    statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_setup_complete),
                 )
             }
             _effects.trySend(OnboardingEffect.NavigateToInbox)

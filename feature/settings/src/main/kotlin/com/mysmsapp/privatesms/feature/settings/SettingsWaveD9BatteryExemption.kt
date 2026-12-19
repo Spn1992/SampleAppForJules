@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -155,35 +156,20 @@ object BatteryOptimizationIntentFactory {
 }
 
 internal object OemBatteryGuidance {
-    fun stepsFor(skin: OemSkin): List<String> =
-        when (skin) {
-            OemSkin.XIAOMI ->
-                listOf(
-                    "Open App info -> Battery saver and select \"No restrictions\".",
-                    "Enable \"Autostart\" (or Background autostart) in MIUI / HyperOS security settings.",
-                    "Lock the app in Recents if reminders or scheduled SMS are still delayed.",
-                )
-            OemSkin.SAMSUNG ->
-                listOf(
-                    "Open App info -> Battery and choose \"Unrestricted\".",
-                    "In Device care -> Battery -> Background usage limits, add the app to \"Never auto sleeping apps\".",
-                )
-            OemSkin.ONEPLUS ->
-                listOf(
-                    "Open App info -> Battery usage and enable \"Allow background activity\" and \"Allow auto-launch\".",
-                    "In OxygenOS / ColorOS Battery settings, disable \"Optimize battery use\" for this app.",
-                )
-            OemSkin.VIVO ->
-                listOf(
-                    "Open App info -> Battery and select \"Unrestricted\" or \"High background power consumption\".",
-                    "In iManager -> App manager -> Autostart, allow this app to start in the background.",
-                )
-            OemSkin.PIXEL ->
-                listOf(
-                    "Open Battery Optimization Settings, find this app, and set App battery usage to \"Unrestricted\".",
-                    "Keep Background usage allowed so reminders and scheduled SMS fire reliably on time.",
-                )
-        }
+    fun stepsFor(
+        context: Context,
+        skin: OemSkin,
+    ): List<String> {
+        val arrayRes =
+            when (skin) {
+                OemSkin.XIAOMI -> R.array.settings_battery_oem_steps_xiaomi
+                OemSkin.SAMSUNG -> R.array.settings_battery_oem_steps_samsung
+                OemSkin.ONEPLUS -> R.array.settings_battery_oem_steps_oneplus
+                OemSkin.VIVO -> R.array.settings_battery_oem_steps_vivo
+                OemSkin.PIXEL -> R.array.settings_battery_oem_steps_pixel
+            }
+        return context.resources.getStringArray(arrayRes).toList()
+    }
 }
 
 @Composable
@@ -215,7 +201,8 @@ internal fun SettingsBatteryExemptionCard(
             BatteryOptimizationStatus.RESTRICTED -> MaterialTheme.colorScheme.error
             BatteryOptimizationStatus.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
         }
-    val guidanceSteps = OemBatteryGuidance.stepsFor(selectedOemSkin)
+    val context = LocalContext.current
+    val guidanceSteps = OemBatteryGuidance.stepsFor(context, selectedOemSkin)
 
     Surface(
         modifier =
@@ -293,7 +280,7 @@ internal fun SettingsBatteryExemptionCard(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     guidanceSteps.forEachIndexed { index, step ->
                         Text(
-                            text = "${index + 1}. $step",
+                            text = stringResource(R.string.settings_numbered_step_format, index + 1, step),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

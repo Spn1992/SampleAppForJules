@@ -200,13 +200,18 @@ internal fun OfferDetailSheet(
 
             val dealUrl = offer.dealUrl
             if (dealUrl != null) {
-                val openDealCd = stringResource(R.string.offers_detail_open_deal_cd, offer.merchantDisplayName)
                 val openDealLabel =
                     if (!offer.couponCode.isNullOrBlank()) {
                         stringResource(R.string.offers_detail_copy_and_open_deal)
                     } else {
                         stringResource(R.string.offers_detail_open_deal_link)
                     }
+                val openDealCd =
+                    stringResource(
+                        R.string.offers_detail_open_deal_cd,
+                        openDealLabel,
+                        offer.merchantDisplayName,
+                    )
                 Button(
                     onClick = { onRequestOpenDealUrl(dealUrl) },
                     modifier =

@@ -845,6 +845,12 @@ private fun ScheduledQueueCard(
             R.string.scheduler_queue_card_manage_cd_format,
             item.recipientTitle,
         )
+    val cardContentDescription =
+        stringResource(
+            R.string.scheduler_content_description_pair_format,
+            manageDescription,
+            resolvedTimingSubtitle,
+        )
     val cardModifier =
         modifier
             .fillMaxWidth()
@@ -852,7 +858,7 @@ private fun ScheduledQueueCard(
             .testTag("scheduled_queue_card_${item.scheduleUuid}")
             .semantics {
                 if (onClick != null) {
-                    contentDescription = "$manageDescription. $resolvedTimingSubtitle"
+                    contentDescription = cardContentDescription
                 }
             }
     val shape = MaterialTheme.shapes.large

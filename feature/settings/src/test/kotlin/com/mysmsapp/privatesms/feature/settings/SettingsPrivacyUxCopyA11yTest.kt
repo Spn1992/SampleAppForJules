@@ -235,8 +235,10 @@ class SettingsPrivacyUxCopyA11yTest {
                     recoveryController = recoveryController,
                 )
 
+            val context = ApplicationProvider.getApplicationContext<Context>()
             val controller =
                 SettingsDatabaseEncryptionController(
+                    context = context,
                     keyProvider = keyProvider,
                     rekeyCoordinator = rekeyCoordinator,
                     recoveryController = recoveryController,
@@ -251,6 +253,7 @@ class SettingsPrivacyUxCopyA11yTest {
             assertFalse(rotateFailed.success)
             assertFalse(rotateFailed.message.contains("KEYSTORE_ERROR"))
             assertFalse(rotateFailed.message.contains("KeyStoreException"))
+            assertFalse(rotateFailed.message.contains("Wrapping key", ignoreCase = true))
 
             val rekeyFailed = controller.rekeyDatabase()
             assertFalse(rekeyFailed.success)
@@ -278,6 +281,19 @@ class SettingsPrivacyUxCopyA11yTest {
             composeRule.onNodeWithText("test_keys_build", substring = true).assertDoesNotExist()
             composeRule.onNodeWithText("debuggable_release_flag", substring = true).assertDoesNotExist()
         }
+
+    @Test
+    fun `database integrity plurals resource formats singular and plural issue counts`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertEquals(
+            "Integrity check reported 1 issue. Consider creating an encrypted backup.",
+            context.resources.getQuantityString(R.plurals.settings_db_integrity_issues_reported, 1, 1),
+        )
+        assertEquals(
+            "Integrity check reported 3 issues. Consider creating an encrypted backup.",
+            context.resources.getQuantityString(R.plurals.settings_db_integrity_issues_reported, 3, 3),
+        )
+    }
 
     @Test
     fun `switch cards expose unified Role Switch semantics and encryption status exposes live region`() {

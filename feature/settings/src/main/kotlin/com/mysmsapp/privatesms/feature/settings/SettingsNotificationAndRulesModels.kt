@@ -80,26 +80,54 @@ object NotificationChannelStatusReader {
     const val CHANNEL_OTP = "messages_otp"
     const val CHANNEL_PROMOTIONS = "messages_promotions"
 
-    private val categoryChannels =
+    private val categoryChannelRes =
         listOf(
-            CHANNEL_PERSONAL to "Personal Messages",
-            CHANNEL_TRANSACTIONS to "Transactions & Service Alerts",
-            CHANNEL_OTP to "One-Time Passwords (OTP)",
-            CHANNEL_PROMOTIONS to "Promotions",
+            CHANNEL_PERSONAL to R.string.settings_notification_channel_personal,
+            CHANNEL_TRANSACTIONS to R.string.settings_notification_channel_transactions,
+            CHANNEL_OTP to R.string.settings_notification_channel_otp,
+            CHANNEL_PROMOTIONS to R.string.settings_notification_channel_promotions,
         )
 
     fun defaultChannels(): List<NotificationChannelStatus> =
-        categoryChannels.map { (id, title) ->
-            val defaultStatus =
+        listOf(
+            NotificationChannelStatus(
+                channelId = CHANNEL_PERSONAL,
+                title = "Personal Messages",
+                statusLabel = "Alerting",
+                isMuted = false,
+            ),
+            NotificationChannelStatus(
+                channelId = CHANNEL_TRANSACTIONS,
+                title = "Transactions & Service Alerts",
+                statusLabel = "Alerting",
+                isMuted = false,
+            ),
+            NotificationChannelStatus(
+                channelId = CHANNEL_OTP,
+                title = "One-Time Passwords (OTP)",
+                statusLabel = "Alerting",
+                isMuted = false,
+            ),
+            NotificationChannelStatus(
+                channelId = CHANNEL_PROMOTIONS,
+                title = "Promotions",
+                statusLabel = "Silent",
+                isMuted = false,
+            ),
+        )
+
+    fun defaultChannels(context: Context): List<NotificationChannelStatus> =
+        categoryChannelRes.map { (id, titleRes) ->
+            val defaultStatusRes =
                 if (id == CHANNEL_PROMOTIONS) {
-                    "Silent"
+                    R.string.settings_notification_status_silent
                 } else {
-                    "Alerting"
+                    R.string.settings_notification_status_alerting
                 }
             NotificationChannelStatus(
                 channelId = id,
-                title = title,
-                statusLabel = defaultStatus,
+                title = context.getString(titleRes),
+                statusLabel = context.getString(defaultStatusRes),
                 isMuted = false,
             )
         }
@@ -107,16 +135,22 @@ object NotificationChannelStatusReader {
     fun readChannels(context: Context): List<NotificationChannelStatus> {
         val manager =
             runCatching { context.getSystemService(NotificationManager::class.java) }.getOrNull()
-                ?: return defaultChannels()
+                ?: return defaultChannels(context)
 
-        return categoryChannels.map { (id, title) ->
+        return categoryChannelRes.map { (id, titleRes) ->
+            val title = context.getString(titleRes)
             val channel = runCatching { manager.getNotificationChannel(id) }.getOrNull()
             if (channel == null) {
-                val defaultStatus = if (id == CHANNEL_PROMOTIONS) "Silent" else "Alerting"
+                val defaultStatusRes =
+                    if (id == CHANNEL_PROMOTIONS) {
+                        R.string.settings_notification_status_silent
+                    } else {
+                        R.string.settings_notification_status_alerting
+                    }
                 NotificationChannelStatus(
                     channelId = id,
                     title = title,
-                    statusLabel = defaultStatus,
+                    statusLabel = context.getString(defaultStatusRes),
                     isMuted = false,
                 )
             } else {
@@ -125,7 +159,7 @@ object NotificationChannelStatusReader {
                         NotificationChannelStatus(
                             channelId = id,
                             title = title,
-                            statusLabel = "Muted",
+                            statusLabel = context.getString(R.string.settings_notification_status_muted),
                             isMuted = true,
                         )
 
@@ -135,7 +169,7 @@ object NotificationChannelStatusReader {
                         NotificationChannelStatus(
                             channelId = id,
                             title = title,
-                            statusLabel = "Silent",
+                            statusLabel = context.getString(R.string.settings_notification_status_silent),
                             isMuted = false,
                         )
 
@@ -143,7 +177,7 @@ object NotificationChannelStatusReader {
                         NotificationChannelStatus(
                             channelId = id,
                             title = title,
-                            statusLabel = "Alerting",
+                            statusLabel = context.getString(R.string.settings_notification_status_alerting),
                             isMuted = false,
                         )
                 }

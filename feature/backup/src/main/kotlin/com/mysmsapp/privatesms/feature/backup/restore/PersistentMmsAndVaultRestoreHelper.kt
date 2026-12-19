@@ -63,7 +63,7 @@ internal class PersistentMmsAndVaultRestoreHelper(
         return index.findProviderIdByFingerprint(fingerprint)
     }
 
-    fun insertRestoredMms(
+    suspend fun insertRestoredMms(
         record: MmsMessageRecord,
         blobTable: Map<String, SidecarBlobReference>,
         blobSource: SidecarBlobSource?,
@@ -81,23 +81,18 @@ internal class PersistentMmsAndVaultRestoreHelper(
 
         val warnings = mutableListOf<String>()
         val (envelope, missingAttachments) = buildProviderMmsEnvelopeForRestore(record, blobTable, blobSource, warnings)
+        val preOpenedStreams = HashMap<Int, java.io.InputStream>()
         var attachmentsRestored = 0
         val inserted =
-            gateway.insertMms(envelope) { partEntry, outputStream ->
-                val sha = partEntry.encryptedAttachment?.plaintextSha256 ?: return@insertMms
-                val blobRef = blobTable[sha] ?: return@insertMms
-                val source = blobSource ?: return@insertMms
-                val originUuid = UUID.fromString(blobRef.originBackupId)
-                source.openBlobInputStream(sha).use { encryptedIn ->
-                    SidecarBlobCipher.decryptBlob(
-                        ciphertextInput = encryptedIn,
-                        plaintextOutput = outputStream,
-                        keyBase64 = blobRef.keyBase64,
-                        expectedSha256Hex = sha,
-                        originBackupId = originUuid,
-                    )
+            try {
+                preOpenAttachmentStreams(envelope, blobTable, blobSource, preOpenedStreams)
+                gateway.insertMms(envelope) { partEntry, outputStream ->
+                    if (decryptMmsAttachmentPart(partEntry, outputStream, blobTable, blobSource, preOpenedStreams)) {
+                        attachmentsRestored++
+                    }
                 }
-                attachmentsRestored++
+            } finally {
+                preOpenedStreams.values.forEach { runCatching { it.close() } }
             }
         mmsIndex.recordInserted(fp, inserted.providerId)
         return MmsRestoreRecordResult(
@@ -107,6 +102,46 @@ internal class PersistentMmsAndVaultRestoreHelper(
             missingAttachments = missingAttachments,
             warnings = warnings,
         )
+    }
+
+    private suspend fun preOpenAttachmentStreams(
+        envelope: com.mysmsapp.privatesms.core.model.MmsEnvelope,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        preOpenedStreams: MutableMap<Int, java.io.InputStream>,
+    ) {
+        if (blobSource == null) return
+        for (partEntry in envelope.parts) {
+            val sha = partEntry.encryptedAttachment?.plaintextSha256 ?: continue
+            if (blobTable.containsKey(sha)) {
+                preOpenedStreams[partEntry.seqOrder] = blobSource.openBlobInputStreamSuspend(sha)
+            }
+        }
+    }
+
+    private fun decryptMmsAttachmentPart(
+        partEntry: com.mysmsapp.privatesms.core.model.MmsPartEntry,
+        outputStream: java.io.OutputStream,
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+        preOpenedStreams: MutableMap<Int, java.io.InputStream>,
+    ): Boolean {
+        val sha = partEntry.encryptedAttachment?.plaintextSha256 ?: return false
+        val blobRef = blobTable[sha] ?: return false
+        val encryptedIn =
+            preOpenedStreams.remove(partEntry.seqOrder)
+                ?: blobSource?.openBlobInputStream(sha)
+                ?: return false
+        encryptedIn.use { stream ->
+            SidecarBlobCipher.decryptBlob(
+                ciphertextInput = stream,
+                plaintextOutput = outputStream,
+                keyBase64 = blobRef.keyBase64,
+                expectedSha256Hex = sha,
+                originBackupId = UUID.fromString(blobRef.originBackupId),
+            )
+        }
+        return true
     }
 
     suspend fun restoreVaultTrashSms(record: VaultTrashSmsRecord): VaultTrashRestoreItemResult {
@@ -625,7 +660,7 @@ private suspend fun tryBackfillSinglePart(
             ?.lowercase()
             .orEmpty()
     val blobRef = blobTable[sha]
-    if (blobRef == null || !blobSource.blobExists(sha)) {
+    if (blobRef == null || !blobSource.blobExistsSuspend(sha)) {
         warnings.add(formatMissingAttachmentWarning(part.fileName, sha, blobRef == null))
         return null
     }

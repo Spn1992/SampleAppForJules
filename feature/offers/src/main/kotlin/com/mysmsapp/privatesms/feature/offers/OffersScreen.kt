@@ -81,7 +81,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -667,8 +666,6 @@ private fun OffersFilterRow(
                     Text(
                         text = tabLabel,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 colors =
@@ -823,8 +820,6 @@ private fun ExpiringTonightBanner(
                     text = offer.merchantDisplayName,
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Surface(
                     shape = CircleShape,
@@ -834,8 +829,6 @@ private fun ExpiringTonightBanner(
                         text = expiryText,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onTertiary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
                 }
@@ -844,8 +837,6 @@ private fun ExpiringTonightBanner(
                 text = offer.discountSummary,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onTertiaryContainer,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -876,8 +867,6 @@ private fun ExpiringTonightBanner(
                             fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold,
                         ),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Icon(
@@ -935,12 +924,79 @@ private fun CouponGridCard(
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
     val viewDetailsLabel = stringResource(R.string.offers_view_details_action, offer.merchantDisplayName)
+    val stackHeaderVertically = LocalDensity.current.fontScale >= 1.4f
     val (avatarBg, avatarFg) =
         when (paletteIndex % 3) {
             0 -> extendedColors.avatarTealContainer to extendedColors.onAvatarTealContainer
             1 -> extendedColors.avatarCoralContainer to extendedColors.onAvatarCoralContainer
             else -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurface
         }
+    val merchantAvatar: @Composable () -> Unit = {
+        Box(
+            modifier =
+                Modifier
+                    .size(if (stackHeaderVertically) 44.dp else 34.dp)
+                    .clip(CircleShape)
+                    .background(avatarBg),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = offer.merchantInitial,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = avatarFg,
+            )
+        }
+    }
+    val merchantHeaderText: @Composable (Modifier) -> Unit = { headerModifier ->
+        Column(modifier = headerModifier) {
+            Text(
+                text = offer.merchantDisplayName,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = resolveOfferExpiryLabel(offer),
+                style = MaterialTheme.typography.labelSmall,
+                color =
+                    if (offer.isExpiringTonight) {
+                        extendedColors.onAutoPayBadgeContainer
+                    } else {
+                        extendedColors.subtleText
+                    },
+            )
+        }
+    }
+    val bookmarkAction: @Composable () -> Unit = {
+        IconButton(
+            onClick = onToggleBookmark,
+            modifier =
+                Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag(OffersTestTags.bookmarkButton(offer.offerId)),
+        ) {
+            Icon(
+                imageVector =
+                    if (offer.isBookmarked) {
+                        Icons.Filled.Bookmark
+                    } else {
+                        Icons.Outlined.BookmarkBorder
+                    },
+                contentDescription =
+                    if (offer.isBookmarked) {
+                        stringResource(R.string.offers_bookmark_remove_cd, offer.merchantDisplayName)
+                    } else {
+                        stringResource(R.string.offers_bookmark_save_cd, offer.merchantDisplayName)
+                    },
+                tint =
+                    if (offer.isBookmarked) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -967,73 +1023,24 @@ private fun CouponGridCard(
                         ).testTag(OffersTestTags.couponCard(offer.offerId)),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(avatarBg),
-                        contentAlignment = Alignment.Center,
+                if (stackHeaderVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = offer.merchantInitial,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = avatarFg,
-                        )
+                        merchantAvatar()
+                        bookmarkAction()
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = offer.merchantDisplayName,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = resolveOfferExpiryLabel(offer),
-                            style = MaterialTheme.typography.labelSmall,
-                            color =
-                                if (offer.isExpiringTonight) {
-                                    extendedColors.onAutoPayBadgeContainer
-                                } else {
-                                    extendedColors.subtleText
-                                },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(
-                        onClick = onToggleBookmark,
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag(OffersTestTags.bookmarkButton(offer.offerId)),
+                    merchantHeaderText(Modifier.fillMaxWidth())
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector =
-                                if (offer.isBookmarked) {
-                                    Icons.Filled.Bookmark
-                                } else {
-                                    Icons.Outlined.BookmarkBorder
-                                },
-                            contentDescription =
-                                if (offer.isBookmarked) {
-                                    stringResource(R.string.offers_bookmark_remove_cd, offer.merchantDisplayName)
-                                } else {
-                                    stringResource(R.string.offers_bookmark_save_cd, offer.merchantDisplayName)
-                                },
-                            tint =
-                                if (offer.isBookmarked) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            modifier = Modifier.size(20.dp),
-                        )
+                        merchantAvatar()
+                        merchantHeaderText(Modifier.weight(1f))
+                        bookmarkAction()
                     }
                 }
 
@@ -1041,8 +1048,6 @@ private fun CouponGridCard(
                     text = offer.discountSummary,
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
@@ -1085,8 +1090,6 @@ private fun CouponGridCard(
                             },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = extendedColors.subtleText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 TextButton(
@@ -1101,8 +1104,6 @@ private fun CouponGridCard(
                         text = stringResource(R.string.offers_view_sms),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 IconButton(
@@ -1179,8 +1180,6 @@ internal fun DashedCouponCodePill(
                         fontWeight = FontWeight.Bold,
                     ),
                 color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             Spacer(modifier = Modifier.width(6.dp))

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
@@ -40,6 +41,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -151,6 +153,7 @@ sealed interface SettingsEffect {
 @HiltViewModel
 @Suppress("TooManyFunctions", "LongParameterList", "LargeClass")
 class SettingsViewModel private constructor(
+    private val context: Context,
     private val installSourceDetector: InstallSourceDetector,
     private val smsRoleController: SmsRoleController,
     private val backgroundInboxSorter: BackgroundInboxSorter,
@@ -185,6 +188,7 @@ class SettingsViewModel private constructor(
 ) : ViewModel() {
     @Inject
     constructor(
+        @ApplicationContext context: Context,
         installSourceDetector: InstallSourceDetector,
         smsRoleController: SmsRoleController,
         backgroundInboxSorter: BackgroundInboxSorter,
@@ -216,6 +220,7 @@ class SettingsViewModel private constructor(
         customQuickRepliesStore: CustomQuickRepliesStore,
         inboxPreferencesStore: InboxPreferencesStore,
     ) : this(
+        context = context,
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
@@ -251,12 +256,14 @@ class SettingsViewModel private constructor(
     )
 
     constructor(
+        context: Context,
         installSourceDetector: InstallSourceDetector,
         smsRoleController: SmsRoleController,
         backgroundInboxSorter: BackgroundInboxSorter,
         themePreferenceStore: ThemePreferenceStore,
         swipeGesturePreferencesStore: SwipeGesturePreferencesStore,
     ) : this(
+        context = context,
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
@@ -266,11 +273,13 @@ class SettingsViewModel private constructor(
     )
 
     constructor(
+        context: Context,
         installSourceDetector: InstallSourceDetector,
         smsRoleController: SmsRoleController,
         backgroundInboxSorter: BackgroundInboxSorter,
         themePreferenceStore: ThemePreferenceStore,
     ) : this(
+        context = context,
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
@@ -279,11 +288,13 @@ class SettingsViewModel private constructor(
     )
 
     constructor(
+        context: Context,
         installSourceDetector: InstallSourceDetector,
         smsRoleController: SmsRoleController,
         backgroundInboxSorter: BackgroundInboxSorter,
         swipeGesturePreferencesStore: SwipeGesturePreferencesStore,
     ) : this(
+        context = context,
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
@@ -292,11 +303,13 @@ class SettingsViewModel private constructor(
     )
 
     constructor(
+        context: Context,
         installSourceDetector: InstallSourceDetector,
         smsRoleController: SmsRoleController,
         backgroundInboxSorter: BackgroundInboxSorter,
         distributionFlavor: DistributionFlavor = defaultDistributionFlavor(),
     ) : this(
+        context = context,
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
@@ -305,6 +318,7 @@ class SettingsViewModel private constructor(
     )
 
     internal constructor(
+        context: Context,
         installSourceDetector: InstallSourceDetector,
         smsRoleController: SmsRoleController,
         backgroundInboxSorter: BackgroundInboxSorter,
@@ -336,6 +350,7 @@ class SettingsViewModel private constructor(
         customQuickRepliesStore: CustomQuickRepliesStore? = null,
         inboxPreferencesStore: InboxPreferencesStore? = null,
     ) : this(
+        context = context,
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
         backgroundInboxSorter = backgroundInboxSorter,
@@ -394,6 +409,7 @@ class SettingsViewModel private constructor(
                 themePreference = initialTheme.themePreference,
                 dynamicColor = initialTheme.dynamicColor,
                 distributionFlavor = distributionFlavor,
+                notificationChannels = NotificationChannelStatusReader.defaultChannels(context),
                 hasConfiguredPinForErasure =
                     vaultAuthSessionManager?.isPinConfigured?.value == true ||
                         financeAuthSessionManager?.isPinConfigured?.value == true,
@@ -682,7 +698,7 @@ class SettingsViewModel private constructor(
             onForegroundResume()
             return
         }
-        val message = "Requesting default SMS access."
+        val message = context.getString(R.string.settings_status_requesting_default_sms)
         _uiState.update {
             it.copy(
                 hasTriggeredRecoveryRolePrompt = true,
@@ -703,7 +719,7 @@ class SettingsViewModel private constructor(
                     showRestrictedUnlockGuide = false,
                     awaitingReturnFromAppInfo = false,
                     restrictedUnlockStatusMessage = null,
-                    snackbarEvent = newSnackbarEvent("Default SMS access restored. Background inbox sorting resumed."),
+                    snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_default_sms_restored)),
                 )
             }
             return
@@ -712,9 +728,9 @@ class SettingsViewModel private constructor(
         val refreshedSource = installSourceDetector.classifyInstallSource()
         val message =
             if (refreshedSource.isRestrictedSettingsGuarded) {
-                "Android restricted settings blocked the SMS role request. Unlock restricted settings in App Info below."
+                context.getString(R.string.settings_status_restricted_settings_blocked)
             } else {
-                "Default SMS role was not granted. Tap Restore Default SMS to try again."
+                context.getString(R.string.settings_status_default_sms_not_granted)
             }
         _uiState.update {
             it.copy(
@@ -734,7 +750,7 @@ class SettingsViewModel private constructor(
             onRestoreDefaultSmsClicked()
             return
         }
-        val message = "Opening App Info. Enable Allow restricted settings and return here."
+        val message = context.getString(R.string.settings_status_opening_app_info_restricted)
         _uiState.update {
             it.copy(
                 awaitingReturnFromAppInfo = true,
@@ -762,7 +778,7 @@ class SettingsViewModel private constructor(
         if (roleHeld) {
             val contactsGrantedEvent =
                 if (contactsNewlyGranted) {
-                    newSnackbarEvent("Contacts access granted. Updating conversation names offline.")
+                    newSnackbarEvent(context.getString(R.string.settings_status_contacts_granted))
                 } else {
                     null
                 }
@@ -794,7 +810,7 @@ class SettingsViewModel private constructor(
         }
 
         if (snapshot.showRestrictedUnlockGuide && snapshot.awaitingReturnFromAppInfo) {
-            val message = "Returned from App Info. Confirm default SMS role."
+            val message = context.getString(R.string.settings_status_returned_from_app_info)
             _uiState.update {
                 it.copy(
                     awaitingReturnFromAppInfo = false,
@@ -821,7 +837,7 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 hasRequestedContactsPermission = true,
-                snackbarEvent = newSnackbarEvent("Requesting contacts permission."),
+                snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_requesting_contacts)),
             )
         }
         _effects.trySend(SettingsEffect.RequestContactsPermission)
@@ -837,9 +853,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (effectiveGranted) {
-                            "Contacts access granted. Updating conversation names offline."
+                            context.getString(R.string.settings_status_contacts_granted)
                         } else {
-                            "Contacts permission was not granted. Open App Info to enable Contacts."
+                            context.getString(R.string.settings_status_contacts_not_granted)
                         },
                     ),
             )
@@ -858,7 +874,8 @@ class SettingsViewModel private constructor(
     fun onOpenContactsAppInfoClicked() {
         _uiState.update {
             it.copy(
-                snackbarEvent = newSnackbarEvent("Opening App Info. Enable Contacts permission and return here."),
+                snackbarEvent =
+                    newSnackbarEvent(context.getString(R.string.settings_status_opening_app_info_contacts)),
             )
         }
         _effects.trySend(SettingsEffect.OpenContactsAppInfoSettings)
@@ -873,7 +890,7 @@ class SettingsViewModel private constructor(
     fun onCopyDiagnosticsClicked() {
         val report = buildDiagnosticsReport()
         _uiState.update {
-            it.copy(snackbarEvent = newSnackbarEvent("Privacy-safe diagnostics copied to clipboard."))
+            it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_diagnostics_copied)))
         }
         _effects.trySend(SettingsEffect.CopyDiagnosticsReport(report))
     }
@@ -894,9 +911,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (success) {
-                            "Redacted diagnostics exported to file."
+                            context.getString(R.string.settings_status_diagnostics_exported)
                         } else {
-                            "Could not export diagnostics file."
+                            context.getString(R.string.settings_status_diagnostics_export_failed)
                         },
                     ),
             )
@@ -910,9 +927,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "Whole-app screenshot protection enabled."
+                            context.getString(R.string.settings_status_screenshot_protection_enabled)
                         } else {
-                            "Whole-app screenshot protection disabled. Sensitive screens remain protected."
+                            context.getString(R.string.settings_status_screenshot_protection_disabled)
                         },
                     ),
             )
@@ -926,7 +943,7 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 isRootWarningDismissed = true,
-                snackbarEvent = newSnackbarEvent("Rooted-device security notice dismissed."),
+                snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_root_notice_dismissed)),
             )
         }
         viewModelScope.launch {
@@ -949,7 +966,7 @@ class SettingsViewModel private constructor(
                 dbMaintenanceResult =
                     DbMaintenanceResult(
                         status = DbMaintenanceStatus.RUNNING,
-                        message = "Running encrypted database integrity check…",
+                        message = context.getString(R.string.settings_db_integrity_running),
                     ),
             )
         }
@@ -971,7 +988,7 @@ class SettingsViewModel private constructor(
                 dbMaintenanceResult =
                     DbMaintenanceResult(
                         status = DbMaintenanceStatus.RUNNING,
-                        message = "Compacting encrypted database…",
+                        message = context.getString(R.string.settings_db_compact_running),
                     ),
             )
         }
@@ -1057,7 +1074,7 @@ class SettingsViewModel private constructor(
                         isEraseAllAuthPending = false,
                         snackbarEvent =
                             newSnackbarEvent(
-                                "Unable to verify Vault or Finance Passbook PIN storage. App-managed data was not erased.",
+                                context.getString(R.string.settings_status_erase_pin_storage_error),
                             ),
                     )
                 }
@@ -1067,7 +1084,8 @@ class SettingsViewModel private constructor(
                 _uiState.update {
                     it.copy(
                         isEraseAllAuthPending = true,
-                        snackbarEvent = newSnackbarEvent("Verify your identity to confirm erasing all app-managed data."),
+                        snackbarEvent =
+                            newSnackbarEvent(context.getString(R.string.settings_status_erase_verify_identity)),
                     )
                 }
                 _effects.trySend(SettingsEffect.RequestEraseAllAuthentication)
@@ -1087,7 +1105,7 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 isEraseAllAuthPending = false,
-                snackbarEvent = newSnackbarEvent("Authentication cancelled. App-managed data was not erased."),
+                snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_erase_auth_cancelled)),
             )
         }
     }
@@ -1095,7 +1113,7 @@ class SettingsViewModel private constructor(
     fun onEraseAllAuthenticationFailed(reason: String? = null) {
         val message =
             reason?.takeIf { it.isNotBlank() }
-                ?: "Authentication failed. App-managed data was not erased."
+                ?: context.getString(R.string.settings_status_erase_auth_failed)
         _uiState.update {
             it.copy(
                 isEraseAllAuthPending = false,
@@ -1199,9 +1217,9 @@ class SettingsViewModel private constructor(
             val status =
                 runCatching { gateway.inspectStatus() }.getOrElse {
                     DatabaseEncryptionUiState(
-                        statusLabel = "Unable to inspect database key status.",
+                        statusLabel = context.getString(R.string.settings_db_encryption_status_inspect_error),
                         operationStatus = DatabaseKeyOperationStatus.ERROR,
-                        operationMessage = "Could not inspect device encryption key status.",
+                        operationMessage = context.getString(R.string.settings_db_encryption_operation_inspect_error),
                     )
                 }
             _uiState.update { current ->
@@ -1227,7 +1245,7 @@ class SettingsViewModel private constructor(
                 databaseEncryptionState =
                     current.databaseEncryptionState.copy(
                         operationStatus = DatabaseKeyOperationStatus.ROTATING_WRAPPING_KEY,
-                        operationMessage = "Rotating device protection key…",
+                        operationMessage = context.getString(R.string.settings_db_encryption_rotating_progress),
                     ),
             )
         }
@@ -1236,7 +1254,7 @@ class SettingsViewModel private constructor(
                 runCatching { gateway.rotateWrappingKey() }.getOrElse {
                     DatabaseEncryptionOperationOutcome(
                         success = false,
-                        message = "Wrapping key rotation failed unexpectedly.",
+                        message = context.getString(R.string.settings_db_encryption_rotate_failed_unexpected),
                     )
                 }
             val refreshed = runCatching { gateway.inspectStatus() }.getOrNull()
@@ -1267,7 +1285,7 @@ class SettingsViewModel private constructor(
                 databaseEncryptionState =
                     current.databaseEncryptionState.copy(
                         operationStatus = DatabaseKeyOperationStatus.REKEYING_DATABASE,
-                        operationMessage = "Re-keying encrypted database with a fresh 256-bit key…",
+                        operationMessage = context.getString(R.string.settings_db_encryption_rekeying_progress),
                     ),
             )
         }
@@ -1276,7 +1294,7 @@ class SettingsViewModel private constructor(
                 runCatching { gateway.rekeyDatabase() }.getOrElse {
                     DatabaseEncryptionOperationOutcome(
                         success = false,
-                        message = "Encrypted database re-key failed unexpectedly.",
+                        message = context.getString(R.string.settings_db_encryption_rekey_failed_unexpected),
                     )
                 }
             val refreshed = runCatching { gateway.inspectStatus() }.getOrNull()
@@ -1301,16 +1319,16 @@ class SettingsViewModel private constructor(
 
     fun onSelectOtpClipboardAutoClearSeconds(seconds: Int) {
         val sanitized = OtpClipboardAutoClearPreferencesStore.normalizeDelaySeconds(seconds)
-        val label = OtpClipboardAutoClearPreferencesStore.formatDelayLabel(sanitized)
+        val label = OtpClipboardAutoClearPreferencesStore.formatDelayLabel(context, sanitized)
         _uiState.update {
             it.copy(
                 otpClipboardAutoClearSeconds = sanitized,
                 snackbarEvent =
                     newSnackbarEvent(
                         if (sanitized <= 0) {
-                            "OTP clipboard auto-clear disabled."
+                            context.getString(R.string.settings_status_otp_clipboard_disabled)
                         } else {
-                            "OTP clipboard auto-clear set to $label."
+                            context.getString(R.string.settings_status_otp_clipboard_set_format, label)
                         },
                     ),
             )
@@ -1327,9 +1345,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "SMS signatures enabled."
+                            context.getString(R.string.settings_status_sms_signatures_enabled)
                         } else {
-                            "SMS signatures disabled."
+                            context.getString(R.string.settings_status_sms_signatures_disabled)
                         },
                     ),
             )
@@ -1347,9 +1365,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (cleaned.isEmpty()) {
-                            "Global SMS signature cleared."
+                            context.getString(R.string.settings_status_global_signature_cleared)
                         } else {
-                            "Global SMS signature saved."
+                            context.getString(R.string.settings_status_global_signature_saved)
                         },
                     ),
             )
@@ -1372,15 +1390,16 @@ class SettingsViewModel private constructor(
                     current.perSimSignatures + (subscriptionId to cleaned)
                 }
             val simLabel =
-                current.activeSims.firstOrNull { it.subscriptionId == subscriptionId }?.chipLabel ?: "SIM"
+                current.activeSims.firstOrNull { it.subscriptionId == subscriptionId }?.chipLabel
+                    ?: context.getString(R.string.settings_status_sim_fallback_label)
             current.copy(
                 perSimSignatures = updatedMap,
                 snackbarEvent =
                     newSnackbarEvent(
                         if (cleaned.isEmpty()) {
-                            "$simLabel signature cleared."
+                            context.getString(R.string.settings_status_per_sim_signature_cleared_format, simLabel)
                         } else {
-                            "$simLabel signature saved."
+                            context.getString(R.string.settings_status_per_sim_signature_saved_format, simLabel)
                         },
                     ),
             )
@@ -1432,7 +1451,7 @@ class SettingsViewModel private constructor(
             onForegroundResume()
             return
         }
-        val message = "Retrying default SMS prompt."
+        val message = context.getString(R.string.settings_status_retrying_default_sms)
         _uiState.update {
             it.copy(
                 unlockPhase = UnlockChecklistPhase.SET_DEFAULT_SMS_ROLE,
@@ -1462,7 +1481,10 @@ class SettingsViewModel private constructor(
             it.copy(
                 leftSwipeAction = action,
                 leftSwipeOption = SwipeActionUiOption.fromCoreAction(action),
-                snackbarEvent = newSnackbarEvent("Left swipe set to ${action.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_left_swipe_set_format, action.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1476,7 +1498,10 @@ class SettingsViewModel private constructor(
             it.copy(
                 rightSwipeAction = action,
                 rightSwipeOption = SwipeActionUiOption.fromCoreAction(action),
-                snackbarEvent = newSnackbarEvent("Right swipe set to ${action.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_right_swipe_set_format, action.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1494,7 +1519,10 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 leftSwipeOption = option,
-                snackbarEvent = newSnackbarEvent("Left swipe set to ${option.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_left_swipe_set_format, option.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1511,7 +1539,10 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 rightSwipeOption = option,
-                snackbarEvent = newSnackbarEvent("Right swipe set to ${option.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_right_swipe_set_format, option.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1526,9 +1557,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "Lock-screen message previews hidden."
+                            context.getString(R.string.settings_status_lock_screen_previews_hidden)
                         } else {
-                            "Lock-screen message previews shown."
+                            context.getString(R.string.settings_status_lock_screen_previews_shown)
                         },
                     ),
             )
@@ -1542,7 +1573,10 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 chatFontSize = fontSize,
-                snackbarEvent = newSnackbarEvent("Chat text size set to ${fontSize.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_chat_text_size_set_format, fontSize.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1557,9 +1591,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "Simple characters conversion enabled for outgoing SMS."
+                            context.getString(R.string.settings_status_simple_chars_enabled)
                         } else {
-                            "Simple characters conversion disabled."
+                            context.getString(R.string.settings_status_simple_chars_disabled)
                         },
                     ),
             )
@@ -1576,9 +1610,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "iPhone SMS reactions shown as emoji."
+                            context.getString(R.string.settings_status_iphone_reactions_emoji)
                         } else {
-                            "iPhone SMS reactions shown as original text."
+                            context.getString(R.string.settings_status_iphone_reactions_original)
                         },
                     ),
             )
@@ -1595,9 +1629,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "Unanswered message nudges enabled."
+                            context.getString(R.string.settings_status_unanswered_nudges_enabled)
                         } else {
-                            "Unanswered message nudges disabled."
+                            context.getString(R.string.settings_status_unanswered_nudges_disabled)
                         },
                     ),
             )
@@ -1611,7 +1645,10 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 inboxPreviewLineDensity = density,
-                snackbarEvent = newSnackbarEvent("Inbox preview density set to ${density.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_inbox_preview_density_set_format, density.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1626,9 +1663,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "SMS delivery reports enabled."
+                            context.getString(R.string.settings_status_delivery_reports_enabled)
                         } else {
-                            "SMS delivery reports disabled."
+                            context.getString(R.string.settings_status_delivery_reports_disabled)
                         },
                     ),
             )
@@ -1646,9 +1683,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "Auto-download MMS enabled."
+                            context.getString(R.string.settings_status_mms_auto_download_enabled)
                         } else {
-                            "Auto-download MMS disabled."
+                            context.getString(R.string.settings_status_mms_auto_download_disabled)
                         },
                     ),
             )
@@ -1669,9 +1706,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "Auto-download MMS when roaming enabled."
+                            context.getString(R.string.settings_status_mms_roaming_enabled)
                         } else {
-                            "Auto-download MMS when roaming disabled."
+                            context.getString(R.string.settings_status_mms_roaming_disabled)
                         },
                     ),
             )
@@ -1688,9 +1725,9 @@ class SettingsViewModel private constructor(
                 snackbarEvent =
                     newSnackbarEvent(
                         if (enabled) {
-                            "Default multi-recipient send mode set to Group MMS."
+                            context.getString(R.string.settings_status_group_mms_default_enabled)
                         } else {
-                            "Default multi-recipient send mode set to Mass SMS."
+                            context.getString(R.string.settings_status_group_mms_default_disabled)
                         },
                     ),
             )
@@ -1708,7 +1745,10 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 defaultInboxTab = tab,
-                snackbarEvent = newSnackbarEvent("Default inbox tab set to ${tab.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_default_tab_set_format, tab.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1728,7 +1768,10 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 retentionPreferences = it.retentionPreferences.copy(otp = window),
-                snackbarEvent = newSnackbarEvent("OTP auto-delete set to ${window.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_otp_auto_delete_set_format, window.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1740,7 +1783,10 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 retentionPreferences = it.retentionPreferences.copy(promotions = window),
-                snackbarEvent = newSnackbarEvent("Promotions auto-delete set to ${window.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_promotions_auto_delete_set_format, window.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1752,7 +1798,10 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 retentionPreferences = it.retentionPreferences.copy(blocked = window),
-                snackbarEvent = newSnackbarEvent("Blocked messages auto-delete set to ${window.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_blocked_auto_delete_set_format, window.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1764,7 +1813,10 @@ class SettingsViewModel private constructor(
         _uiState.update {
             it.copy(
                 retentionPreferences = it.retentionPreferences.copy(spam = window),
-                snackbarEvent = newSnackbarEvent("Spam auto-delete set to ${window.label}."),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        context.getString(R.string.settings_status_spam_auto_delete_set_format, window.label),
+                    ),
             )
         }
         viewModelScope.launch {
@@ -1776,7 +1828,8 @@ class SettingsViewModel private constructor(
         retentionCleanupTrigger?.enqueueImmediateCleanup()
         _uiState.update {
             it.copy(
-                snackbarEvent = newSnackbarEvent("Retention cleanup scheduled. Expired messages will move to the 30-day Recycle Bin."),
+                snackbarEvent =
+                    newSnackbarEvent(context.getString(R.string.settings_status_retention_cleanup_scheduled)),
             )
         }
     }
@@ -1786,7 +1839,7 @@ class SettingsViewModel private constructor(
             scopedMoveRuleDao?.deleteRuleById(ruleId)
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
             _uiState.update {
-                it.copy(snackbarEvent = newSnackbarEvent("Saved move rule deleted."))
+                it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_move_rule_deleted)))
             }
         }
     }
@@ -1827,7 +1880,7 @@ class SettingsViewModel private constructor(
                                 rule
                             }
                         },
-                    snackbarEvent = newSnackbarEvent("Saved move rule updated."),
+                    snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_move_rule_updated)),
                 )
             }
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
@@ -1844,7 +1897,7 @@ class SettingsViewModel private constructor(
         val trimmed = keyword.trim()
         if (!KeywordSortingRulesStore.isValidKeyword(trimmed)) {
             _uiState.update {
-                it.copy(snackbarEvent = newSnackbarEvent("Keyword must be at least 2 characters."))
+                it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_keyword_min_length)))
             }
             return
         }
@@ -1889,9 +1942,9 @@ class SettingsViewModel private constructor(
                     snackbarEvent =
                         newSnackbarEvent(
                             if (isEditing) {
-                                "Keyword rule updated."
+                                context.getString(R.string.settings_status_keyword_rule_updated)
                             } else {
-                                "Keyword rule created."
+                                context.getString(R.string.settings_status_keyword_rule_created)
                             },
                         ),
                 )
@@ -1919,9 +1972,9 @@ class SettingsViewModel private constructor(
                     snackbarEvent =
                         newSnackbarEvent(
                             if (isEnabled) {
-                                "Keyword rule enabled."
+                                context.getString(R.string.settings_status_keyword_rule_enabled)
                             } else {
-                                "Keyword rule paused."
+                                context.getString(R.string.settings_status_keyword_rule_paused)
                             },
                         ),
                 )
@@ -1941,7 +1994,7 @@ class SettingsViewModel private constructor(
             _uiState.update {
                 it.copy(
                     savedKeywordRules = updated,
-                    snackbarEvent = newSnackbarEvent("Keyword rule deleted."),
+                    snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_keyword_rule_deleted)),
                 )
             }
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
@@ -1951,7 +2004,9 @@ class SettingsViewModel private constructor(
     fun onCreateCustomFolder(folderName: String) {
         val trimmed = folderName.trim()
         if (trimmed.isEmpty()) {
-            _uiState.update { it.copy(snackbarEvent = newSnackbarEvent("Enter a folder name before creating.")) }
+            _uiState.update {
+                it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_folder_name_empty)))
+            }
             return
         }
         val normalized = trimmed.lowercase(Locale.ROOT)
@@ -1961,7 +2016,12 @@ class SettingsViewModel private constructor(
             val duplicateInDao = customFolderDao?.getByNormalizedName(normalized) != null
             if (duplicateInState || duplicateInDao) {
                 _uiState.update {
-                    it.copy(snackbarEvent = newSnackbarEvent("A folder named \"$trimmed\" already exists."))
+                    it.copy(
+                        snackbarEvent =
+                            newSnackbarEvent(
+                                context.getString(R.string.settings_status_folder_duplicate_format, trimmed),
+                            ),
+                    )
                 }
                 return@launch
             }
@@ -1987,7 +2047,10 @@ class SettingsViewModel private constructor(
                 }
             }
             _uiState.update {
-                it.copy(snackbarEvent = newSnackbarEvent("Custom folder \"$trimmed\" created."))
+                it.copy(
+                    snackbarEvent =
+                        newSnackbarEvent(context.getString(R.string.settings_status_folder_created_format, trimmed)),
+                )
             }
         }
     }
@@ -1998,7 +2061,10 @@ class SettingsViewModel private constructor(
 
     fun onBatteryOptimizationSettingsUnavailable() {
         _uiState.update {
-            it.copy(snackbarEvent = newSnackbarEvent("Battery optimization settings are not available on this device."))
+            it.copy(
+                snackbarEvent =
+                    newSnackbarEvent(context.getString(R.string.settings_status_battery_settings_unavailable)),
+            )
         }
     }
 
@@ -2012,13 +2078,21 @@ class SettingsViewModel private constructor(
                 }
             val feedbackMessage =
                 when (result.error) {
-                    null -> "Quick reply added."
-                    CustomQuickReplyValidationError.EMPTY -> "Enter quick reply text before saving."
-                    CustomQuickReplyValidationError.DUPLICATE -> "This quick reply already exists."
+                    null -> context.getString(R.string.settings_status_quick_reply_added)
+                    CustomQuickReplyValidationError.EMPTY ->
+                        context.getString(R.string.settings_status_quick_reply_empty)
+                    CustomQuickReplyValidationError.DUPLICATE ->
+                        context.getString(R.string.settings_status_quick_reply_duplicate)
                     CustomQuickReplyValidationError.TOO_LONG ->
-                        "Quick reply must be ${CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH} characters or fewer."
+                        context.getString(
+                            R.string.settings_status_quick_reply_too_long_format,
+                            CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
+                        )
                     CustomQuickReplyValidationError.LIMIT_REACHED ->
-                        "You can save up to ${CustomQuickRepliesStore.MAX_TEMPLATES_COUNT} quick replies."
+                        context.getString(
+                            R.string.settings_status_quick_reply_limit_reached_format,
+                            CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
+                        )
                     CustomQuickReplyValidationError.INVALID_INDEX -> null
                 }
             _uiState.update { current ->
@@ -2043,13 +2117,21 @@ class SettingsViewModel private constructor(
                 }
             val feedbackMessage =
                 when (result.error) {
-                    null -> "Quick reply updated."
-                    CustomQuickReplyValidationError.EMPTY -> "Enter quick reply text before saving."
-                    CustomQuickReplyValidationError.DUPLICATE -> "This quick reply already exists."
+                    null -> context.getString(R.string.settings_status_quick_reply_updated)
+                    CustomQuickReplyValidationError.EMPTY ->
+                        context.getString(R.string.settings_status_quick_reply_empty)
+                    CustomQuickReplyValidationError.DUPLICATE ->
+                        context.getString(R.string.settings_status_quick_reply_duplicate)
                     CustomQuickReplyValidationError.TOO_LONG ->
-                        "Quick reply must be ${CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH} characters or fewer."
+                        context.getString(
+                            R.string.settings_status_quick_reply_too_long_format,
+                            CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH,
+                        )
                     CustomQuickReplyValidationError.LIMIT_REACHED ->
-                        "You can save up to ${CustomQuickRepliesStore.MAX_TEMPLATES_COUNT} quick replies."
+                        context.getString(
+                            R.string.settings_status_quick_reply_limit_reached_format,
+                            CustomQuickRepliesStore.MAX_TEMPLATES_COUNT,
+                        )
                     CustomQuickReplyValidationError.INVALID_INDEX -> null
                 }
             _uiState.update { current ->
@@ -2072,7 +2154,7 @@ class SettingsViewModel private constructor(
             _uiState.update {
                 it.copy(
                     quickReplyTemplates = updated,
-                    snackbarEvent = newSnackbarEvent("Quick reply deleted."),
+                    snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_quick_reply_deleted)),
                 )
             }
         }
@@ -2085,7 +2167,7 @@ class SettingsViewModel private constructor(
             _uiState.update {
                 it.copy(
                     quickReplyTemplates = defaults,
-                    snackbarEvent = newSnackbarEvent("Quick replies reset to defaults."),
+                    snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_quick_replies_reset)),
                 )
             }
         }
@@ -2107,7 +2189,7 @@ class SettingsViewModel private constructor(
             }
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
             _uiState.update {
-                it.copy(snackbarEvent = newSnackbarEvent("Custom folder deleted and associated rules cleaned up."))
+                it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_folder_deleted)))
             }
         }
     }
@@ -2142,7 +2224,10 @@ class SettingsViewModel private constructor(
             }
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
             _uiState.update {
-                it.copy(snackbarEvent = newSnackbarEvent("Custom folder renamed to $trimmed."))
+                it.copy(
+                    snackbarEvent =
+                        newSnackbarEvent(context.getString(R.string.settings_status_folder_renamed_format, trimmed)),
+                )
             }
         }
     }
@@ -2150,7 +2235,7 @@ class SettingsViewModel private constructor(
     fun onResortAllMessages() {
         backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
         _uiState.update {
-            it.copy(snackbarEvent = newSnackbarEvent("Re-sorting inbox messages offline."))
+            it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_resorting_inbox)))
         }
     }
 

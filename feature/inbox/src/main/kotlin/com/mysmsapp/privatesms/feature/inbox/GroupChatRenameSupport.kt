@@ -2,7 +2,7 @@ package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -152,10 +152,11 @@ internal fun GroupRenameDialog(
                         .testTag("group_rename_text_field"),
             )
             Spacer(modifier = Modifier.height(4.dp))
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 if (hasExistingOrDraft) {
                     TextButton(
@@ -167,31 +168,24 @@ internal fun GroupRenameDialog(
                     ) {
                         Text(stringResource(R.string.inbox_group_rename_clear_cta))
                     }
-                } else {
-                    Spacer(modifier = Modifier.weight(1f))
                 }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                TextButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("group_rename_cancel_button"),
                 ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("group_rename_cancel_button"),
-                    ) {
-                        Text(stringResource(R.string.inbox_group_rename_cancel_cta))
-                    }
-                    PrivateSmsPrimaryButton(
-                        onClick = { onSave(normalizeCustomGroupName(draftName)) },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("group_rename_save_button"),
-                    ) {
-                        Text(stringResource(R.string.inbox_group_rename_save_cta))
-                    }
+                    Text(stringResource(R.string.inbox_group_rename_cancel_cta))
+                }
+                PrivateSmsPrimaryButton(
+                    onClick = { onSave(normalizeCustomGroupName(draftName)) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("group_rename_save_button"),
+                ) {
+                    Text(stringResource(R.string.inbox_group_rename_save_cta))
                 }
             }
         }

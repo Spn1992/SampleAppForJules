@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -61,6 +62,7 @@ object OnboardingTestTags {
     const val CONTACTS_SKIP_BUTTON = "onboarding_contacts_skip_button"
     const val BACKUP_RESTORE_PRIMARY_BUTTON = "onboarding_backup_restore_primary_button"
     const val BACKUP_RESTORE_SKIP_BUTTON = "onboarding_backup_restore_skip_button"
+    const val SKIP_TO_INBOX_BUTTON = "onboarding_skip_to_inbox_button"
     const val EXPLANATION_STATUS = "onboarding_explanation_status"
 }
 
@@ -155,8 +157,11 @@ fun OnboardingRoute(
         onSkipNotificationsClick = viewModel::onSkipNotificationsClicked,
         onPrimaryContactsClick = viewModel::onPrimaryContactsActionClicked,
         onSkipContactsClick = viewModel::onSkipContactsClicked,
+        onBackFromContactsClick = viewModel::onBackFromContactsClicked,
         onPrimaryBackupRestoreClick = viewModel::onPrimaryBackupRestoreActionClicked,
         onSkipBackupRestoreClick = viewModel::onSkipBackupRestoreClicked,
+        onBackFromBackupRestoreClick = viewModel::onBackFromBackupRestoreClicked,
+        onSkipToInboxClick = viewModel::onSkipToInboxClicked,
         cloudBackupEnabled = cloudBackupEnabled || uiState.cloudBackupEnabled,
         modifier = modifier,
     )
@@ -177,8 +182,11 @@ fun OnboardingScreen(
     modifier: Modifier = Modifier,
     onPrimaryContactsClick: () -> Unit = {},
     onSkipContactsClick: () -> Unit = {},
+    onBackFromContactsClick: () -> Unit = {},
     onPrimaryBackupRestoreClick: () -> Unit = {},
     onSkipBackupRestoreClick: () -> Unit = {},
+    onBackFromBackupRestoreClick: () -> Unit = {},
+    onSkipToInboxClick: () -> Unit = {},
     cloudBackupEnabled: Boolean = uiState.cloudBackupEnabled,
 ) {
     when (uiState.step) {
@@ -197,11 +205,11 @@ fun OnboardingScreen(
         -> {
             RestrictedSettingsUnlockScreen(
                 appName = uiState.appName,
-                stepLabel = localizedStepLabel(uiState),
+                stepLabel = uiState.stepLabel.asString(),
                 phase = uiState.unlockChecklistPhase,
                 selectedOemSkin = uiState.selectedOemSkin,
                 isOemGuideExpanded = uiState.isOemGuideExpanded,
-                statusAnnouncement = uiState.statusAnnouncement,
+                statusAnnouncement = uiState.statusAnnouncement?.asString(),
                 onBackClick = onBackFromUnlockClick,
                 onOpenAppInfoClick = onOpenAppInfoClick,
                 onRetryRolePromptClick = onRetryRolePromptClick,
@@ -216,6 +224,8 @@ fun OnboardingScreen(
                 uiState = uiState,
                 onPrimaryClick = onPrimaryContactsClick,
                 onSkipClick = onSkipContactsClick,
+                onBackClick = onBackFromContactsClick,
+                onSkipToInboxClick = onSkipToInboxClick,
                 modifier = modifier,
             )
         }
@@ -226,6 +236,7 @@ fun OnboardingScreen(
                 cloudBackupEnabled = cloudBackupEnabled,
                 onPrimaryClick = onPrimaryBackupRestoreClick,
                 onSkipClick = onSkipBackupRestoreClick,
+                onBackClick = onBackFromBackupRestoreClick,
                 modifier = modifier,
             )
         }
@@ -235,6 +246,7 @@ fun OnboardingScreen(
                 uiState = uiState,
                 onPrimaryClick = onPrimaryNotificationsClick,
                 onSkipClick = onSkipNotificationsClick,
+                onSkipToInboxClick = onSkipToInboxClick,
                 modifier = modifier,
             )
         }
@@ -259,7 +271,7 @@ private fun RoleExplanationScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = localizedStepLabel(uiState),
+                stepLabel = uiState.stepLabel.asString(),
                 onBackClick = null,
             )
         },
@@ -319,7 +331,8 @@ private fun RoleExplanationScreen(
                 )
             }
 
-            if (!uiState.statusAnnouncement.isNullOrBlank()) {
+            val statusAnnouncementText = uiState.statusAnnouncement?.asString()
+            if (!statusAnnouncementText.isNullOrBlank()) {
                 Surface(
                     modifier =
                         Modifier
@@ -330,7 +343,7 @@ private fun RoleExplanationScreen(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                 ) {
                     Text(
-                        text = uiState.statusAnnouncement,
+                        text = statusAnnouncementText,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -366,16 +379,15 @@ private fun RoleExplanationScreen(
 }
 
 @Composable
-private fun localizedStepLabel(uiState: OnboardingUiState): String =
-    when (uiState.step) {
-        OnboardingStep.CONTACTS -> stringResource(R.string.onboarding_step_optional_contacts)
-        OnboardingStep.BACKUP_RESTORE -> stringResource(R.string.onboarding_step_optional_restore)
-        else ->
-            stringResource(
-                R.string.onboarding_step_label_format,
-                uiState.stepNumber,
-                uiState.totalSteps,
-            )
+fun OnboardingUiText.asString(): String =
+    when (this) {
+        is OnboardingUiText.Plain -> text
+        is OnboardingUiText.Resource ->
+            if (formatArgs.isEmpty()) {
+                stringResource(resId)
+            } else {
+                stringResource(resId, *formatArgs.toTypedArray())
+            }
     }
 
 @Composable
@@ -383,6 +395,7 @@ private fun NotificationsStepScreen(
     uiState: OnboardingUiState,
     onPrimaryClick: () -> Unit,
     onSkipClick: () -> Unit,
+    onSkipToInboxClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -390,7 +403,7 @@ private fun NotificationsStepScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = localizedStepLabel(uiState),
+                stepLabel = uiState.stepLabel.asString(),
                 onBackClick = null,
             )
         },
@@ -432,17 +445,24 @@ private fun NotificationsStepScreen(
                     }
 
                     if (uiState.requiresRuntimeNotificationPrompt) {
+                        OnboardingSecondaryActionsRow(
+                            skipLabel = stringResource(R.string.onboarding_skip_for_now_cta),
+                            skipTestTag = OnboardingTestTags.NOTIFICATIONS_SKIP_BUTTON,
+                            onSkipClick = onSkipClick,
+                            onSkipToInboxClick = onSkipToInboxClick,
+                        )
+                    } else {
                         TextButton(
-                            onClick = onSkipClick,
+                            onClick = onSkipToInboxClick,
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .testTag(OnboardingTestTags.NOTIFICATIONS_SKIP_BUTTON),
+                                    .testTag(OnboardingTestTags.SKIP_TO_INBOX_BUTTON),
                             shape = CircleShape,
                         ) {
                             Text(
-                                text = stringResource(R.string.onboarding_skip_for_now_cta),
+                                text = stringResource(R.string.onboarding_skip_to_inbox_cta),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -497,6 +517,8 @@ private fun ContactsStepScreen(
     uiState: OnboardingUiState,
     onPrimaryClick: () -> Unit,
     onSkipClick: () -> Unit,
+    onBackClick: () -> Unit,
+    onSkipToInboxClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -504,8 +526,8 @@ private fun ContactsStepScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = localizedStepLabel(uiState),
-                onBackClick = null,
+                stepLabel = uiState.stepLabel.asString(),
+                onBackClick = onBackClick,
             )
         },
         bottomBar = {
@@ -538,21 +560,12 @@ private fun ContactsStepScreen(
                         )
                     }
 
-                    TextButton(
-                        onClick = onSkipClick,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag(OnboardingTestTags.CONTACTS_SKIP_BUTTON),
-                        shape = CircleShape,
-                    ) {
-                        Text(
-                            text = stringResource(R.string.onboarding_skip_for_now_cta),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    OnboardingSecondaryActionsRow(
+                        skipLabel = stringResource(R.string.onboarding_skip_for_now_cta),
+                        skipTestTag = OnboardingTestTags.CONTACTS_SKIP_BUTTON,
+                        onSkipClick = onSkipClick,
+                        onSkipToInboxClick = onSkipToInboxClick,
+                    )
                 }
             }
         },
@@ -603,6 +616,7 @@ private fun BackupRestoreStepScreen(
     cloudBackupEnabled: Boolean,
     onPrimaryClick: () -> Unit,
     onSkipClick: () -> Unit,
+    onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -610,8 +624,8 @@ private fun BackupRestoreStepScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = localizedStepLabel(uiState),
-                onBackClick = null,
+                stepLabel = uiState.stepLabel.asString(),
+                onBackClick = onBackClick,
             )
         },
         bottomBar = {
@@ -654,7 +668,7 @@ private fun BackupRestoreStepScreen(
                         shape = CircleShape,
                     ) {
                         Text(
-                            text = stringResource(R.string.onboarding_skip_for_now_cta),
+                            text = stringResource(R.string.onboarding_backup_restore_skip_cta),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -707,6 +721,90 @@ private fun BackupRestoreStepScreen(
             }
 
             Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun OnboardingSecondaryActionsRow(
+    skipLabel: String,
+    skipTestTag: String,
+    onSkipClick: () -> Unit,
+    onSkipToInboxClick: () -> Unit,
+) {
+    val stackVertically = LocalDensity.current.fontScale >= 1.5f
+    if (stackVertically) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextButton(
+                onClick = onSkipClick,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(skipTestTag),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = skipLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            TextButton(
+                onClick = onSkipToInboxClick,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(OnboardingTestTags.SKIP_TO_INBOX_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = stringResource(R.string.onboarding_skip_to_inbox_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = onSkipClick,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag(skipTestTag),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = skipLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            TextButton(
+                onClick = onSkipToInboxClick,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag(OnboardingTestTags.SKIP_TO_INBOX_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = stringResource(R.string.onboarding_skip_to_inbox_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
     }
 }

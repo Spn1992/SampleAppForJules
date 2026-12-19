@@ -3,8 +3,6 @@ package com.mysmsapp.privatesms.core.database
 import android.content.Context
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
-import com.mysmsapp.privatesms.core.model.MessageProtocol
-import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.test.runTest
@@ -36,7 +34,7 @@ class ConversationNotificationPreferenceAndBatchQueryTest {
     }
 
     @Test
-    fun `conversation notification preference DAO supports CRUD, chunked lookup, muted queries, and clearAll`() =
+    fun `conversation notification preference DAO supports CRUD, chunked lookup, and clearAll`() =
         runTest {
             val dao = database.conversationNotificationPreferenceDao()
             val entities =
@@ -64,24 +62,15 @@ class ConversationNotificationPreferenceAndBatchQueryTest {
             val queried = dao.getByThreadKeys((1..520).map { "thread:$it" })
             assertEquals(520, queried.size)
 
-            val mutedBounded = dao.getMutedPreferences(limit = 20)
-            assertEquals(20, mutedBounded.size)
-            assertTrue(mutedBounded.all { it.isEffectivelyMuted() })
-
-            val customChannels = dao.getCustomChannelPreferences(limit = 10)
-            assertEquals(10, customChannels.size)
-            assertTrue(customChannels.all { it.customChannelId != null })
-
             dao.deleteByThreadKey("thread:5")
             assertNull(dao.getByThreadKey("thread:5"))
 
             dao.clearAll()
-            assertTrue(dao.getMutedPreferences(limit = 100).isEmpty())
             assertTrue(dao.getByThreadKeys(listOf("thread:1", "thread:10")).isEmpty())
         }
 
     @Test
-    fun `thread triage DAO paged and muted queries handle limits and filtering`() =
+    fun `thread triage DAO muted queries handle filtering`() =
         runTest {
             val dao = database.threadTriageStateDao()
             val rows =
@@ -97,41 +86,17 @@ class ConversationNotificationPreferenceAndBatchQueryTest {
             val muted = dao.getMutedStates()
             assertEquals(30, muted.size)
             assertTrue(muted.all { it.isMuted })
-
-            val page1 = dao.getPage(limit = 50, offset = 0)
-            val page2 = dao.getPage(limit = 50, offset = 50)
-            assertEquals(50, page1.size)
-            assertEquals(50, page2.size)
-            assertTrue(page1.map { it.threadKey }.intersect(page2.map { it.threadKey }.toSet()).isEmpty())
         }
 
     @Test
-    @Suppress("LongMethod")
     fun `bounded message query DAO and scoped move rule DAO support chunked and bounded queries`() =
         runTest {
-            val vaultDao = database.vaultTrashDao()
             val boundedDao = database.boundedMessageQueryDao()
             val summaryDao = database.inboxThreadSummaryDao()
             val ruleDao = database.scopedMoveRuleDao()
 
-            val summaries = mutableListOf<InboxThreadSummaryEntity>()
-            for (i in 1..25) {
-                vaultDao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = i.toLong(),
-                        address = "+9198200000$i",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = i.toLong(),
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        timestampMillis = 1_770_000_000_000L + i * 1_000L,
-                        isRead = false,
-                        displayTitle = "Contact $i",
-                        previewSummary = "Message $i",
-                        createdAtMillis = 1_770_000_000_000L,
-                        updatedAtMillis = 1_770_000_000_000L,
-                    ),
-                )
-                summaries +=
+            val summaries =
+                (1..25).map { i ->
                     InboxThreadSummaryEntity(
                         threadKey = "thread:$i",
                         threadId = i.toLong(),
@@ -150,21 +115,11 @@ class ConversationNotificationPreferenceAndBatchQueryTest {
                         updatedAtEpochMs = 1_770_000_000_000L + i * 1_000L,
                         customFolderName = null,
                     )
-            }
+                }
             summaryDao.upsertAll(summaries)
-
-            val boundedByThreads = boundedDao.getProviderBackedByThreadIdsChunked((1L..25L).toList())
-            assertEquals(25, boundedByThreads.size)
-
-            val boundedByAddress = boundedDao.getProviderBackedByAddressBounded("+91982000005", limit = 5)
-            assertEquals(1, boundedByAddress.size)
-            assertEquals(5L, boundedByAddress.single().threadId)
 
             val summariesPage = boundedDao.getInboxThreadSummariesPage(limit = 10)
             assertEquals(10, summariesPage.size)
-
-            val summariesByIds = boundedDao.getInboxThreadSummariesByThreadIds(listOf(1L, 2L, 3L))
-            assertEquals(3, summariesByIds.size)
 
             val rules =
                 (1..510).map { idx ->

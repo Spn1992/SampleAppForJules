@@ -91,7 +91,7 @@ class SchedulerViewModel
                     lastFailedAction = { streamRetryTrigger.value += 1 }
                     errorMessageState.value =
                         SchedulerErrorBannerState(
-                            fallbackMessage = "Unable to load scheduled messages. Tap Retry to try again.",
+                            fallbackMessage = appContext.getString(R.string.scheduler_error_load),
                             messageRes = R.string.scheduler_error_load,
                         )
                     emit(emptyList())
@@ -162,7 +162,6 @@ class SchedulerViewModel
             simRefreshTrigger.value += 1
             contactsRefreshTrigger.value += 1
             runAction(
-                fallbackError = "Unable to refresh scheduled messages.",
                 errorMessageRes = R.string.scheduler_error_refresh,
                 retry = { onForegroundResume() },
             ) {
@@ -172,7 +171,6 @@ class SchedulerViewModel
 
         fun onRetryFailedParts(scheduleUuid: String) {
             runAction(
-                fallbackError = "Unable to retry failed SMS parts.",
                 errorMessageRes = R.string.scheduler_error_retry_parts,
                 retry = { onRetryFailedParts(scheduleUuid) },
             ) {
@@ -182,14 +180,13 @@ class SchedulerViewModel
 
         fun onCancelScheduledMessage(scheduleUuid: String) {
             runAction(
-                fallbackError = "Unable to cancel scheduled SMS.",
                 errorMessageRes = R.string.scheduler_error_cancel,
                 retry = { onCancelScheduledMessage(scheduleUuid) },
             ) {
                 radioDispatcher.cancelScheduledMessage(scheduleUuid)
                 transientStatusMessage.value =
                     SchedulerStatusBannerState(
-                        fallbackMessage = "Scheduled SMS cancelled.",
+                        fallbackMessage = appContext.getString(R.string.scheduler_status_cancelled),
                         statusDisplay = SchedulerStatusMessage.Cancelled,
                     )
             }
@@ -208,7 +205,7 @@ class SchedulerViewModel
             if (scheduledForEpochMillis <= nowEpochMillis) {
                 transientStatusMessage.value =
                     SchedulerStatusBannerState(
-                        fallbackMessage = "Choose a future date and time.",
+                        fallbackMessage = appContext.getString(R.string.scheduler_status_choose_future_time),
                         statusDisplay = SchedulerStatusMessage.ChooseFutureTime,
                     )
                 return
@@ -244,14 +241,15 @@ class SchedulerViewModel
                             val formattedTime = TelephonyTimeFormatters.formatDateTime(scheduledForEpochMillis)
                             transientStatusMessage.value =
                                 SchedulerStatusBannerState(
-                                    fallbackMessage = "Updated scheduled SMS for $formattedTime.",
+                                    fallbackMessage =
+                                        appContext.getString(R.string.scheduler_status_updated_format, formattedTime),
                                     statusDisplay = SchedulerStatusMessage.UpdatedFor(formattedTime),
                                 )
                         } else {
                             lastFailedAction = retryAction
                             errorMessageState.value =
                                 SchedulerErrorBannerState(
-                                    fallbackMessage = "Unable to update scheduled SMS.",
+                                    fallbackMessage = appContext.getString(R.string.scheduler_error_update),
                                     messageRes = R.string.scheduler_error_update,
                                 )
                         }
@@ -260,7 +258,7 @@ class SchedulerViewModel
                         lastFailedAction = retryAction
                         errorMessageState.value =
                             SchedulerErrorBannerState(
-                                fallbackMessage = "Unable to update scheduled SMS.",
+                                fallbackMessage = appContext.getString(R.string.scheduler_error_update),
                                 messageRes = R.string.scheduler_error_update,
                             )
                     }
@@ -319,7 +317,6 @@ class SchedulerViewModel
         }
 
         private fun runAction(
-            fallbackError: String,
             @StringRes errorMessageRes: Int,
             retry: () -> Unit,
             block: suspend () -> Unit,
@@ -334,7 +331,7 @@ class SchedulerViewModel
                         lastFailedAction = retry
                         errorMessageState.value =
                             SchedulerErrorBannerState(
-                                fallbackMessage = fallbackError,
+                                fallbackMessage = appContext.getString(errorMessageRes),
                                 messageRes = errorMessageRes,
                             )
                     }
@@ -452,10 +449,19 @@ private fun buildSchedulerUiState(
                     }
                 val timingLabel =
                     when (timingDisplay) {
-                        is ScheduledTimingDisplay.Sending -> "$formattedTime · Sending now"
-                        is ScheduledTimingDisplay.ApproximateWindow -> "$formattedTime · Approximate window (±10 min)"
-                        is ScheduledTimingDisplay.ExactTime -> "$formattedTime · Exact time"
-                        is ScheduledTimingDisplay.Sent -> "$formattedTime · Sent"
+                        is ScheduledTimingDisplay.Sending ->
+                            resources.getString(R.string.scheduler_timing_sending_format, formattedTime)
+                        is ScheduledTimingDisplay.ApproximateWindow ->
+                            resources.getString(R.string.scheduler_timing_approximate_format, formattedTime)
+                        is ScheduledTimingDisplay.ExactTime ->
+                            resources.getString(R.string.scheduler_timing_exact_format, formattedTime)
+                        is ScheduledTimingDisplay.Sent ->
+                            resources.getQuantityString(
+                                R.plurals.scheduler_sent_sms_parts,
+                                timingDisplay.totalParts,
+                                formattedTime,
+                                timingDisplay.totalParts,
+                            )
                     }
                 scheduled +=
                     ScheduledQueueItemUiModel(

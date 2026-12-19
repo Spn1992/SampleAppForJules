@@ -10,6 +10,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -101,7 +102,10 @@ class WaveAm2OnboardingBackupRestoreTest {
 
             vm.onSkipNotificationsClicked()
             assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
-            assertEquals("Optional · Restore", vm.uiState.value.stepLabel)
+            assertEquals(
+                OnboardingUiText.Resource(R.string.onboarding_step_optional_label_format, listOf(3, 3)),
+                vm.uiState.value.stepLabel,
+            )
             assertFalse(store.isOnboardingCompletedSync())
             assertEquals(0, sorter.startSortCount)
 
@@ -158,6 +162,7 @@ class WaveAm2OnboardingBackupRestoreTest {
     fun `backupRestoreStep_offlineHidesGoogleDriveCopy_andWiresPrimaryAndSkipButtons`() {
         var restoreClicked = 0
         var skipClicked = 0
+        var backClicked = 0
         val source = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 2)
 
         composeRule.activityRule.scenario.onActivity { it.actionBar?.hide() }
@@ -180,12 +185,14 @@ class WaveAm2OnboardingBackupRestoreTest {
                     onSkipNotificationsClick = {},
                     onPrimaryBackupRestoreClick = { restoreClicked++ },
                     onSkipBackupRestoreClick = { skipClicked++ },
+                    onBackFromBackupRestoreClick = { backClicked++ },
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Optional · Restore").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 4 · Optional").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Go back").assertIsDisplayed()
         composeRule.onNodeWithText("Encrypted .psmsbak archives").assertIsDisplayed()
         composeRule.onNodeWithText("SMS Backup & Restore .xml import").assertIsDisplayed()
         composeRule.onNodeWithText("Google Drive encrypted restore").assertDoesNotExist()
@@ -203,8 +210,10 @@ class WaveAm2OnboardingBackupRestoreTest {
 
         composeRule.onNodeWithTag(OnboardingTestTags.BACKUP_RESTORE_PRIMARY_BUTTON).performClick()
         composeRule.onNodeWithTag(OnboardingTestTags.BACKUP_RESTORE_SKIP_BUTTON).performClick()
+        composeRule.onNodeWithContentDescription("Go back").performClick()
         assertEquals(1, restoreClicked)
         assertEquals(1, skipClicked)
+        assertEquals(1, backClicked)
     }
 
     @Test
@@ -234,7 +243,7 @@ class WaveAm2OnboardingBackupRestoreTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("Optional · Restore").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 4 · Optional").assertIsDisplayed()
         composeRule.onNodeWithText("Encrypted .psmsbak archives").assertIsDisplayed()
         composeRule.onNodeWithText("SMS Backup & Restore .xml import").assertIsDisplayed()
         composeRule.onNodeWithText("Google Drive encrypted restore").assertIsDisplayed()

@@ -34,6 +34,11 @@ internal class PrefetchedSidecarBlobSource(
         return normalized in filesBySha || delegate.blobExists(normalized)
     }
 
+    override suspend fun blobExistsSuspend(sha256Hex: String): Boolean {
+        val normalized = sha256Hex.lowercase()
+        return normalized in filesBySha || delegate.blobExistsSuspend(normalized)
+    }
+
     override fun openBlobInputStream(sha256Hex: String): InputStream {
         val normalized = sha256Hex.lowercase()
         val cached = filesBySha[normalized]
@@ -41,6 +46,15 @@ internal class PrefetchedSidecarBlobSource(
             return FileInputStream(cached)
         }
         return delegate.openBlobInputStream(normalized)
+    }
+
+    override suspend fun openBlobInputStreamSuspend(sha256Hex: String): InputStream {
+        val normalized = sha256Hex.lowercase()
+        val cached = filesBySha[normalized]
+        if (cached != null && cached.isFile) {
+            return FileInputStream(cached)
+        }
+        return delegate.openBlobInputStreamSuspend(normalized)
     }
 
     override fun close() {
@@ -56,13 +70,15 @@ internal suspend fun prefetchSidecarBlobs(
     maxConcurrentDownloads: Int = DEFAULT_MAX_CONCURRENT_BLOB_DOWNLOADS,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ): PrefetchedSidecarBlobSource {
-    val shasToFetch =
-        requestedShas
-            .asSequence()
-            .map { it.trim().lowercase() }
-            .filter { it.isNotEmpty() && it in blobTable && blobSource.blobExists(it) }
-            .distinct()
-            .toList()
+    val seen = LinkedHashSet<String>()
+    val shasToFetch = ArrayList<String>()
+    for (rawSha in requestedShas) {
+        val normalized = rawSha.trim().lowercase()
+        val shouldCheck = normalized.isNotEmpty() && normalized in blobTable && seen.add(normalized)
+        if (shouldCheck && blobSource.blobExistsSuspend(normalized)) {
+            shasToFetch.add(normalized)
+        }
+    }
     val tempDir = Files.createTempDirectory("psms-blob-prefetch-").toFile()
     if (shasToFetch.isEmpty()) {
         return PrefetchedSidecarBlobSource(tempDir, emptyMap(), blobSource)

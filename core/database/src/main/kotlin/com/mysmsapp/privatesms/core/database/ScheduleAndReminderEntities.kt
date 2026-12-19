@@ -109,6 +109,10 @@ data class PendingActiveReminderSchedule(
     tableName = "scheduled_messages",
     indices = [
         Index(value = ["state", "scheduled_for_epoch_millis"], name = "idx_sched_state_time"),
+        Index(
+            value = ["state", "conversation_id", "scheduled_for_epoch_millis"],
+            name = "idx_sched_state_conv_time",
+        ),
     ],
 )
 data class ScheduledMessageEntity(
@@ -256,22 +260,6 @@ interface ReminderScheduleDao {
 
     @Query("DELETE FROM reminder_schedules WHERE reminder_id = :reminderId")
     suspend fun deleteSchedulesForReminder(reminderId: String)
-
-    @Query(
-        """
-        UPDATE reminder_schedules
-        SET snoozed_until_millis = :snoozedUntilMillis,
-            fired_at_epoch_millis = NULL,
-            fired_in_direct_boot = 0,
-            updated_at_epoch_millis = :updatedAtEpochMillis
-        WHERE schedule_id = :scheduleId
-        """,
-    )
-    suspend fun snoozeSchedule(
-        scheduleId: String,
-        snoozedUntilMillis: Long,
-        updatedAtEpochMillis: Long,
-    ): Int
 
     @Query(
         """
@@ -502,23 +490,7 @@ interface ScheduledMessageLedgerDao {
     suspend fun upsertMessage(message: ScheduledMessageEntity)
 
     @Upsert
-    suspend fun upsertMessages(messages: List<ScheduledMessageEntity>)
-
-    @Upsert
     suspend fun upsertParts(parts: List<ScheduledMessagePartEntity>)
-
-    @Transaction
-    suspend fun upsertScheduledMessagesWithPartsBatch(
-        messages: List<ScheduledMessageEntity>,
-        parts: List<ScheduledMessagePartEntity>,
-    ) {
-        if (messages.isNotEmpty()) {
-            upsertMessages(messages)
-        }
-        if (parts.isNotEmpty()) {
-            upsertParts(parts)
-        }
-    }
 
     @Query("DELETE FROM scheduled_message_parts WHERE schedule_uuid = :scheduleUuid")
     suspend fun deletePartsForMessage(scheduleUuid: String)
@@ -555,6 +527,35 @@ interface ScheduledMessageLedgerDao {
         """,
     )
     fun observeWithPartsByStates(states: List<String>): Flow<List<ScheduledMessageWithParts>>
+
+    @Query(
+        """
+        SELECT * FROM (
+            SELECT * FROM scheduled_messages
+            WHERE state = :state
+              AND conversation_id = :conversationId
+            UNION ALL
+            SELECT * FROM scheduled_messages
+            WHERE state = :state
+              AND conversation_id <= 0
+              AND conversation_id != :conversationId
+        )
+        ORDER BY scheduled_for_epoch_millis ASC
+        """,
+    )
+    fun observeScheduledMessagesForConversation(
+        state: String,
+        conversationId: Long,
+    ): Flow<List<ScheduledMessageEntity>>
+
+    @Query(
+        """
+        SELECT * FROM scheduled_messages
+        WHERE state = :state
+        ORDER BY scheduled_for_epoch_millis ASC
+        """,
+    )
+    fun observeScheduledMessagesByState(state: String): Flow<List<ScheduledMessageEntity>>
 
     @Transaction
     @Query("SELECT * FROM scheduled_messages ORDER BY scheduled_for_epoch_millis ASC")

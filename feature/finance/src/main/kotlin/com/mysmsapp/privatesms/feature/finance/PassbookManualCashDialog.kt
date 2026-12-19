@@ -369,7 +369,7 @@ internal fun PassbookManualCashEditorSheet(
 }
 
 @Composable
-private fun ManualCashDateSelectorField(
+internal fun ManualCashDateSelectorField(
     selectedEpochMillis: Long,
     onOpenDatePicker: () -> Unit,
 ) {
@@ -396,12 +396,16 @@ private fun ManualCashDateSelectorField(
                     .semantics { contentDescription = dateButtonCd }
                     .testTag(PassbookManualCashTestTags.DATE_PICKER_BUTTON),
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(end = 8.dp),
+                ) {
                     Icon(
                         imageVector = Icons.Outlined.CalendarToday,
                         contentDescription = null,

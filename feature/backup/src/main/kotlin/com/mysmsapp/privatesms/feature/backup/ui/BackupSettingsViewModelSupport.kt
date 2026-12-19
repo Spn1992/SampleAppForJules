@@ -17,6 +17,7 @@ data class BackupSettingsViewModelOptions(
     val clockEpochMs: () -> Long = { System.currentTimeMillis() },
     val isDriveSupportedOverride: Boolean? = null,
     val ioDispatcher: CoroutineDispatcher? = null,
+    val requireRestorePreview: Boolean = false,
 )
 
 internal fun buildInitialBackupSettingsUiState(

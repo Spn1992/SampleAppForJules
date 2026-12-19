@@ -1,10 +1,38 @@
 package com.mysmsapp.privatesms.feature.onboarding
 
+import android.content.Context
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
+
+/**
+ * Locale-aware UI text model for `:feature:onboarding` so ViewModels and state models
+ * emit typed string resources instead of hardcoded English strings.
+ */
+sealed interface OnboardingUiText {
+    data class Resource(
+        @StringRes val resId: Int,
+        val formatArgs: List<Any> = emptyList(),
+    ) : OnboardingUiText
+
+    data class Plain(
+        val text: String,
+    ) : OnboardingUiText
+
+    fun resolve(context: Context): String =
+        when (this) {
+            is Plain -> text
+            is Resource ->
+                if (formatArgs.isEmpty()) {
+                    context.getString(resId)
+                } else {
+                    context.getString(resId, *formatArgs.toTypedArray())
+                }
+        }
+}
 
 /**
  * Explicit onboarding state machine states (`Requirement 2`):
@@ -33,16 +61,34 @@ data class OnboardingUiState(
     val requiresRuntimeNotificationPrompt: Boolean = false,
     val hasTriggeredInitialRolePrompt: Boolean = false,
     val awaitingReturnFromAppInfo: Boolean = false,
-    val statusAnnouncement: String? = null,
+    val statusAnnouncement: OnboardingUiText? = null,
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
     val cloudBackupEnabled: Boolean = false,
+    val includesContactsStep: Boolean = !isContactsGranted,
 ) {
+    val hasContactsStep: Boolean
+        get() = includesContactsStep || step == OnboardingStep.CONTACTS
+
     val totalSteps: Int
-        get() = if (installSource.isRestrictedSettingsGuarded) GUARDED_TOTAL_STEPS else STANDARD_TOTAL_STEPS
+        get() {
+            val baseSteps =
+                if (installSource.isRestrictedSettingsGuarded) {
+                    GUARDED_BASE_STEPS
+                } else {
+                    STANDARD_BASE_STEPS
+                }
+            return baseSteps + if (hasContactsStep) 1 else 0
+        }
 
     val stepNumber: Int
-        get() =
-            when (step) {
+        get() {
+            val notificationsStep =
+                if (installSource.isRestrictedSettingsGuarded) {
+                    THIRD_STEP
+                } else {
+                    SECOND_STEP
+                }
+            return when (step) {
                 OnboardingStep.EXPLANATION,
                 OnboardingStep.ROLE_TRIGGER,
                 -> FIRST_STEP
@@ -51,19 +97,28 @@ data class OnboardingUiState(
                 OnboardingStep.FINAL_GRANT,
                 -> SECOND_STEP
 
-                OnboardingStep.NOTIFICATIONS,
-                OnboardingStep.CONTACTS,
+                OnboardingStep.NOTIFICATIONS -> notificationsStep
+
+                OnboardingStep.CONTACTS -> notificationsStep + 1
+
                 OnboardingStep.BACKUP_RESTORE,
                 OnboardingStep.COMPLETED,
                 -> totalSteps
             }
+        }
 
-    val stepLabel: String
+    val stepLabel: OnboardingUiText
         get() =
             when (step) {
-                OnboardingStep.CONTACTS -> "Optional · Contacts"
-                OnboardingStep.BACKUP_RESTORE -> "Optional · Restore"
-                else -> "Step $stepNumber of $totalSteps"
+                OnboardingStep.CONTACTS,
+                OnboardingStep.BACKUP_RESTORE,
+                ->
+                    OnboardingUiText.Resource(
+                        R.string.onboarding_step_optional_label_format,
+                        listOf(stepNumber, totalSteps),
+                    )
+
+                else -> OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(stepNumber, totalSteps))
             }
 
     val unlockChecklistPhase: UnlockChecklistPhase
@@ -76,8 +131,9 @@ data class OnboardingUiState(
     private companion object {
         const val FIRST_STEP = 1
         const val SECOND_STEP = 2
-        const val STANDARD_TOTAL_STEPS = 2
-        const val GUARDED_TOTAL_STEPS = 3
+        const val THIRD_STEP = 3
+        const val STANDARD_BASE_STEPS = 3
+        const val GUARDED_BASE_STEPS = 4
     }
 }
 

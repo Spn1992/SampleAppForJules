@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.custody.CellularRoamingChecker
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMessagePostPersistenceCoordinator
 import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPersistenceHandler
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
@@ -250,8 +251,12 @@ class MmsAutoDownloadAndRoamingGatingTest {
                         object : MobileDataAvailabilityChecker {
                             override fun isMobileDataAvailable(): Boolean = true
                         },
-                    notificationDispatcher = NoOpNotificationDispatcher,
-                    backgroundInboxSorter = NoOpBackgroundInboxSorter,
+                    postPersistenceCoordinator =
+                        InboundMessagePostPersistenceCoordinator(
+                            context = context,
+                            notificationDispatcher = NoOpNotificationDispatcher,
+                            backgroundInboxSorter = NoOpBackgroundInboxSorter,
+                        ),
                 )
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
             val receiver =

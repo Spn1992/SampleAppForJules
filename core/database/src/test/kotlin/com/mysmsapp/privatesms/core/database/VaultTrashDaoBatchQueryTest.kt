@@ -161,6 +161,73 @@ class VaultTrashDaoBatchQueryTest {
             assertEquals(3, expected.totalHiddenCount)
         }
 
+    @Test
+    fun findExistingProviderMessageIds_handlesEmptyProtocolIsolationMixedMatchesAndOver500Ids() =
+        runTest {
+            assertTrue(dao.findExistingProviderMessageIds(MessageProtocol.SMS, emptyList()).isEmpty())
+            assertTrue(dao.findExistingProviderMessageIds(MessageProtocol.MMS, emptyList()).isEmpty())
+
+            // Seed >500 SMS rows (1..520) and overlapping + distinct MMS rows (1..10, 901..905)
+            val smsProviderIds =
+                (1L..520L).map { pid ->
+                    dao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = pid,
+                            address = "+919800000001",
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = pid,
+                            storageState = MessageStorageState.PROVIDER_BACKED,
+                            timestampMillis = 1_750_000_000_000L + pid,
+                            isRead = true,
+                            displayTitle = "SMS $pid",
+                            previewSummary = "SMS body $pid",
+                            createdAtMillis = 1_750_000_000_000L + pid,
+                            updatedAtMillis = 1_750_000_000_000L + pid,
+                        ),
+                    )
+                    pid
+                }
+            val mmsProviderIds = (1L..10L).toList() + (901L..905L).toList()
+            for (pid in mmsProviderIds) {
+                dao.insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = 20_000L + pid,
+                        address = "+919800000002",
+                        protocol = MessageProtocol.MMS,
+                        providerMessageId = pid,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = 1_750_100_000_000L + pid,
+                        isRead = true,
+                        displayTitle = "MMS $pid",
+                        previewSummary = "MMS body $pid",
+                        createdAtMillis = 1_750_100_000_000L + pid,
+                        updatedAtMillis = 1_750_100_000_000L + pid,
+                    ),
+                )
+            }
+            // Seed a hidden row with null providerMessageId to verify it never interferes
+            seedArchivedSms(999)
+
+            // Protocol isolation: MMS-only IDs must not match SMS queries, and SMS-only IDs must not match MMS queries
+            assertTrue(dao.findExistingProviderMessageIds(MessageProtocol.SMS, listOf(901L, 905L, 999L)).isEmpty())
+            assertTrue(dao.findExistingProviderMessageIds(MessageProtocol.MMS, listOf(11L, 250L, 520L)).isEmpty())
+
+            // Mixed matches with duplicate input IDs
+            val mmsMatches =
+                dao.findExistingProviderMessageIds(
+                    protocol = MessageProtocol.MMS,
+                    providerMessageIds = listOf(1L, 1L, 10L, 11L, 901L, 999L),
+                )
+            assertEquals(setOf(1L, 10L, 901L), mmsMatches.toSet())
+            assertEquals(3, mmsMatches.size)
+
+            // Over 500 IDs (chunked query) with missing and duplicate IDs mixed in
+            val smsQueryIds = smsProviderIds + listOf(521L, 522L, 1L, 250L, 520L)
+            val smsMatches = dao.findExistingProviderMessageIds(MessageProtocol.SMS, smsQueryIds)
+            assertEquals(520, smsMatches.size)
+            assertEquals(smsProviderIds.toSet(), smsMatches.toSet())
+        }
+
     private suspend fun seedArchivedSms(index: Int): Long {
         val metaId =
             dao.insertMessageMeta(

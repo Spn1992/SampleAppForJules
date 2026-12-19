@@ -538,17 +538,11 @@ internal fun MessageReactionChipsRow(
                     if (group.includesSelf) colors.primaryContainer else colors.surfaceContainerHigh
                 val contentColor =
                     if (group.includesSelf) colors.onPrimaryContainer else colors.onSurface
-                Surface(
-                    color = containerColor,
-                    shape = CircleShape,
-                    border =
-                        BorderStroke(
-                            width = 1.dp,
-                            color = if (group.includesSelf) colors.primary else extended.controlBorder,
-                        ),
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier =
                         Modifier
-                            .sizeIn(minWidth = 36.dp, minHeight = 28.dp)
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .semantics(mergeDescendants = true) {
                                 contentDescription = chipDescription
                             }.clickable(
@@ -556,21 +550,32 @@ internal fun MessageReactionChipsRow(
                                 onClick = onReactionClick,
                             ).testTag("reaction_chip_${messageId}_${group.emoji}"),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        color = containerColor,
+                        shape = CircleShape,
+                        border =
+                            BorderStroke(
+                                width = 1.dp,
+                                color = if (group.includesSelf) colors.primary else extended.controlBorder,
+                            ),
+                        modifier = Modifier.sizeIn(minWidth = 36.dp, minHeight = 28.dp),
                     ) {
-                        Text(
-                            text = group.emoji,
-                            fontSize = 14.sp,
-                        )
-                        if (group.count > 1) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             Text(
-                                text = group.count.toString(),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = contentColor,
+                                text = group.emoji,
+                                fontSize = 14.sp,
                             )
+                            if (group.count > 1) {
+                                Text(
+                                    text = group.count.toString(),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = contentColor,
+                                )
+                            }
                         }
                     }
                 }
