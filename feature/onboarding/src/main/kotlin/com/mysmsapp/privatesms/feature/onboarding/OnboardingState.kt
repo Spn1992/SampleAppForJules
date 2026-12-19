@@ -64,13 +64,31 @@ data class OnboardingUiState(
     val statusAnnouncement: OnboardingUiText? = null,
     val sortingState: InboxSortingState = InboxSortingState.BlockedUntilOnboardingComplete,
     val cloudBackupEnabled: Boolean = false,
+    val includesContactsStep: Boolean = !isContactsGranted,
 ) {
+    val hasContactsStep: Boolean
+        get() = includesContactsStep || step == OnboardingStep.CONTACTS
+
     val totalSteps: Int
-        get() = if (installSource.isRestrictedSettingsGuarded) GUARDED_TOTAL_STEPS else STANDARD_TOTAL_STEPS
+        get() {
+            val baseSteps =
+                if (installSource.isRestrictedSettingsGuarded) {
+                    GUARDED_BASE_STEPS
+                } else {
+                    STANDARD_BASE_STEPS
+                }
+            return baseSteps + if (hasContactsStep) 1 else 0
+        }
 
     val stepNumber: Int
-        get() =
-            when (step) {
+        get() {
+            val notificationsStep =
+                if (installSource.isRestrictedSettingsGuarded) {
+                    THIRD_STEP
+                } else {
+                    SECOND_STEP
+                }
+            return when (step) {
                 OnboardingStep.EXPLANATION,
                 OnboardingStep.ROLE_TRIGGER,
                 -> FIRST_STEP
@@ -79,18 +97,27 @@ data class OnboardingUiState(
                 OnboardingStep.FINAL_GRANT,
                 -> SECOND_STEP
 
-                OnboardingStep.NOTIFICATIONS,
-                OnboardingStep.CONTACTS,
+                OnboardingStep.NOTIFICATIONS -> notificationsStep
+
+                OnboardingStep.CONTACTS -> notificationsStep + 1
+
                 OnboardingStep.BACKUP_RESTORE,
                 OnboardingStep.COMPLETED,
                 -> totalSteps
             }
+        }
 
     val stepLabel: OnboardingUiText
         get() =
             when (step) {
-                OnboardingStep.CONTACTS -> OnboardingUiText.Resource(R.string.onboarding_step_optional_contacts)
-                OnboardingStep.BACKUP_RESTORE -> OnboardingUiText.Resource(R.string.onboarding_step_optional_restore)
+                OnboardingStep.CONTACTS,
+                OnboardingStep.BACKUP_RESTORE,
+                ->
+                    OnboardingUiText.Resource(
+                        R.string.onboarding_step_optional_label_format,
+                        listOf(stepNumber, totalSteps),
+                    )
+
                 else -> OnboardingUiText.Resource(R.string.onboarding_step_label_format, listOf(stepNumber, totalSteps))
             }
 
@@ -104,8 +131,9 @@ data class OnboardingUiState(
     private companion object {
         const val FIRST_STEP = 1
         const val SECOND_STEP = 2
-        const val STANDARD_TOTAL_STEPS = 2
-        const val GUARDED_TOTAL_STEPS = 3
+        const val THIRD_STEP = 3
+        const val STANDARD_BASE_STEPS = 3
+        const val GUARDED_BASE_STEPS = 4
     }
 }
 

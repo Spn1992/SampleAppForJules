@@ -87,6 +87,7 @@ class OnboardingViewModel private constructor(
                 isSmsRoleHeld = initialRoleHeld,
                 isNotificationsGranted = initialNotifGranted,
                 isContactsGranted = initialContactsGranted,
+                includesContactsStep = contactsResolver != null && !initialContactsGranted,
                 requiresRuntimeNotificationPrompt =
                     smsRoleController.sdkInt >= Build.VERSION_CODES.TIRAMISU && !initialNotifGranted,
                 sortingState = backgroundInboxSorter.sortingState.value,
@@ -349,12 +350,43 @@ class OnboardingViewModel private constructor(
         advanceToBackupRestoreStep(refreshContactTitles = false)
     }
 
+    fun onBackFromContactsClicked() {
+        _uiState.update {
+            it.copy(
+                step = OnboardingStep.NOTIFICATIONS,
+                statusAnnouncement = null,
+            )
+        }
+    }
+
     fun onPrimaryBackupRestoreActionClicked() {
         _effects.trySend(OnboardingEffect.OpenBackupRestore)
     }
 
     fun onSkipBackupRestoreClicked() {
         completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefreshContactTitlesOnCompletion)
+    }
+
+    fun onBackFromBackupRestoreClicked() {
+        val current = _uiState.value
+        val previousStep =
+            if (current.includesContactsStep && !current.isContactsGranted) {
+                OnboardingStep.CONTACTS
+            } else {
+                OnboardingStep.NOTIFICATIONS
+            }
+        _uiState.update {
+            it.copy(
+                step = previousStep,
+                statusAnnouncement = null,
+            )
+        }
+    }
+
+    fun onSkipToInboxClicked() {
+        val shouldRefresh =
+            shouldRefreshContactTitlesOnCompletion || (contactsResolver?.hasReadContactsPermission() == true)
+        completeOnboardingAndStartInboxSorting(refreshContactTitles = shouldRefresh)
     }
 
     fun onBackupRestoreCompleted() {
