@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -30,7 +29,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,6 +55,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -157,15 +157,15 @@ internal fun PassbookBudgetHeroStrip(
                         color = budgetProgressIndicatorColor(overallProgress.alertLevel),
                     )
                 }
-                LinearProgressIndicator(
+                AccessibleProgressIndicator(
+                    contentDescription = progressCd,
+                    variant = AccessibleProgressIndicatorVariant.Linear,
                     progress = { overallProgress.utilizationRatio.coerceIn(0f, 1f) },
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(CircleShape),
+                            .height(8.dp),
                     color = budgetProgressIndicatorColor(overallProgress.alertLevel),
-                    trackColor = MaterialTheme.colorScheme.outline,
                 )
                 Text(
                     text = statusLabel,
@@ -387,15 +387,15 @@ internal fun PassbookCategoryBudgetsCard(
                             color = budgetProgressIndicatorColor(progress.alertLevel),
                         )
                     }
-                    LinearProgressIndicator(
+                    AccessibleProgressIndicator(
+                        contentDescription = rowCd,
+                        variant = AccessibleProgressIndicatorVariant.Linear,
                         progress = { progress.utilizationRatio.coerceIn(0f, 1f) },
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(CircleShape),
+                                .height(6.dp),
                         color = budgetProgressIndicatorColor(progress.alertLevel),
-                        trackColor = MaterialTheme.colorScheme.outline,
                     )
                     Text(
                         text = statusLabel,

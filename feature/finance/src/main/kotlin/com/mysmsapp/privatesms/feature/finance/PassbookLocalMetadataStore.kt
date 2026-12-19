@@ -13,10 +13,18 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -37,11 +45,12 @@ data class ManualCashExpense(
     val id: String = "$MANUAL_CASH_ID_PREFIX${UUID.randomUUID()}",
     val merchantName: String,
     val amountPaise: Long,
-    val category: PassbookExpenseCategory = PassbookExpenseCategory.OTHER,
+    val category: PassbookExpenseCategory? = null,
     val occurredAtEpochMillis: Long,
     val note: String = "",
     val tags: List<String> = emptyList(),
     val updatedAtEpochMillis: Long = occurredAtEpochMillis,
+    val state: FinancialTransactionState = FinancialTransactionState.POSTED_EXPENSE,
 ) {
     fun toFinancialTransaction(): FinancialTransaction {
         val trimmedMerchant = merchantName.trim()
@@ -52,7 +61,7 @@ data class ManualCashExpense(
             institution = MANUAL_CASH_INSTITUTION,
             accountKind = AccountKind.WALLET,
             last4 = MANUAL_CASH_LAST4,
-            state = FinancialTransactionState.POSTED_EXPENSE,
+            state = state,
             merchantRaw = trimmedMerchant,
             merchantNormalized = trimmedMerchant.lowercase(Locale.ROOT),
             merchantDisplayName = trimmedMerchant,
@@ -60,7 +69,7 @@ data class ManualCashExpense(
             occurredAtEpochMillis = occurredAtEpochMillis,
             paymentRail = PaymentRail.WALLET,
             direction = TransactionDirection.DEBIT,
-            userOverridden = false,
+            userOverridden = state != FinancialTransactionState.POSTED_EXPENSE,
         )
     }
 }
@@ -106,6 +115,7 @@ fun formatTransactionTags(tags: List<String>): String = tags.joinToString(", ")
 interface PassbookLocalMetadataStore {
     val manualCashExpenses: StateFlow<List<ManualCashExpense>>
     val annotations: StateFlow<Map<String, TransactionAnnotation>>
+    val hiddenAccountIds: StateFlow<Set<String>>
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
@@ -121,12 +131,20 @@ interface PassbookLocalMetadataStore {
         setAnnotation(transactionId = transactionId, note = "", tags = emptyList())
     }
 
+    fun setAccountHidden(
+        accountId: String,
+        hidden: Boolean,
+    )
+
+    fun restoreAllHiddenAccounts()
+
     fun clearAll()
 }
 
 class InMemoryPassbookLocalMetadataStore(
     initialManualExpenses: List<ManualCashExpense> = emptyList(),
     initialAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+    initialHiddenAccountIds: Set<String> = emptySet(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookLocalMetadataStore {
     private val _manualCashExpenses = MutableStateFlow(initialManualExpenses)
@@ -134,6 +152,10 @@ class InMemoryPassbookLocalMetadataStore(
 
     private val _annotations = MutableStateFlow(seedAnnotations(initialManualExpenses, initialAnnotations))
     override val annotations: StateFlow<Map<String, TransactionAnnotation>> = _annotations.asStateFlow()
+
+    private val _hiddenAccountIds: MutableStateFlow<Set<String>> =
+        MutableStateFlow(initialHiddenAccountIds.filterTo(LinkedHashSet()) { it.isNotBlank() })
+    override val hiddenAccountIds: StateFlow<Set<String>> = _hiddenAccountIds.asStateFlow()
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
@@ -192,9 +214,25 @@ class InMemoryPassbookLocalMetadataStore(
         }
     }
 
+    override fun setAccountHidden(
+        accountId: String,
+        hidden: Boolean,
+    ) {
+        val trimmed = accountId.trim()
+        if (trimmed.isEmpty()) return
+        _hiddenAccountIds.update { current ->
+            if (hidden) current + trimmed else current - trimmed
+        }
+    }
+
+    override fun restoreAllHiddenAccounts() {
+        _hiddenAccountIds.value = emptySet()
+    }
+
     override fun clearAll() {
         _manualCashExpenses.value = emptyList()
         _annotations.value = emptyMap()
+        _hiddenAccountIds.value = emptySet()
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -227,10 +265,14 @@ class SharedPreferencesPassbookLocalMetadataStore(
     context: Context,
     prefsName: String = DEFAULT_PREFS_NAME,
     private val clockMillis: () -> Long = System::currentTimeMillis,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : PassbookLocalMetadataStore {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
     private val lock = Any()
+    private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val persistMutex = Mutex()
+    private var lastPersistJob: Job? = null
 
     private val _manualCashExpenses = MutableStateFlow(loadManualExpenses(prefs))
     override val manualCashExpenses: StateFlow<List<ManualCashExpense>> = _manualCashExpenses.asStateFlow()
@@ -239,12 +281,20 @@ class SharedPreferencesPassbookLocalMetadataStore(
         MutableStateFlow(seedAnnotations(_manualCashExpenses.value, loadAnnotations(prefs)))
     override val annotations: StateFlow<Map<String, TransactionAnnotation>> = _annotations.asStateFlow()
 
+    private val _hiddenAccountIds = MutableStateFlow(loadHiddenAccountIds(prefs))
+    override val hiddenAccountIds: StateFlow<Set<String>> = _hiddenAccountIds.asStateFlow()
+
     private val erasureListener: () -> Unit = {
         clearAll()
     }
 
     init {
         DatabaseDataErasureNotifier.registerListener(erasureListener)
+    }
+
+    internal suspend fun awaitPendingWrites() {
+        val job = synchronized(lock) { lastPersistJob }
+        job?.join()
     }
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
@@ -270,7 +320,7 @@ class SharedPreferencesPassbookLocalMetadataStore(
                 }
             _manualCashExpenses.value = nextExpenses
             _annotations.value = nextAnnotations
-            persist(nextExpenses, nextAnnotations)
+            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value)
         }
     }
 
@@ -281,7 +331,7 @@ class SharedPreferencesPassbookLocalMetadataStore(
             val nextAnnotations = _annotations.value - expenseId
             _manualCashExpenses.value = nextExpenses
             _annotations.value = nextAnnotations
-            persist(nextExpenses, nextAnnotations)
+            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value)
         }
     }
 
@@ -328,7 +378,29 @@ class SharedPreferencesPassbookLocalMetadataStore(
                 }
             _annotations.value = nextAnnotations
             _manualCashExpenses.value = nextExpenses
-            persist(nextExpenses, nextAnnotations)
+            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value)
+        }
+    }
+
+    override fun setAccountHidden(
+        accountId: String,
+        hidden: Boolean,
+    ) {
+        val trimmed = accountId.trim()
+        if (trimmed.isEmpty()) return
+        synchronized(lock) {
+            val nextHidden = if (hidden) _hiddenAccountIds.value + trimmed else _hiddenAccountIds.value - trimmed
+            if (nextHidden == _hiddenAccountIds.value) return
+            _hiddenAccountIds.value = nextHidden
+            schedulePersist(_manualCashExpenses.value, _annotations.value, nextHidden)
+        }
+    }
+
+    override fun restoreAllHiddenAccounts() {
+        synchronized(lock) {
+            if (_hiddenAccountIds.value.isEmpty()) return
+            _hiddenAccountIds.value = emptySet()
+            schedulePersist(_manualCashExpenses.value, _annotations.value, emptySet())
         }
     }
 
@@ -336,25 +408,43 @@ class SharedPreferencesPassbookLocalMetadataStore(
         synchronized(lock) {
             _manualCashExpenses.value = emptyList()
             _annotations.value = emptyMap()
-            prefs.edit().clear().apply()
+            _hiddenAccountIds.value = emptySet()
+            val previousJob = lastPersistJob
+            lastPersistJob =
+                persistScope.launch {
+                    previousJob?.join()
+                    persistMutex.withLock {
+                        prefs.edit().clear().apply()
+                    }
+                }
         }
     }
 
-    private fun persist(
+    private fun schedulePersist(
         expenses: List<ManualCashExpense>,
         annotations: Map<String, TransactionAnnotation>,
+        hiddenAccounts: Set<String>,
     ) {
-        prefs
-            .edit()
-            .putString(KEY_MANUAL_EXPENSES, encodeManualExpenses(expenses))
-            .putString(KEY_ANNOTATIONS, encodeAnnotations(annotations))
-            .apply()
+        val previousJob = lastPersistJob
+        lastPersistJob =
+            persistScope.launch {
+                previousJob?.join()
+                persistMutex.withLock {
+                    prefs
+                        .edit()
+                        .putString(KEY_MANUAL_EXPENSES, encodeManualExpenses(expenses))
+                        .putString(KEY_ANNOTATIONS, encodeAnnotations(annotations))
+                        .putString(KEY_HIDDEN_ACCOUNTS, encodeHiddenAccountIds(hiddenAccounts))
+                        .apply()
+                }
+            }
     }
 
     companion object {
         const val DEFAULT_PREFS_NAME: String = "passbook_local_metadata"
         private const val KEY_MANUAL_EXPENSES = "manual_cash_expenses_json"
         private const val KEY_ANNOTATIONS = "transaction_annotations_json"
+        private const val KEY_HIDDEN_ACCOUNTS = "hidden_account_ids_json"
 
         private fun encodeManualExpenses(expenses: List<ManualCashExpense>): String {
             val array = JSONArray()
@@ -364,11 +454,12 @@ class SharedPreferencesPassbookLocalMetadataStore(
                         .put("id", item.id)
                         .put("merchantName", item.merchantName)
                         .put("amountPaise", item.amountPaise)
-                        .put("category", item.category.name)
+                        .put("category", item.category?.name.orEmpty())
                         .put("occurredAtEpochMillis", item.occurredAtEpochMillis)
                         .put("note", item.note)
                         .put("tags", JSONArray(item.tags))
                         .put("updatedAtEpochMillis", item.updatedAtEpochMillis)
+                        .put("state", item.state.name)
                 array.put(obj)
             }
             return array.toString()
@@ -390,10 +481,10 @@ class SharedPreferencesPassbookLocalMetadataStore(
                         if (!hasRequiredText || amount <= 0L || occurredAt <= 0L) continue
                         val category =
                             PassbookExpenseCategory.fromPersistedNameOrNull(obj.optString("category"))
-                                ?: PassbookExpenseCategory.OTHER
                         val note = obj.optString("note").trim()
                         val tags = decodeStringArray(obj.optJSONArray("tags"))
                         val updatedAt = obj.optLong("updatedAtEpochMillis", occurredAt)
+                        val state = parseManualTransactionState(obj.optString("state"))
                         add(
                             ManualCashExpense(
                                 id = id,
@@ -404,12 +495,44 @@ class SharedPreferencesPassbookLocalMetadataStore(
                                 note = note,
                                 tags = tags,
                                 updatedAtEpochMillis = updatedAt,
+                                state = state,
                             ),
                         )
                     }
                 }.sortedByDescending { it.occurredAtEpochMillis }
             } catch (_: JSONException) {
                 emptyList()
+            }
+        }
+
+        private fun parseManualTransactionState(raw: String?): FinancialTransactionState {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return FinancialTransactionState.POSTED_EXPENSE
+            return FinancialTransactionState.entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+                ?: FinancialTransactionState.POSTED_EXPENSE
+        }
+
+        private fun encodeHiddenAccountIds(accountIds: Set<String>): String {
+            val array = JSONArray()
+            accountIds.sorted().forEach { id ->
+                if (id.isNotBlank()) array.put(id)
+            }
+            return array.toString()
+        }
+
+        private fun loadHiddenAccountIds(prefs: SharedPreferences): Set<String> {
+            val raw = prefs.getString(KEY_HIDDEN_ACCOUNTS, null).orEmpty()
+            if (raw.isBlank()) return emptySet()
+            return try {
+                val array = JSONArray(raw)
+                val result = LinkedHashSet<String>(array.length())
+                for (i in 0 until array.length()) {
+                    val id = array.optString(i).trim()
+                    if (id.isNotEmpty()) result.add(id)
+                }
+                result
+            } catch (_: JSONException) {
+                emptySet()
             }
         }
 
