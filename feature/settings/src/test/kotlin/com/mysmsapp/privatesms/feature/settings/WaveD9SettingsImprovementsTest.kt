@@ -166,7 +166,11 @@ class WaveD9SettingsImprovementsTest {
                 // Reject empty / whitespace folder name
                 viewModel.onCreateCustomFolder("   ")
                 assertTrue(db.customFolderDao().getAllFolders().isEmpty())
-                assertEquals("Enter a folder name before creating.", viewModel.uiState.value.statusAnnouncement)
+                assertEquals(
+                    "Enter a folder name before creating.",
+                    viewModel.uiState.value.snackbarEvent
+                        ?.message,
+                )
 
                 // Create valid folder with surrounding whitespace
                 viewModel.onCreateCustomFolder("  Travel Receipts  ")
@@ -174,12 +178,20 @@ class WaveD9SettingsImprovementsTest {
                 assertEquals(1, foldersAfterCreate.size)
                 assertEquals("Travel Receipts", foldersAfterCreate.first().displayName)
                 assertEquals("travel receipts", foldersAfterCreate.first().normalizedName)
-                assertEquals("Custom folder \"Travel Receipts\" created.", viewModel.uiState.value.statusAnnouncement)
+                assertEquals(
+                    "Custom folder \"Travel Receipts\" created.",
+                    viewModel.uiState.value.snackbarEvent
+                        ?.message,
+                )
 
                 // Reject case-insensitive duplicate
                 viewModel.onCreateCustomFolder("travel receipts")
                 assertEquals(1, db.customFolderDao().getAllFolders().size)
-                assertEquals("A folder named \"travel receipts\" already exists.", viewModel.uiState.value.statusAnnouncement)
+                assertEquals(
+                    "A folder named \"travel receipts\" already exists.",
+                    viewModel.uiState.value.snackbarEvent
+                        ?.message,
+                )
             } finally {
                 db.close()
             }
@@ -283,7 +295,8 @@ class WaveD9SettingsImprovementsTest {
             viewModel.onBatteryOptimizationSettingsUnavailable()
             assertEquals(
                 "Battery optimization settings are not available on this device.",
-                viewModel.uiState.value.statusAnnouncement,
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
             )
         }
 
@@ -382,23 +395,39 @@ class WaveD9SettingsImprovementsTest {
                 viewModel.uiState.value.quickReplyTemplates
                     .contains("Reached safely"),
             )
-            assertEquals("Quick reply added.", viewModel.uiState.value.statusAnnouncement)
+            assertEquals(
+                "Quick reply added.",
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
 
             val lastIdx = viewModel.uiState.value.quickReplyTemplates.lastIndex
             viewModel.onEditQuickReply(lastIdx, "Reached home safely")
             assertEquals("Reached home safely", viewModel.uiState.value.quickReplyTemplates[lastIdx])
-            assertEquals("Quick reply updated.", viewModel.uiState.value.statusAnnouncement)
+            assertEquals(
+                "Quick reply updated.",
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
 
             viewModel.onDeleteQuickReply(lastIdx)
             assertFalse(
                 viewModel.uiState.value.quickReplyTemplates
                     .contains("Reached home safely"),
             )
-            assertEquals("Quick reply deleted.", viewModel.uiState.value.statusAnnouncement)
+            assertEquals(
+                "Quick reply deleted.",
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
 
             viewModel.onResetQuickRepliesToDefaults()
             assertEquals(QuickReplyDefaults.DEFAULT_TEMPLATES, viewModel.uiState.value.quickReplyTemplates)
-            assertEquals("Quick replies reset to defaults.", viewModel.uiState.value.statusAnnouncement)
+            assertEquals(
+                "Quick replies reset to defaults.",
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
         }
 
     @Test
