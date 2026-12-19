@@ -118,6 +118,7 @@ fun BlockingRoute(
         onDraftRuleTypeSelected = viewModel::onDraftRuleTypeSelected,
         onDraftRuleKindSelected = viewModel::onDraftRuleKindSelected,
         onDraftPatternChanged = viewModel::onDraftPatternChanged,
+        onRetryDraftPreview = viewModel::retryDraftRulePreview,
         onSaveDraftRule = viewModel::saveDraftRule,
         onRequestRemoveRule = viewModel::requestDeleteRule,
         onDismissRemoveRule = viewModel::dismissDeleteRuleConfirmation,
@@ -192,6 +193,7 @@ fun BlockingScreen(
     onSelectRuleKindFilter: ((BlockingRuleKind?) -> Unit)? = null,
     onDraftRuleKindSelected: ((BlockingRuleKind) -> Unit)? = null,
     onRequestContactsPermission: () -> Unit = {},
+    onRetryDraftPreview: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val quarantinedCount = (state.quarantinedState as? QuarantinedContentState.Populated)?.messages?.size ?: 0
@@ -240,21 +242,22 @@ fun BlockingScreen(
                                     tint = colors.onSurface,
                                 )
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .padding(vertical = 4.dp),
+                            ) {
                                 Text(
                                     text = stringResource(R.string.blocking_title),
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
                                     color = colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.semantics { heading() },
                                 )
                                 Text(
                                     text = stringResource(R.string.blocking_subtitle),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = colors.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             IconButton(
@@ -403,6 +406,7 @@ fun BlockingScreen(
             activeOverlay = state.activeOverlay,
             onDraftRuleKindSelected = handleDraftRuleKindSelected,
             onDraftPatternChanged = onDraftPatternChanged,
+            onRetryDraftPreview = onRetryDraftPreview,
             onSaveDraftRule = onSaveDraftRule,
             onDismissAddRule = onDismissAddRule,
             onUpdateReport1909Sender = onUpdateReport1909Sender,
@@ -427,6 +431,7 @@ private fun BlockingOverlays(
     activeOverlay: BlockingOverlayState,
     onDraftRuleKindSelected: (BlockingRuleKind) -> Unit,
     onDraftPatternChanged: (String) -> Unit,
+    onRetryDraftPreview: () -> Unit,
     onSaveDraftRule: () -> Unit,
     onDismissAddRule: () -> Unit,
     onUpdateReport1909Sender: (String) -> Unit,
@@ -453,6 +458,7 @@ private fun BlockingOverlays(
                 previewState = activeOverlay.previewState,
                 onSelectKind = onDraftRuleKindSelected,
                 onPatternChanged = onDraftPatternChanged,
+                onRetryPreview = onRetryDraftPreview,
                 onSave = onSaveDraftRule,
                 onDismiss = onDismissAddRule,
             )
@@ -1126,8 +1132,6 @@ private fun BlockRuleCard(
                     text = displayPattern,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
                     color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
             IconButton(
@@ -1157,6 +1161,7 @@ private fun AddBlockRuleOverlay(
     previewState: DraftRulePreviewState,
     onSelectKind: (BlockingRuleKind) -> Unit,
     onPatternChanged: (String) -> Unit,
+    onRetryPreview: () -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -1217,6 +1222,17 @@ private fun AddBlockRuleOverlay(
                         modifier = Modifier.padding(12.dp),
                     )
                 }
+                if (!errorText.isNullOrBlank()) {
+                    AccessibleStatusBanner(
+                        message = errorText,
+                        severity = AccessibleStatusBannerSeverity.Error,
+                        liveRegionMode = LiveRegionMode.Polite,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("add_block_rule_error"),
+                    )
+                }
             } else {
                 PrivateSmsLabeledTextField(
                     value = pattern,
@@ -1245,7 +1261,10 @@ private fun AddBlockRuleOverlay(
                     )
                 }
             }
-            DraftRulePreviewSection(previewState = previewState)
+            DraftRulePreviewSection(
+                previewState = previewState,
+                onRetryPreview = onRetryPreview,
+            )
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),

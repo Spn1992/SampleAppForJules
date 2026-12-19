@@ -2,7 +2,9 @@ package com.mysmsapp.privatesms.feature.blocking
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -16,12 +18,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 data class SpamProtectionStats(
@@ -99,36 +102,62 @@ internal fun SpamProtectionSummaryCard(
                     tint = colors.primary,
                     modifier = Modifier.size(16.dp),
                 )
-                Text(
-                    text = stringResource(R.string.blocking_stats_title),
+                SectionHeader(
+                    title = stringResource(R.string.blocking_stats_title),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ProtectionStatPill(
-                    label = stringResource(R.string.blocking_stats_rule_blocked_label),
-                    count = stats.ruleBlockedCount,
-                    testTag = "blocking_stat_rule_blocked",
-                    modifier = Modifier.weight(1f),
-                )
-                ProtectionStatPill(
-                    label = stringResource(R.string.blocking_stats_spam_caught_label),
-                    count = stats.spamDetectedCount,
-                    testTag = "blocking_stat_spam_caught",
-                    modifier = Modifier.weight(1f),
-                )
-                ProtectionStatPill(
-                    label = stringResource(R.string.blocking_stats_active_rules_label),
-                    count = stats.activeRulesCount,
-                    testTag = "blocking_stat_active_rules",
-                    modifier = Modifier.weight(1f),
-                )
+            val fontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val useCompactRow = maxWidth >= 240.dp && fontScale < 1.3f
+                if (useCompactRow) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ProtectionStatPill(
+                            label = stringResource(R.string.blocking_stats_rule_blocked_label),
+                            count = stats.ruleBlockedCount,
+                            testTag = "blocking_stat_rule_blocked",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ProtectionStatPill(
+                            label = stringResource(R.string.blocking_stats_spam_caught_label),
+                            count = stats.spamDetectedCount,
+                            testTag = "blocking_stat_spam_caught",
+                            modifier = Modifier.weight(1f),
+                        )
+                        ProtectionStatPill(
+                            label = stringResource(R.string.blocking_stats_active_rules_label),
+                            count = stats.activeRulesCount,
+                            testTag = "blocking_stat_active_rules",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                } else {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ProtectionStatPill(
+                            label = stringResource(R.string.blocking_stats_rule_blocked_label),
+                            count = stats.ruleBlockedCount,
+                            testTag = "blocking_stat_rule_blocked",
+                        )
+                        ProtectionStatPill(
+                            label = stringResource(R.string.blocking_stats_spam_caught_label),
+                            count = stats.spamDetectedCount,
+                            testTag = "blocking_stat_spam_caught",
+                        )
+                        ProtectionStatPill(
+                            label = stringResource(R.string.blocking_stats_active_rules_label),
+                            count = stats.activeRulesCount,
+                            testTag = "blocking_stat_active_rules",
+                        )
+                    }
+                }
             }
         }
     }
@@ -158,15 +187,11 @@ private fun ProtectionStatPill(
                 text = count.toString(),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }

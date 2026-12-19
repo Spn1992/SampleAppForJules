@@ -88,6 +88,9 @@
     <string name="blocking_error_invalid_trusted_sender">Enter a valid phone number or sender ID.</string>
     <string name="blocking_status_trusted_sender_added">Added %1$s to trusted senders.</string>
     <string name="blocking_error_trusted_sender_duplicate">This sender is already in your trusted list.</string>
+    <string name="blocking_error_trusted_sender_save">Could not save trusted sender. Please try again.</string>
+    <string name="blocking_error_trusted_sender_remove">Could not remove trusted sender. Please try again.</string>
+    <string name="blocking_error_trusted_sender_not_found">Trusted sender was not found in your allowlist.</string>
     <string name="blocking_status_trusted_sender_removed">Removed %1$s from trusted senders.</string>
     <string name="blocking_status_quarantine_unknown_off">Unknown-sender quarantine turned off.</string>
     <string name="blocking_status_quarantine_unknown_contacts_needed">Contacts permission is required before unknown senders can be quarantined.</string>
@@ -122,12 +125,16 @@
     <string name="blocking_preview_title">Live match preview</string>
     <string name="blocking_preview_idle_hint">Enter a rule value to preview matching messages on this device before saving.</string>
     <string name="blocking_preview_loading">Checking recent messages…</string>
+    <string name="blocking_preview_error">Could not preview matching messages. Tap Retry to try again.</string>
     <plurals name="blocking_preview_match_count_format">
         <item quantity="one">Matches %1$d recent message</item>
         <item quantity="other">Matches %1$d recent messages</item>
     </plurals>
     <string name="blocking_preview_legitimate_warning">Includes non-spam messages — review before saving to avoid hiding important alerts.</string>
-    <string name="blocking_preview_more_count_format">+%1$d more matching messages</string>
+    <plurals name="blocking_preview_more_count_format">
+        <item quantity="one">+%1$d more matching message</item>
+        <item quantity="other">+%1$d more matching messages</item>
+    </plurals>
     <string name="blocking_preview_category_personal">Personal</string>
     <string name="blocking_preview_category_transactions">Transactions</string>
     <string name="blocking_preview_category_promotions">Promotions</string>

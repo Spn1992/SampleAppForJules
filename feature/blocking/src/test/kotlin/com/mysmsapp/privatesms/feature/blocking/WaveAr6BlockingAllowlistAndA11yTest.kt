@@ -41,13 +41,13 @@ class WaveAr6BlockingAllowlistAndA11yTest {
             val dao = InMemoryAppMetadataDao()
             val store = TrustedSenderAllowlistStore(dao)
 
-            assertTrue(store.addTrustedSender("+91 98765-43210"))
+            assertEquals(TrustedSenderMutationResult.Success, store.addTrustedSender("+91 98765-43210"))
             // Equivalent phone number should be deduplicated
-            assertFalse(store.addTrustedSender("9876543210"))
-            assertTrue(store.addTrustedSender("HDFCBK"))
+            assertEquals(TrustedSenderMutationResult.Duplicate, store.addTrustedSender("9876543210"))
+            assertEquals(TrustedSenderMutationResult.Success, store.addTrustedSender("HDFCBK"))
             assertEquals(listOf("+91 98765-43210", "HDFCBK"), store.getTrustedSenders())
 
-            assertTrue(store.removeTrustedSender("9876543210"))
+            assertEquals(TrustedSenderMutationResult.Success, store.removeTrustedSender("9876543210"))
             assertEquals(listOf("HDFCBK"), store.getTrustedSenders())
         }
 
@@ -57,9 +57,18 @@ class WaveAr6BlockingAllowlistAndA11yTest {
             val dao = InMemoryAppMetadataDao()
             val store = TrustedSenderAllowlistStore(dao)
 
-            assertTrue(store.addTrustedSender("+91 98765-43210", nowEpochMillis = 1_000L))
-            assertTrue(store.addTrustedSender("HDFCBK", nowEpochMillis = 4_000L))
-            assertTrue(store.removeTrustedSender("9876543210", nowEpochMillis = 9_000L))
+            assertEquals(
+                TrustedSenderMutationResult.Success,
+                store.addTrustedSender("+91 98765-43210", nowEpochMillis = 1_000L),
+            )
+            assertEquals(
+                TrustedSenderMutationResult.Success,
+                store.addTrustedSender("HDFCBK", nowEpochMillis = 4_000L),
+            )
+            assertEquals(
+                TrustedSenderMutationResult.Success,
+                store.removeTrustedSender("9876543210", nowEpochMillis = 9_000L),
+            )
 
             assertEquals(3, dao.upsertValueCalls.size)
             assertTrue(dao.upsertValueCalls.all { it.first == TrustedSenderAllowlistStore.KEY_TRUSTED_SENDERS })
