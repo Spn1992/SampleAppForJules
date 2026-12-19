@@ -15,7 +15,9 @@ import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
@@ -114,6 +116,54 @@ class SchedulerContactIpcOffloadTest {
         Dispatchers.resetMain()
         database.close()
         dbFile.delete()
+    }
+
+    @Test
+    fun `sentItems format single and multi-part counts with plurals resource`() {
+        val now = System.currentTimeMillis()
+        runBlocking {
+            val dao = database.scheduledMessageLedgerDao()
+            dao.upsertMessage(createMessage("sent-single", "+919820144120", "Single Part", ScheduledMessageState.SENT, now))
+            dao.upsertMessage(createMessage("sent-multi", "+919900112233", "Multi Part", ScheduledMessageState.SENT, now))
+            dao.upsertParts(
+                (0 until 3).map { index ->
+                    ScheduledMessagePartEntity(
+                        scheduleUuid = "sent-multi",
+                        partIndex = index,
+                        totalParts = 3,
+                        charStartOffset = index * 10,
+                        charEndOffset = (index + 1) * 10,
+                        state = ScheduledMessagePartState.SENT.name,
+                        requestCode = 400 + index,
+                        attemptCount = 1,
+                        completedAtEpochMillis = now,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    )
+                },
+            )
+        }
+
+        val viewModel = createViewModel(RecordingContactsResolver(emptyMap()))
+        val collectorScope = CoroutineScope(SupervisorJob() + mainDispatcher)
+        val latestState = MutableStateFlow(viewModel.uiState.value)
+        val job = collectorScope.launch { viewModel.uiState.collect { latestState.value = it } }
+
+        try {
+            waitForCondition { !latestState.value.isLoading && latestState.value.sentItems.size == 2 }
+            val sentByUuid = latestState.value.sentItems.associateBy { it.scheduleUuid }
+            assertTrue(
+                "Expected singular plural resource for 1-part sent SMS, got ${sentByUuid["sent-single"]?.timingSubtitle}",
+                sentByUuid.getValue("sent-single").timingSubtitle.endsWith("· Sent (1 SMS part)"),
+            )
+            assertTrue(
+                "Expected plural resource for 3-part sent SMS, got ${sentByUuid["sent-multi"]?.timingSubtitle}",
+                sentByUuid.getValue("sent-multi").timingSubtitle.endsWith("· Sent (3 SMS parts)"),
+            )
+        } finally {
+            job.cancel()
+            collectorScope.cancel()
+        }
     }
 
     @Test
@@ -382,6 +432,7 @@ class SchedulerContactIpcOffloadTest {
                         coordinator = coordinator,
                         radioDispatcher = radioDispatcher,
                         exactAlarmCapability = exactAlarmCapability,
+                        appContext = ApplicationProvider.getApplicationContext(),
                         contactsResolver = contactsResolver,
                         dispatcherProvider = testDispatcherProvider,
                     ) as T

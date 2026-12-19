@@ -294,6 +294,7 @@ class WaveAr7SchedulerSimCachingTest {
                         coordinator = coordinator,
                         radioDispatcher = radioDispatcher,
                         exactAlarmCapability = exactAlarmCapability,
+                        appContext = ApplicationProvider.getApplicationContext(),
                         activeSimProvider = activeSimProvider,
                         contactsResolver = EmptyContactsResolver,
                         dispatcherProvider = testDispatcherProvider,

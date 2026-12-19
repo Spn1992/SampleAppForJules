@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -60,6 +61,19 @@ class SchedulerCopyContrastAndReflowTest {
 
         composeRule.onNodeWithTag("scheduler_error_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Unable to load scheduled messages. Tap Retry to try again.").assertIsDisplayed()
+        composeRule.onNodeWithTag("scheduler_error_retry_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("scheduler_error_dismiss_button").assertIsDisplayed()
+        val bannerBounds = composeRule.onNodeWithTag("scheduler_error_banner").getUnclippedBoundsInRoot()
+        val retryBounds = composeRule.onNodeWithTag("scheduler_error_retry_button").getUnclippedBoundsInRoot()
+        val dismissBounds = composeRule.onNodeWithTag("scheduler_error_dismiss_button").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Retry button clipped past banner right edge: $retryBounds vs $bannerBounds",
+            retryBounds.right <= bannerBounds.right,
+        )
+        assertTrue(
+            "Dismiss button clipped past banner right edge: $dismissBounds vs $bannerBounds",
+            dismissBounds.right <= bannerBounds.right,
+        )
         composeRule.onNodeWithTag("scheduler_status_banner").assertIsDisplayed()
         composeRule.onNodeWithText("Scheduled SMS cancelled.").assertIsDisplayed()
     }

@@ -215,6 +215,7 @@ class SchedulerQueueControlsTest {
                         exactAlarmCapability = exactAlarmCapability,
                         radioDispatcher = dispatcher,
                         coordinator = coordinator,
+                        appContext = ApplicationProvider.getApplicationContext(),
                         dispatcherProvider = testDispatcherProvider,
                     ) as T
             }

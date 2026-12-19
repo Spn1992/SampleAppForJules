@@ -1,11 +1,21 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.PrivateSmsExtendedColors
@@ -97,6 +107,40 @@ class RemindersFormatterCopyAndContrastTest {
                 trackRatio >= 3.0,
             )
         }
+    }
+
+    @Test
+    fun remindersErrorBanner_reflowsActionsCleanlyAt200PercentFontScaleOnNarrowWidth() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(240.dp)) {
+                        RemindersErrorBanner(
+                            message = "Unable to update reminder right now.",
+                            canRetry = true,
+                            onRetry = {},
+                            onDismiss = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag(RemindersTestTags.ERROR_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.ERROR_RETRY_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.ERROR_DISMISS_BUTTON).assertIsDisplayed()
+        val bannerBounds = composeRule.onNodeWithTag(RemindersTestTags.ERROR_BANNER).getUnclippedBoundsInRoot()
+        val retryBounds = composeRule.onNodeWithTag(RemindersTestTags.ERROR_RETRY_BUTTON).getUnclippedBoundsInRoot()
+        val dismissBounds = composeRule.onNodeWithTag(RemindersTestTags.ERROR_DISMISS_BUTTON).getUnclippedBoundsInRoot()
+        assertTrue(
+            "Retry button clipped past banner right edge: $retryBounds vs $bannerBounds",
+            retryBounds.right <= bannerBounds.right,
+        )
+        assertTrue(
+            "Dismiss button clipped past banner right edge: $dismissBounds vs $bannerBounds",
+            dismissBounds.right <= bannerBounds.right,
+        )
     }
 
     private fun contrastRatio(
