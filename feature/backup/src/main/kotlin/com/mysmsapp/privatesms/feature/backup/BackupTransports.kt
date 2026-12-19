@@ -56,6 +56,8 @@ interface BackupArtifactStore {
     fun openOutputStream(): OutputStream
 
     fun openInputStream(): InputStream
+
+    suspend fun openInputStreamSuspend(): InputStream = openInputStream()
 }
 
 internal object FileDescriptorSyncHelper {

@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
+import com.mysmsapp.privatesms.core.model.DriveTokenHealthState
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
@@ -18,6 +19,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthToken
+import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
@@ -27,6 +29,8 @@ import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions
+import com.mysmsapp.privatesms.feature.backup.ui.DriveTokenResolution
+import com.mysmsapp.privatesms.feature.backup.ui.resolveValidDriveAccessToken
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
@@ -417,6 +421,153 @@ class DriveOAuthHardeningTest {
         )
     }
 
+    @Test
+    fun resolveValidDriveAccessToken_nullRefreshTokenPreservesTokenIssuedAtEpochMs() =
+        runTest {
+            val issuedAt = DEFAULT_NOW_MS
+            val dayFiveNow = issuedAt + 5L * 24L * ONE_HOUR_MS
+            val repo = FakeBackupConfigRepository()
+            repo.updateDriveOAuthTokens(
+                accessToken = "ya29.expired",
+                refreshToken = "1//original-refresh",
+                expiresAtEpochMs = issuedAt + ONE_HOUR_MS,
+            )
+            val initialStatus =
+                DriveSyncStatus(
+                    enabled = true,
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    grantedScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    tokenIssuedAtEpochMs = issuedAt,
+                )
+            repo.updateDriveSyncStatus(initialStatus)
+
+            val oauthClient =
+                HardeningFakeDriveOAuthClient(
+                    nextExchangeResult = DriveOAuthResult.Cancelled(),
+                    nextRefreshResult =
+                        DriveOAuthResult.Authorized(
+                            DriveOAuthToken(
+                                accessToken = "ya29.refreshed",
+                                refreshToken = null,
+                                expiresAtEpochMs = dayFiveNow + ONE_HOUR_MS,
+                            ),
+                        ),
+                )
+
+            val resolution =
+                resolveValidDriveAccessToken(
+                    configRepository = repo,
+                    driveOAuthClient = oauthClient,
+                    driveStatus = initialStatus,
+                    nowEpochMs = dayFiveNow,
+                )
+
+            assertTrue(resolution is DriveTokenResolution.Valid)
+            val valid = resolution as DriveTokenResolution.Valid
+            assertEquals("ya29.refreshed", valid.accessToken)
+            assertEquals(issuedAt, valid.updatedStatus.tokenIssuedAtEpochMs)
+            assertEquals(issuedAt, repo.getDriveSyncStatus().tokenIssuedAtEpochMs)
+            assertEquals("1//original-refresh", repo.getDriveRefreshToken())
+        }
+
+    @Test
+    fun resolveValidDriveAccessToken_echoedSameRefreshTokenPreservesIssuedAt_andTriggersExpiringSoonOnDay4Plus() =
+        runTest {
+            val issuedAt = DEFAULT_NOW_MS
+            val dayFiveNow = issuedAt + 5L * 24L * ONE_HOUR_MS
+            val repo = FakeBackupConfigRepository()
+            repo.updateDriveOAuthTokens(
+                accessToken = "ya29.expired",
+                refreshToken = "1//echoed-refresh",
+                expiresAtEpochMs = issuedAt + ONE_HOUR_MS,
+            )
+            val initialStatus =
+                DriveSyncStatus(
+                    enabled = true,
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    grantedScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    tokenIssuedAtEpochMs = issuedAt,
+                )
+            repo.updateDriveSyncStatus(initialStatus)
+
+            val oauthClient =
+                HardeningFakeDriveOAuthClient(
+                    nextExchangeResult = DriveOAuthResult.Cancelled(),
+                    nextRefreshResult =
+                        DriveOAuthResult.Authorized(
+                            DriveOAuthToken(
+                                accessToken = "ya29.refreshed-echo",
+                                refreshToken = "1//echoed-refresh",
+                                expiresAtEpochMs = dayFiveNow + ONE_HOUR_MS,
+                            ),
+                        ),
+                )
+
+            val resolution =
+                resolveValidDriveAccessToken(
+                    configRepository = repo,
+                    driveOAuthClient = oauthClient,
+                    driveStatus = initialStatus,
+                    nowEpochMs = dayFiveNow,
+                )
+
+            assertTrue(resolution is DriveTokenResolution.Valid)
+            val valid = resolution as DriveTokenResolution.Valid
+            assertEquals(issuedAt, valid.updatedStatus.tokenIssuedAtEpochMs)
+            val alert = DriveOAuthTokenTracker.evaluateAlert(valid.updatedStatus, dayFiveNow)
+            assertEquals(DriveTokenHealthState.EXPIRING_SOON, alert?.healthState)
+        }
+
+    @Test
+    fun resolveValidDriveAccessToken_rotatedRefreshTokenAdvancesTokenIssuedAtEpochMs() =
+        runTest {
+            val issuedAt = DEFAULT_NOW_MS
+            val dayFiveNow = issuedAt + 5L * 24L * ONE_HOUR_MS
+            val repo = FakeBackupConfigRepository()
+            repo.updateDriveOAuthTokens(
+                accessToken = "ya29.expired",
+                refreshToken = "1//old-refresh",
+                expiresAtEpochMs = issuedAt + ONE_HOUR_MS,
+            )
+            val initialStatus =
+                DriveSyncStatus(
+                    enabled = true,
+                    scopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    grantedScopeMode = DriveSyncScopeMode.DRIVE_FILE_VISIBLE,
+                    tokenIssuedAtEpochMs = issuedAt,
+                )
+            repo.updateDriveSyncStatus(initialStatus)
+
+            val oauthClient =
+                HardeningFakeDriveOAuthClient(
+                    nextExchangeResult = DriveOAuthResult.Cancelled(),
+                    nextRefreshResult =
+                        DriveOAuthResult.Authorized(
+                            DriveOAuthToken(
+                                accessToken = "ya29.refreshed-rotated",
+                                refreshToken = "1//new-rotated-refresh",
+                                expiresAtEpochMs = dayFiveNow + ONE_HOUR_MS,
+                            ),
+                        ),
+                )
+
+            val resolution =
+                resolveValidDriveAccessToken(
+                    configRepository = repo,
+                    driveOAuthClient = oauthClient,
+                    driveStatus = initialStatus,
+                    nowEpochMs = dayFiveNow,
+                )
+
+            assertTrue(resolution is DriveTokenResolution.Valid)
+            val valid = resolution as DriveTokenResolution.Valid
+            assertEquals(dayFiveNow, valid.updatedStatus.tokenIssuedAtEpochMs)
+            assertEquals(dayFiveNow, repo.getDriveSyncStatus().tokenIssuedAtEpochMs)
+            assertEquals("1//new-rotated-refresh", repo.getDriveRefreshToken())
+            val alert = DriveOAuthTokenTracker.evaluateAlert(valid.updatedStatus, dayFiveNow)
+            assertNull(alert)
+        }
+
     companion object {
         private const val DEFAULT_NOW_MS = 1_765_000_000_000L
         private const val ONE_HOUR_MS = 3_600_000L
@@ -432,6 +583,7 @@ private data class HardeningOAuthFixture(
 private class HardeningFakeDriveOAuthClient(
     var nextExchangeResult: DriveOAuthResult,
     var failCreateRequestMessage: String? = null,
+    var nextRefreshResult: DriveOAuthResult = DriveOAuthResult.Cancelled(),
 ) : DriveOAuthClient {
     val requestedScopes = mutableListOf<DriveSyncScopeMode>()
     val exchangedCodes = mutableListOf<String>()
@@ -472,7 +624,7 @@ private class HardeningFakeDriveOAuthClient(
     override suspend fun refreshAccessToken(
         refreshToken: String,
         nowEpochMs: Long,
-    ): DriveOAuthResult = DriveOAuthResult.Cancelled()
+    ): DriveOAuthResult = nextRefreshResult
 }
 
 private class HardeningNoOpDriveSyncClient : DriveSyncClient {

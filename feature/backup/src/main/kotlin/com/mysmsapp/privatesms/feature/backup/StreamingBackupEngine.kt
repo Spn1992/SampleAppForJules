@@ -91,9 +91,9 @@ class PreparedStreamingRestore<S>
         @Throws(IOException::class, GeneralSecurityException::class)
         suspend fun <T> executePass2Suspend(restorer: suspend (InputStream, RestoredBackupMetadata) -> T): T {
             check(!closed) { "PreparedStreamingRestore session has already been closed" }
-            val openCiphertextStream: () -> InputStream = {
+            val openCiphertextStream: suspend () -> InputStream = {
                 val cached = cloudCiphertextCache
-                if (cached != null) FileInputStream(cached) else sourceStore.openInputStream()
+                if (cached != null) FileInputStream(cached) else sourceStore.openInputStreamSuspend()
             }
             return engine.executePreparedPass2Suspend(
                 openCiphertextStream = openCiphertextStream,
@@ -266,6 +266,87 @@ class StreamingBackupEngine(
                     val expectedPlaintextSha256 = expectedDigestCalculator.digest()
 
                     // Mandatory post-backup decrypt + SHA-256 verification.
+                    val verification = verifyBackupWithSession(destinationStore, envelopeSession)
+                    assertVerificationMatches(
+                        verification = verification,
+                        expectedBackupId = createdEnvelope.header.backupId,
+                        expectedPlaintextBytes = plaintextBytesEncrypted,
+                        expectedPlaintextSha256 = expectedPlaintextSha256,
+                    )
+
+                    return CompletedBackupSummary(
+                        backupId = createdEnvelope.header.backupId,
+                        createdAtEpochMillis = createdEnvelope.header.createdAtEpochMillis,
+                        plaintextByteCount = plaintextBytesEncrypted,
+                        plaintextSha256Hex = verification.plaintextSha256Hex,
+                        headerLengthBytes = createdEnvelope.header.totalLengthBytes,
+                        slot1KdfAlgorithm = createdEnvelope.header.slot1KdfSpec.algorithm,
+                        slot1BackendUsed = createdEnvelope.slot1BackendUsed,
+                        storageKind = destinationStore.storageKind,
+                    )
+                }
+        } finally {
+            SecretMemory.zeroize(passphrase)
+        }
+    }
+
+    /**
+     * Suspending counterpart to [createAndVerifyBackup] allowing callers to stream plaintext
+     * records from suspending/Flow data sources without nested `runBlocking` bridges.
+     */
+    @Suppress("UnusedParameter", "LongParameterList")
+    @Throws(IOException::class, GeneralSecurityException::class)
+    suspend fun createAndVerifyBackupSuspend(
+        destinationStore: BackupArtifactStore,
+        passphrase: CharArray,
+        recoveryKey: RecoveryKey,
+        argon2Config: Argon2idConfig = Argon2idConfig(),
+        backupId: UUID = UUID.randomUUID(),
+        createdAtEpochMillis: Long = System.currentTimeMillis(),
+        kdfFallbackPolicy: KdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
+        keepLastN: Int = DEFAULT_KEEP_LAST_N,
+        onPlaintextBytesEncrypted: ((Long) -> Unit)? = null,
+        writePlaintext: suspend (OutputStream) -> Unit,
+    ): CompletedBackupSummary {
+        try {
+            enforceTransportPolicy(destinationStore)
+
+            envelopeManager
+                .createEnvelopeSession(
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = argon2Config,
+                    backupId = backupId,
+                    createdAtEpochMillis = createdAtEpochMillis,
+                    kdfFallbackPolicy = kdfFallbackPolicy,
+                ).use { envelopeSession ->
+                    val createdEnvelope = envelopeSession.envelope
+
+                    val expectedDigestCalculator = MessageDigest.getInstance(SHA256_ALGORITHM)
+                    var plaintextBytesEncrypted = 0L
+
+                    destinationStore.openOutputStream().use { rawDestinationOut ->
+                        rawDestinationOut.write(createdEnvelope.header.rawHeaderBytes)
+                        val nonClosingOut = NonClosingOutputStream(rawDestinationOut)
+                        val encryptingStream =
+                            createdEnvelope.streamingAead
+                                .newEncryptingStream(nonClosingOut, createdEnvelope.associatedData)
+
+                        val digestingSink =
+                            DigestingEncryptingOutputStream(
+                                encryptingStream = encryptingStream,
+                                digestCalculator = expectedDigestCalculator,
+                                onPlaintextBytesEncrypted = onPlaintextBytesEncrypted,
+                            )
+                        writePlaintext(digestingSink)
+                        digestingSink.flush()
+                        plaintextBytesEncrypted = digestingSink.plaintextBytesEncrypted
+                        encryptingStream.close()
+                        rawDestinationOut.flush()
+                    }
+
+                    val expectedPlaintextSha256 = expectedDigestCalculator.digest()
+
                     val verification = verifyBackupWithSession(destinationStore, envelopeSession)
                     assertVerificationMatches(
                         verification = verification,
@@ -500,10 +581,10 @@ class StreamingBackupEngine(
         var cloudCiphertextCache: File? = null
         try {
             enforceTransportPolicy(sourceStore)
-            cloudCiphertextCache = stageCloudCiphertextIfNeeded(sourceStore, stagingDirectory)
-            val openCiphertextStream: () -> InputStream = {
+            cloudCiphertextCache = stageCloudCiphertextIfNeededSuspend(sourceStore, stagingDirectory)
+            val openCiphertextStream: suspend () -> InputStream = {
                 val cached = cloudCiphertextCache
-                if (cached != null) FileInputStream(cached) else sourceStore.openInputStream()
+                if (cached != null) FileInputStream(cached) else sourceStore.openInputStreamSuspend()
             }
             return runPreparedPass1Scan(
                 sourceStore = sourceStore,
@@ -525,7 +606,7 @@ class StreamingBackupEngine(
     private suspend fun <S> runPreparedPass1Scan(
         sourceStore: BackupArtifactStore,
         cloudCiphertextCache: File?,
-        openCiphertextStream: () -> InputStream,
+        openCiphertextStream: suspend () -> InputStream,
         credential: BackupUnlockCredential,
         expectedPlaintextSha256Hex: String?,
         pass1Scanner: suspend (InputStream, BackupEnvelopeHeader) -> S,
@@ -601,7 +682,7 @@ class StreamingBackupEngine(
 
     @Suppress("LongParameterList")
     internal suspend fun <T> executePreparedPass2Suspend(
-        openCiphertextStream: () -> InputStream,
+        openCiphertextStream: suspend () -> InputStream,
         expectedHeader: BackupEnvelopeHeader,
         openedEnvelope: OpenedBackupEnvelope,
         expectedPlaintextBytes: Long,
@@ -631,7 +712,7 @@ class StreamingBackupEngine(
                 }
         }
 
-    private fun stageCloudCiphertextIfNeeded(
+    private suspend fun stageCloudCiphertextIfNeededSuspend(
         sourceStore: BackupArtifactStore,
         stagingDirectory: File,
     ): File? {
@@ -640,7 +721,7 @@ class StreamingBackupEngine(
         val cacheFile = File(stagingDirectory, "$CIPHERTEXT_CACHE_PREFIX${UUID.randomUUID()}$TMP_SUFFIX")
         val copyBuffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
         try {
-            sourceStore.openInputStream().use { remoteCiphertext ->
+            sourceStore.openInputStreamSuspend().use { remoteCiphertext ->
                 FileOutputStream(cacheFile, false).use { cacheOut ->
                     FileDescriptorSyncHelper.truncateToZero(cacheOut.fd, cacheOut)
                     copyStreamWithBuffer(remoteCiphertext, cacheOut, copyBuffer)
@@ -648,13 +729,15 @@ class StreamingBackupEngine(
                     FileDescriptorSyncHelper.fsync(cacheOut.fd)
                 }
             }
+            return cacheFile
         } catch (t: Throwable) {
-            if (cacheFile.exists()) cacheFile.delete()
+            if (cacheFile.exists()) {
+                cacheFile.delete()
+            }
             throw t
         } finally {
             SecretMemory.zeroize(copyBuffer)
         }
-        return cacheFile
     }
 
     private fun copyStreamWithBuffer(

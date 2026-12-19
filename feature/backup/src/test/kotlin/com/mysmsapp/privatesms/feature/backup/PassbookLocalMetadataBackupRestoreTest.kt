@@ -459,7 +459,7 @@ class PassbookLocalMetadataBackupRestoreTest {
                 createdAtEpochMs = now,
             )
         dataSource.use { ds ->
-            StreamingBackupEngine().createAndVerifyBackup(
+            StreamingBackupEngine().createAndVerifyBackupSuspend(
                 destinationStore = artifactStore,
                 passphrase = passphrase.copyOf(),
                 recoveryKey = RecoveryKey.generate(),
@@ -475,10 +475,10 @@ class PassbookLocalMetadataBackupRestoreTest {
                         createdAtEpochMs = now,
                     ),
                 )
-                for (expense in ds.passbookManualCashExpenses()) {
+                ds.passbookManualCashExpenses().collect { expense ->
                     writer.writeRecord(NdjsonArchiveRecord.PassbookManualCashExpense(expense))
                 }
-                for (annotation in ds.passbookTransactionAnnotations()) {
+                ds.passbookTransactionAnnotations().collect { annotation ->
                     writer.writeRecord(NdjsonArchiveRecord.PassbookTransactionAnnotation(annotation))
                 }
                 writer.flush()

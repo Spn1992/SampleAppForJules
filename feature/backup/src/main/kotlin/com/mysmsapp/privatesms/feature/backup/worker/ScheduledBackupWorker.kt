@@ -13,6 +13,8 @@ import androidx.work.WorkerParameters
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import dagger.Lazy
+import java.time.Duration
+import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
 class ScheduledBackupWorker(
@@ -70,12 +72,42 @@ class BackupWorkerFactory(
 
 object BackupScheduler {
     const val MONTHLY_REPEAT_INTERVAL_DAYS: Long = 30L
+    private const val MIN_INITIAL_DELAY_MS: Long = 1_000L
+
+    /**
+     * Computes the non-negative delay in milliseconds from [now] until the next local occurrence
+     * of [hourOfDay]:[minute] in [now]'s time zone, handling midnight wraparound and DST
+     * transitions via `java.time`.
+     */
+    fun computeInitialDelayMs(
+        hourOfDay: Int,
+        minute: Int,
+        now: ZonedDateTime = ZonedDateTime.now(),
+    ): Long {
+        require(hourOfDay in 0..23) { "hourOfDay must be in 0..23, was $hourOfDay" }
+        require(minute in 0..59) { "minute must be in 0..59, was $minute" }
+        val todayTarget = now.toLocalDate().atTime(hourOfDay, minute).atZone(now.zone)
+        val nextTarget =
+            if (todayTarget.isAfter(now)) {
+                todayTarget
+            } else {
+                now
+                    .toLocalDate()
+                    .plusDays(1)
+                    .atTime(hourOfDay, minute)
+                    .atZone(now.zone)
+            }
+        return Duration.between(now, nextTarget).toMillis().coerceAtLeast(MIN_INITIAL_DELAY_MS)
+    }
 
     /**
      * Builds a [PeriodicWorkRequest] that uses [NetworkType.NOT_REQUIRED] so primary SAF
      * backups execute reliably across 14+ days offline without OAuth or Wi-Fi blockers.
      */
-    fun buildPeriodicRequest(config: BackupScheduleConfig): PeriodicWorkRequest? {
+    fun buildPeriodicRequest(
+        config: BackupScheduleConfig,
+        now: ZonedDateTime = ZonedDateTime.now(),
+    ): PeriodicWorkRequest? {
         val repeatDays =
             when (config.frequency) {
                 ScheduleFrequency.MANUAL -> return null
@@ -91,7 +123,10 @@ object BackupScheduler {
                 .setRequiresCharging(config.chargingOnly)
                 .build()
 
+        val initialDelayMs = computeInitialDelayMs(config.hourOfDay, config.minute, now)
+
         return PeriodicWorkRequestBuilder<ScheduledBackupWorker>(repeatDays, TimeUnit.DAYS)
+            .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
             .setConstraints(constraints)
             .addTag(ScheduledBackupWorker.UNIQUE_PERIODIC_WORK_NAME)
             .build()

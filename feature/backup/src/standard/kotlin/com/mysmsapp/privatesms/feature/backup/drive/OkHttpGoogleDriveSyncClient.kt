@@ -197,41 +197,9 @@ class OkHttpGoogleDriveSyncClient(
                             )
                     }
 
-                val space = driveSpaceFor(scopeMode)
-                val query = "'$rootFolderId' in parents and trashed = false"
-                val listUrl =
-                    "$baseApiUrl/drive/v3/files"
-                        .toHttpUrl()
-                        .newBuilder()
-                        .addQueryParameter("spaces", space)
-                        .addQueryParameter("q", query)
-                        .addQueryParameter("orderBy", "createdTime desc")
-                        .addQueryParameter("fields", "files(id,name,createdTime,size)")
-                        .build()
-
-                val listReq =
-                    Request
-                        .Builder()
-                        .url(listUrl)
-                        .header("Authorization", "Bearer $accessToken")
-                        .get()
-                        .build()
-
-                httpClient.newCall(listReq).execute().use { resp ->
-                    val body = resp.body?.string().orEmpty()
-                    if (!resp.isSuccessful) {
-                        val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
-                        logger.warn(
-                            event = "drive_archive_list_failed",
-                            attributes = mapOf("statusCode" to resp.code.toString()),
-                        )
-                        return@withContext DriveArchiveListOutcome.Failure(
-                            errorType = errType,
-                            diagnosticCode = "archive_list_http_${resp.code}",
-                        )
-                    }
-                    DriveArchiveListOutcome.Success(parseAndSortRemoteArchives(body, scopeMode))
-                }
+                listArchiveFilesInFolder(accessToken, scopeMode, rootFolderId)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: IOException) {
                 logger.warn("drive_archive_list_network_unavailable")
                 DriveArchiveListOutcome.Failure(
@@ -241,14 +209,108 @@ class OkHttpGoogleDriveSyncClient(
             }
         }
 
-    private fun parseAndSortRemoteArchives(
-        body: String,
+    private suspend fun listArchiveFilesInFolder(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        parentFolderId: String,
+    ): DriveArchiveListOutcome {
+        val space = driveSpaceFor(scopeMode)
+        val query = "'$parentFolderId' in parents and trashed = false"
+        val allArchiveItems = ArrayList<DriveFileItem>()
+        val visitedTokens = HashSet<String>()
+        var pageToken: String? = null
+
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val pageOutcome = fetchArchiveFilesPage(accessToken, scopeMode, space, query, pageToken)
+            val page =
+                when (pageOutcome) {
+                    is DriveArchivePageOutcome.Failure -> return pageOutcome.failure
+                    is DriveArchivePageOutcome.Success -> pageOutcome.response
+                }
+            page.files
+                .filter { it.name.endsWith(ARCHIVE_EXTENSION) }
+                .forEach { allArchiveItems.add(it) }
+
+            val next = page.nextPageToken?.takeIf { it.isNotBlank() } ?: break
+            if (!visitedTokens.add(next)) {
+                logger.warn("drive_archive_list_pagination_cycle")
+                return DriveArchiveListOutcome.Failure(
+                    errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                    diagnosticCode = "archive_list_pagination_cycle",
+                )
+            }
+            pageToken = next
+        }
+
+        return DriveArchiveListOutcome.Success(sortRemoteArchives(allArchiveItems, scopeMode))
+    }
+
+    private sealed interface DriveArchivePageOutcome {
+        data class Success(
+            val response: DriveFileListResponse,
+        ) : DriveArchivePageOutcome
+
+        data class Failure(
+            val failure: DriveArchiveListOutcome.Failure,
+        ) : DriveArchivePageOutcome
+    }
+
+    private suspend fun fetchArchiveFilesPage(
+        accessToken: String,
+        scopeMode: DriveSyncScopeMode,
+        space: String,
+        query: String,
+        pageToken: String?,
+    ): DriveArchivePageOutcome {
+        val urlBuilder =
+            "$baseApiUrl/drive/v3/files"
+                .toHttpUrl()
+                .newBuilder()
+                .addQueryParameter("spaces", space)
+                .addQueryParameter("q", query)
+                .addQueryParameter("orderBy", "createdTime desc")
+                .addQueryParameter("pageSize", BLOB_LIST_PAGE_SIZE.toString())
+                .addQueryParameter("fields", "nextPageToken,files(id,name,createdTime,size)")
+        if (pageToken != null) {
+            urlBuilder.addQueryParameter("pageToken", pageToken)
+        }
+        val listReq =
+            Request
+                .Builder()
+                .url(urlBuilder.build())
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+
+        return executeCancellable(listReq).use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                if (resp.code == HTTP_NOT_FOUND || resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
+                    evictFolderCache(accessToken, scopeMode)
+                }
+                val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
+                logger.warn(
+                    event = "drive_archive_list_failed",
+                    attributes = mapOf("statusCode" to resp.code.toString()),
+                )
+                DriveArchivePageOutcome.Failure(
+                    DriveArchiveListOutcome.Failure(
+                        errorType = errType,
+                        diagnosticCode = "archive_list_http_${resp.code}",
+                    ),
+                )
+            } else {
+                DriveArchivePageOutcome.Success(json.decodeFromString<DriveFileListResponse>(body))
+            }
+        }
+    }
+
+    private fun sortRemoteArchives(
+        items: List<DriveFileItem>,
         scopeMode: DriveSyncScopeMode,
     ): List<DriveRemoteArchive> =
-        json
-            .decodeFromString<DriveFileListResponse>(body)
-            .files
-            .filter { it.name.endsWith(ARCHIVE_EXTENSION) }
+        items
             .map { item ->
                 DriveRemoteArchive(
                     fileId = item.id,
@@ -306,6 +368,9 @@ class OkHttpGoogleDriveSyncClient(
                     is FolderResolution.NotFound -> return@withContext emptySet()
                 }
             val listed = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
+            if (!listed.complete) {
+                throw IOException("Incomplete remote blob listing from Google Drive")
+            }
             val blobMap = ConcurrentHashMap<String, String>()
             val shas = HashSet<String>(listed.items.size)
             for (item in listed.items) {
@@ -315,9 +380,7 @@ class OkHttpGoogleDriveSyncClient(
                     blobMap[sha] = item.id
                 }
             }
-            if (listed.complete) {
-                replaceBlobFileIdCache(accessToken, scopeMode, blobMap)
-            }
+            replaceBlobFileIdCache(accessToken, scopeMode, blobMap)
             shas
         }
 
@@ -621,7 +684,12 @@ class OkHttpGoogleDriveSyncClient(
                     else -> return@withContext 0
                 }
 
-            val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId).items
+            val listed = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
+            if (!listed.complete) {
+                logger.warn("drive_blob_prune_aborted_incomplete_list")
+                return@withContext 0
+            }
+            val remoteBlobs = listed.items
             val staleBlobs =
                 remoteBlobs.mapNotNull { item ->
                     val sha = parseBlobShaFromName(item.name) ?: return@mapNotNull null
@@ -745,7 +813,15 @@ class OkHttpGoogleDriveSyncClient(
             }
 
         currentCoroutineContext().ensureActive()
-        val deletedBlobs = deleteAllRemoteBlobsInRoot(accessToken, scopeMode, rootFolderId)
+        val deletedBlobs =
+            when (val blobDeleteResult = deleteAllRemoteBlobsInRoot(accessToken, scopeMode, rootFolderId)) {
+                is BlobBatchDeleteResult.Success -> blobDeleteResult.deletedCount
+                is BlobBatchDeleteResult.Failure ->
+                    return DriveDeleteAllOutcome.Failure(
+                        errorType = blobDeleteResult.errorType,
+                        diagnosticCode = blobDeleteResult.diagnosticCode,
+                    )
+            }
         logger.info(
             event = "drive_delete_all_completed",
             attributes =
@@ -758,6 +834,17 @@ class OkHttpGoogleDriveSyncClient(
             deletedArchiveCount = deletedArchives,
             deletedBlobCount = deletedBlobs,
         )
+    }
+
+    private sealed interface BlobBatchDeleteResult {
+        data class Success(
+            val deletedCount: Int,
+        ) : BlobBatchDeleteResult
+
+        data class Failure(
+            val errorType: DriveOAuthErrorType,
+            val diagnosticCode: String,
+        ) : BlobBatchDeleteResult
     }
 
     private sealed interface ArchiveBatchDeleteResult {
@@ -814,7 +901,7 @@ class OkHttpGoogleDriveSyncClient(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         rootFolderId: String,
-    ): Int {
+    ): BlobBatchDeleteResult {
         val blobsFolderId =
             when (
                 val blobs =
@@ -827,18 +914,30 @@ class OkHttpGoogleDriveSyncClient(
                     )
             ) {
                 is FolderResolution.Ok -> blobs.folderId
-                else -> return 0
+                is FolderResolution.NotFound -> return BlobBatchDeleteResult.Success(0)
+                is FolderResolution.Error ->
+                    return BlobBatchDeleteResult.Failure(
+                        errorType = blobs.failure.errorType,
+                        diagnosticCode = blobs.failure.diagnosticCode,
+                    )
             }
-        val remoteBlobs = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId).items
+        val listed = listBlobFilesInFolder(accessToken, scopeMode, blobsFolderId)
+        if (!listed.complete) {
+            logger.warn("drive_delete_all_blobs_aborted_incomplete_list")
+            return BlobBatchDeleteResult.Failure(
+                errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
+                diagnosticCode = "delete_all_incomplete_blob_list",
+            )
+        }
         val deletedBlobs =
             deleteFilesConcurrently(
                 accessToken = accessToken,
                 scopeMode = scopeMode,
-                fileIds = remoteBlobs.map { it.id },
+                fileIds = listed.items.map { it.id },
                 treatNotFoundAsDeleted = true,
             )
         blobFileIdCache.remove(FolderCacheKey(scopeMode, tokenFingerprint(accessToken)))
-        return deletedBlobs
+        return BlobBatchDeleteResult.Success(deletedBlobs)
     }
 
     private fun verifyEncryptedMagicPrefix(openArchiveStream: () -> InputStream) {
@@ -1083,7 +1182,7 @@ class OkHttpGoogleDriveSyncClient(
         val complete: Boolean,
     )
 
-    private fun listBlobFilesInFolder(
+    private suspend fun listBlobFilesInFolder(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         blobsFolderId: String,
@@ -1095,6 +1194,7 @@ class OkHttpGoogleDriveSyncClient(
         var pageToken: String? = null
 
         while (true) {
+            currentCoroutineContext().ensureActive()
             val page =
                 fetchBlobListPage(accessToken, scopeMode, space, query, pageToken)
                     ?: return BlobListResult(items = allBlobs, complete = false)
@@ -1102,13 +1202,16 @@ class OkHttpGoogleDriveSyncClient(
                 .filter { it.name.endsWith(SidecarBlobCipher.BLOB_EXTENSION) }
                 .forEach { allBlobs.add(it) }
             val next = page.nextPageToken?.takeIf { it.isNotBlank() } ?: break
-            if (!visitedTokens.add(next)) break
+            if (!visitedTokens.add(next)) {
+                logger.warn("drive_blob_list_pagination_cycle")
+                return BlobListResult(items = allBlobs, complete = false)
+            }
             pageToken = next
         }
         return BlobListResult(items = allBlobs, complete = true)
     }
 
-    private fun fetchBlobListPage(
+    private suspend fun fetchBlobListPage(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         space: String,
@@ -1133,7 +1236,7 @@ class OkHttpGoogleDriveSyncClient(
                 .header("Authorization", "Bearer $accessToken")
                 .get()
                 .build()
-        return httpClient.newCall(listReq).execute().use { resp ->
+        return executeCancellable(listReq).use { resp ->
             if (!resp.isSuccessful) {
                 if (resp.code == HTTP_NOT_FOUND || resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
                     evictFolderCache(accessToken, scopeMode)
@@ -1264,41 +1367,23 @@ class OkHttpGoogleDriveSyncClient(
         keepLastN: Int,
     ): Int {
         if (keepLastN < 1) return 0
-        val space = driveSpaceFor(scopeMode)
-        val query = "'$parentFolderId' in parents and trashed = false"
-        val listUrl =
-            "$baseApiUrl/drive/v3/files"
-                .toHttpUrl()
-                .newBuilder()
-                .addQueryParameter("spaces", space)
-                .addQueryParameter("q", query)
-                .addQueryParameter("orderBy", "createdTime desc")
-                .addQueryParameter("fields", "files(id,name,createdTime)")
-                .build()
-
-        val listReq =
-            Request
-                .Builder()
-                .url(listUrl)
-                .header("Authorization", "Bearer $accessToken")
-                .get()
-                .build()
-
-        val files =
-            httpClient.newCall(listReq).execute().use { resp ->
-                if (!resp.isSuccessful) return 0
-                val body = resp.body?.string().orEmpty()
-                json
-                    .decodeFromString<DriveFileListResponse>(body)
-                    .files
-                    .filter { it.name.endsWith(".psmsbak") }
+        val archives =
+            try {
+                when (val outcome = listArchiveFilesInFolder(accessToken, scopeMode, parentFolderId)) {
+                    is DriveArchiveListOutcome.Success -> outcome.archives
+                    is DriveArchiveListOutcome.Failure -> return 0
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: IOException) {
+                return 0
             }
 
-        if (files.size <= keepLastN) return 0
+        if (archives.size <= keepLastN) return 0
         return deleteFilesConcurrently(
             accessToken = accessToken,
             scopeMode = scopeMode,
-            fileIds = files.drop(keepLastN).map { it.id },
+            fileIds = archives.drop(keepLastN).map { it.fileId },
         )
     }
 

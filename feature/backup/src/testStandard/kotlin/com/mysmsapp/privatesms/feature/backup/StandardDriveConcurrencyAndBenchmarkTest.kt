@@ -26,6 +26,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
@@ -709,15 +711,15 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                     object : StreamingBackupDataSource {
                         override val createdAtEpochMs: Long = nowEpochMs
 
-                        override fun smsMessages() = emptySequence<com.mysmsapp.privatesms.core.model.SmsMessageRecord>()
+                        override fun smsMessages() = emptyFlow<com.mysmsapp.privatesms.core.model.SmsMessageRecord>()
 
-                        override fun mmsMessages() = mmsSources.asSequence()
+                        override fun mmsMessages() = mmsSources.asFlow()
 
-                        override fun senderRules() = emptySequence<com.mysmsapp.privatesms.core.model.SenderRuleRecord>()
+                        override fun senderRules() = emptyFlow<com.mysmsapp.privatesms.core.model.SenderRuleRecord>()
 
-                        override fun reminders() = emptySequence<com.mysmsapp.privatesms.core.model.ReminderRecord>()
+                        override fun reminders() = emptyFlow<com.mysmsapp.privatesms.core.model.ReminderRecord>()
 
-                        override fun financeTransactions() = emptySequence<com.mysmsapp.privatesms.core.model.FinanceTransactionRecord>()
+                        override fun financeTransactions() = emptyFlow<com.mysmsapp.privatesms.core.model.FinanceTransactionRecord>()
                     }
             }
         onRepoCreated(repo)

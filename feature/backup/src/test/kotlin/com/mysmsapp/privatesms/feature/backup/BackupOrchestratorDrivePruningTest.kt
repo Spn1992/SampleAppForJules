@@ -19,6 +19,8 @@ import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.pruneRemoteDriveBlobsFailClosed
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -288,15 +290,15 @@ class BackupOrchestratorDrivePruningTest {
                 object : StreamingBackupDataSource {
                     override val createdAtEpochMs: Long = nowEpochMs
 
-                    override fun smsMessages() = emptySequence<com.mysmsapp.privatesms.core.model.SmsMessageRecord>()
+                    override fun smsMessages() = emptyFlow<com.mysmsapp.privatesms.core.model.SmsMessageRecord>()
 
-                    override fun mmsMessages() = mmsProvider().asSequence()
+                    override fun mmsMessages() = mmsProvider().asFlow()
 
-                    override fun senderRules() = emptySequence<com.mysmsapp.privatesms.core.model.SenderRuleRecord>()
+                    override fun senderRules() = emptyFlow<com.mysmsapp.privatesms.core.model.SenderRuleRecord>()
 
-                    override fun reminders() = emptySequence<com.mysmsapp.privatesms.core.model.ReminderRecord>()
+                    override fun reminders() = emptyFlow<com.mysmsapp.privatesms.core.model.ReminderRecord>()
 
-                    override fun financeTransactions() = emptySequence<com.mysmsapp.privatesms.core.model.FinanceTransactionRecord>()
+                    override fun financeTransactions() = emptyFlow<com.mysmsapp.privatesms.core.model.FinanceTransactionRecord>()
                 }
         }
 }

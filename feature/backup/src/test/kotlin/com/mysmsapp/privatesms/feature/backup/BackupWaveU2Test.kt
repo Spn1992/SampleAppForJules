@@ -31,6 +31,9 @@ import com.mysmsapp.privatesms.feature.backup.ui.deleteSingleDriveArchiveWithSaf
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.asFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -536,17 +539,17 @@ private class InMemoryStreamingBackupDataSource(
 ) : StreamingBackupDataSource {
     override val createdAtEpochMs: Long = 1_710_000_000_000L
 
-    override fun smsMessages(): Sequence<SmsMessageRecord> = sms.asSequence()
+    override fun smsMessages(): Flow<SmsMessageRecord> = sms.asFlow()
 
-    override fun mmsMessages(): Sequence<MmsMessageBackupSource> = emptySequence()
+    override fun mmsMessages(): Flow<MmsMessageBackupSource> = emptyFlow()
 
-    override fun senderRules(): Sequence<SenderRuleRecord> = emptySequence()
+    override fun senderRules(): Flow<SenderRuleRecord> = emptyFlow()
 
-    override fun reminders(): Sequence<ReminderRecord> = emptySequence()
+    override fun reminders(): Flow<ReminderRecord> = emptyFlow()
 
-    override fun financeTransactions(): Sequence<FinanceTransactionRecord> = emptySequence()
+    override fun financeTransactions(): Flow<FinanceTransactionRecord> = emptyFlow()
 
-    override fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> = vaultTrashSms.asSequence()
+    override fun vaultTrashSmsMessages(): Flow<VaultTrashSmsRecord> = vaultTrashSms.asFlow()
 
     override fun close() = Unit
 }

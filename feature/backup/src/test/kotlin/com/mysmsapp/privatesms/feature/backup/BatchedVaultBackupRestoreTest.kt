@@ -23,6 +23,7 @@ import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.feature.backup.restore.PersistentMmsAndVaultRestoreHelper
 import com.mysmsapp.privatesms.feature.backup.worker.StreamingDeviceBackupDataSource
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals

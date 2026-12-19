@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
+import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.SafSidecarBlobSource
 import com.mysmsapp.privatesms.feature.backup.restore.SidecarBlobSource
@@ -31,6 +32,9 @@ internal data class StreamingRestoreRequest(
     val expectedPlaintextSha256Hex: String? = null,
     val clearUnlockPrompt: Boolean = true,
     val blobTreeUri: String? = null,
+    val requirePreview: Boolean = false,
+    val contentSelection: RestoreContentSelection = RestoreContentSelection(),
+    val displayName: String? = null,
 )
 
 internal fun zeroizeBackupCredential(credential: BackupUnlockCredential?) {
@@ -88,7 +92,7 @@ internal fun buildArchiveStreamOpener(
     blobTreeUri: String? = null,
     driveSyncClient: DriveSyncClient = NoOpDriveSyncClient,
     driveAccessToken: String? = null,
-): () -> InputStream =
+): suspend () -> InputStream =
     when (archiveSource) {
         is RestoreArchiveSource.InMemoryBytes -> {
             { ByteArrayInputStream(archiveSource.bytes) }
@@ -104,14 +108,12 @@ internal fun buildArchiveStreamOpener(
             val token =
                 driveAccessToken?.takeIf { it.isNotBlank() }
                     ?: throw IOException("Google Drive authorization is required to restore this backup")
-            val opener: () -> InputStream = {
-                kotlinx.coroutines.runBlocking {
-                    driveSyncClient.openRemoteArchiveInputStream(
-                        accessToken = token,
-                        scopeMode = archiveSource.scopeMode,
-                        fileId = archiveSource.fileId,
-                    )
-                }
+            val opener: suspend () -> InputStream = {
+                driveSyncClient.openRemoteArchiveInputStream(
+                    accessToken = token,
+                    scopeMode = archiveSource.scopeMode,
+                    fileId = archiveSource.fileId,
+                )
             }
             opener
         }
@@ -162,13 +164,14 @@ internal sealed interface PendingRestoreStepResult {
     }
 }
 
-@Suppress("TooGenericExceptionCaught")
+@Suppress("LongParameterList", "TooGenericExceptionCaught")
 internal suspend fun executePendingStreamingRestore(
     pending: PendingRestoreConfirmation,
     activeSession: PendingStreamingRestoreSession,
     policy: ConflictResolutionPolicy,
     restoreManager: BackupRestoreManager,
     ioDispatcher: CoroutineDispatcher,
+    contentSelection: RestoreContentSelection = RestoreContentSelection(),
 ): PendingRestoreStepResult =
     try {
         val outcome =
@@ -176,6 +179,7 @@ internal suspend fun executePendingStreamingRestore(
                 restoreManager.resumePendingRestore(
                     session = activeSession,
                     conflictPolicy = policy,
+                    contentSelection = contentSelection,
                 )
             }
         PendingRestoreStepResult.Outcome(pending, outcome)
@@ -248,6 +252,8 @@ internal suspend fun executeStreamingRestore(
                     stagingDirectory = restoreStagingDirectoryProvider.getStagingDirectory(),
                     expectedPlaintextSha256Hex = request.expectedPlaintextSha256Hex,
                     storageKind = storageKind,
+                    requirePreview = request.requirePreview,
+                    contentSelection = request.contentSelection,
                 )
             }
         keepCredentialForConflict = onApplyOutcome(resolvedSource, outcome)
@@ -271,6 +277,7 @@ internal fun applyRestoreOutcomeState(
     clearUnlockPrompt: Boolean = true,
     blobTreeUri: String? = null,
     resources: Resources? = null,
+    displayName: String? = null,
 ): Pair<BackupSettingsUiState, Boolean> =
     when (outcome) {
         is RestoreOutcome.Completed ->
@@ -278,6 +285,7 @@ internal fun applyRestoreOutcomeState(
                 isRestoring = false,
                 pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
                 pendingRestoreConfirmation = null,
+                pendingRestorePreview = null,
                 lastRestoreSummary = outcome.summary,
                 lastRestoreOrganizationCounts = outcome.organizationCounts.takeIf { it.totalItems > 0 },
                 statusMessage = formatRestoreCompletedStatus(outcome.summary, outcome.organizationCounts, resources),
@@ -289,6 +297,7 @@ internal fun applyRestoreOutcomeState(
             current.copy(
                 isRestoring = false,
                 pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
+                pendingRestorePreview = null,
                 pendingRestoreConfirmation =
                     PendingRestoreConfirmation(
                         archiveSource = archiveSource,
@@ -301,11 +310,23 @@ internal fun applyRestoreOutcomeState(
                     ),
             ) to (outcome.pendingSession == null)
 
+        is RestoreOutcome.PreviewReady ->
+            buildPendingRestorePreviewState(
+                current = current,
+                archiveSource = archiveSource,
+                credential = credential,
+                outcome = outcome,
+                clearUnlockPrompt = clearUnlockPrompt,
+                blobTreeUri = blobTreeUri,
+                displayName = displayName,
+            )
+
         is RestoreOutcome.RoleRequired ->
             current.copy(
                 isRestoring = false,
                 pendingRestoreUnlock = if (clearUnlockPrompt) null else current.pendingRestoreUnlock,
                 pendingRestoreConfirmation = null,
+                pendingRestorePreview = null,
                 statusMessage = outcome.reason,
                 statusKind = BackupStatusKind.ERROR,
                 failedOperation = BackupRetryOperation.Restore,

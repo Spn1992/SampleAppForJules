@@ -60,8 +60,12 @@ import com.mysmsapp.privatesms.feature.backup.toKeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.flow
 import java.util.concurrent.ConcurrentLinkedQueue
 
 @Suppress("TooManyFunctions")
@@ -77,23 +81,27 @@ internal class StreamingDeviceBackupDataSource(
     private val currentBatchSmsThreadIds = HashMap<Long, Long>()
     private val reminderSourceMessageIds = HashMap<String, Long>()
     private val addressNormalizer = SenderAddressNormalizer()
-    private val hiddenMetasByProtocol: Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> by lazy {
-        loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE)
-    }
+    private var cachedHiddenMetasByProtocol: Pair<List<MessageMetaEntity>, List<MessageMetaEntity>>? = null
+    private var cachedSettings: Map<String, String>? = null
 
-    override val settings: Map<String, String> by lazy {
-        runBlocking {
-            val dao = database.appMetadataDao()
-            val collected = LinkedHashMap<String, String>()
-            for (key in BackupSettingsAllowlist.ALLOWED_KEYS) {
-                val value = dao.getByKey(key)?.metadataValue
-                if (value != null) {
-                    collected[key] = value
-                }
-            }
-            collectDynamicSimSignatureSettings(database, collected)
-            BackupSettingsAllowlist.filterAllowed(collected)
+    private suspend fun getHiddenMetasByProtocol(): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> =
+        cachedHiddenMetasByProtocol ?: loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE).also {
+            cachedHiddenMetasByProtocol = it
         }
+
+    override suspend fun loadSettings(): Map<String, String> {
+        cachedSettings?.let { return it }
+        val dao = database.appMetadataDao()
+        val collected = LinkedHashMap<String, String>()
+        for (key in BackupSettingsAllowlist.ALLOWED_KEYS) {
+            currentCoroutineContext().ensureActive()
+            val value = dao.getByKey(key)?.metadataValue
+            if (value != null) {
+                collected[key] = value
+            }
+        }
+        collectDynamicSimSignatureSettings(database, collected)
+        return BackupSettingsAllowlist.filterAllowed(collected).also { cachedSettings = it }
     }
 
     override fun close() {
@@ -106,97 +114,146 @@ internal class StreamingDeviceBackupDataSource(
         }
     }
 
-    override fun smsMessages(): Sequence<SmsMessageRecord> {
-        val stream =
-            BackupDeviceDataReader.openTelephonySmsStreamWithThreadId(context.contentResolver).also {
-                openResources.add(it)
+    override fun smsMessages(): Flow<SmsMessageRecord> =
+        flow {
+            val stream =
+                BackupDeviceDataReader.openTelephonySmsStreamWithThreadId(context.contentResolver).also {
+                    openResources.add(it)
+                }
+            val batch = ArrayList<SmsRecordWithThread>(SMS_AUDIT_BATCH_SIZE)
+            for (item in stream.asSequence()) {
+                currentCoroutineContext().ensureActive()
+                batch.add(item)
+                if (batch.size >= SMS_AUDIT_BATCH_SIZE) {
+                    for (enriched in enrichSmsBatchWithAudits(
+                        database = database,
+                        batch = batch,
+                        currentBatchCustomFolders = currentBatchSmsCustomFolders,
+                        currentBatchThreadIds = currentBatchSmsThreadIds,
+                    )) {
+                        currentCoroutineContext().ensureActive()
+                        emit(enriched)
+                    }
+                    batch.clear()
+                }
             }
-        return stream
-            .asSequence()
-            .chunked(SMS_AUDIT_BATCH_SIZE)
-            .flatMap { batch ->
-                enrichSmsBatchWithAudits(database, batch, currentBatchSmsCustomFolders, currentBatchSmsThreadIds)
+            if (batch.isNotEmpty()) {
+                currentCoroutineContext().ensureActive()
+                for (enriched in enrichSmsBatchWithAudits(
+                    database = database,
+                    batch = batch,
+                    currentBatchCustomFolders = currentBatchSmsCustomFolders,
+                    currentBatchThreadIds = currentBatchSmsThreadIds,
+                )) {
+                    currentCoroutineContext().ensureActive()
+                    emit(enriched)
+                }
+                batch.clear()
             }
-    }
+        }
 
     override fun smsCustomFolderName(providerMessageId: Long): String? = currentBatchSmsCustomFolders[providerMessageId]
 
     override fun smsThreadId(providerMessageId: Long): Long? = currentBatchSmsThreadIds[providerMessageId]
 
-    override fun mmsMessages(): Sequence<MmsMessageBackupSource> {
-        val gateway = providerGateway ?: return emptySequence()
-        val stream = gateway.openMmsRecordStream().also { openResources.add(it) }
-        return stream.asSequence().map { record ->
-            record.toBackupSource(gateway)
+    override fun mmsMessages(): Flow<MmsMessageBackupSource> {
+        val gateway = providerGateway ?: return emptyFlow()
+        return flow {
+            val stream = gateway.openMmsRecordStream().also { openResources.add(it) }
+            for (record in stream.asSequence()) {
+                currentCoroutineContext().ensureActive()
+                emit(record.toBackupSource(gateway))
+            }
         }
     }
 
-    override fun senderRules(): Sequence<SenderRuleRecord> =
-        runBlocking {
-            database.scopedMoveRuleDao().getAllRules().map { it.toSenderRuleRecord() }
-        }.asSequence()
+    override fun senderRules(): Flow<SenderRuleRecord> =
+        flow {
+            for (entity in database.scopedMoveRuleDao().getAllRules()) {
+                currentCoroutineContext().ensureActive()
+                emit(entity.toSenderRuleRecord())
+            }
+        }
 
-    override fun scopedSenderRules(): Sequence<ScopedSenderRuleBackupRecord> =
-        runBlocking {
-            database.scopedMoveRuleDao().getAllRules().map { it.toScopedSenderRuleBackupRecord() }
-        }.asSequence()
+    override fun scopedSenderRules(): Flow<ScopedSenderRuleBackupRecord> =
+        flow {
+            for (entity in database.scopedMoveRuleDao().getAllRules()) {
+                currentCoroutineContext().ensureActive()
+                emit(entity.toScopedSenderRuleBackupRecord())
+            }
+        }
 
-    override fun blockRules(): Sequence<BlockRuleBackupRecord> =
-        runBlocking {
-            database.blockRuleDao().getAllRules().map { entity ->
-                BlockRuleBackupRecord(
-                    ruleId = entity.ruleId,
-                    ruleType = entity.ruleType,
-                    pattern = entity.pattern,
-                    normalizedPattern = entity.normalizedPattern,
-                    createdAtEpochMillis = entity.createdAtEpochMillis,
-                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+    override fun blockRules(): Flow<BlockRuleBackupRecord> =
+        flow {
+            for (entity in database.blockRuleDao().getAllRules()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    BlockRuleBackupRecord(
+                        ruleId = entity.ruleId,
+                        ruleType = entity.ruleType,
+                        pattern = entity.pattern,
+                        normalizedPattern = entity.normalizedPattern,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun keywordSortingRules(): Sequence<KeywordSortingRuleBackupRecord> =
-        runBlocking {
-            database.keywordSortingRuleDao().getAllSnapshot().map { it.toKeywordSortingRuleBackupRecord() }
-        }.asSequence()
+    override fun keywordSortingRules(): Flow<KeywordSortingRuleBackupRecord> =
+        flow {
+            for (entity in database.keywordSortingRuleDao().getAllSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(entity.toKeywordSortingRuleBackupRecord())
+            }
+        }
 
-    override fun customFolders(): Sequence<CustomFolderBackupRecord> =
-        runBlocking {
-            database.customFolderDao().getAllFolders().map { entity ->
-                CustomFolderBackupRecord(
-                    folderId = entity.folderId,
-                    displayName = entity.displayName,
-                    normalizedName = entity.normalizedName,
-                    createdAtEpochMillis = entity.createdAtEpochMillis,
-                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+    override fun customFolders(): Flow<CustomFolderBackupRecord> =
+        flow {
+            for (entity in database.customFolderDao().getAllFolders()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    CustomFolderBackupRecord(
+                        folderId = entity.folderId,
+                        displayName = entity.displayName,
+                        normalizedName = entity.normalizedName,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun starredMessages(): Sequence<StarredMessageBackupRecord> =
-        runBlocking {
-            database.starredMessageDao().getStarredMessageIds().map { messageId ->
-                StarredMessageBackupRecord(
-                    messageId = messageId,
-                    starredAtEpochMillis = createdAtEpochMs,
+    override fun starredMessages(): Flow<StarredMessageBackupRecord> =
+        flow {
+            for (messageId in database.starredMessageDao().getStarredMessageIds()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    StarredMessageBackupRecord(
+                        messageId = messageId,
+                        starredAtEpochMillis = createdAtEpochMs,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun singleMessageOverrides(): Sequence<SingleMessageOverrideBackupRecord> =
-        runBlocking {
-            database.singleMessageOverrideDao().getAllOverrides().map { entity ->
-                SingleMessageOverrideBackupRecord(
-                    messageId = entity.messageId,
-                    targetCategory = entity.targetCategory,
-                    customFolderName = entity.customFolderName,
-                    updatedAtEpochMs = entity.updatedAtEpochMs,
+    override fun singleMessageOverrides(): Flow<SingleMessageOverrideBackupRecord> =
+        flow {
+            for (entity in database.singleMessageOverrideDao().getAllOverrides()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    SingleMessageOverrideBackupRecord(
+                        messageId = entity.messageId,
+                        targetCategory = entity.targetCategory,
+                        customFolderName = entity.customFolderName,
+                        updatedAtEpochMs = entity.updatedAtEpochMs,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun threadTriageStates(): Sequence<ThreadTriageStateBackupRecord> =
-        runBlocking {
+    override fun threadTriageStates(): Flow<ThreadTriageStateBackupRecord> =
+        flow {
             val entities = database.threadTriageStateDao().getAll()
             val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
             val addressByThreadId =
@@ -205,7 +262,8 @@ internal class StreamingDeviceBackupDataSource(
                 } else {
                     emptyMap()
                 }
-            entities.map { entity ->
+            for (entity in entities) {
+                currentCoroutineContext().ensureActive()
                 val normalizedAddressKey =
                     if (entity.threadKey.startsWith(THREAD_KEY_PREFIX)) {
                         entity.threadKey
@@ -215,21 +273,23 @@ internal class StreamingDeviceBackupDataSource(
                     } else {
                         null
                     }
-                ThreadTriageStateBackupRecord(
-                    threadKey = entity.threadKey,
-                    isPinned = entity.isPinned,
-                    pinnedAtMillis = entity.pinnedAtMillis,
-                    isStarred = entity.isStarred,
-                    isArchived = entity.isArchived,
-                    isMuted = entity.isMuted,
-                    updatedAtMillis = entity.updatedAtMillis,
-                    normalizedAddressKey = normalizedAddressKey,
+                emit(
+                    ThreadTriageStateBackupRecord(
+                        threadKey = entity.threadKey,
+                        isPinned = entity.isPinned,
+                        pinnedAtMillis = entity.pinnedAtMillis,
+                        isStarred = entity.isStarred,
+                        isArchived = entity.isArchived,
+                        isMuted = entity.isMuted,
+                        updatedAtMillis = entity.updatedAtMillis,
+                        normalizedAddressKey = normalizedAddressKey,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun conversationNotificationPreferences(): Sequence<ConversationNotificationPreferenceBackupRecord> =
-        runBlocking {
+    override fun conversationNotificationPreferences(): Flow<ConversationNotificationPreferenceBackupRecord> =
+        flow {
             val entities =
                 database
                     .conversationNotificationPreferenceDao()
@@ -242,7 +302,8 @@ internal class StreamingDeviceBackupDataSource(
                 } else {
                     emptyMap()
                 }
-            entities.map { entity ->
+            for (entity in entities) {
+                currentCoroutineContext().ensureActive()
                 val normalizedAddressKey =
                     if (entity.threadKey.startsWith(THREAD_KEY_PREFIX)) {
                         entity.threadKey
@@ -252,30 +313,35 @@ internal class StreamingDeviceBackupDataSource(
                     } else {
                         null
                     }
-                ConversationNotificationPreferenceBackupRecord(
-                    threadKey = entity.threadKey,
-                    alertLevel = entity.alertLevel,
-                    isMuted = entity.isMuted,
-                    soundUri = entity.soundUri,
-                    vibrationEnabled = entity.vibrationEnabled,
-                    bypassDnd = entity.bypassDnd,
-                    customChannelId = entity.customChannelId,
-                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
-                    normalizedAddressKey = normalizedAddressKey,
+                emit(
+                    ConversationNotificationPreferenceBackupRecord(
+                        threadKey = entity.threadKey,
+                        alertLevel = entity.alertLevel,
+                        isMuted = entity.isMuted,
+                        soundUri = entity.soundUri,
+                        vibrationEnabled = entity.vibrationEnabled,
+                        bypassDnd = entity.bypassDnd,
+                        customChannelId = entity.customChannelId,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        normalizedAddressKey = normalizedAddressKey,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun pendingScheduledSms(): Sequence<PendingScheduledSmsBackupRecord> =
-        runBlocking {
-            database
-                .scheduledMessageLedgerDao()
-                .getAllWithParts()
-                .filter { it.message.state == ScheduledMessageState.SCHEDULED.name }
-                .map { withParts ->
-                    val entity = withParts.message
-                    val normalizedRecipient =
-                        addressNormalizer.normalize(entity.recipientAddress).takeIf { it.isNotEmpty() }
+    override fun pendingScheduledSms(): Flow<PendingScheduledSmsBackupRecord> =
+        flow {
+            val scheduled =
+                database
+                    .scheduledMessageLedgerDao()
+                    .getAllWithParts()
+                    .filter { it.message.state == ScheduledMessageState.SCHEDULED.name }
+            for (withParts in scheduled) {
+                currentCoroutineContext().ensureActive()
+                val entity = withParts.message
+                val normalizedRecipient =
+                    addressNormalizer.normalize(entity.recipientAddress).takeIf { it.isNotEmpty() }
+                emit(
                     PendingScheduledSmsBackupRecord(
                         scheduleUuid = entity.scheduleUuid,
                         conversationId = entity.conversationId,
@@ -305,12 +371,13 @@ internal class StreamingDeviceBackupDataSource(
                                     updatedAtEpochMillis = part.updatedAtEpochMillis,
                                 )
                             },
-                    )
-                }
-        }.asSequence()
+                    ),
+                )
+            }
+        }
 
-    override fun reminders(): Sequence<ReminderRecord> =
-        runBlocking {
+    override fun reminders(): Flow<ReminderRecord> =
+        flow {
             val bundles =
                 database
                     .reminderScheduleDao()
@@ -323,93 +390,120 @@ internal class StreamingDeviceBackupDataSource(
                     reminderSourceMessageIds[bundle.reminder.reminderId] = srcId
                 }
             }
-            bundles.map { it.toReminderRecord() }
-        }.asSequence()
+            for (bundle in bundles) {
+                currentCoroutineContext().ensureActive()
+                emit(bundle.toReminderRecord())
+            }
+        }
 
     override fun reminderSourceMessageId(reminderId: String): Long? = reminderSourceMessageIds[reminderId]
 
-    override fun financeTransactions(): Sequence<FinanceTransactionRecord> =
-        runBlocking {
-            database.passbookDao().getTransactionsSnapshot().map { it.toFinanceTransactionRecord() }
-        }.asSequence()
+    override fun financeTransactions(): Flow<FinanceTransactionRecord> =
+        flow {
+            for (entity in database.passbookDao().getTransactionsSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(entity.toFinanceTransactionRecord())
+            }
+        }
 
-    override fun passbookTransactionOverrides(): Sequence<PassbookTransactionOverrideBackupRecord> =
-        runBlocking {
-            database.passbookDao().getOverridesSnapshot().map { entity ->
-                PassbookTransactionOverrideBackupRecord(
-                    transactionId = entity.transactionId,
-                    overriddenState = entity.overriddenState?.name,
-                    overriddenMerchantName = entity.overriddenMerchantName,
-                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+    override fun passbookTransactionOverrides(): Flow<PassbookTransactionOverrideBackupRecord> =
+        flow {
+            for (entity in database.passbookDao().getOverridesSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookTransactionOverrideBackupRecord(
+                        transactionId = entity.transactionId,
+                        overriddenState = entity.overriddenState?.name,
+                        overriddenMerchantName = entity.overriddenMerchantName,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun passbookCategoryOverrides(): Sequence<PassbookCategoryOverrideBackupRecord> =
-        runBlocking {
-            database.passbookCategoryOverrideDao().getAllSnapshot().map { entity ->
-                PassbookCategoryOverrideBackupRecord(
-                    transactionId = entity.transactionId,
-                    categoryName = entity.categoryName,
-                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+    override fun passbookCategoryOverrides(): Flow<PassbookCategoryOverrideBackupRecord> =
+        flow {
+            for (entity in database.passbookCategoryOverrideDao().getAllSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookCategoryOverrideBackupRecord(
+                        transactionId = entity.transactionId,
+                        categoryName = entity.categoryName,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun trustedSenders(): Sequence<TrustedSenderBackupRecord> =
-        runBlocking {
-            database.trustedSenderDao().getAll().map { entity ->
-                TrustedSenderBackupRecord(
-                    trustedId = entity.trustedId,
-                    displayAddress = entity.displayAddress,
-                    normalizedAddress = entity.normalizedAddress,
-                    note = entity.note,
-                    createdAtEpochMillis = entity.createdAtEpochMillis,
-                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+    override fun trustedSenders(): Flow<TrustedSenderBackupRecord> =
+        flow {
+            for (entity in database.trustedSenderDao().getAll()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    TrustedSenderBackupRecord(
+                        trustedId = entity.trustedId,
+                        displayAddress = entity.displayAddress,
+                        normalizedAddress = entity.normalizedAddress,
+                        note = entity.note,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun passbookMonthlyBudgets(): Sequence<PassbookMonthlyBudgetBackupRecord> =
-        runBlocking {
-            database.passbookMonthlyBudgetDao().getAllSnapshot().map { entity ->
-                PassbookMonthlyBudgetBackupRecord(
-                    scopeKey = entity.scopeKey,
-                    yearMonth = entity.yearMonth,
-                    limitPaise = entity.limitPaise,
-                    dismissedAlertLevel = entity.dismissedAlertLevel,
-                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+    override fun passbookMonthlyBudgets(): Flow<PassbookMonthlyBudgetBackupRecord> =
+        flow {
+            for (entity in database.passbookMonthlyBudgetDao().getAllSnapshot()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookMonthlyBudgetBackupRecord(
+                        scopeKey = entity.scopeKey,
+                        yearMonth = entity.yearMonth,
+                        limitPaise = entity.limitPaise,
+                        dismissedAlertLevel = entity.dismissedAlertLevel,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    ),
                 )
             }
-        }.asSequence()
+        }
 
-    override fun passbookManualCashExpenses(): Sequence<PassbookManualCashExpenseBackupRecord> =
-        runBlocking {
+    override fun passbookManualCashExpenses(): Flow<PassbookManualCashExpenseBackupRecord> =
+        flow {
             val raw =
                 database
                     .appMetadataDao()
                     .getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES)
                     ?.metadataValue
-            PassbookLocalMetadataBackupCodec.decodeManualCashExpenses(raw)
-        }.asSequence()
+            for (record in PassbookLocalMetadataBackupCodec.decodeManualCashExpenses(raw)) {
+                currentCoroutineContext().ensureActive()
+                emit(record)
+            }
+        }
 
-    override fun passbookTransactionAnnotations(): Sequence<PassbookTransactionAnnotationBackupRecord> =
-        runBlocking {
+    override fun passbookTransactionAnnotations(): Flow<PassbookTransactionAnnotationBackupRecord> =
+        flow {
             val raw =
                 database
                     .appMetadataDao()
                     .getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS)
                     ?.metadataValue
-            PassbookLocalMetadataBackupCodec.decodeTransactionAnnotations(raw)
-        }.asSequence()
+            for (record in PassbookLocalMetadataBackupCodec.decodeTransactionAnnotations(raw)) {
+                currentCoroutineContext().ensureActive()
+                emit(record)
+            }
+        }
 
-    override fun savedOfferBookmarks(): Sequence<SavedOfferBookmarkBackupRecord> =
-        runBlocking {
-            database
-                .extractedOfferDao()
-                .getAllOffersSnapshot()
-                .filter { it.isSaved }
-                .map { entity ->
+    override fun savedOfferBookmarks(): Flow<SavedOfferBookmarkBackupRecord> =
+        flow {
+            val offers =
+                database
+                    .extractedOfferDao()
+                    .getAllOffersSnapshot()
+                    .filter { it.isSaved }
+            for (entity in offers) {
+                currentCoroutineContext().ensureActive()
+                emit(
                     SavedOfferBookmarkBackupRecord(
                         offerId = entity.offerId,
                         sourceSmsId = entity.sourceSmsId,
@@ -428,58 +522,63 @@ internal class StreamingDeviceBackupDataSource(
                         category = entity.category,
                         isSaved = entity.isSaved,
                         savedAtEpochMillis = entity.savedAtEpochMillis,
-                    )
-                }
-        }.asSequence()
+                    ),
+                )
+            }
+        }
 
-    override fun vaultTrashSmsMessages(): Sequence<VaultTrashSmsRecord> =
-        sequence {
+    override fun vaultTrashSmsMessages(): Flow<VaultTrashSmsRecord> =
+        flow {
             val dao = database.vaultTrashDao()
-            val (smsMetas, _) = hiddenMetasByProtocol
+            val (smsMetas, _) = getHiddenMetasByProtocol()
             for (chunk in smsMetas.chunked(HIDDEN_PAGE_SIZE)) {
+                currentCoroutineContext().ensureActive()
                 val ids = chunk.map { it.messageMetaId }
                 val envelopesById =
-                    runBlocking { dao.getArchivedSmsByIds(ids) }
-                        .associateBy { it.messageMetaId }
+                    dao.getArchivedSmsByIds(ids).associateBy { it.messageMetaId }
                 for (meta in chunk) {
+                    currentCoroutineContext().ensureActive()
                     val envelope = envelopesById[meta.messageMetaId] ?: continue
-                    yield(meta.toVaultTrashSmsRecord(envelope))
+                    emit(meta.toVaultTrashSmsRecord(envelope))
                 }
             }
         }
 
-    override fun vaultTrashMmsMessages(): Sequence<VaultTrashMmsBackupSource> =
-        sequence {
+    override fun vaultTrashMmsMessages(): Flow<VaultTrashMmsBackupSource> =
+        flow {
             val dao = database.vaultTrashDao()
-            val (_, mmsMetas) = hiddenMetasByProtocol
+            val (_, mmsMetas) = getHiddenMetasByProtocol()
             for (chunk in mmsMetas.chunked(HIDDEN_PAGE_SIZE)) {
+                currentCoroutineContext().ensureActive()
                 val ids = chunk.map { it.messageMetaId }
-                val (pdusById, addrsById, partsById) =
-                    runBlocking {
-                        Triple(
-                            dao.getArchivedMmsPdusByIds(ids).associateBy { it.messageMetaId },
-                            dao.getArchivedMmsAddrsByIds(ids).groupBy { it.messageMetaId },
-                            dao.getArchivedMmsPartsByIds(ids).groupBy { it.messageMetaId },
-                        )
-                    }
+                val pdusById = dao.getArchivedMmsPdusByIds(ids).associateBy { it.messageMetaId }
+                val addrsById = dao.getArchivedMmsAddrsByIds(ids).groupBy { it.messageMetaId }
+                val partsById = dao.getArchivedMmsPartsByIds(ids).groupBy { it.messageMetaId }
                 for (meta in chunk) {
+                    currentCoroutineContext().ensureActive()
                     val pdu = pdusById[meta.messageMetaId] ?: continue
                     val addrs = addrsById[meta.messageMetaId].orEmpty()
                     val parts = partsById[meta.messageMetaId].orEmpty()
-                    yield(meta.toVaultTrashMmsBackupSource(pdu, addrs, parts, attachmentCrypto))
+                    emit(meta.toVaultTrashMmsBackupSource(pdu, addrs, parts, attachmentCrypto))
                 }
             }
         }
 
-    override fun vaultedThreads(): Sequence<VaultedThreadRecord> =
-        runBlocking {
-            database.vaultTrashDao().getAllVaultedThreads().map { it.toVaultedThreadRecord() }
-        }.asSequence()
+    override fun vaultedThreads(): Flow<VaultedThreadRecord> =
+        flow {
+            for (entity in database.vaultTrashDao().getAllVaultedThreads()) {
+                currentCoroutineContext().ensureActive()
+                emit(entity.toVaultedThreadRecord())
+            }
+        }
 
-    override fun suppressionTombstones(): Sequence<SuppressionTombstoneRecord> =
-        runBlocking {
-            database.vaultTrashDao().getAllSuppressionTombstones().map { it.toSuppressionTombstoneRecord() }
-        }.asSequence()
+    override fun suppressionTombstones(): Flow<SuppressionTombstoneRecord> =
+        flow {
+            for (entity in database.vaultTrashDao().getAllSuppressionTombstones()) {
+                currentCoroutineContext().ensureActive()
+                emit(entity.toSuppressionTombstoneRecord())
+            }
+        }
 
     companion object {
         private const val HIDDEN_PAGE_SIZE = 100
@@ -538,7 +637,7 @@ private fun collectDynamicSimSignatureSettings(
     }
 }
 
-private fun loadHiddenMetasPartitioned(
+private suspend fun loadHiddenMetasPartitioned(
     database: PrivateSmsDatabase,
     pageSize: Int,
 ): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> {
@@ -547,7 +646,8 @@ private fun loadHiddenMetasPartitioned(
     val mmsMetas = ArrayList<MessageMetaEntity>()
     var lastId = 0L
     while (true) {
-        val page = runBlocking { dao.getHiddenMessageMetasPage(lastId, pageSize) }
+        currentCoroutineContext().ensureActive()
+        val page = dao.getHiddenMessageMetasPage(lastId, pageSize)
         if (page.isEmpty()) break
         for (meta in page) {
             lastId = meta.messageMetaId
@@ -561,12 +661,13 @@ private fun loadHiddenMetasPartitioned(
     return smsMetas to mmsMetas
 }
 
-private fun enrichSmsBatchWithAudits(
+private suspend fun enrichSmsBatchWithAudits(
     database: PrivateSmsDatabase,
     batch: List<SmsRecordWithThread>,
     currentBatchCustomFolders: MutableMap<Long, String>,
     currentBatchThreadIds: MutableMap<Long, Long>,
-): Sequence<SmsMessageRecord> {
+): List<SmsMessageRecord> {
+    currentCoroutineContext().ensureActive()
     currentBatchCustomFolders.clear()
     currentBatchThreadIds.clear()
     for (item in batch) {
@@ -581,14 +682,12 @@ private fun enrichSmsBatchWithAudits(
         if (messageIds.isEmpty()) {
             emptyMap()
         } else {
-            runBlocking {
-                database
-                    .classificationAuditDao()
-                    .getByMessageIds(messageIds)
-                    .associateBy { it.messageId }
-            }
+            database
+                .classificationAuditDao()
+                .getByMessageIds(messageIds)
+                .associateBy { it.messageId }
         }
-    return batch.asSequence().map { item ->
+    return batch.map { item ->
         val record = item.record
         val providerId = record.providerMessageId
         val audit = providerId?.let { auditsByMessageId[it.toString()] }
