@@ -18,26 +18,35 @@ object ReminderRecurrenceCalculator {
     const val RULE_DAILY = "FREQ=DAILY;INTERVAL=1"
     const val RULE_WEEKLY = "FREQ=WEEKLY;INTERVAL=1"
     const val RULE_MONTHLY = "FREQ=MONTHLY;INTERVAL=1"
+    const val RULE_BIMONTHLY = "FREQ=MONTHLY;INTERVAL=2"
+    const val RULE_QUARTERLY = "FREQ=MONTHLY;INTERVAL=3"
+    const val RULE_SEMIANNUALLY = "FREQ=MONTHLY;INTERVAL=6"
     const val RULE_YEARLY = "FREQ=YEARLY;INTERVAL=1"
+    const val MAX_MONTHLY_INTERVAL = 120
 
-    private val SUPPORTED_RULES: Set<String> =
-        setOf(
-            RULE_DAILY,
-            RULE_WEEKLY,
-            RULE_MONTHLY,
-            RULE_YEARLY,
-        )
-
-    /**
-     * Returns the canonical uppercase rule string if [rawRule] is one of the supported preset
-     * RFC 5545 rules, or `null` for null, blank, or unsupported rules (treated as non-recurring).
-     */
-    fun normalizeSupportedRule(rawRule: String?): String? {
-        val candidate = rawRule?.trim()?.uppercase(Locale.ROOT) ?: return null
-        return candidate.takeIf { it in SUPPORTED_RULES }
+    private enum class Frequency {
+        DAILY,
+        WEEKLY,
+        MONTHLY,
+        YEARLY,
     }
 
-    fun isRecurring(rawRule: String?): Boolean = normalizeSupportedRule(rawRule) != null
+    private data class ParsedRule(
+        val frequency: Frequency,
+        val interval: Int,
+    ) {
+        val canonicalRule: String
+            get() = "FREQ=${frequency.name};INTERVAL=$interval"
+    }
+
+    /**
+     * Returns the canonical uppercase rule string if [rawRule] is a supported RFC 5545 rule
+     * (daily, weekly, yearly with `INTERVAL=1`, or monthly with a positive integer `INTERVAL`
+     * up to [MAX_MONTHLY_INTERVAL]), or `null` for null, blank, or unsupported rules.
+     */
+    fun normalizeSupportedRule(rawRule: String?): String? = parseSupportedRule(rawRule)?.canonicalRule
+
+    fun isRecurring(rawRule: String?): Boolean = parseSupportedRule(rawRule) != null
 
     /**
      * Computes the next occurrence strictly after [nowEpochMillis] (and at least one recurrence
@@ -50,47 +59,99 @@ object ReminderRecurrenceCalculator {
         nowEpochMillis: Long,
         zoneId: ZoneId = ZoneId.systemDefault(),
     ): Long? {
-        val canonicalRule = normalizeSupportedRule(recurrenceRule) ?: return null
+        val parsedRule = parseSupportedRule(recurrenceRule) ?: return null
         val baseDateTime = ZonedDateTime.ofInstant(Instant.ofEpochMilli(baseEpochMillis), zoneId)
         val nowDateTime = ZonedDateTime.ofInstant(Instant.ofEpochMilli(nowEpochMillis), zoneId)
 
-        var step = estimateStartingStep(baseDateTime, nowDateTime, canonicalRule)
-        var candidate = advanceBySteps(baseDateTime, canonicalRule, step)
+        var step = estimateStartingStep(baseDateTime, nowDateTime, parsedRule)
+        var candidate = advanceBySteps(baseDateTime, parsedRule, step)
         while (candidate.toInstant().toEpochMilli() <= nowEpochMillis) {
             step += 1L
-            candidate = advanceBySteps(baseDateTime, canonicalRule, step)
+            candidate = advanceBySteps(baseDateTime, parsedRule, step)
         }
         return candidate.toInstant().toEpochMilli()
+    }
+
+    @Suppress("ReturnCount")
+    private fun parseSupportedRule(rawRule: String?): ParsedRule? {
+        val trimmed = rawRule?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+        val parts = parseRuleParts(trimmed) ?: return null
+        if (parts.keys.any { it != "FREQ" && it != "INTERVAL" }) return null
+        val frequency = parseFrequency(parts["FREQ"]) ?: return null
+        val interval = parseIntervalForFrequency(parts["INTERVAL"], frequency) ?: return null
+        return ParsedRule(frequency = frequency, interval = interval)
+    }
+
+    @Suppress("ReturnCount")
+    private fun parseRuleParts(trimmedRule: String): Map<String, String>? {
+        val parts = LinkedHashMap<String, String>()
+        for (rawToken in trimmedRule.split(';')) {
+            val token = rawToken.trim()
+            if (token.isEmpty()) continue
+            val sep = token.indexOf('=')
+            if (sep <= 0 || sep == token.lastIndex) return null
+            val key = token.substring(0, sep).trim()
+            val value = token.substring(sep + 1).trim()
+            if (key.isEmpty() || value.isEmpty() || key in parts) return null
+            parts[key] = value
+        }
+        return parts.takeIf { it.isNotEmpty() }
+    }
+
+    private fun parseFrequency(rawFreq: String?): Frequency? =
+        when (rawFreq) {
+            "DAILY" -> Frequency.DAILY
+            "WEEKLY" -> Frequency.WEEKLY
+            "MONTHLY" -> Frequency.MONTHLY
+            "YEARLY" -> Frequency.YEARLY
+            else -> null
+        }
+
+    private fun parseIntervalForFrequency(
+        rawInterval: String?,
+        frequency: Frequency,
+    ): Int? {
+        val interval =
+            if (rawInterval == null) {
+                1
+            } else {
+                rawInterval.takeIf { it.all(Char::isDigit) }?.toIntOrNull() ?: return null
+            }
+        val valid =
+            when (frequency) {
+                Frequency.MONTHLY -> interval in 1..MAX_MONTHLY_INTERVAL
+                Frequency.DAILY, Frequency.WEEKLY, Frequency.YEARLY -> interval == 1
+            }
+        return interval.takeIf { valid }
     }
 
     private fun estimateStartingStep(
         baseDateTime: ZonedDateTime,
         nowDateTime: ZonedDateTime,
-        canonicalRule: String,
+        parsedRule: ParsedRule,
     ): Long {
         if (!nowDateTime.isAfter(baseDateTime)) return 1L
         val unit =
-            when (canonicalRule) {
-                RULE_DAILY -> ChronoUnit.DAYS
-                RULE_WEEKLY -> ChronoUnit.WEEKS
-                RULE_MONTHLY -> ChronoUnit.MONTHS
-                RULE_YEARLY -> ChronoUnit.YEARS
-                else -> return 1L
+            when (parsedRule.frequency) {
+                Frequency.DAILY -> ChronoUnit.DAYS
+                Frequency.WEEKLY -> ChronoUnit.WEEKS
+                Frequency.MONTHLY -> ChronoUnit.MONTHS
+                Frequency.YEARLY -> ChronoUnit.YEARS
             }
         val elapsedUnits = unit.between(baseDateTime, nowDateTime)
-        return (elapsedUnits - 1L).coerceAtLeast(1L)
+        val elapsedCycles = elapsedUnits / parsedRule.interval.toLong()
+        return (elapsedCycles - 1L).coerceAtLeast(1L)
     }
 
     private fun advanceBySteps(
         baseDateTime: ZonedDateTime,
-        canonicalRule: String,
+        parsedRule: ParsedRule,
         steps: Long,
     ): ZonedDateTime =
-        when (canonicalRule) {
-            RULE_DAILY -> baseDateTime.plusDays(steps)
-            RULE_WEEKLY -> baseDateTime.plusWeeks(steps)
-            RULE_MONTHLY -> baseDateTime.plusMonths(steps)
-            RULE_YEARLY -> baseDateTime.plusYears(steps)
-            else -> baseDateTime
+        when (parsedRule.frequency) {
+            Frequency.DAILY -> baseDateTime.plusDays(steps)
+            Frequency.WEEKLY -> baseDateTime.plusWeeks(steps)
+            Frequency.MONTHLY -> baseDateTime.plusMonths(steps * parsedRule.interval.toLong())
+            Frequency.YEARLY -> baseDateTime.plusYears(steps)
         }
 }

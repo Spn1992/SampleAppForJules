@@ -24,6 +24,8 @@ object NotificationActionContract {
     const val ACTION_BLOCK_SENDER = "com.mysmsapp.privatesms.action.NOTIFICATION_BLOCK_SENDER"
     const val ACTION_SNOOZE_REMINDER = "com.mysmsapp.privatesms.action.NOTIFICATION_SNOOZE_REMINDER"
     const val ACTION_MARK_REMINDER_DONE = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_REMINDER_DONE"
+    const val ACTION_MARK_BILL_PAID = "com.mysmsapp.privatesms.action.NOTIFICATION_MARK_BILL_PAID"
+    const val ACTION_PAY_BILL = "com.mysmsapp.privatesms.action.NOTIFICATION_PAY_BILL"
     const val ACTION_RETRY_SCHEDULED_SMS = "com.mysmsapp.privatesms.action.NOTIFICATION_RETRY_SCHEDULED_SMS"
 
     const val KEY_TEXT_REPLY = "com.mysmsapp.privatesms.extra.KEY_TEXT_REPLY"
@@ -39,6 +41,7 @@ object NotificationActionContract {
     const val EXTRA_MESSAGE_URI = "com.mysmsapp.privatesms.extra.NOTIFICATION_MESSAGE_URI"
     const val EXTRA_SCHEDULE_UUID = "com.mysmsapp.privatesms.extra.NOTIFICATION_SCHEDULE_UUID"
     const val EXTRA_REMINDER_ID = "com.mysmsapp.privatesms.extra.NOTIFICATION_REMINDER_ID"
+    const val EXTRA_SNOOZE_DURATION_MILLIS = "com.mysmsapp.privatesms.extra.NOTIFICATION_SNOOZE_DURATION_MILLIS"
 
     const val EXTRA_OPEN_CONVERSATION = "com.mysmsapp.privatesms.extra.OPEN_CONVERSATION"
     const val EXTRA_CONVERSATION_SENDER = "com.mysmsapp.privatesms.extra.CONVERSATION_SENDER"
@@ -51,6 +54,11 @@ object NotificationActionContract {
     const val DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS = 0
     const val DEFAULT_OTP_EXPIRY_MINUTES = 10
     const val DEFAULT_OTP_EXPIRY_MILLIS = DEFAULT_OTP_EXPIRY_MINUTES * 60L * 1000L
+    const val DEFAULT_REMINDER_SNOOZE_MILLIS = 60L * 60L * 1000L
+    const val MIN_REMINDER_SNOOZE_MILLIS = 60_000L
+    const val MAX_REMINDER_SNOOZE_MILLIS = 7L * 24L * 60L * 60L * 1000L
+    const val BILL_PAY_UPI_URI = "upi://pay"
+    const val BILL_PAY_WEB_FALLBACK_URL = "https://www.bharatbillpay.com/"
 
     const val METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
     const val METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE = "notification_preview_privacy_mode"

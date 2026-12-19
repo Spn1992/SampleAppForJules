@@ -47,6 +47,8 @@
     <string name="notification_action_block_sender">Block sender</string>
     <string name="notification_action_snooze">Snooze</string>
     <string name="notification_action_mark_done">Mark done</string>
+    <string name="notification_action_mark_paid">Mark as paid</string>
+    <string name="notification_action_pay_bill">Pay bill</string>
     <string name="notification_action_retry">Retry</string>
 
     <!-- Direct Boot & scheduled/reminder notification labels -->

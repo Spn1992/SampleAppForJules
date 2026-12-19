@@ -1,10 +1,12 @@
 package com.mysmsapp.privatesms.feature.reminders
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +29,8 @@ enum class ReminderRecurrencePreset(
     DAILY("Daily", R.string.reminder_repeat_daily, "FREQ=DAILY;INTERVAL=1"),
     WEEKLY("Weekly", R.string.reminder_repeat_weekly, "FREQ=WEEKLY;INTERVAL=1"),
     MONTHLY("Monthly", R.string.reminder_repeat_monthly, "FREQ=MONTHLY;INTERVAL=1"),
+    BIMONTHLY("Every 2 months", R.string.reminder_repeat_bimonthly, "FREQ=MONTHLY;INTERVAL=2"),
+    QUARTERLY("Every 3 months", R.string.reminder_repeat_quarterly, "FREQ=MONTHLY;INTERVAL=3"),
     YEARLY("Yearly", R.string.reminder_repeat_yearly, "FREQ=YEARLY;INTERVAL=1"),
     ;
 
@@ -47,27 +51,35 @@ enum class ReminderRecurrencePreset(
             val normalized = normalizeRule(rule) ?: return NONE
             val parts = parseRruleParts(normalized) ?: return null
             val freq = parts["FREQ"] ?: return null
-            val interval = parts["INTERVAL"]
-            if (interval != null && interval != "1") return null
             if (parts.keys.any { it != "FREQ" && it != "INTERVAL" }) return null
-            return when (freq) {
-                "DAILY" -> DAILY
-                "WEEKLY" -> WEEKLY
-                "MONTHLY" -> MONTHLY
-                "YEARLY" -> YEARLY
+            val interval = parts["INTERVAL"] ?: "1"
+            return matchBuiltInPreset(freq = freq, interval = interval)
+        }
+
+        private fun matchBuiltInPreset(
+            freq: String,
+            interval: String,
+        ): ReminderRecurrencePreset? =
+            when (freq to interval) {
+                "DAILY" to "1" -> DAILY
+                "WEEKLY" to "1" -> WEEKLY
+                "MONTHLY" to "1" -> MONTHLY
+                "MONTHLY" to "2" -> BIMONTHLY
+                "MONTHLY" to "3" -> QUARTERLY
+                "YEARLY" to "1" -> YEARLY
                 else -> null
             }
-        }
 
         /**
          * Returns a concise user-facing repeat label (e.g. `"Daily"`, `"Weekly"`, `"Monthly"`,
-         * `"Yearly"`), `null` for non-repeating reminders, or `"Repeats"` for unknown/custom rules.
+         * `"Every 2 months"`, `"Every 3 months"`, `"Yearly"`), `null` for non-repeating reminders,
+         * or `"Repeats"` for unknown/custom rules.
          */
         fun formatLabel(rule: String?): String? {
             val normalized = normalizeRule(rule) ?: return null
             return when (val preset = fromRecurrenceRule(normalized)) {
                 NONE -> null
-                DAILY, WEEKLY, MONTHLY, YEARLY -> preset.label
+                DAILY, WEEKLY, MONTHLY, BIMONTHLY, QUARTERLY, YEARLY -> preset.label
                 null -> CUSTOM_REPEAT_FALLBACK_LABEL
             }
         }
@@ -81,7 +93,7 @@ enum class ReminderRecurrencePreset(
             val normalized = normalizeRule(rule) ?: return null
             return when (val preset = fromRecurrenceRule(normalized)) {
                 NONE -> null
-                DAILY, WEEKLY, MONTHLY, YEARLY -> preset.labelRes
+                DAILY, WEEKLY, MONTHLY, BIMONTHLY, QUARTERLY, YEARLY -> preset.labelRes
                 null -> R.string.reminder_repeat_custom
             }
         }
@@ -115,10 +127,12 @@ internal fun ReminderRecurrenceChipRow(
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             ReminderRecurrencePreset.entries.forEach { preset ->
                 val selected = selectedPreset == preset

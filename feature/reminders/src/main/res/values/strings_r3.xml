@@ -20,6 +20,8 @@
     <string name="reminder_repeat_daily">Daily</string>
     <string name="reminder_repeat_weekly">Weekly</string>
     <string name="reminder_repeat_monthly">Monthly</string>
+    <string name="reminder_repeat_bimonthly">Every 2 months</string>
+    <string name="reminder_repeat_quarterly">Every 3 months</string>
     <string name="reminder_repeat_yearly">Yearly</string>
     <string name="reminder_alerts_label">Alerts</string>
     <string name="reminder_alert_offset_at_event">At event time</string>
