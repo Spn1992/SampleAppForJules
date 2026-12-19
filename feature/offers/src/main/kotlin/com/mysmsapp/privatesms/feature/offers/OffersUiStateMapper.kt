@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.feature.offers
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
 import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
+import java.text.MessageFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -74,6 +76,20 @@ internal interface OffersStateMapper {
         locale: Locale = Locale.getDefault(),
     ): MappedOffersSnapshot
 
+    fun mapEntities(
+        entities: List<ExtractedOfferEntity>,
+        nowMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        locale: Locale = Locale.getDefault(),
+        resources: Resources?,
+    ): MappedOffersSnapshot =
+        mapEntities(
+            entities = entities,
+            nowMillis = nowMillis,
+            zoneId = zoneId,
+            locale = locale,
+        )
+
     fun filterSnapshot(
         snapshot: MappedOffersSnapshot,
         query: String,
@@ -97,6 +113,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
     const val EXPIRING_SOON_WINDOW_MILLIS = 72L * 60L * 60L * 1000L
     private const val DAYS_LEFT_THRESHOLD = 5L
     private const val EXPIRY_DATE_PATTERN = "d MMM"
+    private const val FALLBACK_DAYS_LEFT_PATTERN = "{0,choice,0#{0} days left|1#1 day left|1<{0} days left}"
     private val expiryDateFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
 
     fun map(
@@ -104,6 +121,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
         inputs: OffersFilterInputs,
         zoneId: ZoneId = ZoneId.systemDefault(),
         locale: Locale = Locale.getDefault(),
+        resources: Resources? = null,
     ): OffersUiState {
         val snapshot =
             mapEntities(
@@ -111,6 +129,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
                 nowMillis = inputs.nowMillis,
                 zoneId = zoneId,
                 locale = locale,
+                resources = resources,
             )
         val filtered =
             filterSnapshot(
@@ -152,6 +171,21 @@ internal object OffersUiStateMapper : OffersStateMapper {
         nowMillis: Long,
         zoneId: ZoneId,
         locale: Locale,
+    ): MappedOffersSnapshot =
+        mapEntities(
+            entities = entities,
+            nowMillis = nowMillis,
+            zoneId = zoneId,
+            locale = locale,
+            resources = null,
+        )
+
+    override fun mapEntities(
+        entities: List<ExtractedOfferEntity>,
+        nowMillis: Long,
+        zoneId: ZoneId,
+        locale: Locale,
+        resources: Resources?,
     ): MappedOffersSnapshot {
         val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
         val activeItems = ArrayList<OfferCardItem>()
@@ -163,13 +197,27 @@ internal object OffersUiStateMapper : OffersStateMapper {
 
         for (entity in entities) {
             if (entity.status == ExtractedOfferStatus.USED) {
-                val item = entity.toCardItem(nowMillis = nowMillis, nowDate = nowDate, zoneId = zoneId, locale = locale)
+                val item =
+                    entity.toCardItem(
+                        nowMillis = nowMillis,
+                        nowDate = nowDate,
+                        zoneId = zoneId,
+                        locale = locale,
+                        resources = resources,
+                    )
                 usedItems.add(item)
                 recordOfferMetadata(item, brandsByKey, categoriesPresent)
                 continue
             }
             if (!isLiveActiveOffer(entity, nowMillis)) continue
-            val item = entity.toCardItem(nowMillis = nowMillis, nowDate = nowDate, zoneId = zoneId, locale = locale)
+            val item =
+                entity.toCardItem(
+                    nowMillis = nowMillis,
+                    nowDate = nowDate,
+                    zoneId = zoneId,
+                    locale = locale,
+                    resources = resources,
+                )
             activeItems.add(item)
             recordOfferMetadata(item, brandsByKey, categoriesPresent)
             if (item.isExpiringSoon) expiringSoonItems.add(item)
@@ -250,25 +298,44 @@ internal object OffersUiStateMapper : OffersStateMapper {
         nowMillis: Long,
         locale: Locale = Locale.getDefault(),
         zoneId: ZoneId = ZoneId.systemDefault(),
+        resources: Resources? = null,
     ): String {
-        if (expiryEpochMillis == null) return "No expiry"
-        if (expiryEpochMillis <= nowMillis) return "Expired"
-        val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
-        val expiryDate = Instant.ofEpochMilli(expiryEpochMillis).atZone(zoneId).toLocalDate()
-        return formatFutureExpiryLabel(nowDate = nowDate, expiryDate = expiryDate, locale = locale)
+        val expiryDisplay =
+            when {
+                expiryEpochMillis == null -> OfferExpiryDisplay.NoExpiry
+                expiryEpochMillis <= nowMillis -> OfferExpiryDisplay.Expired
+                else -> {
+                    val nowDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
+                    val expiryDate = Instant.ofEpochMilli(expiryEpochMillis).atZone(zoneId).toLocalDate()
+                    buildFutureExpiryDisplay(nowDate = nowDate, expiryDate = expiryDate, locale = locale)
+                }
+            }
+        return resolveExpiryLabel(expiryDisplay = expiryDisplay, resources = resources, locale = locale)
     }
 
-    private fun formatFutureExpiryLabel(
-        nowDate: LocalDate,
-        expiryDate: LocalDate,
-        locale: Locale,
+    internal fun resolveExpiryLabel(
+        expiryDisplay: OfferExpiryDisplay,
+        resources: Resources? = null,
+        locale: Locale = Locale.getDefault(),
     ): String {
-        val dayDiff = ChronoUnit.DAYS.between(nowDate, expiryDate)
-        return when {
-            dayDiff <= 0L -> "Expires tonight"
-            dayDiff == 1L -> "1 day left"
-            dayDiff <= DAYS_LEFT_THRESHOLD -> "$dayDiff days left"
-            else -> "Expires ${expiryDate.format(expiryDateFormatter(locale))}"
+        if (resources != null) {
+            return when (expiryDisplay) {
+                OfferExpiryDisplay.NoExpiry -> resources.getString(R.string.offers_expiry_none)
+                OfferExpiryDisplay.Expired -> resources.getString(R.string.offers_expiry_expired)
+                OfferExpiryDisplay.ExpiresTonight -> resources.getString(R.string.offers_expiry_tonight)
+                is OfferExpiryDisplay.DaysLeft ->
+                    resources.getQuantityString(R.plurals.offers_expiry_days_left, expiryDisplay.days, expiryDisplay.days)
+                is OfferExpiryDisplay.OnDate ->
+                    resources.getString(R.string.offers_expiry_on_date, expiryDisplay.formattedDate)
+            }
+        }
+        return when (expiryDisplay) {
+            OfferExpiryDisplay.NoExpiry -> "No expiry"
+            OfferExpiryDisplay.Expired -> "Expired"
+            OfferExpiryDisplay.ExpiresTonight -> "Expires tonight"
+            is OfferExpiryDisplay.DaysLeft ->
+                MessageFormat(FALLBACK_DAYS_LEFT_PATTERN, locale).format(arrayOf(expiryDisplay.days))
+            is OfferExpiryDisplay.OnDate -> "Expires ${expiryDisplay.formattedDate}"
         }
     }
 
@@ -278,6 +345,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
         nowDate: LocalDate,
         zoneId: ZoneId,
         locale: Locale,
+        resources: Resources?,
     ): OfferCardItem {
         val expiry = expiryEpochMillis
         val remainingMillis = expiry?.minus(nowMillis)
@@ -294,15 +362,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
                 expiryDate == null -> OfferExpiryDisplay.Expired
                 else -> buildFutureExpiryDisplay(nowDate = nowDate, expiryDate = expiryDate, locale = locale)
             }
-        val expiryLabel =
-            when (expiryDisplay) {
-                OfferExpiryDisplay.NoExpiry -> "No expiry"
-                OfferExpiryDisplay.Expired -> "Expired"
-                OfferExpiryDisplay.ExpiresTonight -> "Expires tonight"
-                is OfferExpiryDisplay.DaysLeft ->
-                    if (expiryDisplay.days == 1) "1 day left" else "${expiryDisplay.days} days left"
-                is OfferExpiryDisplay.OnDate -> "Expires ${expiryDisplay.formattedDate}"
-            }
+        val expiryLabel = resolveExpiryLabel(expiryDisplay = expiryDisplay, resources = resources, locale = locale)
         val isExpiringSoon =
             remainingMillis != null &&
                 remainingMillis > 0L &&

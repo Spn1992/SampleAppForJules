@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
@@ -155,7 +154,7 @@ internal fun OfferDetailSheet(
             }
 
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -384,39 +383,33 @@ internal fun OffersErrorBanner(
         severity = AccessibleStatusBannerSeverity.Error,
         modifier = modifier.testTag(OffersTestTags.ERROR_BANNER),
         actionsContent = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (canRetry) {
-                    TextButton(
-                        onClick = onRetry,
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag(OffersTestTags.ERROR_RETRY_BUTTON),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.offers_error_retry),
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
-                    }
-                }
+            if (canRetry) {
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = onRetry,
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(OffersTestTags.ERROR_DISMISS_BUTTON),
+                            .testTag(OffersTestTags.ERROR_RETRY_BUTTON),
                 ) {
                     Text(
-                        text = stringResource(R.string.offers_error_dismiss),
-                        style = MaterialTheme.typography.labelLarge,
+                        text = stringResource(R.string.offers_error_retry),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                 }
+            }
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag(OffersTestTags.ERROR_DISMISS_BUTTON),
+            ) {
+                Text(
+                    text = stringResource(R.string.offers_error_dismiss),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
             }
         },
     )

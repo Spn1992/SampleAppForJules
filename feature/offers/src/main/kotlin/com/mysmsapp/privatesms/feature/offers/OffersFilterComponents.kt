@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -221,7 +220,7 @@ private fun BrandSheetOptionRow(
     testTag: String,
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color =
             if (selected) {
                 MaterialTheme.colorScheme.secondaryContainer
@@ -242,7 +241,7 @@ private fun BrandSheetOptionRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(MaterialTheme.shapes.medium)
                 .clickable(role = Role.RadioButton, onClick = onClick)
                 .semantics { this.selected = selected }
                 .testTag(testTag),
