@@ -1325,6 +1325,17 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive v17 -> v18 migration adding nullable `deal_url` to `extracted_offers`
+     * so merchant deal links can be persisted alongside extracted promotional coupons.
+     */
+    val MIGRATION_17_18: Migration =
+        object : Migration(17, 18) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `extracted_offers` ADD COLUMN `deal_url` TEXT")
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1343,6 +1354,7 @@ object DatabaseMigrations {
             MIGRATION_14_15,
             MIGRATION_15_16,
             MIGRATION_16_17,
+            MIGRATION_17_18,
         )
 }
 
@@ -1382,7 +1394,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 17,
+    version = 18,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
