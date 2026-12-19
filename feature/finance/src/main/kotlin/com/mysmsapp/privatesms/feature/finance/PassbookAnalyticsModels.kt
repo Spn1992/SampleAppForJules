@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import java.time.YearMonth
 import java.util.Locale
 import kotlin.math.abs
@@ -65,10 +67,49 @@ data class PassbookSpendTrendComparison(
     }
 }
 
+enum class PassbookRecurringBillStatus {
+    UPCOMING,
+    PAID_THIS_MONTH,
+}
+
+/**
+ * A single recurring monthly commitment (AutoPay mandate, subscription, utility bill, or
+ * multi-month repeating merchant) surfaced in the Passbook analytics section.
+ */
+data class PassbookRecurringBillItem(
+    val merchantKey: String,
+    val merchantDisplayName: String,
+    val amountPaise: Long,
+    val category: PassbookExpenseCategory,
+    val status: PassbookRecurringBillStatus,
+    val dateEpochMillis: Long,
+    val accountLast4: String,
+    val occurrenceCount: Int = 1,
+)
+
+/**
+ * Aggregated monthly recurring bills summary derived purely from local Passbook ledger rows.
+ */
+data class PassbookRecurringBillsSummary(
+    val items: List<PassbookRecurringBillItem> = emptyList(),
+    val totalMonthlyPaise: Long = 0L,
+    val upcomingCount: Int = 0,
+    val paidCount: Int = 0,
+) {
+    val isEmpty: Boolean
+        get() = items.isEmpty()
+
+    companion object {
+        const val DEFAULT_MAX_RECURRING_ITEMS: Int = 8
+    }
+}
+
 /**
  * Pure deterministic analytics calculator for category spend breakdown, top merchants,
- * and multi-period monthly spend trends computed directly from local Passbook transactions.
+ * recurring monthly bills, and multi-period monthly spend trends computed directly from local
+ * Passbook transactions.
  */
+@Suppress("TooManyFunctions")
 object PassbookAnalyticsCalculator {
     const val DEFAULT_MAX_TOP_MERCHANTS: Int = 5
 
@@ -199,6 +240,149 @@ object PassbookAnalyticsCalculator {
             deltaPercent = deltaPercent,
         )
     }
+
+    fun computeRecurringBillsSummary(
+        summary: MonthlyPassbookSummary,
+        monthBounds: Pair<Long, Long>?,
+        selectedAccountId: String?,
+        categorizer: (FinancialTransaction) -> PassbookExpenseCategory,
+        maxItems: Int = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS,
+    ): PassbookRecurringBillsSummary {
+        val monthsByMerchant = collectMerchantMonthSpread(summary.settledActivity, selectedAccountId)
+        val itemsByMerchant = LinkedHashMap<String, PassbookRecurringBillItem>()
+
+        collectPaidRecurringBills(
+            settledActivity = summary.settledActivity,
+            monthBounds = monthBounds,
+            selectedAccountId = selectedAccountId,
+            monthsByMerchant = monthsByMerchant,
+            categorizer = categorizer,
+            sink = itemsByMerchant,
+        )
+        collectUpcomingRecurringMandates(
+            openUpcomingMandates = summary.openUpcomingMandates,
+            selectedAccountId = selectedAccountId,
+            categorizer = categorizer,
+            sink = itemsByMerchant,
+        )
+
+        if (itemsByMerchant.isEmpty()) return PassbookRecurringBillsSummary()
+
+        val sorted =
+            itemsByMerchant.values
+                .sortedWith(
+                    compareBy<PassbookRecurringBillItem> {
+                        if (it.status == PassbookRecurringBillStatus.UPCOMING) 0 else 1
+                    }.thenByDescending { it.amountPaise }
+                        .thenBy { it.merchantDisplayName },
+                ).take(maxItems.coerceAtLeast(1))
+
+        val totalMonthly = itemsByMerchant.values.sumOf { it.amountPaise }
+        val upcomingCount = itemsByMerchant.values.count { it.status == PassbookRecurringBillStatus.UPCOMING }
+        val paidCount = itemsByMerchant.values.count { it.status == PassbookRecurringBillStatus.PAID_THIS_MONTH }
+        return PassbookRecurringBillsSummary(
+            items = sorted,
+            totalMonthlyPaise = totalMonthly,
+            upcomingCount = upcomingCount,
+            paidCount = paidCount,
+        )
+    }
+
+    private fun collectMerchantMonthSpread(
+        settledActivity: List<FinancialTransaction>,
+        selectedAccountId: String?,
+    ): Map<String, Set<YearMonth>> {
+        val spread = LinkedHashMap<String, MutableSet<YearMonth>>()
+        settledActivity.forEach { txn ->
+            if (!matchesActivePeriodSpend(txn, monthBounds = null, selectedAccountId = selectedAccountId)) {
+                return@forEach
+            }
+            val key = resolveMerchantKey(txn)
+            spread.getOrPut(key) { LinkedHashSet() }.add(SmsDateFormatter.yearMonthOf(txn.occurredAtEpochMillis))
+        }
+        return spread
+    }
+
+    @Suppress("LongParameterList")
+    private fun collectPaidRecurringBills(
+        settledActivity: List<FinancialTransaction>,
+        monthBounds: Pair<Long, Long>?,
+        selectedAccountId: String?,
+        monthsByMerchant: Map<String, Set<YearMonth>>,
+        categorizer: (FinancialTransaction) -> PassbookExpenseCategory,
+        sink: MutableMap<String, PassbookRecurringBillItem>,
+    ) {
+        settledActivity.forEach { txn ->
+            if (!matchesActivePeriodSpend(txn, monthBounds, selectedAccountId)) return@forEach
+            val category = categorizer(txn)
+            val merchantKey = resolveMerchantKey(txn)
+            val distinctMonths = monthsByMerchant[merchantKey]?.size ?: 1
+            val isRecurring =
+                txn.isAutoPayMatched ||
+                    category == PassbookExpenseCategory.BILLS_AND_UTILITIES ||
+                    category == PassbookExpenseCategory.SUBSCRIPTIONS ||
+                    distinctMonths >= 2
+            if (!isRecurring) return@forEach
+
+            val existing = sink[merchantKey]
+            val display = resolveMerchantDisplay(txn)
+            sink[merchantKey] =
+                if (existing == null) {
+                    PassbookRecurringBillItem(
+                        merchantKey = merchantKey,
+                        merchantDisplayName = display,
+                        amountPaise = txn.amountPaise,
+                        category = category,
+                        status = PassbookRecurringBillStatus.PAID_THIS_MONTH,
+                        dateEpochMillis = txn.occurredAtEpochMillis,
+                        accountLast4 = txn.last4,
+                        occurrenceCount = 1,
+                    )
+                } else {
+                    existing.copy(
+                        amountPaise = existing.amountPaise + txn.amountPaise,
+                        dateEpochMillis = maxOf(existing.dateEpochMillis, txn.occurredAtEpochMillis),
+                        occurrenceCount = existing.occurrenceCount + 1,
+                    )
+                }
+        }
+    }
+
+    private fun collectUpcomingRecurringMandates(
+        openUpcomingMandates: List<FinancialTransaction>,
+        selectedAccountId: String?,
+        categorizer: (FinancialTransaction) -> PassbookExpenseCategory,
+        sink: MutableMap<String, PassbookRecurringBillItem>,
+    ) {
+        openUpcomingMandates.forEach { mandate ->
+            if (mandate.mandateStatus != MandateLifecycleStatus.OPEN || mandate.amountPaise <= 0L) return@forEach
+            if (selectedAccountId != null && mandate.accountId != selectedAccountId) return@forEach
+            val merchantKey = resolveMerchantKey(mandate)
+            if (sink.containsKey(merchantKey)) return@forEach
+            val display = resolveMerchantDisplay(mandate)
+            val category = categorizer(mandate)
+            sink[merchantKey] =
+                PassbookRecurringBillItem(
+                    merchantKey = merchantKey,
+                    merchantDisplayName = display,
+                    amountPaise = mandate.amountPaise,
+                    category = category,
+                    status = PassbookRecurringBillStatus.UPCOMING,
+                    dateEpochMillis = mandate.scheduledDebitEpochMillis ?: mandate.occurredAtEpochMillis,
+                    accountLast4 = mandate.last4,
+                    occurrenceCount = 1,
+                )
+        }
+    }
+
+    private fun resolveMerchantDisplay(txn: FinancialTransaction): String =
+        txn.merchantDisplayName
+            .trim()
+            .ifEmpty { txn.merchantRaw.trim() }
+            .ifEmpty { "Unknown" }
+
+    private fun resolveMerchantKey(txn: FinancialTransaction): String =
+        txn.merchantNormalized.trim().ifEmpty { resolveMerchantDisplay(txn).lowercase(Locale.ROOT) }
 
     private fun aggregateMonthlySpend(
         settledActivity: List<FinancialTransaction>,

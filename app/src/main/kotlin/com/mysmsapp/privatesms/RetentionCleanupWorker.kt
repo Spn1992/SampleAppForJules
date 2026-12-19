@@ -85,7 +85,7 @@ class RetentionCleanupCoordinator(
 
         val now = EpochMillis(clockMillis())
         val starredIds = starredMessageDao.getStarredMessageIds().toHashSet()
-        val blockRules = blockRuleMatcher.loadAllRules()
+        val blockRuleSnapshot = blockRuleMatcher.loadCompiledSnapshot()
 
         var afterMetaId = 0L
         var scannedCount = 0
@@ -129,9 +129,9 @@ class RetentionCleanupCoordinator(
 
                 val audit = canonicalId?.let { auditsByCanonicalId[it] }
                 val isBlocked =
-                    blockRules.isNotEmpty() &&
+                    !blockRuleSnapshot.isEmpty &&
                         blockRuleMatcher.isBlocked(
-                            rules = blockRules,
+                            snapshot = blockRuleSnapshot,
                             senderAddress = entity.address,
                             messageBody = entity.previewSummary,
                         )

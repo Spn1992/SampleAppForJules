@@ -25,7 +25,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.TrashLeadItemProjection
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -253,10 +255,7 @@ class VaultAndRecycleBinLoadingStatesTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
         val provider = UiTestTelephonyProvider()
-        val vaultFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
-        val trashFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
-        val hiddenFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
-        val controlledDao = ControlledVaultTrashDao(db.vaultTrashDao(), vaultFlow, trashFlow, hiddenFlow)
+        val controlledDao = ControlledVaultTrashDao(delegate = db.vaultTrashDao())
         val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("vault_loading_route"), EphemeralAesGcmKeyWrapper())
         val stateMachine = VaultTrashStateMachine(controlledDao, provider, crypto)
         val roleController = DefaultSmsRoleController(context)
@@ -271,48 +270,43 @@ class VaultAndRecycleBinLoadingStatesTest {
                     roleController = roleController,
                     biometricAuthenticator = fakeBiometric,
                     onNavigateUpFromHub = {},
-                    onLaunchSystemDefaultSmsPicker = {},
+                    onLaunchSystemDefaultSmsPicker = { true },
                     onRequestEncryptedSafBackup = {},
                 )
             }
         }
         composeRule.waitForIdle()
 
-        // Before first emission: loading placeholders shown, no zero-count flash
         composeRule.onNodeWithTag("private_vault_loading_placeholder").assertIsDisplayed()
         composeRule.onNodeWithTag("recycle_bin_loading_placeholder").assertIsDisplayed()
         composeRule.onNodeWithTag("empty_recycle_bin_button").assertIsNotEnabled()
 
-        // Emit populated data
         val now = 1_730_000_000_000L
-        val trashItem =
-            MessageMetaEntity(
-                messageMetaId = 101L,
-                threadId = 10L,
-                address = "+15550001234",
-                protocol = MessageProtocol.SMS,
-                providerMessageId = null,
-                storageState = MessageStorageState.TRASH_OWNED,
-                originBeforeTrash = MessageStorageState.PROVIDER_BACKED,
-                timestampMillis = now,
-                isRead = true,
-                displayTitle = "+15550001234",
-                previewSummary = "Lab report",
-                createdAtMillis = now,
-                updatedAtMillis = now,
-            )
-        composeRule.runOnIdle {
-            vaultFlow.tryEmit(emptyList())
-            trashFlow.tryEmit(listOf(trashItem))
-            hiddenFlow.tryEmit(listOf(trashItem))
-        }
+        val trashItem = sampleTrashedSmsEntity(now)
+        composeRule.runOnIdle { controlledDao.emitSingleTrashItem(trashItem) }
         composeRule.waitForIdle()
 
-        // After emission: placeholders replaced with live counts
         composeRule.onNodeWithTag("private_vault_loading_placeholder").assertDoesNotExist()
         composeRule.onNodeWithTag("recycle_bin_loading_placeholder").assertDoesNotExist()
         composeRule.onNodeWithText("1 message", substring = true).assertIsDisplayed()
     }
+
+    private fun sampleTrashedSmsEntity(now: Long): MessageMetaEntity =
+        MessageMetaEntity(
+            messageMetaId = 101L,
+            threadId = 10L,
+            address = "+15550001234",
+            protocol = MessageProtocol.SMS,
+            providerMessageId = null,
+            storageState = MessageStorageState.TRASH_OWNED,
+            originBeforeTrash = MessageStorageState.PROVIDER_BACKED,
+            timestampMillis = now,
+            isRead = true,
+            displayTitle = "+15550001234",
+            previewSummary = "Lab report",
+            createdAtMillis = now,
+            updatedAtMillis = now,
+        )
 
     @Test
     fun recycleBinReviewScreen_at320dpAnd200PercentFontScale_reflowsActionRowCleanly() {
@@ -367,11 +361,42 @@ class VaultAndRecycleBinLoadingStatesTest {
 
 private class ControlledVaultTrashDao(
     private val delegate: VaultTrashDao,
-    private val vaultFlow: Flow<List<MessageMetaEntity>>,
-    private val trashFlow: Flow<List<MessageMetaEntity>>,
-    private val hiddenFlow: Flow<List<MessageMetaEntity>>,
 ) : VaultTrashDao by delegate {
+    private val vaultFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
+    private val trashFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
+    private val hiddenFlow = MutableSharedFlow<List<MessageMetaEntity>>(replay = 1)
+    private val metricsFlow = MutableSharedFlow<VaultTrashInventoryMetrics>(replay = 1)
+    private val leadFlow = MutableSharedFlow<TrashLeadItemProjection?>(replay = 1)
+
+    fun emitSingleTrashItem(trashItem: MessageMetaEntity) {
+        vaultFlow.tryEmit(emptyList())
+        trashFlow.tryEmit(listOf(trashItem))
+        hiddenFlow.tryEmit(listOf(trashItem))
+        metricsFlow.tryEmit(
+            VaultTrashInventoryMetrics(
+                vaultConversationCount = 0,
+                vaultMessageCount = 0,
+                vaultMmsPhotoCount = 0,
+                recycleBinMessageCount = 1,
+                recycleBinMmsCount = 0,
+                vaultOriginatedTrashCount = 0,
+            ),
+        )
+        leadFlow.tryEmit(
+            TrashLeadItemProjection(
+                displayTitle = trashItem.displayTitle,
+                protocol = trashItem.protocol,
+            ),
+        )
+    }
+
     override fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>> = hiddenFlow
+
+    override fun observeVaultTrashInventoryMetrics(): Flow<VaultTrashInventoryMetrics> = metricsFlow
+
+    override fun observeLatestNonVaultTrashLead(): Flow<TrashLeadItemProjection?> = leadFlow
+
+    override fun observeLatestTrashLead(): Flow<TrashLeadItemProjection?> = leadFlow
 
     override fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>> =
         when (state) {

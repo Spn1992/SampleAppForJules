@@ -96,7 +96,7 @@ class VaultRouteDisposeLockTest {
                         roleController = roleController,
                         biometricAuthenticator = fakeBiometric,
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }

@@ -1,22 +1,12 @@
 package com.mysmsapp.privatesms.feature.inbox
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteSweep
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -25,8 +15,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
-import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
-import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import java.util.Locale
 
 internal const val CUSTOM_FOLDER_MAX_LENGTH = 40
@@ -81,66 +69,23 @@ internal fun EmptySpamConfirmationDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val bodyText =
-        pluralStringResource(
-            R.plurals.inbox_empty_spam_dialog_body,
-            spamCount,
-            spamCount,
-        )
-    MySmsModalDialog(
-        onDismissRequest = onDismiss,
-        testTag = "empty_spam_confirmation_dialog",
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SectionHeader(
-                title = stringResource(R.string.inbox_empty_spam_dialog_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-            )
-            Text(
-                text = bodyText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("empty_spam_cancel_btn"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_vault_lock_cancel_cta))
-                }
-                Button(
-                    onClick = onConfirm,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = colors.error,
-                            contentColor = colors.onError,
-                        ),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("empty_spam_confirm_btn"),
-                ) {
-                    Text(text = stringResource(R.string.inbox_empty_spam_confirm_cta))
-                }
-            }
-        }
-    }
+    InboxConfirmationDialog(
+        title = stringResource(R.string.inbox_empty_spam_dialog_title),
+        body =
+            pluralStringResource(
+                R.plurals.inbox_empty_spam_dialog_body,
+                spamCount,
+                spamCount,
+            ),
+        confirmLabel = stringResource(R.string.inbox_empty_spam_confirm_cta),
+        cancelLabel = stringResource(R.string.inbox_vault_lock_cancel_cta),
+        dialogTestTag = "empty_spam_confirmation_dialog",
+        cancelTestTag = "empty_spam_cancel_btn",
+        confirmTestTag = "empty_spam_confirm_btn",
+        isDestructive = true,
+        onConfirm = onConfirm,
+        onDismiss = onDismiss,
+    )
 }
 
 @Composable

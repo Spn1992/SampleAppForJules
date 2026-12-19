@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,9 +14,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
@@ -28,6 +33,7 @@ import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
+import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.feature.applock.AppLockGateOverlay
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
@@ -41,8 +47,10 @@ import javax.inject.Inject
  * Lightweight embedded activity for Android conversation Bubbles (`android:allowEmbedded="true"`,
  * `android:resizeableActivity="true"`, `android:documentLaunchMode="always"`).
  *
- * Strictly enforces Whole-App Lock gating and `FLAG_SECURE` when locked or displaying OTPs,
- * and safely finishes if launched without a valid conversation target.
+ * Strictly enforces Whole-App Lock gating, inactivity timeout and background locking, and
+ * `FLAG_SECURE` screen protection (during hydration, when Whole-App Lock or whole-app
+ * `FLAG_SECURE` is active, or when displaying OTPs), and safely finishes if launched without
+ * a valid conversation target.
  */
 @AndroidEntryPoint
 class BubbleConversationActivity : FragmentActivity() {
@@ -51,6 +59,9 @@ class BubbleConversationActivity : FragmentActivity() {
 
     @Inject
     lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
+
+    @Inject
+    lateinit var appSecurityPreferencesStore: Lazy<AppSecurityPreferencesStore>
 
     @Inject
     lateinit var vaultBiometricAuthenticator: VaultBiometricAuthenticator
@@ -87,69 +98,61 @@ class BubbleConversationActivity : FragmentActivity() {
         }
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::vaultAuthSessionManager.isInitialized) {
+            vaultAuthSessionManager.get().onAppUserInteraction()
+        }
+    }
+
+    override fun onStop() {
+        if (::vaultAuthSessionManager.isInitialized) {
+            vaultAuthSessionManager.get().lockSession()
+        }
+        super.onStop()
+    }
+
     @Composable
     private fun BubbleConversationRoot() {
         val themeState by themePreferenceStore.themeState.collectAsStateWithLifecycle()
         val target by conversationTarget.collectAsStateWithLifecycle()
         val authSessionManager = remember { vaultAuthSessionManager.get() }
-        val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
-        val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
-        val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
-        val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
-        val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
-        val isLocked = !isAuthStateHydrated || (isAppLockRequired && !isAppUnlocked)
+        val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
 
         MySmsTheme(
             themePreference = themeState.themePreference,
             dynamicColor = themeState.dynamicColor,
         ) {
-            FlagSecureScreenEffect(enabled = isLocked)
-            when {
-                !isAuthStateHydrated -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        AccessibleProgressIndicator(
-                            contentDescription = getString(R.string.app_loading_state_message),
+            BubbleConversationRootHost(
+                authSessionManager = authSessionManager,
+                securityPreferencesStore = securityPreferencesStore,
+                biometricAuthenticator = vaultBiometricAuthenticator,
+                hasTarget = target != null,
+            ) { isLocked ->
+                val resolvedTarget = target ?: return@BubbleConversationRootHost
+                BubbleConversationContent(
+                    senderAddress = resolvedTarget.senderAddress,
+                    threadId = resolvedTarget.threadId,
+                    isAppLocked = isLocked,
+                    onClose = ::finish,
+                    onCopyOtp = { otpCode ->
+                        SensitiveClipboardCopier.copyOtp(
+                            context = this@BubbleConversationActivity,
+                            otpCode = otpCode,
+                            autoClearDelaySeconds = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
                         )
-                    }
-                }
-
-                isAppLockRequired && !isAppUnlocked -> {
-                    AppLockGateOverlay(
-                        authSessionManager = authSessionManager,
-                        biometricAuthenticator = vaultBiometricAuthenticator,
-                        appName = AppBrandConfig.DEFAULT_APP_NAME,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                target != null -> {
-                    BubbleConversationContent(
-                        senderAddress = target!!.senderAddress,
-                        threadId = target!!.threadId,
-                        isAppLocked = isLocked,
-                        onClose = ::finish,
-                        onCopyOtp = { otpCode ->
-                            SensitiveClipboardCopier.copyOtp(
-                                context = this@BubbleConversationActivity,
-                                otpCode = otpCode,
-                                autoClearDelaySeconds = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                            )
-                        },
-                        onCopyMessage = { text ->
-                            copyConversationMessageToClipboard(
-                                context = this@BubbleConversationActivity,
-                                label = getString(R.string.inbox_feedback_message_clipboard_label),
-                                messageBody = text,
-                                isOtp = OtpCodeExtractor.isOtpMessage(text),
-                                otpClipboardAutoClearSeconds = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                            )
-                        },
-                        onRefreshInbox = backgroundInboxSorter::refreshInboxIfAuthorized,
-                    )
-                }
+                    },
+                    onCopyMessage = { text ->
+                        copyConversationMessageToClipboard(
+                            context = this@BubbleConversationActivity,
+                            label = getString(R.string.inbox_feedback_message_clipboard_label),
+                            messageBody = text,
+                            isOtp = OtpCodeExtractor.isOtpMessage(text),
+                            otpClipboardAutoClearSeconds = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                        )
+                    },
+                    onRefreshInbox = backgroundInboxSorter::refreshInboxIfAuthorized,
+                )
             }
         }
     }
@@ -175,6 +178,86 @@ class BubbleConversationActivity : FragmentActivity() {
                 threadId = threadId,
             )
         }
+}
+
+@Composable
+internal fun BubbleConversationRootHost(
+    authSessionManager: VaultAuthSessionManager,
+    securityPreferencesStore: AppSecurityPreferencesStore,
+    biometricAuthenticator: VaultBiometricAuthenticator,
+    hasTarget: Boolean,
+    conversationContent: @Composable (isLocked: Boolean) -> Unit,
+) {
+    val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
+    val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
+    val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
+    val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
+    val inactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
+    val wholeAppFlagSecureEnabled by securityPreferencesStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
+    val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
+    val isLocked = !isAuthStateHydrated || (isAppLockRequired && !isAppUnlocked)
+    val activityLifecycleOwner = LocalLifecycleOwner.current
+
+    // Check Whole-App Lock inactivity timeout whenever the bubble resumes.
+    DisposableEffect(activityLifecycleOwner, authSessionManager) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    authSessionManager.checkAutoLockOnTimeout()
+                }
+            }
+        activityLifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            activityLifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Foreground inactivity deadline timer while Whole-App Lock is active and unlocked.
+    LaunchedEffect(
+        isAppLockRequired,
+        isAppUnlocked,
+        inactivityTimeoutMillis,
+        authSessionManager,
+    ) {
+        if (!(isAppLockRequired && isAppUnlocked)) return@LaunchedEffect
+        awaitAutoLockDeadline(
+            nextDelayMillis = authSessionManager::nextAutoLockDelayMillis,
+            checkAutoLockOnTimeout = authSessionManager::checkAutoLockOnTimeout,
+        )
+    }
+
+    // Keep FLAG_SECURE active during hydration, whenever whole-app lock is enabled, on PIN storage
+    // read error, or when optional whole-app screen capture protection is enabled. Uses separate
+    // reference-counted FlagSecureScreenEffect tokens matching MainActivity so toggling one off
+    // never clears FLAG_SECURE while another holder (or OTP detection) remains active.
+    FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockRequired)
+    FlagSecureScreenEffect(enabled = wholeAppFlagSecureEnabled)
+
+    when {
+        !isAuthStateHydrated -> {
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                AccessibleProgressIndicator(
+                    contentDescription = stringResource(R.string.app_loading_state_message),
+                )
+            }
+        }
+
+        isAppLockRequired && !isAppUnlocked -> {
+            AppLockGateOverlay(
+                authSessionManager = authSessionManager,
+                biometricAuthenticator = biometricAuthenticator,
+                appName = AppBrandConfig.DEFAULT_APP_NAME,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        hasTarget -> {
+            conversationContent(isLocked)
+        }
+    }
 }
 
 @Composable

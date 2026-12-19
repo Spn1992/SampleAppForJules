@@ -1,5 +1,12 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.app.PendingIntent
+import android.content.Context
+import android.net.Uri
+import android.provider.Telephony
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -7,15 +14,29 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
+import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -267,6 +288,245 @@ class WaveG4aGroupRenameAndExportTest {
         composeRule.onNodeWithTag("export_format_option_json").assertIsDisplayed()
         composeRule.onNodeWithTag("export_format_option_pdf").assertIsDisplayed()
     }
+
+    @Test
+    fun `PerChatExporter CSV neutralizes spreadsheet formula triggers while preserving OTP redaction`() =
+        runBlocking {
+            val messages =
+                listOf(
+                    ExportableChatMessage("m1", 1_765_000_000_000L, "INBOUND", "=SENDER", "PERSONAL", "=1+1"),
+                    ExportableChatMessage("m2", 1_765_000_060_000L, "INBOUND", "+15551234567", "PERSONAL", "  =SUM(A1:A2)"),
+                    ExportableChatMessage("m3", 1_765_000_120_000L, "INBOUND", "@handle", "PERSONAL", "\uFEFF=1+1"),
+                    ExportableChatMessage("m4", 1_765_000_180_000L, "INBOUND", "-minus", "PERSONAL", "\t=CMD"),
+                    ExportableChatMessage(
+                        "m5",
+                        1_765_000_240_000L,
+                        "INBOUND",
+                        "Bank",
+                        "PERSONAL",
+                        "=Your OTP is 849201",
+                        isOtpLabeled = true,
+                    ),
+                    ExportableChatMessage("m6", 1_765_000_300_000L, "INBOUND", "Normal", "PERSONAL", "\r+2+2"),
+                )
+            val out = ByteArrayOutputStream()
+            val result =
+                PerChatExporter.exportToStream(
+                    conversationTitle = "FormulaTestChat",
+                    messages = messages,
+                    format = ChatExportFormat.CSV,
+                    outputStream = out,
+                    zoneId = ZoneOffset.UTC,
+                )
+            assertEquals(6, result.exportedMessageCount)
+            assertEquals(1, result.redactedOtpMessageCount)
+
+            val csv = String(out.toByteArray(), StandardCharsets.UTF_8)
+            assertTrue(csv.contains("'=SENDER,PERSONAL,'=1+1"))
+            assertTrue(csv.contains("'+15551234567,PERSONAL,'  =SUM(A1:A2)"))
+            assertTrue(csv.contains("'@handle,PERSONAL,'\uFEFF=1+1"))
+            assertTrue(csv.contains("'-minus,PERSONAL,'\t=CMD"))
+            assertTrue(csv.contains("Bank,PERSONAL,'=Your OTP is $REDACTED_OTP_PLACEHOLDER"))
+            assertFalse(csv.contains("849201"))
+            assertTrue(csv.contains("\"'\\r+2+2\"".replace("\\r", "\r")))
+        }
+
+    @Test
+    fun `PerChatExporter streams valid multi-page PDF with exact xref offsets and OTP redaction`() =
+        runBlocking {
+            val messages =
+                (1..65).map { idx ->
+                    val body =
+                        if (idx == 10) {
+                            "Your login OTP is 918273. Never share it."
+                        } else {
+                            "Message #$idx with enough text to verify multi-page PDF streaming and xref offsets."
+                        }
+                    ExportableChatMessage(
+                        messageId = "pdf-$idx",
+                        timestampEpochMs = 1_765_000_000_000L + idx * 60_000L,
+                        direction = if (idx % 2 == 0) "OUTBOUND" else "INBOUND",
+                        sender = if (idx % 2 == 0) "You" else "Alex",
+                        category = "PERSONAL",
+                        body = body,
+                        isOtpLabeled = idx == 10,
+                    )
+                }
+
+            val out = ByteArrayOutputStream()
+            val result =
+                PerChatExporter.exportToStream(
+                    conversationTitle = "Long Thread",
+                    messages = messages,
+                    format = ChatExportFormat.PDF,
+                    outputStream = out,
+                    zoneId = ZoneOffset.UTC,
+                    exportedAtEpochMs = 1_765_005_000_000L,
+                )
+            assertEquals(65, result.exportedMessageCount)
+            assertEquals(1, result.redactedOtpMessageCount)
+
+            val bytes = out.toByteArray()
+            val pdfText = String(bytes, StandardCharsets.US_ASCII)
+            assertTrue(pdfText.startsWith("%PDF-1.4\n"))
+            assertTrue(pdfText.endsWith("%%EOF\n"))
+            assertFalse(pdfText.contains("918273"))
+            assertTrue(pdfText.contains(REDACTED_OTP_PLACEHOLDER))
+            assertTrue(pdfText.contains("/Type /Pages /Kids ["))
+            val countMatch = Regex("/Count (\\d+) >>").find(pdfText)
+            assertTrue("Missing /Count in Pages object", countMatch != null)
+            val pageCount = countMatch!!.groupValues[1].toInt()
+            assertTrue("Expected multi-page PDF, got $pageCount pages", pageCount >= 2)
+
+            val startXrefMatch = Regex("startxref\\n(\\d+)\\n%%EOF").find(pdfText)
+            assertTrue("Missing startxref", startXrefMatch != null)
+            val xrefOffset = startXrefMatch!!.groupValues[1].toInt()
+            assertTrue(pdfText.substring(xrefOffset).startsWith("xref\n"))
+
+            val xrefLines = pdfText.substring(xrefOffset).lines()
+            val entryCount = xrefLines[1].split(" ")[1].toInt()
+            assertEquals(4 + pageCount * 2, entryCount) // 0 + Catalog(1) + Pages(2) + Font(3) + pageCount * 2 objs
+            for (objId in 1 until entryCount) {
+                val offset = xrefLines[2 + objId].substring(0, 10).toInt()
+                val slice = pdfText.substring(offset, (offset + 16).coerceAtMost(pdfText.length))
+                assertTrue("Object $objId offset $offset did not match header: '$slice'", slice.startsWith("$objId 0 obj\n"))
+            }
+        }
+
+    @Test
+    fun `ChatExportFormatDialog shows scope picker defaulting to full conversation when older messages exist`() {
+        var selectedScope by mutableStateOf(ChatExportScope.FULL_CONVERSATION)
+        composeRule.setContent {
+            MySmsTheme {
+                ChatExportFormatDialog(
+                    conversationTitle = "Long Chat",
+                    messageCount = 50,
+                    hasMoreOlderMessages = true,
+                    selectedScope = selectedScope,
+                    onSelectScope = { selectedScope = it },
+                    onSelectFormat = {},
+                    onDismiss = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("export_scope_full").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_scope_loaded").assertIsDisplayed()
+        assertEquals(ChatExportScope.FULL_CONVERSATION, selectedScope)
+
+        composeRule.onNodeWithTag("export_scope_loaded").performClick()
+        composeRule.waitForIdle()
+        assertEquals(ChatExportScope.LOADED_ONLY, selectedScope)
+    }
+
+    @Test
+    fun `LiveConversationViewModel loadFullExportMessages returns full history without mutating paginated UI page`() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val allRecords =
+                    (1..75).map { idx ->
+                        ThreadSmsRecord(
+                            providerId = idx.toLong(),
+                            threadId = 42L,
+                            address = "+919820144120",
+                            body = if (idx == 5) "Your OTP code is 445566" else "History message $idx",
+                            timestampEpochMs = 1_765_000_000_000L + idx * 60_000L,
+                            smsType = if (idx % 2 == 0) Telephony.Sms.MESSAGE_TYPE_SENT else Telephony.Sms.MESSAGE_TYPE_INBOX,
+                            subId = 1,
+                            isRead = true,
+                        )
+                    }
+                val repo =
+                    object : TelephonyThreadRepository {
+                        override suspend fun resolveThreadId(address: String): Long = 42L
+
+                        override suspend fun loadMessagesForThread(
+                            threadId: Long,
+                            fallbackAddress: String?,
+                        ): List<ThreadSmsRecord> = allRecords
+
+                        override suspend fun markThreadAsRead(
+                            threadId: Long,
+                            fallbackAddress: String?,
+                        ): Int = 0
+                    }
+                val noOpGateway =
+                    object : SmsTransportGateway {
+                        override fun sendTextSms(
+                            subId: Int,
+                            destinationAddress: String,
+                            body: String,
+                            sentIntent: PendingIntent?,
+                        ) = Unit
+
+                        override fun downloadMultimediaMessage(
+                            subId: Int,
+                            contentLocation: String,
+                            destinationContentUri: Uri,
+                            downloadedIntent: PendingIntent?,
+                        ) = Unit
+                    }
+                val noOpNotifications =
+                    object : SmsNotificationDispatcher {
+                        override fun ensureChannelsRegistered() = Unit
+
+                        override fun notifyIncomingSms(
+                            messageUri: Uri?,
+                            sender: String,
+                            body: String,
+                            subId: Int,
+                            threadId: Long?,
+                        ) = Unit
+
+                        override fun notifyIncomingMms(
+                            mmsUri: Uri?,
+                            sender: String?,
+                            subject: String?,
+                            retryableDownloadPending: Boolean,
+                            subId: Int,
+                            threadId: Long?,
+                        ) = Unit
+
+                        override fun notifyFailedMessage(
+                            messageUri: Uri?,
+                            recipient: String,
+                        ) = Unit
+                    }
+                val noOpSorter =
+                    object : BackgroundInboxSorter {
+                        override val sortingState: StateFlow<InboxSortingState> =
+                            MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                        override fun syncAuthorizationState() = Unit
+
+                        override fun startInitialSortIfAuthorized() = Unit
+                    }
+                val vm =
+                    LiveConversationViewModel(
+                        scopedInboxRepository = ScopedInboxRepository(db, ioDispatcher = Dispatchers.Unconfined),
+                        offlinePassbookRepository = OfflinePassbookRepository(db.passbookDao()),
+                        telephonyThreadRepository = repo,
+                        outboundSmsCustodyHandler = OutboundSmsCustodyHandler(context, noOpGateway, noOpNotifications, noOpSorter),
+                        ioDispatcher = Dispatchers.Unconfined,
+                    )
+                vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+                composeRule.waitUntil(timeoutMillis = 3_000L) {
+                    vm.uiState.value.messages.size == TelephonyThreadRepository.DEFAULT_THREAD_PAGE_SIZE &&
+                        vm.uiState.value.hasMoreOlderMessages
+                }
+
+                val exported = vm.loadFullExportMessages()
+                assertEquals(75, exported.size)
+                assertEquals(TelephonyThreadRepository.DEFAULT_THREAD_PAGE_SIZE, vm.uiState.value.messages.size)
+                assertTrue(vm.uiState.value.hasMoreOlderMessages)
+                assertEquals("Your OTP code is 445566", exported[4].body)
+            } finally {
+                db.close()
+            }
+        }
 
     private fun sampleExportMessage(): EvaluatedSmsMessage {
         val header = TraiHeaderParser.parse("+919820144120")

@@ -24,9 +24,9 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
 import com.github.takahirom.roborazzi.captureRoboImage
-import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionDialogTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
@@ -255,6 +255,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                         onLaunchSystemDefaultSmsPicker = {
                             providerCountAtPickerLaunch = provider.smsRows.size + provider.mmsRows.size
                             pickerLaunched = true
+                            true
                         },
                         onRequestEncryptedSafBackup = {},
                     )
@@ -389,7 +390,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                         roleController = roleController,
                         biometricAuthenticator = fakeBiometric,
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }
@@ -497,7 +498,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                         biometricAuthenticator = fakeBiometric,
                         clockMillis = { now },
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }
@@ -665,7 +666,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                         roleController = roleController,
                         biometricAuthenticator = fakeBiometric,
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }
@@ -728,7 +729,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                         biometricAuthenticator = fakeBiometric,
                         clockMillis = { now },
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }
@@ -853,7 +854,7 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                         roleController = roleController,
                         biometricAuthenticator = fakeBiometric,
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }
@@ -889,20 +890,13 @@ private class ObservingVaultTrashDao(
     private val delegate: VaultTrashDao,
 ) : VaultTrashDao by delegate {
     @Volatile
-    private var vaultStateEmitted: Boolean = false
+    private var metricsEmitted: Boolean = false
 
-    @Volatile
-    private var trashStateEmitted: Boolean = false
+    fun hasObservedInitialStates(): Boolean = metricsEmitted
 
-    fun hasObservedInitialStates(): Boolean = vaultStateEmitted && trashStateEmitted
-
-    override fun observeMessagesByState(state: MessageStorageState): Flow<List<MessageMetaEntity>> =
-        delegate.observeMessagesByState(state).onEach {
-            when (state) {
-                MessageStorageState.VAULT_OWNED -> vaultStateEmitted = true
-                MessageStorageState.TRASH_OWNED -> trashStateEmitted = true
-                else -> Unit
-            }
+    override fun observeVaultTrashInventoryMetrics(): Flow<VaultTrashInventoryMetrics> =
+        delegate.observeVaultTrashInventoryMetrics().onEach {
+            metricsEmitted = true
         }
 }
 

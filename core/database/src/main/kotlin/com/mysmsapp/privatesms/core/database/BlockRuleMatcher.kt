@@ -14,12 +14,16 @@ import javax.inject.Singleton
  * prefix digit sequences, and lowercase keywords are computed once at compile time so per-SMS
  * evaluation avoids repeated parsing, regex execution, and allocations.
  */
+@Suppress("LongParameterList")
 class CompiledBlockRuleSet internal constructor(
     internal val rules: List<CompiledBlockRule>,
     internal val hasSenderRules: Boolean,
     internal val hasHeaderRules: Boolean,
     internal val hasPrefixRules: Boolean,
     internal val hasKeywordRules: Boolean,
+    internal val hasWildcardRules: Boolean = false,
+    internal val hasNonNumericRules: Boolean = false,
+    internal val hasInternationalPrefixRules: Boolean = false,
 ) {
     val isEmpty: Boolean
         get() = rules.isEmpty()
@@ -33,6 +37,9 @@ class CompiledBlockRuleSet internal constructor(
     internal val needsCanonicalSender: Boolean
         get() = hasSenderRules || hasPrefixRules
 
+    internal val needsSenderDigits: Boolean
+        get() = hasPrefixRules || hasWildcardRules
+
     companion object {
         val EMPTY =
             CompiledBlockRuleSet(
@@ -41,24 +48,57 @@ class CompiledBlockRuleSet internal constructor(
                 hasHeaderRules = false,
                 hasPrefixRules = false,
                 hasKeywordRules = false,
+                hasWildcardRules = false,
+                hasNonNumericRules = false,
+                hasInternationalPrefixRules = false,
+            )
+    }
+}
+
+/**
+ * Immutable pre-parsed snapshot combining compiled block rules and normalized trusted-sender
+ * allowlist keys for batch evaluation without repeated database reads or normalization.
+ */
+class CompiledBlockRuleSnapshot internal constructor(
+    internal val compiledRules: CompiledBlockRuleSet,
+    internal val trustedSenderKeys: Set<String>,
+) {
+    val isEmpty: Boolean
+        get() = compiledRules.isEmpty
+
+    val ruleCount: Int
+        get() = compiledRules.size
+
+    val hasTrustedSenders: Boolean
+        get() = trustedSenderKeys.isNotEmpty()
+
+    companion object {
+        val EMPTY =
+            CompiledBlockRuleSnapshot(
+                compiledRules = CompiledBlockRuleSet.EMPTY,
+                trustedSenderKeys = emptySet(),
             )
     }
 }
 
 internal data class CompiledBlockRule(
     val entity: BlockRuleEntity,
-    val type: BlockRuleType,
+    val type: CompiledBlockRuleKind,
     val normalizedPattern: String,
     val compactPattern: String = "",
     val canonicalPattern: String = "",
     val parsedHeaderCode: String = "",
     val patternDigits: String = "",
     val lowerPattern: String = "",
+    val matchDigitsFallback: Boolean = false,
+    val internationalPrefixWithPlus: String? = null,
+    val excludedLocalPrefix: String? = null,
 )
 
 /**
- * Shared deterministic block-rule matcher evaluating `SENDER`, `HEADER`, `PREFIX`, and `KEYWORD`
- * rules stored in `block_rules` (`BlockRuleDao`).
+ * Shared deterministic block-rule matcher evaluating `SENDER`, `HEADER`, `PREFIX`, `KEYWORD`,
+ * `WILDCARD`, `NON_NUMERIC`, and `INTERNATIONAL_PREFIX` rules stored in `block_rules`
+ * (`BlockRuleDao`), with allowlist precedence from `trusted_senders` (`TrustedSenderDao`).
  *
  * Strictly offline and privacy-safe: never logs sender addresses, patterns, or message bodies.
  */
@@ -100,9 +140,33 @@ class BlockRuleMatcher private constructor(
 
     suspend fun loadAllRules(): List<BlockRuleEntity> = blockRuleDao.getAllRules()
 
+    suspend fun loadAllTrustedSenders(): List<TrustedSenderEntity> = trustedSenderDao?.getAll().orEmpty()
+
     suspend fun loadCompiledRules(): CompiledBlockRuleSet = getOrCompile(blockRuleDao.getAllRules())
 
+    suspend fun loadCompiledSnapshot(): CompiledBlockRuleSnapshot {
+        val compiledRules = loadCompiledRules()
+        if (compiledRules.isEmpty) return CompiledBlockRuleSnapshot.EMPTY
+        val trustedKeys = trustedSenderDao?.let { getOrCompileTrustedKeys(it.getAll()) }.orEmpty()
+        return CompiledBlockRuleSnapshot(
+            compiledRules = compiledRules,
+            trustedSenderKeys = trustedKeys,
+        )
+    }
+
     fun compile(rules: List<BlockRuleEntity>): CompiledBlockRuleSet = compileRules(rules)
+
+    fun compileSnapshot(
+        rules: List<BlockRuleEntity>,
+        trustedSenders: List<TrustedSenderEntity>,
+    ): CompiledBlockRuleSnapshot {
+        val compiledRules = getOrCompile(rules)
+        if (compiledRules.isEmpty) return CompiledBlockRuleSnapshot.EMPTY
+        return CompiledBlockRuleSnapshot(
+            compiledRules = compiledRules,
+            trustedSenderKeys = getOrCompileTrustedKeys(trustedSenders),
+        )
+    }
 
     suspend fun isTrustedSender(senderAddress: String?): Boolean {
         val dao = trustedSenderDao ?: return false
@@ -167,6 +231,12 @@ class BlockRuleMatcher private constructor(
         messageBody: String?,
     ): Boolean = findMatchingRule(compiledRules, trustedSenders, senderAddress, messageBody) != null
 
+    fun isBlocked(
+        snapshot: CompiledBlockRuleSnapshot,
+        senderAddress: String?,
+        messageBody: String? = null,
+    ): Boolean = findMatchingRule(snapshot, senderAddress, messageBody) != null
+
     fun findMatchingRule(
         rules: List<BlockRuleEntity>,
         senderAddress: String?,
@@ -209,19 +279,24 @@ class BlockRuleMatcher private constructor(
     }
 
     fun findMatchingRule(
-        compiledRules: CompiledBlockRuleSet,
+        snapshot: CompiledBlockRuleSnapshot,
         senderAddress: String?,
         messageBody: String? = null,
     ): BlockRuleEntity? {
-        if (compiledRules.isEmpty) return null
-        val context = buildEvaluationContext(compiledRules, senderAddress, messageBody)
-        for (rule in compiledRules.rules) {
-            if (matchesRule(rule, context)) {
-                return rule.entity
-            }
-        }
-        return null
+        if (snapshot.isEmpty) return null
+        if (matchesTrustedKeys(senderAddress, snapshot.trustedSenderKeys)) return null
+        return findMatchingRule(
+            compiledRules = snapshot.compiledRules,
+            senderAddress = senderAddress,
+            messageBody = messageBody,
+        )
     }
+
+    fun findMatchingRule(
+        compiledRules: CompiledBlockRuleSet,
+        senderAddress: String?,
+        messageBody: String? = null,
+    ): BlockRuleEntity? = Companion.findMatchingRule(compiledRules, senderAddress, messageBody)
 
     private fun getOrCompileTrustedKeys(trustedSenders: List<TrustedSenderEntity>): Set<String> {
         if (trustedSenders.isEmpty()) return emptySet()
@@ -292,163 +367,235 @@ class BlockRuleMatcher private constructor(
         return compiled
     }
 
-    private data class MessageEvaluationContext(
-        val rawSenderUpper: String,
-        val compactSender: String,
-        val canonicalSender: String,
-        val senderDigits: String,
-        val headerCode: String,
-        val normalizedHeaderSender: String,
-        val lowerBody: String,
-    )
-
-    private fun buildEvaluationContext(
-        compiledRules: CompiledBlockRuleSet,
-        senderAddress: String?,
-        messageBody: String?,
-    ): MessageEvaluationContext {
-        val rawSender = senderAddress.orEmpty().trim()
-        val hasSender = rawSender.isNotEmpty()
-        val compact =
-            if (hasSender && compiledRules.needsCompactSender) {
-                compactSender(rawSender)
-            } else {
-                ""
-            }
-        val canonical =
-            if (hasSender && compiledRules.needsCanonicalSender) {
-                SenderAddressNormalizer.DEFAULT.normalize(rawSender)
-            } else {
-                ""
-            }
-        val digits = if (hasSender && compiledRules.hasPrefixRules) extractDigits(rawSender) else ""
-        val (rawUpper, headerCode, normalizedHeader) =
-            extractHeaderContext(rawSender, hasSender && compiledRules.hasHeaderRules)
-        val lowerBody =
-            if (compiledRules.hasKeywordRules) {
-                messageBody?.trim()?.lowercase(Locale.US).orEmpty()
-            } else {
-                ""
-            }
-        return MessageEvaluationContext(
-            rawSenderUpper = rawUpper,
-            compactSender = compact,
-            canonicalSender = canonical,
-            senderDigits = digits,
-            headerCode = headerCode,
-            normalizedHeaderSender = normalizedHeader,
-            lowerBody = lowerBody,
-        )
-    }
-
-    private fun extractHeaderContext(
-        rawSender: String,
-        enabled: Boolean,
-    ): Triple<String, String, String> {
-        if (!enabled) return Triple("", "", "")
-        val parsed = TraiHeaderParser.parse(rawSender)
-        val code =
-            parsed.principalEntityCode
-                ?.trim()
-                ?.uppercase(Locale.US)
-                .orEmpty()
-        val normalized = parsed.normalizedSender.trim().uppercase(Locale.US)
-        return Triple(rawSender.uppercase(Locale.US), code, normalized)
-    }
-
-    private fun matchesRule(
-        rule: CompiledBlockRule,
-        context: MessageEvaluationContext,
-    ): Boolean =
-        when (rule.type) {
-            BlockRuleType.SENDER ->
-                matchesSender(
-                    rule = rule,
-                    compactSender = context.compactSender,
-                    canonicalSender = context.canonicalSender,
-                )
-
-            BlockRuleType.HEADER ->
-                matchesHeader(
-                    rule = rule,
-                    rawSenderUpper = context.rawSenderUpper,
-                    compactSender = context.compactSender,
-                    headerCode = context.headerCode,
-                    normalizedHeaderSender = context.normalizedHeaderSender,
-                )
-
-            BlockRuleType.PREFIX ->
-                matchesPrefix(
-                    rule = rule,
-                    compactSender = context.compactSender,
-                    senderDigits = context.senderDigits,
-                    canonicalSender = context.canonicalSender,
-                )
-
-            BlockRuleType.KEYWORD ->
-                context.lowerBody.isNotEmpty() && context.lowerBody.contains(rule.lowerPattern)
-        }
-
-    private fun matchesSender(
-        rule: CompiledBlockRule,
-        compactSender: String,
-        canonicalSender: String,
-    ): Boolean {
-        if (compactSender.isEmpty()) return false
-        if (compactSender == rule.normalizedPattern) return true
-        return rule.canonicalPattern.isNotEmpty() &&
-            canonicalSender.isNotEmpty() &&
-            canonicalSender == rule.canonicalPattern
-    }
-
-    private fun matchesHeader(
-        rule: CompiledBlockRule,
-        rawSenderUpper: String,
-        compactSender: String,
-        headerCode: String,
-        normalizedHeaderSender: String,
-    ): Boolean {
-        if (rawSenderUpper.isEmpty()) return false
-        if (rawSenderUpper == rule.normalizedPattern || compactSender == rule.compactPattern) return true
-        if (normalizedHeaderSender.isNotEmpty() && normalizedHeaderSender == rule.normalizedPattern) return true
-        if (headerCode.isNotEmpty() && (headerCode == rule.normalizedPattern || headerCode == rule.compactPattern)) {
-            return true
-        }
-        return rule.parsedHeaderCode.isNotEmpty() && headerCode.isNotEmpty() && headerCode == rule.parsedHeaderCode
-    }
-
-    private fun matchesPrefix(
-        rule: CompiledBlockRule,
-        compactSender: String,
-        senderDigits: String,
-        canonicalSender: String,
-    ): Boolean {
-        if (compactSender.isEmpty()) return false
-        if (compactSender.startsWith(rule.normalizedPattern)) return true
-        if (rule.patternDigits.isNotEmpty() && senderDigits.startsWith(rule.patternDigits)) return true
-        if (canonicalSender.isNotEmpty() && canonicalSender.startsWith(rule.lowerPattern)) return true
-        // Handle +91XXXXXXXXXX matched against 140 / 160 / national prefix
-        return rule.patternDigits.isNotEmpty() &&
-            senderDigits.length > 10 &&
-            senderDigits.takeLast(10).startsWith(rule.patternDigits)
-    }
-
     companion object {
-        fun compileRules(rules: List<BlockRuleEntity>): CompiledBlockRuleSet {
+        const val NON_NUMERIC_PATTERN = ExtendedBlockRuleSupport.NON_NUMERIC_PATTERN
+        const val NON_LOCAL_INTERNATIONAL_INPUT = ExtendedBlockRuleSupport.NON_LOCAL_INTERNATIONAL_INPUT
+        const val DEFAULT_LOCAL_CALLING_CODE = ExtendedBlockRuleSupport.DEFAULT_LOCAL_CALLING_CODE
+        const val NON_LOCAL_PREFIX = ExtendedBlockRuleSupport.NON_LOCAL_PREFIX
+
+        private data class MessageEvaluationContext(
+            val rawSenderUpper: String,
+            val compactSender: String,
+            val canonicalSender: String,
+            val senderDigits: String,
+            val headerCode: String,
+            val normalizedHeaderSender: String,
+            val lowerBody: String,
+            val wildcardCompactSender: String,
+            val isNonNumericSender: Boolean,
+            val internationalForm: String?,
+        )
+
+        fun findMatchingRule(
+            compiledRules: CompiledBlockRuleSet,
+            senderAddress: String?,
+            messageBody: String? = null,
+        ): BlockRuleEntity? {
+            if (compiledRules.isEmpty) return null
+            val context = buildEvaluationContext(compiledRules, senderAddress, messageBody)
+            for (rule in compiledRules.rules) {
+                if (matchesRule(rule, context)) {
+                    return rule.entity
+                }
+            }
+            return null
+        }
+
+        private fun buildEvaluationContext(
+            compiledRules: CompiledBlockRuleSet,
+            senderAddress: String?,
+            messageBody: String?,
+        ): MessageEvaluationContext {
+            val rawSender = senderAddress.orEmpty().trim()
+            val hasSender = rawSender.isNotEmpty()
+            val compact = if (hasSender && compiledRules.needsCompactSender) compactSender(rawSender) else ""
+            val canonical =
+                if (hasSender && compiledRules.needsCanonicalSender) {
+                    SenderAddressNormalizer.DEFAULT.normalize(rawSender)
+                } else {
+                    ""
+                }
+            val digits = if (hasSender && compiledRules.needsSenderDigits) extractDigits(rawSender) else ""
+            val (rawUpper, headerCode, normalizedHeader) =
+                extractHeaderContext(rawSender, hasSender && compiledRules.hasHeaderRules)
+            val lowerBody =
+                if (compiledRules.hasKeywordRules) {
+                    messageBody?.trim()?.lowercase(Locale.US).orEmpty()
+                } else {
+                    ""
+                }
+            val (wildcardCompact, nonNumeric, internationalForm) =
+                extractExtendedSenderContext(rawSender, hasSender, compiledRules)
+            return MessageEvaluationContext(
+                rawSenderUpper = rawUpper,
+                compactSender = compact,
+                canonicalSender = canonical,
+                senderDigits = digits,
+                headerCode = headerCode,
+                normalizedHeaderSender = normalizedHeader,
+                lowerBody = lowerBody,
+                wildcardCompactSender = wildcardCompact,
+                isNonNumericSender = nonNumeric,
+                internationalForm = internationalForm,
+            )
+        }
+
+        private fun extractExtendedSenderContext(
+            rawSender: String,
+            hasSender: Boolean,
+            compiledRules: CompiledBlockRuleSet,
+        ): Triple<String, Boolean, String?> {
+            if (!hasSender) return Triple("", false, null)
+            val wildcardCompact =
+                if (compiledRules.hasWildcardRules) {
+                    ExtendedBlockRuleSupport.compactForWildcard(rawSender)
+                } else {
+                    ""
+                }
+            val nonNumeric =
+                compiledRules.hasNonNumericRules &&
+                    ExtendedBlockRuleSupport.isNonNumericSender(rawSender)
+            val internationalForm =
+                if (compiledRules.hasInternationalPrefixRules) {
+                    ExtendedBlockRuleSupport.extractInternationalForm(rawSender)
+                } else {
+                    null
+                }
+            return Triple(wildcardCompact, nonNumeric, internationalForm)
+        }
+
+        private fun extractHeaderContext(
+            rawSender: String,
+            enabled: Boolean,
+        ): Triple<String, String, String> {
+            if (!enabled) return Triple("", "", "")
+            val parsed = TraiHeaderParser.parse(rawSender)
+            val code =
+                parsed.principalEntityCode
+                    ?.trim()
+                    ?.uppercase(Locale.US)
+                    .orEmpty()
+            val normalized = parsed.normalizedSender.trim().uppercase(Locale.US)
+            return Triple(rawSender.uppercase(Locale.US), code, normalized)
+        }
+
+        private fun matchesRule(
+            rule: CompiledBlockRule,
+            context: MessageEvaluationContext,
+        ): Boolean =
+            when (rule.type) {
+                CompiledBlockRuleKind.SENDER ->
+                    matchesSender(
+                        rule = rule,
+                        compactSender = context.compactSender,
+                        canonicalSender = context.canonicalSender,
+                    )
+
+                CompiledBlockRuleKind.HEADER ->
+                    matchesHeader(
+                        rule = rule,
+                        rawSenderUpper = context.rawSenderUpper,
+                        compactSender = context.compactSender,
+                        headerCode = context.headerCode,
+                        normalizedHeaderSender = context.normalizedHeaderSender,
+                    )
+
+                CompiledBlockRuleKind.PREFIX ->
+                    matchesPrefix(
+                        rule = rule,
+                        compactSender = context.compactSender,
+                        senderDigits = context.senderDigits,
+                        canonicalSender = context.canonicalSender,
+                    )
+
+                CompiledBlockRuleKind.KEYWORD ->
+                    context.lowerBody.isNotEmpty() && context.lowerBody.contains(rule.lowerPattern)
+
+                CompiledBlockRuleKind.WILDCARD ->
+                    ExtendedBlockRuleSupport.matchesWildcard(
+                        rule = rule,
+                        wildcardCompactSender = context.wildcardCompactSender,
+                        senderDigits = context.senderDigits,
+                    )
+
+                CompiledBlockRuleKind.NON_NUMERIC ->
+                    context.isNonNumericSender
+
+                CompiledBlockRuleKind.INTERNATIONAL_PREFIX ->
+                    ExtendedBlockRuleSupport.matchesInternationalPrefix(
+                        rule = rule,
+                        internationalForm = context.internationalForm,
+                    )
+            }
+
+        private fun matchesSender(
+            rule: CompiledBlockRule,
+            compactSender: String,
+            canonicalSender: String,
+        ): Boolean {
+            if (compactSender.isEmpty()) return false
+            if (compactSender == rule.normalizedPattern) return true
+            return rule.canonicalPattern.isNotEmpty() &&
+                canonicalSender.isNotEmpty() &&
+                canonicalSender == rule.canonicalPattern
+        }
+
+        private fun matchesHeader(
+            rule: CompiledBlockRule,
+            rawSenderUpper: String,
+            compactSender: String,
+            headerCode: String,
+            normalizedHeaderSender: String,
+        ): Boolean {
+            if (rawSenderUpper.isEmpty()) return false
+            if (rawSenderUpper == rule.normalizedPattern || compactSender == rule.compactPattern) return true
+            if (normalizedHeaderSender.isNotEmpty() && normalizedHeaderSender == rule.normalizedPattern) return true
+            if (headerCode.isNotEmpty() && (headerCode == rule.normalizedPattern || headerCode == rule.compactPattern)) {
+                return true
+            }
+            return rule.parsedHeaderCode.isNotEmpty() && headerCode.isNotEmpty() && headerCode == rule.parsedHeaderCode
+        }
+
+        private fun matchesPrefix(
+            rule: CompiledBlockRule,
+            compactSender: String,
+            senderDigits: String,
+            canonicalSender: String,
+        ): Boolean {
+            if (compactSender.isEmpty()) return false
+            if (compactSender.startsWith(rule.normalizedPattern)) return true
+            if (rule.patternDigits.isNotEmpty() && senderDigits.startsWith(rule.patternDigits)) return true
+            if (canonicalSender.isNotEmpty() && canonicalSender.startsWith(rule.lowerPattern)) return true
+            // Handle +91XXXXXXXXXX matched against 140 / 160 / national prefix
+            return rule.patternDigits.isNotEmpty() &&
+                senderDigits.length > ExtendedBlockRuleSupport.NATIONAL_NUMBER_DIGITS &&
+                senderDigits.takeLast(ExtendedBlockRuleSupport.NATIONAL_NUMBER_DIGITS).startsWith(rule.patternDigits)
+        }
+
+        fun compileRules(
+            rules: List<BlockRuleEntity>,
+            defaultLocalCallingCode: String = DEFAULT_LOCAL_CALLING_CODE,
+        ): CompiledBlockRuleSet {
             if (rules.isEmpty()) return CompiledBlockRuleSet.EMPTY
             val compiled = ArrayList<CompiledBlockRule>(rules.size)
             var hasSender = false
             var hasHeader = false
             var hasPrefix = false
             var hasKeyword = false
+            var hasWildcard = false
+            var hasNonNumeric = false
+            var hasInternationalPrefix = false
 
             for (rule in rules) {
-                val entry = compileSingleRule(rule) ?: continue
+                val entry = compileSingleRule(rule, defaultLocalCallingCode) ?: continue
                 when (entry.type) {
-                    BlockRuleType.SENDER -> hasSender = true
-                    BlockRuleType.HEADER -> hasHeader = true
-                    BlockRuleType.PREFIX -> hasPrefix = true
-                    BlockRuleType.KEYWORD -> hasKeyword = true
+                    CompiledBlockRuleKind.SENDER -> hasSender = true
+                    CompiledBlockRuleKind.HEADER -> hasHeader = true
+                    CompiledBlockRuleKind.PREFIX -> hasPrefix = true
+                    CompiledBlockRuleKind.KEYWORD -> hasKeyword = true
+                    CompiledBlockRuleKind.WILDCARD -> hasWildcard = true
+                    CompiledBlockRuleKind.NON_NUMERIC -> hasNonNumeric = true
+                    CompiledBlockRuleKind.INTERNATIONAL_PREFIX -> hasInternationalPrefix = true
                 }
                 compiled.add(entry)
             }
@@ -460,26 +607,64 @@ class BlockRuleMatcher private constructor(
                 hasHeaderRules = hasHeader,
                 hasPrefixRules = hasPrefix,
                 hasKeywordRules = hasKeyword,
+                hasWildcardRules = hasWildcard,
+                hasNonNumericRules = hasNonNumeric,
+                hasInternationalPrefixRules = hasInternationalPrefix,
             )
         }
 
-        private fun compileSingleRule(rule: BlockRuleEntity): CompiledBlockRule? {
-            val type = parseRuleType(rule.ruleType) ?: return null
-            val pattern = normalizePattern(type, rule.normalizedPattern.ifBlank { rule.pattern })
-            if (pattern.isEmpty()) return null
-            return when (type) {
-                BlockRuleType.SENDER ->
+        private fun compileSingleRule(
+            rule: BlockRuleEntity,
+            defaultLocalCallingCode: String,
+        ): CompiledBlockRule? {
+            val kind = parseRuleKind(rule.ruleType) ?: return null
+            val rawSource = rule.normalizedPattern.ifBlank { rule.pattern }
+            return when (kind) {
+                CompiledBlockRuleKind.NON_NUMERIC ->
                     CompiledBlockRule(
                         entity = rule,
-                        type = type,
+                        type = kind,
+                        normalizedPattern = rawSource.ifBlank { NON_NUMERIC_PATTERN },
+                    )
+
+                CompiledBlockRuleKind.WILDCARD ->
+                    ExtendedBlockRuleSupport.compileWildcardRule(rule, rawSource)
+
+                CompiledBlockRuleKind.INTERNATIONAL_PREFIX ->
+                    ExtendedBlockRuleSupport.compileInternationalPrefixRule(rule, rawSource, defaultLocalCallingCode)
+
+                else -> compileLegacyRule(rule, kind, rawSource)
+            }
+        }
+
+        private fun compileLegacyRule(
+            rule: BlockRuleEntity,
+            kind: CompiledBlockRuleKind,
+            rawSource: String,
+        ): CompiledBlockRule? {
+            val legacyType =
+                when (kind) {
+                    CompiledBlockRuleKind.SENDER -> BlockRuleType.SENDER
+                    CompiledBlockRuleKind.HEADER -> BlockRuleType.HEADER
+                    CompiledBlockRuleKind.PREFIX -> BlockRuleType.PREFIX
+                    CompiledBlockRuleKind.KEYWORD -> BlockRuleType.KEYWORD
+                    else -> return null
+                }
+            val pattern = normalizePattern(legacyType, rawSource)
+            if (pattern.isEmpty()) return null
+            return when (kind) {
+                CompiledBlockRuleKind.SENDER ->
+                    CompiledBlockRule(
+                        entity = rule,
+                        type = kind,
                         normalizedPattern = pattern,
                         canonicalPattern = SenderAddressNormalizer.DEFAULT.normalize(pattern),
                     )
 
-                BlockRuleType.HEADER ->
+                CompiledBlockRuleKind.HEADER ->
                     CompiledBlockRule(
                         entity = rule,
-                        type = type,
+                        type = kind,
                         normalizedPattern = pattern,
                         compactPattern = compactSender(pattern),
                         parsedHeaderCode =
@@ -490,22 +675,24 @@ class BlockRuleMatcher private constructor(
                                 .orEmpty(),
                     )
 
-                BlockRuleType.PREFIX ->
+                CompiledBlockRuleKind.PREFIX ->
                     CompiledBlockRule(
                         entity = rule,
-                        type = type,
+                        type = kind,
                         normalizedPattern = pattern,
                         patternDigits = extractDigits(pattern),
                         lowerPattern = pattern.lowercase(Locale.US),
                     )
 
-                BlockRuleType.KEYWORD ->
+                CompiledBlockRuleKind.KEYWORD ->
                     CompiledBlockRule(
                         entity = rule,
-                        type = type,
+                        type = kind,
                         normalizedPattern = pattern,
                         lowerPattern = pattern,
                     )
+
+                else -> null
             }
         }
 
@@ -539,23 +726,24 @@ class BlockRuleMatcher private constructor(
                 BlockRuleType.KEYWORD -> value.trim().lowercase(Locale.US)
             }
 
-        fun normalizeTrustedSenderAddress(senderAddress: String?): String {
-            val trimmed = senderAddress.orEmpty().trim()
-            if (trimmed.isEmpty()) return ""
-            val canonical = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
-            return canonical.ifEmpty { compactSender(trimmed) }
-        }
+        fun normalizeWildcardCompact(value: String): String = ExtendedBlockRuleSupport.normalizeWildcardCompact(value)
 
-        private fun parseRuleType(rawType: String): BlockRuleType? =
-            when (rawType) {
-                "SENDER" -> BlockRuleType.SENDER
-                "HEADER" -> BlockRuleType.HEADER
-                "PREFIX" -> BlockRuleType.PREFIX
-                "KEYWORD" -> BlockRuleType.KEYWORD
-                else -> null
-            }
+        fun isValidWildcardCompact(compact: String): Boolean = ExtendedBlockRuleSupport.isValidWildcardCompact(compact)
 
-        private fun extractDigits(value: String): String {
+        fun normalizeCallingCode(raw: String): String? = ExtendedBlockRuleSupport.normalizeCallingCode(raw)
+
+        fun matchesGlob(
+            pattern: String,
+            text: String,
+        ): Boolean = ExtendedBlockRuleSupport.matchesGlob(pattern, text)
+
+        fun compactForWildcard(value: String): String = ExtendedBlockRuleSupport.compactForWildcard(value)
+
+        fun isNonNumericSender(senderAddress: String): Boolean = ExtendedBlockRuleSupport.isNonNumericSender(senderAddress)
+
+        fun extractInternationalForm(senderAddress: String): String? = ExtendedBlockRuleSupport.extractInternationalForm(senderAddress)
+
+        fun extractDigits(value: String): String {
             val sb = StringBuilder(value.length)
             for (i in value.indices) {
                 val ch = value[i]
@@ -565,6 +753,25 @@ class BlockRuleMatcher private constructor(
             }
             return sb.toString()
         }
+
+        fun normalizeTrustedSenderAddress(senderAddress: String?): String {
+            val trimmed = senderAddress.orEmpty().trim()
+            if (trimmed.isEmpty()) return ""
+            val canonical = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
+            return canonical.ifEmpty { compactSender(trimmed) }
+        }
+
+        private fun parseRuleKind(rawType: String): CompiledBlockRuleKind? =
+            when (rawType) {
+                "SENDER" -> CompiledBlockRuleKind.SENDER
+                "HEADER" -> CompiledBlockRuleKind.HEADER
+                "PREFIX" -> CompiledBlockRuleKind.PREFIX
+                "KEYWORD" -> CompiledBlockRuleKind.KEYWORD
+                "WILDCARD" -> CompiledBlockRuleKind.WILDCARD
+                "NON_NUMERIC" -> CompiledBlockRuleKind.NON_NUMERIC
+                "INTERNATIONAL_PREFIX" -> CompiledBlockRuleKind.INTERNATIONAL_PREFIX
+                else -> null
+            }
 
         private const val ASCII_LIMIT = 128
         private const val ASCII_CASE_OFFSET = 32

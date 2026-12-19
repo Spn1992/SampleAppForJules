@@ -323,6 +323,46 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
     }
 
     @Test
+    fun quarantinedRuleMatchCache_delegatesExtendedRulesDirectlyToBlockRuleMatcher() {
+        val blockRuleDao = InMemoryBlockRuleDao()
+        val matcher = BlockRuleMatcher(blockRuleDao)
+        val cache = QuarantinedRuleMatchCache()
+        val rules =
+            listOf(
+                BlockRuleEntity("r-wild", BlockingRuleKind.WILDCARD.storageType, "+1800*", "+1800*", 1L, 1L),
+                BlockRuleEntity(
+                    "r-nonnum",
+                    BlockingRuleKind.NON_NUMERIC.storageType,
+                    ExtendedBlockRuleMatcher.NON_NUMERIC_PATTERN,
+                    ExtendedBlockRuleMatcher.NON_NUMERIC_PATTERN,
+                    2L,
+                    2L,
+                ),
+                BlockRuleEntity("r-intl", BlockingRuleKind.INTERNATIONAL_PREFIX.storageType, "+44", "+44", 3L, 3L),
+            )
+        val candidates =
+            listOf(
+                candidate("sms:1", "+1 800-555-0199", "Toll-free spam", SmsCategory.PERSONAL.name),
+                candidate("sms:2", "VM-SPAMCO-P", "Alphanumeric spam", SmsCategory.PERSONAL.name),
+                candidate("sms:3", "+44 7700 900123", "Foreign spam", SmsCategory.PERSONAL.name),
+                candidate("sms:4", "+919876543210", "Local friend", SmsCategory.PERSONAL.name),
+            )
+
+        val quarantined = cache.evaluateCandidates(candidates, rules, matcher)
+        assertEquals(setOf("sms:1", "sms:2", "sms:3"), quarantined.map { it.smsId }.toSet())
+        assertEquals(
+            mapOf(
+                "sms:1" to BlockingRuleKind.WILDCARD,
+                "sms:2" to BlockingRuleKind.NON_NUMERIC,
+                "sms:3" to BlockingRuleKind.INTERNATIONAL_PREFIX,
+            ),
+            quarantined.associate { item ->
+                item.smsId to (item.reason as QuarantineReason.BlockedRule).ruleKind
+            },
+        )
+    }
+
+    @Test
     fun repository_persistsEvaluatesAndPreservesBroadExtendedRulesOnRestore() =
         runTest(testDispatcher) {
             val blockRuleDao = InMemoryBlockRuleDao()

@@ -12,8 +12,10 @@ internal data class PersistedPassbookLocalMetadata(
     val expenses: List<ManualCashExpense>,
     val annotations: Map<String, TransactionAnnotation>,
     val hiddenAccountIds: Set<String>,
+    val accountNicknames: Map<String, String> = emptyMap(),
 )
 
+@Suppress("TooManyFunctions")
 internal object PassbookLocalMetadataCodec {
     suspend fun migrateLegacyIfPresent(
         appContext: Context,
@@ -53,10 +55,11 @@ internal object PassbookLocalMetadataCodec {
                 expenses = mergedExpenses,
                 annotations = seededAnnotations,
                 hiddenAccounts = mergedHidden,
+                accountNicknames = existing.accountNicknames,
                 nowMillis = nowMillis,
             )
         }
-        RoomPassbookLocalMetadataStore.deleteLegacySharedPreferencesFile(appContext, legacyPrefsName)
+        LegacyPassbookPrefsCleaner.deleteLegacySharedPreferencesFile(appContext, legacyPrefsName)
     }
 
     suspend fun readSnapshot(appMetadataDao: AppMetadataDao): PersistedPassbookLocalMetadata =
@@ -73,18 +76,25 @@ internal object PassbookLocalMetadataCodec {
                 decodeHiddenAccountIds(
                     appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS)?.metadataValue,
                 ),
+            accountNicknames =
+                decodeAccountNicknames(
+                    appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)?.metadataValue,
+                ),
         )
 
+    @Suppress("LongParameterList")
     suspend fun writeSnapshot(
         appMetadataDao: AppMetadataDao,
         expenses: List<ManualCashExpense>,
         annotations: Map<String, TransactionAnnotation>,
         hiddenAccounts: Set<String>,
+        accountNicknames: Map<String, String> = emptyMap(),
         nowMillis: Long,
     ) {
         val existingExpenses = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES)
         val existingAnnotations = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS)
         val existingHidden = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS)
+        val existingNicknames = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)
         appMetadataDao.upsertAll(
             listOf(
                 AppMetadataEntity(
@@ -103,6 +113,12 @@ internal object PassbookLocalMetadataCodec {
                     metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS,
                     metadataValue = encodeHiddenAccountIds(hiddenAccounts),
                     createdAtEpochMillis = existingHidden?.createdAtEpochMillis ?: nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+                AppMetadataEntity(
+                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES,
+                    metadataValue = encodeAccountNicknames(accountNicknames),
+                    createdAtEpochMillis = existingNicknames?.createdAtEpochMillis ?: nowMillis,
                     updatedAtEpochMillis = nowMillis,
                 ),
             ),
@@ -231,6 +247,40 @@ internal object PassbookLocalMetadataCodec {
                         tags = tags,
                         updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", 0L),
                     )
+            }
+            result
+        } catch (_: JSONException) {
+            emptyMap()
+        }
+    }
+
+    fun encodeAccountNicknames(accountNicknames: Map<String, String>): String {
+        val obj = JSONObject()
+        accountNicknames.entries
+            .sortedBy { it.key }
+            .forEach { (accountId, nickname) ->
+                val trimmedId = accountId.trim()
+                val normalized = normalizeAccountNickname(nickname)
+                if (trimmedId.isNotEmpty() && normalized.isNotEmpty()) {
+                    obj.put(trimmedId, normalized)
+                }
+            }
+        return obj.toString()
+    }
+
+    fun decodeAccountNicknames(rawJson: String?): Map<String, String> {
+        val raw = rawJson.orEmpty()
+        if (raw.isBlank()) return emptyMap()
+        return try {
+            val obj = JSONObject(raw)
+            val result = LinkedHashMap<String, String>(obj.length())
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val accountId = keys.next().trim()
+                val nickname = normalizeAccountNickname(obj.optString(accountId))
+                if (accountId.isNotEmpty() && nickname.isNotEmpty()) {
+                    result[accountId] = nickname
+                }
             }
             result
         } catch (_: JSONException) {

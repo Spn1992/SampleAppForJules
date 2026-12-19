@@ -376,7 +376,7 @@ class WaveJm1InboxScheduleNotifyPerfA11yTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("conversation_date_separator").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_date_separator").assertDoesNotExist()
         composeRule.onNodeWithTag("inline_scheduled_message_sched-scale-1").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_send_button").assertIsDisplayed()
     }

@@ -32,6 +32,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -216,9 +217,9 @@ class MmsMediaViewerAndRetryTest {
         launchedMedia: List<Pair<Long, MmsMediaAction>>,
         selectedMessageId: () -> String?,
     ) {
-        composeRule.onNodeWithTag("mms_video_part_202").performClick()
-        composeRule.onNodeWithTag("mms_attachment_chip_203").performClick()
-        composeRule.onNodeWithTag("mms_attachment_chip_204").performClick()
+        composeRule.onNodeWithTag("mms_video_part_202").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mms_attachment_chip_203").performScrollTo().performClick()
+        composeRule.onNodeWithTag("mms_attachment_chip_204").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals(
             listOf(202L to MmsMediaAction.VIEW, 203L to MmsMediaAction.VIEW, 204L to MmsMediaAction.VIEW),
@@ -231,7 +232,7 @@ class MmsMediaViewerAndRetryTest {
         launchedMedia: List<Pair<Long, MmsMediaAction>>,
         selectedMessageId: () -> String?,
     ) {
-        composeRule.onNodeWithTag("mms_image_part_201").performClick()
+        composeRule.onNodeWithTag("mms_image_part_201").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertEquals("Photo tap must not open the bubble move sheet", null, selectedMessageId())
         composeRule.onNodeWithTag("mms_photo_viewer_dialog").assertIsDisplayed()
@@ -262,6 +263,7 @@ class MmsMediaViewerAndRetryTest {
         listOf("mms_save_part_202", "mms_save_part_203", "mms_save_part_204").forEach { tag ->
             composeRule
                 .onNodeWithTag(tag)
+                .performScrollTo()
                 .assertHeightIsAtLeast(48.dp)
                 .assertWidthIsAtLeast(48.dp)
                 .performClick()

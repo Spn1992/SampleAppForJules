@@ -206,7 +206,7 @@ class WaveI1SettingsAndVaultTest {
                     roleController = roleController,
                     biometricAuthenticator = fakeBiometric,
                     onNavigateUpFromHub = {},
-                    onLaunchSystemDefaultSmsPicker = {},
+                    onLaunchSystemDefaultSmsPicker = { true },
                     onRequestEncryptedSafBackup = {},
                 )
             }

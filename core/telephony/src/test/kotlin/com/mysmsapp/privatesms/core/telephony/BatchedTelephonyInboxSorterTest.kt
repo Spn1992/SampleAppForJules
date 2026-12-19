@@ -105,8 +105,28 @@ class BatchedTelephonyInboxSorterTest {
                 SmsCategory.PROMOTIONS,
                 threads.first { it.senderAddress == "JD-OFFERS-P" }.category,
             )
+            assertTrue(
+                "Loaded threads must expose latestMessageId (sms:<id>) and outbound flag",
+                threads.all { it.latestMessageId?.startsWith("sms:") == true && it.isLatestMessageOutbound == false },
+            )
             assertTrue("Per-message scoring ($msPerMsg ms) must stay under 20 ms", msPerMsg < 20.0)
         }
+
+    @Test
+    fun `isOutboundSmsType and isOutboundMmsBox classify inbound vs outbound directions accurately`() {
+        assertEquals(false, ContentResolverTelephonyInboxThreadLoader.isOutboundSmsType(Telephony.Sms.MESSAGE_TYPE_INBOX))
+        assertEquals(false, ContentResolverTelephonyInboxThreadLoader.isOutboundSmsType(Telephony.Sms.MESSAGE_TYPE_DRAFT))
+        assertEquals(true, ContentResolverTelephonyInboxThreadLoader.isOutboundSmsType(Telephony.Sms.MESSAGE_TYPE_SENT))
+        assertEquals(true, ContentResolverTelephonyInboxThreadLoader.isOutboundSmsType(Telephony.Sms.MESSAGE_TYPE_OUTBOX))
+        assertEquals(true, ContentResolverTelephonyInboxThreadLoader.isOutboundSmsType(Telephony.Sms.MESSAGE_TYPE_FAILED))
+        assertEquals(true, ContentResolverTelephonyInboxThreadLoader.isOutboundSmsType(Telephony.Sms.MESSAGE_TYPE_QUEUED))
+
+        assertEquals(false, ContentResolverTelephonyInboxThreadLoader.isOutboundMmsBox(Telephony.Mms.MESSAGE_BOX_INBOX))
+        assertEquals(false, ContentResolverTelephonyInboxThreadLoader.isOutboundMmsBox(Telephony.Mms.MESSAGE_BOX_DRAFTS))
+        assertEquals(true, ContentResolverTelephonyInboxThreadLoader.isOutboundMmsBox(Telephony.Mms.MESSAGE_BOX_SENT))
+        assertEquals(true, ContentResolverTelephonyInboxThreadLoader.isOutboundMmsBox(Telephony.Mms.MESSAGE_BOX_OUTBOX))
+        assertEquals(true, ContentResolverTelephonyInboxThreadLoader.isOutboundMmsBox(Telephony.Mms.MESSAGE_BOX_FAILED))
+    }
 }
 
 private class FakeOnboardingStore(

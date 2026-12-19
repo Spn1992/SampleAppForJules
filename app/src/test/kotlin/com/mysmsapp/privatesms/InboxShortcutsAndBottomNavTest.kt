@@ -8,13 +8,17 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.navigation.NavHostController
@@ -24,6 +28,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -66,9 +71,10 @@ class InboxShortcutsAndBottomNavTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun `InboxHomeScreen keeps Scheduled SMS and Reminders shortcut cards visible and clickable when threads are populated`() {
+    @Suppress("LongMethod")
+    fun `InboxHomeScreen moves Scheduled and Blocked to top-bar overflow menu without duplicating Reminders`() {
         var schedulerClicks = 0
-        var remindersClicks = 0
+        var blockingClicks = 0
 
         val populatedThreads =
             (1..12).map { index ->
@@ -94,8 +100,8 @@ class InboxShortcutsAndBottomNavTest {
                     isSmsRoleHeld = true,
                     sortingState = InboxSortingState.UpToDate(populatedThreads.size),
                     onOpenSettingsClick = {},
-                    onOpenRemindersClick = { remindersClicks++ },
                     onOpenSchedulerClick = { schedulerClicks++ },
+                    onOpenBlockingClick = { blockingClicks++ },
                     threads = populatedThreads,
                 )
             }
@@ -103,22 +109,160 @@ class InboxShortcutsAndBottomNavTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(InboxTestTags.THREADS_LIST).assertIsDisplayed()
+        composeRule.onNodeWithTag("inbox_open_reminders_card").assertDoesNotExist()
+        composeRule.onNodeWithTag("inbox_open_scheduler_card").assertDoesNotExist()
+        composeRule.onNodeWithTag(InboxTestTags.OPEN_BLOCKING_BUTTON).assertDoesNotExist()
 
         composeRule
-            .onNodeWithTag("inbox_open_scheduler_card")
+            .onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON)
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Reminders").assertDoesNotExist()
+        composeRule
+            .onNodeWithTag(InboxTestTags.MORE_MENU_SCHEDULED)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
-
-        composeRule
-            .onNodeWithTag("inbox_open_reminders_card")
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-            .performClick()
-
         composeRule.waitForIdle()
         assertEquals(1, schedulerClicks)
-        assertEquals(1, remindersClicks)
+
+        composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(InboxTestTags.MORE_MENU_BLOCKED)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, blockingClicks)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `InboxHomeScreen scopes RecentOtpsSection, removes Promotions Offers banner, and hides FAB in selection mode`() {
+        val nowMs = 1_750_000_000_000L
+        var offersClicks = 0
+        val threads =
+            listOf(
+                InboxThreadSummary(
+                    threadKey = "thread:otp",
+                    threadId = 1L,
+                    senderAddress = "AX-HDFCBK-S",
+                    displayTitle = "HDFC Bank",
+                    avatarInitials = "HB",
+                    snippet = "Your OTP is 482910 for login. Valid for 10 mins.",
+                    timestampEpochMs = nowMs - 60_000L,
+                    formattedTimestamp = "1m",
+                    category = SmsCategory.TRANSACTIONS,
+                    unreadCount = 1,
+                    isMms = false,
+                    isOtp = true,
+                    customFolderName = "Work",
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:promo",
+                    threadId = 2L,
+                    senderAddress = "JD-DEALS-P",
+                    displayTitle = "Mega Deals",
+                    avatarInitials = "MD",
+                    snippet = "Flat 40% off with code SAVE40",
+                    timestampEpochMs = nowMs - 120_000L,
+                    formattedTimestamp = "2m",
+                    category = SmsCategory.PROMOTIONS,
+                    unreadCount = 0,
+                    isMms = false,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:starred",
+                    threadId = 3L,
+                    senderAddress = "+919820144120",
+                    displayTitle = "Asha",
+                    avatarInitials = "A",
+                    snippet = "See you soon",
+                    timestampEpochMs = nowMs - 180_000L,
+                    formattedTimestamp = "3m",
+                    category = SmsCategory.PERSONAL,
+                    unreadCount = 0,
+                    isMms = false,
+                    isStarred = true,
+                ),
+                InboxThreadSummary(
+                    threadKey = "thread:archived",
+                    threadId = 4L,
+                    senderAddress = "+919820144121",
+                    displayTitle = "Old Chat",
+                    avatarInitials = "OC",
+                    snippet = "Archived message",
+                    timestampEpochMs = nowMs - 240_000L,
+                    formattedTimestamp = "4m",
+                    category = SmsCategory.PERSONAL,
+                    unreadCount = 0,
+                    isMms = false,
+                    isArchived = true,
+                ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                InboxHomeScreen(
+                    appName = "MySMS",
+                    isSmsRoleHeld = true,
+                    sortingState = InboxSortingState.UpToDate(threads.size),
+                    onOpenSettingsClick = {},
+                    onOpenOffersClick = { offersClicks++ },
+                    threads = threads,
+                    customFolders = listOf("Work"),
+                    nowEpochMsProvider = { nowMs },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // All Messages shows OTP strip and FAB, and hides duplicate Archived entry
+        composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.ARCHIVED_CHATS_ENTRY).assertDoesNotExist()
+
+        // Transactions tab also shows OTP strip
+        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.TRANSACTIONS)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertIsDisplayed()
+
+        // Promotions tab hides OTP strip and Offers banner, keeping only top-bar Offers button
+        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.PROMOTIONS)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertDoesNotExist()
+        composeRule.onNodeWithTag("inbox_promotions_offers_banner").assertDoesNotExist()
+        composeRule.onNodeWithTag("inbox_promotions_offers_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, offersClicks)
+
+        // Starred, Archived, and Custom Folder hide OTP strip
+        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.STARRED)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(InboxTestTags.filterChip(InboxFilterTab.ARCHIVED)).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(InboxTestTags.customFolderChip("Work")).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(RecentOtpsTestTags.STRIP).assertDoesNotExist()
+
+        // Long-pressing a thread hides NEW_MESSAGE_FAB, and closing selection mode restores it
+        composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:otp")).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_TOP_BAR).assertIsDisplayed()
+        composeRule.onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(InboxTestTags.SELECTION_CLOSE_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(InboxTestTags.NEW_MESSAGE_FAB).assertIsDisplayed()
     }
 
     @Test
@@ -190,20 +334,9 @@ class InboxShortcutsAndBottomNavTest {
                 offboardingGuardBounds.height <= 64.dp,
             )
 
-            val remindersBounds =
-                composeRule
-                    .onNodeWithTag("inbox_open_reminders_card")
-                    .assertIsDisplayed()
-                    .assertHeightIsAtLeast(48.dp)
-                    .getUnclippedBoundsInRoot()
-            val schedulerBounds =
-                composeRule
-                    .onNodeWithTag("inbox_open_scheduler_card")
-                    .assertIsDisplayed()
-                    .assertHeightIsAtLeast(48.dp)
-                    .getUnclippedBoundsInRoot()
-            assertTrue("Reminders shortcut should be compact (<= 64.dp)", remindersBounds.height <= 64.dp)
-            assertTrue("Scheduled SMS shortcut should be compact (<= 64.dp)", schedulerBounds.height <= 64.dp)
+            composeRule.onNodeWithTag("inbox_open_reminders_card").assertDoesNotExist()
+            composeRule.onNodeWithTag("inbox_open_scheduler_card").assertDoesNotExist()
+            composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
 
             val firstThreadBounds =
                 composeRule
@@ -223,7 +356,6 @@ class InboxShortcutsAndBottomNavTest {
                 .performScrollToNode(hasTestTag(InboxTestTags.threadRow("thread:15")))
             composeRule.waitForIdle()
             composeRule.onNodeWithTag(InboxTestTags.threadRow("thread:15")).assertIsDisplayed()
-            composeRule.onNodeWithTag("inbox_open_reminders_card").assertDoesNotExist()
             composeRule.onNodeWithTag("role_banner_offboarding_guard").assertDoesNotExist()
         }
     }

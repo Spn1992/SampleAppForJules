@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
@@ -5,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,7 +29,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -45,6 +51,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 
@@ -55,8 +62,17 @@ object PassbookAccountCardsTestTags {
     const val RESTORE_ALL_BUTTON = "passbook_restore_all_accounts_button"
 
     fun accountToggle(accountId: String): String = "passbook_account_toggle_$accountId"
+
+    fun accountRenameButton(accountId: String): String = "passbook_account_rename_$accountId"
+
+    fun accountNicknameInput(accountId: String): String = "passbook_account_nickname_input_$accountId"
+
+    fun accountNicknameSaveButton(accountId: String): String = "passbook_account_nickname_save_$accountId"
+
+    fun accountNicknameClearButton(accountId: String): String = "passbook_account_nickname_clear_$accountId"
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun AccountAndCardGrid(
     accounts: List<FinancialAccountRef>,
@@ -64,6 +80,7 @@ internal fun AccountAndCardGrid(
     hideBalances: Boolean,
     onToggleAccountFilter: (String) -> Unit,
     hiddenAccounts: List<FinancialAccountRef> = emptyList(),
+    accountNicknames: Map<String, String> = emptyMap(),
     onOpenManageAccounts: (() -> Unit)? = null,
 ) {
     if (accounts.isEmpty() && hiddenAccounts.isEmpty()) return
@@ -106,6 +123,7 @@ internal fun AccountAndCardGrid(
                         AccountKind.BANK_ACCOUNT ->
                             BankAccountCarouselCard(
                                 account = account,
+                                displayLabel = resolveAccountDisplayName(account, accountNicknames),
                                 isSelected = isSelected,
                                 hideBalances = hideBalances,
                                 legacyTestTag = if (account.accountId == firstBankId) "bank_account_tile" else null,
@@ -115,6 +133,7 @@ internal fun AccountAndCardGrid(
                         AccountKind.RUPAY_CREDIT_CARD ->
                             RuPayCardCarouselCard(
                                 account = account,
+                                displayLabel = resolveAccountDisplayName(account, accountNicknames),
                                 isSelected = isSelected,
                                 hideBalances = hideBalances,
                                 legacyTestTag = if (account.accountId == firstRuPayId) "rupay_card_tile" else null,
@@ -138,6 +157,7 @@ internal fun AccountAndCardGrid(
                 walletAccounts.forEach { wallet ->
                     WalletAccountStrip(
                         wallet = wallet,
+                        displayLabel = resolveAccountDisplayName(wallet, accountNicknames),
                         isSelected = wallet.accountId == selectedAccountId,
                         hideBalances = hideBalances,
                         onClick = { onToggleAccountFilter(wallet.accountId) },
@@ -259,14 +279,18 @@ private fun partitionPassbookAccounts(accounts: List<FinancialAccountRef>): Part
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun BankAccountCarouselCard(
     account: FinancialAccountRef,
+    displayLabel: String,
     isSelected: Boolean,
     hideBalances: Boolean,
     legacyTestTag: String?,
     onClick: () -> Unit,
 ) {
+    val originalDisplayLabel = formatAccountDisplayLabel(account)
+    val hasCustomNickname = displayLabel != originalDisplayLabel
     val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(account.lastSmsTimestampMillis)
     val balanceText =
         account.reportedBalancePaise?.let { paise ->
@@ -281,7 +305,7 @@ private fun BankAccountCarouselCard(
     val cardDescription =
         stringResource(
             R.string.passbook_account_bank_cd,
-            account.displayName,
+            displayLabel,
             balanceText,
             dateDisclosure,
             filterActionHint,
@@ -319,13 +343,24 @@ private fun BankAccountCarouselCard(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = account.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = displayLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (hasCustomNickname) {
+                        Text(
+                            text = originalDisplayLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = stringResource(R.string.passbook_account_avl_bal),
@@ -352,14 +387,18 @@ private fun BankAccountCarouselCard(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun RuPayCardCarouselCard(
     account: FinancialAccountRef,
+    displayLabel: String,
     isSelected: Boolean,
     hideBalances: Boolean,
     legacyTestTag: String?,
     onClick: () -> Unit,
 ) {
+    val originalDisplayLabel = formatAccountDisplayLabel(account)
+    val hasCustomNickname = displayLabel != originalDisplayLabel
     val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(account.lastSmsTimestampMillis)
     val upiSpendText =
         InrCurrencyFormatter.formatMaskedOrValue(
@@ -379,7 +418,7 @@ private fun RuPayCardCarouselCard(
     val cardDescription =
         stringResource(
             R.string.passbook_account_rupay_cd,
-            account.displayName,
+            displayLabel,
             upiSpendText,
             limitText,
             dateDisclosure,
@@ -420,12 +459,21 @@ private fun RuPayCardCarouselCard(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = account.displayName,
+                        text = displayLabel,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (hasCustomNickname) {
+                        Text(
+                            text = originalDisplayLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     StateBadgePill(
                         text = stringResource(R.string.passbook_account_card_liability),
                         backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
@@ -470,6 +518,7 @@ private fun RuPayCardCarouselCard(
 @Composable
 private fun WalletAccountStrip(
     wallet: FinancialAccountRef,
+    displayLabel: String,
     isSelected: Boolean,
     hideBalances: Boolean,
     onClick: () -> Unit,
@@ -488,7 +537,7 @@ private fun WalletAccountStrip(
     val cardDescription =
         stringResource(
             R.string.passbook_account_wallet_cd,
-            wallet.displayName,
+            displayLabel,
             balanceText,
             dateDisclosure,
             filterActionHint,
@@ -525,7 +574,7 @@ private fun WalletAccountStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "${wallet.displayName} · $dateDisclosure",
+                text = "$displayLabel · $dateDisclosure",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
@@ -543,18 +592,24 @@ private fun WalletAccountStrip(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
+@Suppress("LongParameterList")
 @Composable
 internal fun PassbookManageAccountsSheet(
     visibleAccounts: List<FinancialAccountRef>,
     hiddenAccounts: List<FinancialAccountRef>,
+    accountNicknames: Map<String, String> = emptyMap(),
     onSetAccountHidden: (String, Boolean) -> Unit,
     onRestoreAllHiddenAccounts: () -> Unit,
+    onSetAccountNickname: (String, String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
 ) {
     val allEntries =
         remember(visibleAccounts, hiddenAccounts) {
             visibleAccounts.map { it to false } + hiddenAccounts.map { it to true }
         }
+    var editingAccountId by remember { mutableStateOf<String?>(null) }
+    var nicknameDraft by remember { mutableStateOf("") }
+
     MySmsModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier =
@@ -582,59 +637,32 @@ internal fun PassbookManageAccountsSheet(
                 if (index > 0) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f).padding(end = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = account.displayName,
-                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text =
-                                stringResource(
-                                    if (isHidden) {
-                                        R.string.passbook_accounts_status_hidden
-                                    } else {
-                                        R.string.passbook_accounts_status_visible
-                                    },
-                                ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color =
-                                if (isHidden) {
-                                    MaterialTheme.colorScheme.tertiary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onSetAccountHidden(account.accountId, !isHidden) },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(PassbookAccountCardsTestTags.accountToggle(account.accountId)),
-                    ) {
-                        Text(
-                            text =
-                                stringResource(
-                                    if (isHidden) {
-                                        R.string.passbook_accounts_restore_action
-                                    } else {
-                                        R.string.passbook_accounts_hide_action
-                                    },
-                                ),
-                        )
-                    }
-                }
+                val currentNickname = accountNicknames[account.accountId].orEmpty()
+                val isEditing = editingAccountId == account.accountId
+                ManageAccountRow(
+                    account = account,
+                    displayLabel = resolveAccountDisplayName(account, accountNicknames),
+                    hasCustomNickname = currentNickname.isNotBlank(),
+                    isHidden = isHidden,
+                    isEditing = isEditing,
+                    nicknameDraft = if (isEditing) nicknameDraft else "",
+                    onStartEdit = {
+                        editingAccountId = account.accountId
+                        nicknameDraft = currentNickname
+                    },
+                    onNicknameDraftChange = { nicknameDraft = it },
+                    onSaveNickname = {
+                        onSetAccountNickname(account.accountId, nicknameDraft)
+                        editingAccountId = null
+                    },
+                    onClearNickname = {
+                        onSetAccountNickname(account.accountId, "")
+                        nicknameDraft = ""
+                        editingAccountId = null
+                    },
+                    onCancelEdit = { editingAccountId = null },
+                    onToggleHidden = { onSetAccountHidden(account.accountId, !isHidden) },
+                )
             }
 
             if (hiddenAccounts.isNotEmpty()) {
@@ -658,6 +686,177 @@ internal fun PassbookManageAccountsSheet(
                         .heightIn(min = 48.dp),
             ) {
                 Text(text = stringResource(R.string.passbook_accounts_done))
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun ManageAccountRow(
+    account: FinancialAccountRef,
+    displayLabel: String,
+    hasCustomNickname: Boolean,
+    isHidden: Boolean,
+    isEditing: Boolean,
+    nicknameDraft: String,
+    onStartEdit: () -> Unit,
+    onNicknameDraftChange: (String) -> Unit,
+    onSaveNickname: () -> Unit,
+    onClearNickname: () -> Unit,
+    onCancelEdit: () -> Unit,
+    onToggleHidden: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f).padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = displayLabel,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (hasCustomNickname) {
+                    Text(
+                        text = stringResource(R.string.passbook_accounts_original_label, formatAccountDisplayLabel(account)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text =
+                        stringResource(
+                            if (isHidden) {
+                                R.string.passbook_accounts_status_hidden
+                            } else {
+                                R.string.passbook_accounts_status_visible
+                            },
+                        ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color =
+                        if (isHidden) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                )
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(
+                    onClick = onStartEdit,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookAccountCardsTestTags.accountRenameButton(account.accountId)),
+                ) {
+                    Text(text = stringResource(R.string.passbook_accounts_rename_action))
+                }
+                OutlinedButton(
+                    onClick = onToggleHidden,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookAccountCardsTestTags.accountToggle(account.accountId)),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (isHidden) {
+                                    R.string.passbook_accounts_restore_action
+                                } else {
+                                    R.string.passbook_accounts_hide_action
+                                },
+                            ),
+                    )
+                }
+            }
+        }
+        if (isEditing) {
+            AccountNicknameEditorRow(
+                accountId = account.accountId,
+                nicknameDraft = nicknameDraft,
+                hasCustomNickname = hasCustomNickname,
+                onNicknameDraftChange = onNicknameDraftChange,
+                onSaveNickname = onSaveNickname,
+                onClearNickname = onClearNickname,
+                onCancelEdit = onCancelEdit,
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun AccountNicknameEditorRow(
+    accountId: String,
+    nicknameDraft: String,
+    hasCustomNickname: Boolean,
+    onNicknameDraftChange: (String) -> Unit,
+    onSaveNickname: () -> Unit,
+    onClearNickname: () -> Unit,
+    onCancelEdit: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        PrivateSmsLabeledTextField(
+            value = nicknameDraft,
+            onValueChange = onNicknameDraftChange,
+            label = stringResource(R.string.passbook_accounts_nickname_label),
+            placeholder = stringResource(R.string.passbook_accounts_nickname_placeholder),
+            singleLine = true,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(PassbookAccountCardsTestTags.accountNicknameInput(accountId)),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = onSaveNickname,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookAccountCardsTestTags.accountNicknameSaveButton(accountId)),
+            ) {
+                Text(text = stringResource(R.string.passbook_accounts_nickname_save))
+            }
+            if (hasCustomNickname) {
+                OutlinedButton(
+                    onClick = onClearNickname,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookAccountCardsTestTags.accountNicknameClearButton(accountId)),
+                ) {
+                    Text(text = stringResource(R.string.passbook_accounts_nickname_clear))
+                }
+            }
+            TextButton(
+                onClick = onCancelEdit,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(text = stringResource(R.string.passbook_cancel))
             }
         }
     }

@@ -160,6 +160,50 @@ class WaveG4aUnansweredNudgeTest {
     }
 
     @Test
+    fun `evaluateForThreadSummary reads summary metadata and skips legacy null direction`() {
+        val inboundSummary =
+            InboxThreadSummary(
+                threadKey = "thread:8",
+                threadId = 8L,
+                senderAddress = "+919820144121",
+                displayTitle = "Meera",
+                avatarInitials = "M",
+                snippet = "Ping me when free",
+                isMms = false,
+                timestampEpochMs = twoDaysAgoMs,
+                formattedTimestamp = "2d",
+                unreadCount = 1,
+                category = SmsCategory.PERSONAL,
+                latestMessageId = "sms:801",
+                isLatestMessageOutbound = false,
+            )
+        val reply = UnansweredNudgeEvaluator.evaluateForThreadSummary(summary = inboundSummary, nowMillis = nowMs)
+        assertNotNull(reply)
+        assertEquals(UnansweredNudgeType.REPLY, reply?.type)
+        assertEquals("sms:801", reply?.latestMessageId)
+
+        val outboundSummary =
+            inboundSummary.copy(
+                threadKey = "thread:9",
+                isMms = true,
+                latestMessageId = "mms:902",
+                isLatestMessageOutbound = true,
+            )
+        val followUp = UnansweredNudgeEvaluator.evaluateForThreadSummary(summary = outboundSummary, nowMillis = nowMs)
+        assertNotNull(followUp)
+        assertEquals(UnansweredNudgeType.FOLLOW_UP, followUp?.type)
+        assertEquals("mms:902", followUp?.latestMessageId)
+
+        // Legacy migrated row with unknown (null) outbound direction must skip nudge display.
+        val legacyUnknownDirection = inboundSummary.copy(isLatestMessageOutbound = null)
+        assertNull(UnansweredNudgeEvaluator.evaluateForThreadSummary(summary = legacyUnknownDirection, nowMillis = nowMs))
+
+        // Missing or blank latestMessageId must skip nudge display.
+        val missingMessageId = inboundSummary.copy(latestMessageId = null)
+        assertNull(UnansweredNudgeEvaluator.evaluateForThreadSummary(summary = missingMessageId, nowMillis = nowMs))
+    }
+
+    @Test
     fun `in-conversation UnansweredNudgeBanner renders with Dismiss and Snooze actions`() {
         val nudge =
             UnansweredNudgeEvaluator.evaluate(

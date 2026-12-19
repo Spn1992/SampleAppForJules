@@ -1,10 +1,10 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
-import android.os.Build
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.PaymentRail
@@ -27,10 +27,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
 import java.util.Locale
 import java.util.UUID
-import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Singleton
 
@@ -111,12 +109,31 @@ fun parseTransactionTags(raw: String): List<String> {
 fun formatTransactionTags(tags: List<String>): String = tags.joinToString(", ")
 
 /**
- * Local-only persistence for manual cash expenses and per-transaction personal notes/tags.
+ * Resolves the user-visible label for [account], preferring a non-blank custom nickname
+ * and falling back cleanly to the formatted [FinancialAccountRef.displayName].
+ */
+fun resolveAccountDisplayName(
+    account: FinancialAccountRef,
+    accountNicknames: Map<String, String>,
+): String =
+    accountNicknames[account.accountId]
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: formatAccountDisplayLabel(account)
+
+internal const val MAX_ACCOUNT_NICKNAME_LENGTH: Int = 48
+
+internal fun normalizeAccountNickname(raw: String): String = raw.trim().take(MAX_ACCOUNT_NICKNAME_LENGTH).trim()
+
+/**
+ * Local-only persistence for manual cash expenses, per-transaction personal notes/tags,
+ * hidden account IDs, and custom bank account nicknames.
  */
 interface PassbookLocalMetadataStore {
     val manualCashExpenses: StateFlow<List<ManualCashExpense>>
     val annotations: StateFlow<Map<String, TransactionAnnotation>>
     val hiddenAccountIds: StateFlow<Set<String>>
+    val accountNicknames: StateFlow<Map<String, String>>
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
@@ -139,6 +156,15 @@ interface PassbookLocalMetadataStore {
 
     fun restoreAllHiddenAccounts()
 
+    fun setAccountNickname(
+        accountId: String,
+        nickname: String,
+    )
+
+    fun clearAccountNickname(accountId: String) {
+        setAccountNickname(accountId = accountId, nickname = "")
+    }
+
     fun clearAll()
 }
 
@@ -146,6 +172,7 @@ class InMemoryPassbookLocalMetadataStore(
     initialManualExpenses: List<ManualCashExpense> = emptyList(),
     initialAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     initialHiddenAccountIds: Set<String> = emptySet(),
+    initialAccountNicknames: Map<String, String> = emptyMap(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookLocalMetadataStore {
     private val _manualCashExpenses = MutableStateFlow(initialManualExpenses)
@@ -157,6 +184,10 @@ class InMemoryPassbookLocalMetadataStore(
     private val _hiddenAccountIds: MutableStateFlow<Set<String>> =
         MutableStateFlow(initialHiddenAccountIds.filterTo(LinkedHashSet()) { it.isNotBlank() })
     override val hiddenAccountIds: StateFlow<Set<String>> = _hiddenAccountIds.asStateFlow()
+
+    private val _accountNicknames: MutableStateFlow<Map<String, String>> =
+        MutableStateFlow(normalizeAccountNicknames(initialAccountNicknames))
+    override val accountNicknames: StateFlow<Map<String, String>> = _accountNicknames.asStateFlow()
 
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
@@ -230,10 +261,27 @@ class InMemoryPassbookLocalMetadataStore(
         _hiddenAccountIds.value = emptySet()
     }
 
+    override fun setAccountNickname(
+        accountId: String,
+        nickname: String,
+    ) {
+        val trimmedId = accountId.trim()
+        if (trimmedId.isEmpty()) return
+        val normalized = normalizeAccountNickname(nickname)
+        _accountNicknames.update { current ->
+            if (normalized.isEmpty()) {
+                current - trimmedId
+            } else {
+                current + (trimmedId to normalized)
+            }
+        }
+    }
+
     override fun clearAll() {
         _manualCashExpenses.value = emptyList()
         _annotations.value = emptyMap()
         _hiddenAccountIds.value = emptySet()
+        _accountNicknames.value = emptyMap()
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -264,6 +312,7 @@ class InMemoryPassbookLocalMetadataStore(
  * SharedPreferences into encrypted `app_metadata` rows and deletes both the `.xml` and `.xml.bak`
  * legacy files only after encrypted persistence succeeds.
  */
+@Suppress("TooManyFunctions")
 class RoomPassbookLocalMetadataStore(
     context: Context,
     private val appMetadataDao: AppMetadataDao,
@@ -287,6 +336,9 @@ class RoomPassbookLocalMetadataStore(
 
     private val _hiddenAccountIds = MutableStateFlow<Set<String>>(emptySet())
     override val hiddenAccountIds: StateFlow<Set<String>> = _hiddenAccountIds.asStateFlow()
+
+    private val _accountNicknames = MutableStateFlow<Map<String, String>>(emptyMap())
+    override val accountNicknames: StateFlow<Map<String, String>> = _accountNicknames.asStateFlow()
 
     private val erasureListener: () -> Unit = {
         clearAll()
@@ -349,7 +401,7 @@ class RoomPassbookLocalMetadataStore(
                 }
             _manualCashExpenses.value = nextExpenses
             _annotations.value = nextAnnotations
-            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value)
+            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value)
         }
     }
 
@@ -361,7 +413,7 @@ class RoomPassbookLocalMetadataStore(
             val nextAnnotations = _annotations.value - expenseId
             _manualCashExpenses.value = nextExpenses
             _annotations.value = nextAnnotations
-            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value)
+            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value)
         }
     }
 
@@ -409,7 +461,7 @@ class RoomPassbookLocalMetadataStore(
                 }
             _annotations.value = nextAnnotations
             _manualCashExpenses.value = nextExpenses
-            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value)
+            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value)
         }
     }
 
@@ -424,7 +476,7 @@ class RoomPassbookLocalMetadataStore(
             if (nextHidden == _hiddenAccountIds.value) return
             hasLocalMutation = true
             _hiddenAccountIds.value = nextHidden
-            schedulePersist(_manualCashExpenses.value, _annotations.value, nextHidden)
+            schedulePersist(_manualCashExpenses.value, _annotations.value, nextHidden, _accountNicknames.value)
         }
     }
 
@@ -433,7 +485,28 @@ class RoomPassbookLocalMetadataStore(
             if (_hiddenAccountIds.value.isEmpty()) return
             hasLocalMutation = true
             _hiddenAccountIds.value = emptySet()
-            schedulePersist(_manualCashExpenses.value, _annotations.value, emptySet())
+            schedulePersist(_manualCashExpenses.value, _annotations.value, emptySet(), _accountNicknames.value)
+        }
+    }
+
+    override fun setAccountNickname(
+        accountId: String,
+        nickname: String,
+    ) {
+        val trimmedId = accountId.trim()
+        if (trimmedId.isEmpty()) return
+        val normalized = normalizeAccountNickname(nickname)
+        synchronized(lock) {
+            val nextNicknames =
+                if (normalized.isEmpty()) {
+                    _accountNicknames.value - trimmedId
+                } else {
+                    _accountNicknames.value + (trimmedId to normalized)
+                }
+            if (nextNicknames == _accountNicknames.value) return
+            hasLocalMutation = true
+            _accountNicknames.value = nextNicknames
+            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, nextNicknames)
         }
     }
 
@@ -443,6 +516,7 @@ class RoomPassbookLocalMetadataStore(
             _manualCashExpenses.value = emptyList()
             _annotations.value = emptyMap()
             _hiddenAccountIds.value = emptySet()
+            _accountNicknames.value = emptyMap()
             val previousJob = lastPersistJob
             lastPersistJob =
                 persistScope.launch {
@@ -452,6 +526,7 @@ class RoomPassbookLocalMetadataStore(
                             appMetadataDao.deleteByKey(METADATA_KEY_MANUAL_EXPENSES)
                             appMetadataDao.deleteByKey(METADATA_KEY_ANNOTATIONS)
                             appMetadataDao.deleteByKey(METADATA_KEY_HIDDEN_ACCOUNTS)
+                            appMetadataDao.deleteByKey(METADATA_KEY_ACCOUNT_NICKNAMES)
                         }
                     }
                 }
@@ -459,9 +534,8 @@ class RoomPassbookLocalMetadataStore(
     }
 
     private suspend fun migrateAndHydrateLocked() {
-        val prefsFile = resolveSharedPrefsFile(appContext, legacyPrefsName)
-        val backupFile = File("${prefsFile.absolutePath}.bak")
-        val shouldInspect = prefsFile.exists() || backupFile.exists() || isRobolectricRuntime()
+        val shouldInspect =
+            LegacyPassbookPrefsCleaner.shouldInspectLegacySharedPreferences(appContext, legacyPrefsName)
         if (shouldInspect && migrationCompleted.compareAndSet(false, true)) {
             val migrationResult =
                 runCatching {
@@ -483,6 +557,7 @@ class RoomPassbookLocalMetadataStore(
                 _manualCashExpenses.value = persisted.expenses
                 _annotations.value = seedAnnotations(persisted.expenses, persisted.annotations)
                 _hiddenAccountIds.value = persisted.hiddenAccountIds
+                _accountNicknames.value = persisted.accountNicknames
             }
         }
     }
@@ -491,6 +566,7 @@ class RoomPassbookLocalMetadataStore(
         expenses: List<ManualCashExpense>,
         annotations: Map<String, TransactionAnnotation>,
         hiddenAccounts: Set<String>,
+        accountNicknames: Map<String, String>,
     ) {
         val previousJob = lastPersistJob
         lastPersistJob =
@@ -502,6 +578,7 @@ class RoomPassbookLocalMetadataStore(
                         expenses = expenses,
                         annotations = annotations,
                         hiddenAccounts = hiddenAccounts,
+                        accountNicknames = accountNicknames,
                         nowMillis = clockMillis(),
                     )
                 }
@@ -517,44 +594,7 @@ class RoomPassbookLocalMetadataStore(
         internal const val METADATA_KEY_MANUAL_EXPENSES: String = "passbook_local_manual_cash_expenses_json"
         internal const val METADATA_KEY_ANNOTATIONS: String = "passbook_local_transaction_annotations_json"
         internal const val METADATA_KEY_HIDDEN_ACCOUNTS: String = "passbook_local_hidden_account_ids_json"
-
-        private fun isRobolectricRuntime(): Boolean = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-
-        internal fun resolveSharedPrefsFile(
-            context: Context,
-            prefsName: String,
-        ): File {
-            val dataDir = context.applicationInfo?.dataDir
-            return if (!dataDir.isNullOrBlank()) {
-                File(File(dataDir, "shared_prefs"), "$prefsName.xml")
-            } else {
-                File(File(context.filesDir.parentFile, "shared_prefs"), "$prefsName.xml")
-            }
-        }
-
-        internal fun deleteLegacySharedPreferencesFile(
-            context: Context,
-            prefsName: String,
-        ) {
-            runCatching {
-                context
-                    .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-                    .edit()
-                    .clear()
-                    .commit()
-            }
-            runCatching {
-                context.deleteSharedPreferences(prefsName)
-            }
-            val xmlFile = resolveSharedPrefsFile(context, prefsName)
-            if (xmlFile.exists()) {
-                runCatching { xmlFile.delete() }
-            }
-            val backupFile = File("${xmlFile.absolutePath}.bak")
-            if (backupFile.exists()) {
-                runCatching { backupFile.delete() }
-            }
-        }
+        internal const val METADATA_KEY_ACCOUNT_NICKNAMES: String = "passbook_local_account_nicknames_json"
     }
 }
 
@@ -596,6 +636,19 @@ internal fun normalizeTagList(tags: List<String>): List<String> {
     return normalized
 }
 
+internal fun normalizeAccountNicknames(nicknames: Map<String, String>): Map<String, String> {
+    if (nicknames.isEmpty()) return emptyMap()
+    val result = LinkedHashMap<String, String>(nicknames.size)
+    nicknames.forEach { (accountId, rawName) ->
+        val trimmedId = accountId.trim()
+        val normalized = normalizeAccountNickname(rawName)
+        if (trimmedId.isNotEmpty() && normalized.isNotEmpty()) {
+            result[trimmedId] = normalized
+        }
+    }
+    return result
+}
+
 internal fun seedAnnotations(
     expenses: List<ManualCashExpense>,
     annotations: Map<String, TransactionAnnotation>,
@@ -616,33 +669,11 @@ internal fun seedAnnotations(
     return merged
 }
 
-internal object PassbookLocalMetadataStoreRegistry {
-    private val lock = Any()
-    private val storesByAppContext = WeakHashMap<Context, PassbookLocalMetadataStore>()
-
-    fun register(
-        context: Context,
-        store: PassbookLocalMetadataStore,
-    ) {
-        val appContext = context.applicationContext
-        synchronized(lock) {
-            storesByAppContext[appContext] = store
-        }
-    }
-
-    fun getOrCreate(context: Context): PassbookLocalMetadataStore {
-        val appContext = context.applicationContext
-        return synchronized(lock) {
-            storesByAppContext.getOrPut(appContext) {
-                InMemoryPassbookLocalMetadataStore().also { fallback ->
-                    DatabaseDataErasureNotifier.registerListener {
-                        fallback.clearAll()
-                    }
-                }
-            }
-        }
-    }
-}
+internal object PassbookLocalMetadataStoreRegistry :
+    PassbookStoreRegistry<PassbookLocalMetadataStore>(
+        createFallback = { InMemoryPassbookLocalMetadataStore() },
+        onEraseFallback = { store -> store.clearAll() },
+    )
 
 @Module
 @InstallIn(SingletonComponent::class)

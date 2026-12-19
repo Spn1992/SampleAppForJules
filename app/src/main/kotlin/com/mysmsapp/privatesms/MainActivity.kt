@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -70,6 +71,8 @@ import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
@@ -341,6 +344,9 @@ object InboxTestTags {
     const val LOADING_GATE = "main_onboarding_loading_gate"
     const val OPEN_SETTINGS_BUTTON = "inbox_open_settings_button"
     const val OPEN_BLOCKING_BUTTON = "inbox_open_blocking_card"
+    const val MORE_MENU_BUTTON = "inbox_more_menu_button"
+    const val MORE_MENU_SCHEDULED = "inbox_more_menu_scheduled"
+    const val MORE_MENU_BLOCKED = "inbox_more_menu_blocked"
     const val SORTING_STATUS_CARD = "inbox_sorting_status_card"
     const val CAPABILITY_INFO_CARD = "inbox_capability_info_card"
     const val NEW_MESSAGE_FAB = "inbox_new_message_fab"
@@ -1385,35 +1391,35 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
-                                    val unansweredNudgesByThreadKey by produceState(
-                                        initialValue = emptyMap<String, UnansweredNudgeResult>(),
-                                        key1 = displayThreads,
-                                        key2 = unansweredNudgesEnabled,
-                                        key3 = isRoleHeld,
+                                    val unansweredNudgeSuppressionsByThreadKey by produceState(
+                                        initialValue = emptyMap<String, com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeSuppression>(),
                                     ) {
-                                        if (!unansweredNudgesEnabled || !isRoleHeld || displayThreads.isEmpty()) {
-                                            value = emptyMap()
-                                            return@produceState
+                                        val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
+                                        observeUnansweredNudgeSuppressionsByThreadKey(database = db).collect { suppressions ->
+                                            if (suppressions != value) {
+                                                value = suppressions
+                                            }
                                         }
-                                        val computed =
-                                            withContext(Dispatchers.IO) {
-                                                val db = privateSmsDatabase.get()
-                                                val suppressions = loadUnansweredNudgeSuppressionsByThreadKey(db)
-                                                val repo = telephonyThreadRepository.get()
-                                                evaluateInboxUnansweredNudges(
+                                    }
+
+                                    val unansweredNudgesByThreadKey =
+                                        remember(
+                                            displayThreads,
+                                            unansweredNudgesEnabled,
+                                            isRoleHeld,
+                                            unansweredNudgeSuppressionsByThreadKey,
+                                        ) {
+                                            if (!unansweredNudgesEnabled || !isRoleHeld || displayThreads.isEmpty()) {
+                                                emptyMap()
+                                            } else {
+                                                evaluateInboxUnansweredNudgesFromSummaries(
                                                     threads = displayThreads,
                                                     nudgesEnabled = true,
                                                     nowMillis = System.currentTimeMillis(),
-                                                    suppressionsByThreadKey = suppressions,
-                                                    loadLatestMessage = { thread ->
-                                                        loadLatestThreadMessageMeta(thread, repo)
-                                                    },
+                                                    suppressionsByThreadKey = unansweredNudgeSuppressionsByThreadKey,
                                                 )
                                             }
-                                        if (computed != value) {
-                                            value = computed
                                         }
-                                    }
 
                                     FlagSecureScreenEffect(enabled = activeSection == PrimarySectionTab.FINANCE)
 
@@ -1662,9 +1668,6 @@ class MainActivity : FragmentActivity() {
                                             navController.navigate(ComposeDestination.ROUTE) {
                                                 launchSingleTop = true
                                             }
-                                        },
-                                        onOpenRemindersClick = {
-                                            navigateToHub(PrimarySectionTab.REMINDERS)
                                         },
                                         onCopyRecentOtp = { otpItem ->
                                             SensitiveClipboardCopier.copyOtp(
@@ -2952,25 +2955,13 @@ class MainActivity : FragmentActivity() {
                                         biometricAuthenticator = vaultBiometricAuthenticator,
                                         onNavigateUpFromHub = { navController.popBackStack() },
                                         onLaunchSystemDefaultSmsPicker = {
-                                            val launched =
-                                                runCatching {
-                                                    startActivity(
-                                                        defaultSmsRoleController
-                                                            .get()
-                                                            .createSwitchDefaultSmsAppSettingsIntent(),
-                                                    )
-                                                }
-                                            if (launched.isFailure) {
-                                                preLockScope.launch {
-                                                    inboxSnackbarHostState.showSnackbar(
-                                                        message =
-                                                            getString(
-                                                                R.string.inbox_feedback_default_sms_picker_unavailable,
-                                                            ),
-                                                        duration = SnackbarDuration.Long,
-                                                    )
-                                                }
-                                            }
+                                            runCatching {
+                                                startActivity(
+                                                    defaultSmsRoleController
+                                                        .get()
+                                                        .createSwitchDefaultSmsAppSettingsIntent(),
+                                                )
+                                            }.isSuccess
                                         },
                                         onRequestEncryptedSafBackup = {
                                             navController.navigate(AppRoutes.BACKUP)
@@ -3793,7 +3784,6 @@ internal fun MainWorkspaceShell(
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault,
     onOpenComposeClick: () -> Unit = {},
-    onOpenRemindersClick: () -> Unit = {},
     onOpenOffersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
     onOpenBlockingClick: () -> Unit = {},
@@ -3884,7 +3874,6 @@ internal fun MainWorkspaceShell(
                                 onOpenSettingsClick = onOpenSettingsClick,
                                 onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
                                 onOpenComposeClick = onOpenComposeClick,
-                                onOpenRemindersClick = onOpenRemindersClick,
                                 onOpenOffersClick = onOpenOffersClick,
                                 onOpenSchedulerClick = onOpenSchedulerClick,
                                 onOpenBlockingClick = onOpenBlockingClick,
@@ -3984,7 +3973,6 @@ fun InboxHomeScreen(
     onOpenSettingsClick: () -> Unit,
     onOpenVaultAndRecycleBinClick: (() -> Unit)? = null,
     onOpenSampleConversationClick: () -> Unit = {},
-    onOpenRemindersClick: () -> Unit = {},
     onOpenOffersClick: () -> Unit = {},
     onOpenSchedulerClick: () -> Unit = {},
     onOpenBlockingClick: () -> Unit = {},
@@ -4087,31 +4075,6 @@ fun InboxHomeScreen(
 
     val effectiveStatusBanner = statusBannerMessage ?: localOtpCopiedBanner
 
-    val tabMatchingUnreadThreads =
-        remember(threads, selectedTab, selectedCustomFolder, starredMessageIndex, activeSimFilterId, availableSims) {
-            val folder = selectedCustomFolder
-            val baseMatches =
-                if (folder != null) {
-                    threads.filter { !it.isArchived && it.customFolderName.equals(folder, ignoreCase = true) && it.isUnread }
-                } else {
-                    threads.filter {
-                        threadMatchesInboxFilter(
-                            thread = it,
-                            tab = selectedTab,
-                            unreadOnly = true,
-                            starredMessageIndex = starredMessageIndex,
-                        )
-                    }
-                }
-            baseMatches.filter {
-                AppSimColorResolver.threadMatchesSimFilter(
-                    thread = it,
-                    selectedSimSubscriptionId = activeSimFilterId,
-                    availableSims = availableSims,
-                )
-            }
-        }
-    val tabMatchingUnreadCount = tabMatchingUnreadThreads.size
     val simFilteredThreads =
         remember(threads, activeSimFilterId, availableSims) {
             threads.filter {
@@ -4122,6 +4085,25 @@ fun InboxHomeScreen(
                 )
             }
         }
+    val tabMatchingUnreadThreads =
+        remember(simFilteredThreads, selectedTab, selectedCustomFolder, starredMessageIndex) {
+            val folder = selectedCustomFolder
+            if (folder != null) {
+                simFilteredThreads.filter {
+                    !it.isArchived && it.customFolderName.equals(folder, ignoreCase = true) && it.isUnread
+                }
+            } else {
+                simFilteredThreads.filter {
+                    threadMatchesInboxFilter(
+                        thread = it,
+                        tab = selectedTab,
+                        unreadOnly = true,
+                        starredMessageIndex = starredMessageIndex,
+                    )
+                }
+            }
+        }
+    val tabMatchingUnreadCount = tabMatchingUnreadThreads.size
     val tabUnreadCounts =
         remember(simFilteredThreads, starredMessageIndex) {
             computeInboxTabUnreadCounts(
@@ -4129,33 +4111,24 @@ fun InboxHomeScreen(
                 starredMessageIndex = starredMessageIndex,
             )
         }
-    val archivedThreadCount = remember(threads) { threads.count { it.isArchived } }
     val visibleThreads =
-        remember(threads, selectedTab, selectedCustomFolder, unreadOnly, starredMessageIndex, activeSimFilterId, availableSims) {
+        remember(simFilteredThreads, selectedTab, selectedCustomFolder, unreadOnly, starredMessageIndex) {
             val folder = selectedCustomFolder
-            val baseMatches =
-                if (folder != null) {
-                    threads.filter {
-                        !it.isArchived &&
-                            it.customFolderName.equals(folder, ignoreCase = true) &&
-                            (!unreadOnly || it.isUnread)
-                    }
-                } else {
-                    threads.filter {
-                        threadMatchesInboxFilter(
-                            thread = it,
-                            tab = selectedTab,
-                            unreadOnly = unreadOnly,
-                            starredMessageIndex = starredMessageIndex,
-                        )
-                    }
+            if (folder != null) {
+                simFilteredThreads.filter {
+                    !it.isArchived &&
+                        it.customFolderName.equals(folder, ignoreCase = true) &&
+                        (!unreadOnly || it.isUnread)
                 }
-            baseMatches.filter {
-                AppSimColorResolver.threadMatchesSimFilter(
-                    thread = it,
-                    selectedSimSubscriptionId = activeSimFilterId,
-                    availableSims = availableSims,
-                )
+            } else {
+                simFilteredThreads.filter {
+                    threadMatchesInboxFilter(
+                        thread = it,
+                        tab = selectedTab,
+                        unreadOnly = unreadOnly,
+                        starredMessageIndex = starredMessageIndex,
+                    )
+                }
             }
         }
     val selectedThreads =
@@ -4442,28 +4415,27 @@ fun InboxHomeScreen(
                     }
                 }
             } else {
-                Row(
+                FlowRow(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = appName,
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .semantics { heading() },
+                        modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         OfflinePrivateBadge()
                         if (tabMatchingUnreadThreads.isNotEmpty()) {
@@ -4530,34 +4502,40 @@ fun InboxHomeScreen(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        InboxTopBarOverflowMenu(
+                            onOpenSchedulerClick = onOpenSchedulerClick,
+                            onOpenBlockingClick = onOpenBlockingClick,
+                        )
                     }
                 }
             }
         },
         floatingActionButton = {
-            val fabColors = LocalPrivateSmsExtendedColors.current.prominentContainer
-            ExtendedFloatingActionButton(
-                onClick = onOpenComposeClick,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(InboxTestTags.NEW_MESSAGE_FAB),
-                shape = CircleShape,
-                containerColor = fabColors.container,
-                contentColor = fabColors.content,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Filled.Edit,
-                        contentDescription = null,
-                    )
-                },
-                text = {
-                    Text(
-                        text = stringResource(R.string.inbox_new_message),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    )
-                },
-            )
+            if (!isSelectionMode) {
+                val fabColors = LocalPrivateSmsExtendedColors.current.prominentContainer
+                ExtendedFloatingActionButton(
+                    onClick = onOpenComposeClick,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(InboxTestTags.NEW_MESSAGE_FAB),
+                    shape = CircleShape,
+                    containerColor = fabColors.container,
+                    contentColor = fabColors.content,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = null,
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = stringResource(R.string.inbox_new_message),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        )
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         Column(
@@ -4722,16 +4700,11 @@ fun InboxHomeScreen(
                     }
                 }
 
-                item(key = "inbox_quick_shortcuts") {
-                    InboxQuickShortcutsRow(
-                        onOpenRemindersClick = onOpenRemindersClick,
-                        onOpenSchedulerClick = onOpenSchedulerClick,
-                        onOpenBlockingClick = onOpenBlockingClick,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                }
-
-                if (capabilities.otpStripEnabled) {
+                val shouldShowOtpStrip =
+                    capabilities.otpStripEnabled &&
+                        selectedCustomFolder == null &&
+                        (selectedTab == InboxFilterTab.ALL_MESSAGES || selectedTab == InboxFilterTab.TRANSACTIONS)
+                if (shouldShowOtpStrip) {
                     item(key = "recent_otps_strip") {
                         val otpCopiedMessage = stringResource(R.string.inbox_feedback_code_copied)
                         RecentOtpsSection(
@@ -4783,66 +4756,6 @@ fun InboxHomeScreen(
                                 }
                             },
                             modifier = Modifier.padding(vertical = 4.dp),
-                        )
-                    }
-                }
-
-                if (selectedCustomFolder == null && selectedTab == InboxFilterTab.PROMOTIONS) {
-                    item(key = "promotions_offers_entry") {
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 4.dp)
-                                    .heightIn(min = 48.dp)
-                                    .clickable(
-                                        role = Role.Button,
-                                        onClickLabel = stringResource(R.string.inbox_promotions_offers_cd),
-                                        onClick = onOpenOffersClick,
-                                    ).testTag("inbox_promotions_offers_banner"),
-                        ) {
-                            Row(
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.LocalOffer,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.inbox_promotions_offers_title),
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.inbox_promotions_offers_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (archivedThreadCount > 0 && (selectedCustomFolder != null || selectedTab != InboxFilterTab.ARCHIVED)) {
-                    item(key = "archived_chats_entry") {
-                        InboxArchivedChatsEntry(
-                            archivedCount = archivedThreadCount,
-                            onClick = {
-                                selectedCustomFolder = null
-                                selectedTab = InboxFilterTab.ARCHIVED
-                            },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
                 }
@@ -5054,82 +4967,66 @@ private fun InboxDualSimFilterRow(
 }
 
 @Composable
-private fun InboxQuickShortcutsRow(
-    onOpenRemindersClick: () -> Unit,
+private fun InboxTopBarOverflowMenu(
     onOpenSchedulerClick: () -> Unit,
     onOpenBlockingClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        InboxQuickShortcutCard(
-            label = stringResource(R.string.inbox_shortcut_reminders),
-            icon = Icons.Outlined.NotificationsActive,
-            clickLabel = stringResource(R.string.inbox_shortcut_reminders_cd),
-            testTag = "inbox_open_reminders_card",
-            onClick = onOpenRemindersClick,
-        )
-        InboxQuickShortcutCard(
-            label = stringResource(R.string.inbox_shortcut_scheduled),
-            icon = Icons.AutoMirrored.Outlined.ScheduleSend,
-            clickLabel = stringResource(R.string.inbox_shortcut_scheduled_cd),
-            testTag = "inbox_open_scheduler_card",
-            onClick = onOpenSchedulerClick,
-        )
-        InboxQuickShortcutCard(
-            label = stringResource(R.string.inbox_shortcut_blocked),
-            icon = Icons.Outlined.Block,
-            clickLabel = stringResource(R.string.inbox_shortcut_blocked_cd),
-            testTag = InboxTestTags.OPEN_BLOCKING_BUTTON,
-            onClick = onOpenBlockingClick,
-        )
-    }
-}
-
-@Composable
-private fun InboxQuickShortcutCard(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    clickLabel: String,
-    testTag: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = clickLabel,
-                    onClick = onClick,
-                ).testTag(testTag),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-    ) {
-        Row(
+    var expanded by remember { mutableStateOf(false) }
+    val scheduledCd = stringResource(R.string.inbox_shortcut_scheduled_cd)
+    val blockedCd = stringResource(R.string.inbox_shortcut_blocked_cd)
+    Box {
+        IconButton(
+            onClick = { expanded = true },
             modifier =
                 Modifier
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .testTag(InboxTestTags.MORE_MENU_BUTTON),
         ) {
             Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.primary,
+                imageVector = Icons.Filled.MoreVert,
+                contentDescription = stringResource(R.string.inbox_more_options_cd),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.inbox_shortcut_scheduled)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.ScheduleSend,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenSchedulerClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = scheduledCd }
+                        .testTag(InboxTestTags.MORE_MENU_SCHEDULED),
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.inbox_shortcut_blocked)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Block,
+                        contentDescription = null,
+                    )
+                },
+                onClick = {
+                    expanded = false
+                    onOpenBlockingClick()
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = blockedCd }
+                        .testTag(InboxTestTags.MORE_MENU_BLOCKED),
             )
         }
     }

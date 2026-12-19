@@ -85,11 +85,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -248,6 +254,7 @@ class LiveConversationViewModel(
             onDismissUnansweredNudge = { dismissUnansweredNudge() },
             onSnoozeUnansweredNudge = { snoozeUnansweredNudge() },
             onRenameGroup = { newName -> renameGroupConversation(newName) },
+            onLoadFullExportMessages = { loadFullExportMessages() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -549,6 +556,7 @@ class LiveConversationViewModel(
                 highlightedMessageId = normalizedHighlight,
                 hasMoreOlderMessages = false,
                 isLoadingOlderMessages = false,
+                isInitialLoading = true,
                 isGroupMmsThread = false,
                 groupParticipants = emptyList(),
                 senderDisplayNamesByAddress = emptyMap(),
@@ -727,27 +735,30 @@ class LiveConversationViewModel(
             viewModelScope.launch {
                 dao
                     .observeWithPartsByStates(listOf(ScheduledMessageState.SCHEDULED.name))
-                    .collect { rows ->
-                        if (bindGeneration.get() != expectedGeneration) return@collect
-                        val matching =
-                            rows
-                                .asSequence()
-                                .map { it.message }
-                                .filter { msg ->
-                                    val matchesThread = resolvedThreadId > 0L && msg.conversationId == resolvedThreadId
-                                    val matchesSender =
+                    .map { rows ->
+                        rows
+                            .asSequence()
+                            .map { it.message }
+                            .filter { msg ->
+                                val matchesThread = resolvedThreadId > 0L && msg.conversationId == resolvedThreadId
+                                val matchesSender =
+                                    (resolvedThreadId <= 0L || msg.conversationId <= 0L) &&
                                         normalizedTarget.isNotEmpty() &&
-                                            SenderAddressNormalizer.DEFAULT.normalize(msg.recipientAddress) == normalizedTarget
-                                    matchesThread || matchesSender
-                                }.map { msg ->
-                                    InlineScheduledMessageUiModel(
-                                        scheduleUuid = msg.scheduleUuid,
-                                        bodyText = msg.bodyText,
-                                        scheduledForEpochMillis = msg.scheduledForEpochMillis,
-                                        simLabel = msg.simLabel,
-                                        exactAlarmGranted = msg.exactAlarmGranted,
-                                    )
-                                }.toList()
+                                        SenderAddressNormalizer.DEFAULT.normalize(msg.recipientAddress) == normalizedTarget
+                                matchesThread || matchesSender
+                            }.map { msg ->
+                                InlineScheduledMessageUiModel(
+                                    scheduleUuid = msg.scheduleUuid,
+                                    bodyText = msg.bodyText,
+                                    scheduledForEpochMillis = msg.scheduledForEpochMillis,
+                                    simLabel = msg.simLabel,
+                                    exactAlarmGranted = msg.exactAlarmGranted,
+                                )
+                            }.toList()
+                    }.flowOn(ioDispatcher)
+                    .distinctUntilChanged()
+                    .collect { matching ->
+                        if (bindGeneration.get() != expectedGeneration) return@collect
                         _uiState.update { it.copy(pendingScheduledMessages = matching) }
                     }
             }
@@ -1024,6 +1035,7 @@ class LiveConversationViewModel(
                 selectedMessageId = null,
                 hasMoreOlderMessages = false,
                 isLoadingOlderMessages = false,
+                isInitialLoading = false,
                 selectedMessageIds = emptySet(),
                 pendingUndoAction = null,
             )
@@ -1195,6 +1207,7 @@ class LiveConversationViewModel(
                 activeUnansweredNudge = evaluatedNudge,
                 hasMoreOlderMessages = hasMoreOlder,
                 isLoadingOlderMessages = isLoadingOlder,
+                isInitialLoading = false,
                 isGroupMmsThread = groupState.isGroupMmsThread,
                 groupParticipants = groupState.participants,
                 senderDisplayNamesByAddress = groupState.senderDisplayNamesByAddress,
@@ -1406,64 +1419,77 @@ class LiveConversationViewModel(
         threadRecords: List<ThreadSmsRecord>,
         resolvedSender: String,
         expectedGeneration: Long,
-    ): List<EvaluatedSmsMessage>? =
-        evaluationMutex.withLock {
-            if (bindGeneration.get() != expectedGeneration) {
-                return@withLock null
-            }
-            val effectiveSenders = threadRecords.map { rec -> rec.address.ifBlank { resolvedSender } }
-            val savedStatusBySender = contactsResolver.resolveSavedContactStatus(effectiveSenders)
-            val outboundMessageIds =
-                threadRecords
-                    .filter { it.isOutbound }
-                    .mapTo(HashSet()) { it.stableMessageId }
-            val activeSims = _uiState.value.availableSims
-            val incomingModels =
-                threadRecords.mapIndexed { index, rec ->
-                    val effectiveSender = effectiveSenders[index]
-                    val resolvedSimSlot =
-                        if (rec.subId >= 0) {
-                            activeSims.firstOrNull { it.subscriptionId == rec.subId }?.slotNumber ?: 0
-                        } else {
-                            0
-                        }
-                    IncomingSms(
-                        messageId = rec.stableMessageId,
-                        sender = effectiveSender,
-                        body = rec.body,
-                        timestampEpochMs = rec.timestampEpochMs,
-                        formattedTime = formatBubbleTime(rec.timestampEpochMs),
-                        simSlot = resolvedSimSlot,
-                        isSavedContact = savedStatusBySender[effectiveSender] == true,
-                    )
+    ): List<EvaluatedSmsMessage>? {
+        if (bindGeneration.get() != expectedGeneration) return null
+        val effectiveSenders = threadRecords.map { rec -> rec.address.ifBlank { resolvedSender } }
+        val savedStatusBySender = contactsResolver.resolveSavedContactStatus(effectiveSenders)
+        if (bindGeneration.get() != expectedGeneration) return null
+        val outboundMessageIds =
+            threadRecords
+                .filter { it.isOutbound }
+                .mapTo(HashSet()) { it.stableMessageId }
+        val incomingModels = buildIncomingModelsForRecords(threadRecords, effectiveSenders, savedStatusBySender)
+        val deltaIncoming =
+            evaluationMutex.withLock {
+                if (bindGeneration.get() != expectedGeneration) return@withLock null
+                currentIncomingMessages = incomingModels
+                incomingModels.filter { sms ->
+                    val cached = evaluatedCacheByMessageId[sms.messageId]
+                    cached == null || cached.first != buildEvalSignature(sms)
                 }
-            currentIncomingMessages = incomingModels
+            } ?: return null
 
-            val deltaIncoming = ArrayList<IncomingSms>()
-            for (sms in incomingModels) {
-                val sig = buildEvalSignature(sms)
-                val cached = evaluatedCacheByMessageId[sms.messageId]
-                if (cached == null || cached.first != sig) {
-                    deltaIncoming += sms
-                }
-            }
+        val newlyEvaluated =
             if (deltaIncoming.isNotEmpty()) {
-                val newlyEvaluated =
-                    evaluateAndEnrichBatch(
-                        messages = deltaIncoming,
-                        outboundMessageIds = outboundMessageIds,
-                    )
-                if (bindGeneration.get() != expectedGeneration) {
-                    return@withLock null
-                }
-                for (item in newlyEvaluated) {
-                    evaluatedCacheByMessageId[item.sms.messageId] = buildEvalSignature(item.sms) to item
+                evaluateAndEnrichBatch(
+                    messages = deltaIncoming,
+                    outboundMessageIds = outboundMessageIds,
+                )
+            } else {
+                emptyList()
+            }
+        if (bindGeneration.get() != expectedGeneration) return null
+
+        val expectedSignatures = incomingModels.associate { it.messageId to buildEvalSignature(it) }
+        return evaluationMutex.withLock {
+            if (bindGeneration.get() != expectedGeneration) return@withLock null
+            for (item in newlyEvaluated) {
+                val sig = buildEvalSignature(item.sms)
+                if (expectedSignatures[item.sms.messageId] == sig) {
+                    evaluatedCacheByMessageId[item.sms.messageId] = sig to item
                 }
             }
-            val activeIds = incomingModels.mapTo(HashSet(incomingModels.size)) { it.messageId }
+            val activeIds = currentIncomingMessages.mapTo(HashSet(currentIncomingMessages.size)) { it.messageId }
             evaluatedCacheByMessageId.keys.retainAll(activeIds)
             incomingModels.mapNotNull { evaluatedCacheByMessageId[it.messageId]?.second }
         }
+    }
+
+    private fun buildIncomingModelsForRecords(
+        threadRecords: List<ThreadSmsRecord>,
+        effectiveSenders: List<String>,
+        savedStatusBySender: Map<String, Boolean>,
+    ): List<IncomingSms> {
+        val activeSims = _uiState.value.availableSims
+        return threadRecords.mapIndexed { index, rec ->
+            val effectiveSender = effectiveSenders[index]
+            val resolvedSimSlot =
+                if (rec.subId >= 0) {
+                    activeSims.firstOrNull { it.subscriptionId == rec.subId }?.slotNumber ?: 0
+                } else {
+                    0
+                }
+            IncomingSms(
+                messageId = rec.stableMessageId,
+                sender = effectiveSender,
+                body = rec.body,
+                timestampEpochMs = rec.timestampEpochMs,
+                formattedTime = formatBubbleTime(rec.timestampEpochMs),
+                simSlot = resolvedSimSlot,
+                isSavedContact = savedStatusBySender[effectiveSender] == true,
+            )
+        }
+    }
 
     private suspend fun evaluateAndEnrichBatch(
         messages: List<IncomingSms>,
@@ -1513,14 +1539,15 @@ class LiveConversationViewModel(
             withContext(ioDispatcher) {
                 val now = System.currentTimeMillis()
                 val updatedRows =
-                    candidateKeys.mapNotNull { key ->
-                        val existing = dao.getByThreadKey(key) ?: return@mapNotNull null
-                        if (existing.isArchived && activityTimestampEpochMs > existing.updatedAtMillis) {
-                            existing.copy(isArchived = false, updatedAtMillis = now)
-                        } else {
-                            null
+                    dao
+                        .getByThreadKeys(candidateKeys)
+                        .mapNotNull { existing ->
+                            if (existing.isArchived && activityTimestampEpochMs > existing.updatedAtMillis) {
+                                existing.copy(isArchived = false, updatedAtMillis = now)
+                            } else {
+                                null
+                            }
                         }
-                    }
                 if (updatedRows.isNotEmpty()) {
                     dao.upsertAll(updatedRows)
                     true
@@ -2727,6 +2754,7 @@ class LiveConversationViewModel(
         draft: String,
         bodyToSend: String = draft,
         subId: Int,
+        isQuickReaction: Boolean = false,
     ) {
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
         viewModelScope.launch {
@@ -2747,7 +2775,7 @@ class LiveConversationViewModel(
                     )
                 }
 
-            applySmsSendOutcome(sendResult, recipient, draft)
+            applySmsSendOutcome(sendResult, recipient, draft, isQuickReaction = isQuickReaction)
             val resolvedTid = resolveBoundOrLookupThreadId(recipient)
             boundThreadId = resolvedTid
             refreshThreadFromTelephony(recipient, resolvedTid)
@@ -2759,13 +2787,25 @@ class LiveConversationViewModel(
         sendResult: OutboundSmsResult,
         recipient: String,
         draft: String,
+        isQuickReaction: Boolean = false,
     ) {
         when (sendResult) {
             is OutboundSmsResult.Sent -> {
                 val resolvedTid = resolveBoundOrLookupThreadId(recipient)
                 boundThreadId = resolvedTid
-                clearPersistedDraft(threadId = resolvedTid, address = recipient)
                 autoUnarchiveThreadIfNeeded(threadId = resolvedTid, address = recipient)
+                if (isQuickReaction) {
+                    _uiState.update {
+                        it.copy(
+                            mmsStatusMessage = null,
+                            canRetryReplySend = false,
+                            actionFeedbackMessage =
+                                resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+                        )
+                    }
+                    return
+                }
+                clearPersistedDraft(threadId = resolvedTid, address = recipient)
                 _replyDraftState.update { current ->
                     if (current.draft == draft) ConversationReplyDraftState() else current
                 }
@@ -2791,7 +2831,7 @@ class LiveConversationViewModel(
                 _uiState.update {
                     it.copy(
                         mmsStatusMessage = feedbackMessage,
-                        canRetryReplySend = true,
+                        canRetryReplySend = !isQuickReaction,
                     )
                 }
             }
@@ -2820,12 +2860,14 @@ class LiveConversationViewModel(
         return ActiveSimProvider.filterOutSelfNumbers(candidates, selfNumbers)
     }
 
+    @Suppress("LongParameterList")
     private fun sendMmsReply(
         recipients: List<String>,
         draft: String,
         attachments: List<DraftMmsAttachment>,
         subId: Int,
         isGroupMms: Boolean,
+        isQuickReaction: Boolean = false,
     ) {
         val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
         val coordinator = validateMmsSendPreconditions(recipients, attachments, effectiveSubId, isGroupMms) ?: return
@@ -2856,12 +2898,12 @@ class LiveConversationViewModel(
                                     R.string.inbox_mms_send_failed_preserved,
                                     "Could not send media right now. Your draft and attachments were preserved.",
                                 ),
-                            canRetryReplySend = true,
+                            canRetryReplySend = !isQuickReaction,
                         )
                     }
                     return@launch
                 }
-            handleMmsSubmissionResult(result, primaryRecipient)
+            handleMmsSubmissionResult(result, primaryRecipient, isQuickReaction = isQuickReaction)
         }
     }
 
@@ -2980,6 +3022,7 @@ class LiveConversationViewModel(
     private suspend fun handleMmsSubmissionResult(
         result: MmsSubmissionResult?,
         primaryRecipient: String,
+        isQuickReaction: Boolean = false,
     ) {
         when (result) {
             null -> {
@@ -2991,26 +3034,38 @@ class LiveConversationViewModel(
                                 R.string.inbox_mms_read_attachment_failed,
                                 "Could not read the selected attachment. Please pick the file again.",
                             ),
-                        canRetryReplySend = true,
+                        canRetryReplySend = !isQuickReaction,
                     )
                 }
             }
             is MmsSubmissionResult.InFlight -> {
                 val resolvedTid = resolveBoundOrLookupThreadId(primaryRecipient)
                 boundThreadId = resolvedTid
-                clearPersistedDraft(threadId = resolvedTid, address = primaryRecipient)
                 autoUnarchiveThreadIfNeeded(threadId = resolvedTid, address = primaryRecipient)
-                _replyDraftState.value = ConversationReplyDraftState()
-                _uiState.update {
-                    it.copy(
-                        replyDraft = "",
-                        isDraftSaved = false,
-                        pendingAttachments = emptyList(),
-                        mmsBudget = null,
-                        isSendingReply = false,
-                        mmsStatusMessage = null,
-                        canRetryReplySend = false,
-                    )
+                if (isQuickReaction) {
+                    _uiState.update {
+                        it.copy(
+                            isSendingReply = false,
+                            mmsStatusMessage = null,
+                            canRetryReplySend = false,
+                            actionFeedbackMessage =
+                                resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+                        )
+                    }
+                } else {
+                    clearPersistedDraft(threadId = resolvedTid, address = primaryRecipient)
+                    _replyDraftState.value = ConversationReplyDraftState()
+                    _uiState.update {
+                        it.copy(
+                            replyDraft = "",
+                            isDraftSaved = false,
+                            pendingAttachments = emptyList(),
+                            mmsBudget = null,
+                            isSendingReply = false,
+                            mmsStatusMessage = null,
+                            canRetryReplySend = false,
+                        )
+                    }
                 }
                 refreshThreadFromTelephony(primaryRecipient, resolvedTid)
                 backgroundInboxSorter?.refreshInboxIfAuthorized()
@@ -3020,7 +3075,7 @@ class LiveConversationViewModel(
                     it.copy(
                         isSendingReply = false,
                         mmsStatusMessage = result.error.userMessage,
-                        canRetryReplySend = true,
+                        canRetryReplySend = !isQuickReaction,
                     )
                 }
             }
@@ -3690,23 +3745,18 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val evaluated =
                 withContext(ioDispatcher) {
-                    evaluationMutex.withLock {
-                        persistCustomFolderIfNeeded(resolvedCustomFolder, System.currentTimeMillis())
-                        scopedInboxRepository.applyMoveDecision(
-                            anchorSms = anchor.sms,
-                            targetCategory = current.selectedDestination,
-                            scope = current.selectedScope,
-                            customFolderName = resolvedCustomFolder,
-                            existingRuleIdToUpdate = existingRuleId,
-                        )
-                        if (bindGeneration.get() != expectedGeneration) return@withLock null
-                        evaluatedCacheByMessageId.clear()
-                        evaluateAndEnrichBatch(currentIncomingMessages).also {
-                            if (bindGeneration.get() == expectedGeneration) {
-                                updateEvaluatedCache(it)
-                            }
-                        }
-                    }
+                    persistCustomFolderIfNeeded(resolvedCustomFolder, System.currentTimeMillis())
+                    scopedInboxRepository.applyMoveDecision(
+                        anchorSms = anchor.sms,
+                        targetCategory = current.selectedDestination,
+                        scope = current.selectedScope,
+                        customFolderName = resolvedCustomFolder,
+                        existingRuleIdToUpdate = existingRuleId,
+                    )
+                    reEvaluateCurrentMessagesAfterRuleChange(
+                        expectedGeneration = expectedGeneration,
+                        clearCacheBeforeEval = true,
+                    )
                 } ?: return@launch
             if (bindGeneration.get() != expectedGeneration) return@launch
             _uiState.update {
@@ -3754,22 +3804,17 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val evaluated =
                 withContext(ioDispatcher) {
-                    evaluationMutex.withLock {
-                        persistCustomFolderIfNeeded(resolvedCustomFolder, System.currentTimeMillis())
-                        scopedInboxRepository.applyMoveDecision(
-                            anchorSms = anchor.sms,
-                            targetCategory = current.selectedDestination,
-                            scope = RuleScope.JUST_THIS_MESSAGE,
-                            customFolderName = resolvedCustomFolder,
-                        )
-                        if (bindGeneration.get() != expectedGeneration) return@withLock null
-                        evaluatedCacheByMessageId.clear()
-                        evaluateAndEnrichBatch(currentIncomingMessages).also {
-                            if (bindGeneration.get() == expectedGeneration) {
-                                updateEvaluatedCache(it)
-                            }
-                        }
-                    }
+                    persistCustomFolderIfNeeded(resolvedCustomFolder, System.currentTimeMillis())
+                    scopedInboxRepository.applyMoveDecision(
+                        anchorSms = anchor.sms,
+                        targetCategory = current.selectedDestination,
+                        scope = RuleScope.JUST_THIS_MESSAGE,
+                        customFolderName = resolvedCustomFolder,
+                    )
+                    reEvaluateCurrentMessagesAfterRuleChange(
+                        expectedGeneration = expectedGeneration,
+                        clearCacheBeforeEval = true,
+                    )
                 } ?: return@launch
             if (bindGeneration.get() != expectedGeneration) return@launch
             _uiState.update {
@@ -3799,15 +3844,11 @@ class LiveConversationViewModel(
         viewModelScope.launch {
             val evaluated =
                 withContext(ioDispatcher) {
-                    evaluationMutex.withLock {
-                        scopedInboxRepository.deleteScopedRule(ruleId)
-                        if (bindGeneration.get() != expectedGeneration) return@withLock null
-                        evaluateAndEnrichBatch(currentIncomingMessages).also {
-                            if (bindGeneration.get() == expectedGeneration) {
-                                updateEvaluatedCache(it)
-                            }
-                        }
-                    }
+                    scopedInboxRepository.deleteScopedRule(ruleId)
+                    reEvaluateCurrentMessagesAfterRuleChange(
+                        expectedGeneration = expectedGeneration,
+                        clearCacheBeforeEval = false,
+                    )
                 } ?: return@launch
             if (bindGeneration.get() != expectedGeneration) return@launch
             _uiState.update {
@@ -3817,6 +3858,26 @@ class LiveConversationViewModel(
                 )
             }
             onRulesUpdated()
+        }
+    }
+
+    private suspend fun reEvaluateCurrentMessagesAfterRuleChange(
+        expectedGeneration: Long,
+        clearCacheBeforeEval: Boolean,
+    ): List<EvaluatedSmsMessage>? {
+        val incomingSnapshot =
+            evaluationMutex.withLock {
+                if (bindGeneration.get() != expectedGeneration) return@withLock null
+                if (clearCacheBeforeEval) {
+                    evaluatedCacheByMessageId.clear()
+                }
+                currentIncomingMessages.toList()
+            } ?: return null
+        val reEvaluated = evaluateAndEnrichBatch(incomingSnapshot)
+        return evaluationMutex.withLock {
+            if (bindGeneration.get() != expectedGeneration) return@withLock null
+            updateEvaluatedCache(reEvaluated)
+            reEvaluated
         }
     }
 
@@ -3970,14 +4031,57 @@ class LiveConversationViewModel(
         }
     }
 
+    suspend fun loadFullExportMessages(): List<ExportableChatMessage> {
+        val snapshot = _uiState.value
+        val fallbackSender =
+            boundSenderAddress?.trim().orEmpty().ifEmpty {
+                snapshot.threadHeader.rawSender.trim()
+            }
+        val records =
+            withContext(ioDispatcher) {
+                telephonyThreadRepository.loadMessagesForThread(
+                    threadId = boundThreadId,
+                    fallbackAddress = fallbackSender.ifEmpty { null },
+                )
+            }
+        if (records.isEmpty()) {
+            return buildExportableChatMessages(
+                messages = snapshot.messages,
+                outboundMetaByMessageId = snapshot.outboundMetaByMessageId,
+                senderDisplayNamesByAddress = snapshot.senderDisplayNamesByAddress,
+            )
+        }
+        val evaluatedById = snapshot.messages.associateBy { it.sms.messageId }
+        val displayNames = snapshot.senderDisplayNamesByAddress
+        return records.map { rec ->
+            val evaluated = evaluatedById[rec.stableMessageId]
+            val rawSender = rec.address.trim().ifEmpty { fallbackSender }
+            val displaySender =
+                if (rec.isOutbound) {
+                    "You"
+                } else {
+                    displayNames[rawSender] ?: rawSender.ifEmpty { "Unknown" }
+                }
+            ExportableChatMessage(
+                messageId = rec.stableMessageId,
+                timestampEpochMs = rec.timestampEpochMs,
+                direction = if (rec.isOutbound) "OUTBOUND" else "INBOUND",
+                sender = displaySender,
+                category = evaluated?.decision?.category?.name ?: SmsCategory.PERSONAL.name,
+                body = rec.body,
+                isOtpLabeled =
+                    evaluated?.let { MessageLabel.OTP in it.decision.labels }
+                        ?: (OtpCodeExtractor.extractOtpCode(rec.body) != null),
+            )
+        }
+    }
+
     fun sendQuickReaction(
         targetMessage: EvaluatedSmsMessage,
         emoji: String,
     ) {
         val current = _uiState.value
         if (!current.isSmsRoleHeld || current.isSendingReply) return
-        val recipient = boundSenderAddress?.trim().orEmpty().ifEmpty { current.threadHeader.rawSender.trim() }
-        if (recipient.isEmpty()) return
         val hasAttachment = !current.mmsMetaByMessageId[targetMessage.sms.messageId]?.parts.isNullOrEmpty()
         val reactionText =
             formatFallbackReactionSms(
@@ -3986,17 +4090,29 @@ class LiveConversationViewModel(
                 hasAttachment = hasAttachment,
             )
         val subId = current.selectedSubscriptionId
-        _uiState.update {
-            it.copy(
-                activeSheetMode = ActiveSheetMode.NONE,
-                actionFeedbackMessage = resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+        if (current.isGroupMmsThread) {
+            val groupRecipients = resolveGroupReplyRecipients(current)
+            if (groupRecipients.isEmpty()) return
+            _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
+            sendMmsReply(
+                recipients = groupRecipients,
+                draft = reactionText,
+                attachments = emptyList(),
+                subId = subId,
+                isGroupMms = true,
+                isQuickReaction = true,
             )
+            return
         }
+        val recipient = boundSenderAddress?.trim().orEmpty().ifEmpty { current.threadHeader.rawSender.trim() }
+        if (recipient.isEmpty()) return
+        _uiState.update { it.copy(activeSheetMode = ActiveSheetMode.NONE) }
         sendSmsReply(
             recipient = recipient,
             draft = "",
             bodyToSend = reactionText,
             subId = subId,
+            isQuickReaction = true,
         )
     }
 
@@ -4567,47 +4683,133 @@ class LiveConversationViewModel(
                 sender = address,
                 nowMillis = nowMillis,
             )
-        val activeSnoozeUntil = readActiveSnoozeUntil(snoozeStatus, threadIdOpt, address, nowMillis)
-        val effectivePref =
-            PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
-                preferenceDao = conversationNotificationPreferenceDao,
-                appMetadataDao = appMetadataDao,
-                threadId = threadIdOpt,
-                sender = address,
-            )
-        val (triageMuted, triageArchived) = loadTriageFlags(threadId = threadId, address = address)
-        val mode =
-            effectivePref?.let { pref ->
-                ChatNotificationMode.fromAlertLevel(
-                    PerThreadNotificationChannelManager.resolveEffectiveAlertLevel(pref),
-                )
-            } ?: run {
-                val modeKey =
-                    buildChatNotificationModeMetadataKey(
-                        resolveCanonicalNotificationThreadKey(threadId, address),
-                    )
-                ChatNotificationMode.fromStorageValue(appMetadataDao?.getByKey(modeKey)?.metadataValue)
-            }
+        val nudgeThreadKey = resolveCanonicalNotificationThreadKey(threadId, address)
         val canonicalKey =
             PerThreadNotificationChannelManager.canonicalThreadKey(
                 threadId = threadIdOpt,
                 sender = address,
-            ) ?: resolveCanonicalNotificationThreadKey(threadId, address)
-        val themeColor =
-            ChatThemeColor.fromStorageValue(
-                appMetadataDao?.getByKey(buildChatThemeColorMetadataKey(canonicalKey))?.metadataValue,
+            ) ?: nudgeThreadKey
+        val snoozeCandidateKeys =
+            if (snoozeStatus == ChatSnoozeStatus.ACTIVE) {
+                PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(
+                    threadId = threadIdOpt,
+                    sender = address,
+                )
+            } else {
+                emptyList()
+            }
+        val modeKey = buildChatNotificationModeMetadataKey(nudgeThreadKey)
+        val themeColorKey = buildChatThemeColorMetadataKey(canonicalKey)
+        val metadataKeys =
+            collectRestoredChatMetadataKeys(
+                snoozeCandidateKeys = snoozeCandidateKeys,
+                modeKey = modeKey,
+                themeColorKey = themeColorKey,
+                nudgeThreadKey = nudgeThreadKey,
+                canonicalKey = canonicalKey,
             )
-        return buildRestoredChatSettings(
+        return resolveRestoredChatSettingsAsync(
             threadId = threadId,
+            threadIdOpt = threadIdOpt,
             address = address,
+            nowMillis = nowMillis,
+            snoozeStatus = snoozeStatus,
+            snoozeCandidateKeys = snoozeCandidateKeys,
+            nudgeThreadKey = nudgeThreadKey,
             canonicalKey = canonicalKey,
-            activeSnoozeUntil = activeSnoozeUntil,
-            effectivePref = effectivePref,
-            triageMuted = triageMuted,
-            triageArchived = triageArchived,
-            mode = mode,
-            themeColor = themeColor,
+            modeKey = modeKey,
+            themeColorKey = themeColorKey,
+            metadataKeys = metadataKeys,
         )
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun resolveRestoredChatSettingsAsync(
+        threadId: Long,
+        threadIdOpt: Long?,
+        address: String,
+        nowMillis: Long,
+        snoozeStatus: ChatSnoozeStatus,
+        snoozeCandidateKeys: List<String>,
+        nudgeThreadKey: String,
+        canonicalKey: String,
+        modeKey: String,
+        themeColorKey: String,
+        metadataKeys: Set<String>,
+    ): RestoredChatSettings =
+        coroutineScope {
+            val effectivePrefDeferred =
+                async {
+                    PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
+                        preferenceDao = conversationNotificationPreferenceDao,
+                        appMetadataDao = appMetadataDao,
+                        threadId = threadIdOpt,
+                        sender = address,
+                    )
+                }
+            val triageFlagsDeferred = async { loadTriageFlags(threadId = threadId, address = address) }
+            val metadataByKeyDeferred = async { loadMetadataValuesConcurrently(metadataKeys) }
+
+            val effectivePref = effectivePrefDeferred.await()
+            val (triageMuted, triageArchived) = triageFlagsDeferred.await()
+            val metadataByKey = metadataByKeyDeferred.await()
+            val activeSnoozeUntil = readActiveSnoozeUntil(snoozeStatus, snoozeCandidateKeys, metadataByKey, nowMillis)
+            val mode =
+                effectivePref?.let { pref ->
+                    ChatNotificationMode.fromAlertLevel(
+                        PerThreadNotificationChannelManager.resolveEffectiveAlertLevel(pref),
+                    )
+                } ?: ChatNotificationMode.fromStorageValue(metadataByKey[modeKey])
+            val themeColor = ChatThemeColor.fromStorageValue(metadataByKey[themeColorKey])
+            buildRestoredChatSettings(
+                nudgeThreadKey = nudgeThreadKey,
+                canonicalKey = canonicalKey,
+                activeSnoozeUntil = activeSnoozeUntil,
+                effectivePref = effectivePref,
+                triageMuted = triageMuted,
+                triageArchived = triageArchived,
+                mode = mode,
+                themeColor = themeColor,
+                metadataByKey = metadataByKey,
+            )
+        }
+
+    private fun collectRestoredChatMetadataKeys(
+        snoozeCandidateKeys: List<String>,
+        modeKey: String,
+        themeColorKey: String,
+        nudgeThreadKey: String,
+        canonicalKey: String,
+    ): Set<String> =
+        buildSet {
+            addAll(snoozeCandidateKeys)
+            add(modeKey)
+            add(themeColorKey)
+            add(PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI)
+            add(PREF_UNANSWERED_NUDGES_ENABLED)
+            if (nudgeThreadKey.isNotBlank()) add(buildUnansweredNudgeMetadataKey(nudgeThreadKey))
+            if (canonicalKey.isNotBlank()) {
+                add(buildUnansweredNudgeMetadataKey(canonicalKey))
+                add(buildGroupCustomNameMetadataKey(canonicalKey))
+            }
+        }
+
+    private suspend fun loadMetadataValuesConcurrently(keys: Set<String>): Map<String, String?> {
+        val dao = appMetadataDao ?: return emptyMap()
+        if (keys.isEmpty()) return emptyMap()
+        return coroutineScope {
+            keys
+                .map { key ->
+                    async {
+                        val value =
+                            runCatching { dao.getByKey(key)?.metadataValue }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrNull()
+                        key to value
+                    }
+                }.awaitAll()
+                .toMap()
+        }
     }
 
     private suspend fun loadTriageFlags(
@@ -4617,57 +4819,61 @@ class LiveConversationViewModel(
         val candidateKeys = resolveCandidateThreadKeys(threadId = threadId, address = address)
         val triageStates =
             threadTriageStateDao
-                ?.let { dao ->
-                    candidateKeys.mapNotNull { key -> dao.getByThreadKey(key) }
-                }.orEmpty()
+                ?.getByThreadKeys(candidateKeys)
+                .orEmpty()
         return triageStates.any { it.isMuted } to triageStates.any { it.isArchived }
     }
 
     @Suppress("LongParameterList")
-    private suspend fun buildRestoredChatSettings(
-        threadId: Long,
-        address: String,
+    private fun buildRestoredChatSettings(
+        nudgeThreadKey: String,
         canonicalKey: String,
         activeSnoozeUntil: Long?,
-        effectivePref: com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity?,
+        effectivePref: ConversationNotificationPreferenceEntity?,
         triageMuted: Boolean,
         triageArchived: Boolean,
         mode: ChatNotificationMode,
         themeColor: ChatThemeColor,
+        metadataByKey: Map<String, String?>,
     ): RestoredChatSettings {
-        val nudgeThreadKey = resolveCanonicalNotificationThreadKey(threadId, address)
+        val primarySuppression =
+            nudgeThreadKey
+                .takeIf { it.isNotBlank() }
+                ?.let { UnansweredNudgeSuppression.parse(metadataByKey[buildUnansweredNudgeMetadataKey(it)]) }
+        val fallbackSuppression =
+            canonicalKey
+                .takeIf { it.isNotBlank() && it != nudgeThreadKey }
+                ?.let { UnansweredNudgeSuppression.parse(metadataByKey[buildUnansweredNudgeMetadataKey(it)]) }
+        val customGroupName =
+            canonicalKey
+                .takeIf { it.isNotBlank() }
+                ?.let { normalizeCustomGroupName(metadataByKey[buildGroupCustomNameMetadataKey(it)]) }
         return RestoredChatSettings(
             snoozedUntilEpochMillis = activeSnoozeUntil,
             isMuted = activeSnoozeUntil != null || (effectivePref?.isEffectivelyMuted() == true) || triageMuted,
             notificationMode = mode,
             themeColor = themeColor,
-            showIphoneReactionsAsEmoji = readShowIphoneReactionsAsEmoji(appMetadataDao),
-            unansweredNudgesEnabled = readUnansweredNudgesEnabled(appMetadataDao),
-            unansweredNudgeSuppression =
-                readUnansweredNudgeSuppression(appMetadataDao, nudgeThreadKey)
-                    ?: readUnansweredNudgeSuppression(appMetadataDao, canonicalKey),
+            showIphoneReactionsAsEmoji = parseShowIphoneReactionsPreference(metadataByKey[PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI]),
+            unansweredNudgesEnabled = parseUnansweredNudgesPreference(metadataByKey[PREF_UNANSWERED_NUDGES_ENABLED]),
+            unansweredNudgeSuppression = primarySuppression ?: fallbackSuppression,
             isArchived = triageArchived,
-            customGroupName = readCustomGroupName(appMetadataDao, canonicalKey),
+            customGroupName = customGroupName,
         )
     }
 
-    private suspend fun readActiveSnoozeUntil(
+    private fun readActiveSnoozeUntil(
         snoozeStatus: ChatSnoozeStatus,
-        threadIdOpt: Long?,
-        address: String,
+        candidateSnoozeKeys: List<String>,
+        metadataByKey: Map<String, String?>,
         nowMillis: Long,
     ): Long? {
         if (snoozeStatus != ChatSnoozeStatus.ACTIVE) return null
-        return PerThreadNotificationChannelManager
-            .candidateSnoozeMetadataKeys(threadId = threadIdOpt, sender = address)
-            .firstNotNullOfOrNull { key ->
-                appMetadataDao
-                    ?.getByKey(key)
-                    ?.metadataValue
-                    ?.trim()
-                    ?.toLongOrNull()
-                    ?.takeIf { it > nowMillis }
-            }
+        return candidateSnoozeKeys.firstNotNullOfOrNull { key ->
+            metadataByKey[key]
+                ?.trim()
+                ?.toLongOrNull()
+                ?.takeIf { it > nowMillis }
+        }
     }
 
     private data class RestoredChatSettings(
