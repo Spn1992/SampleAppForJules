@@ -153,6 +153,86 @@ class GroupMmsConversationTest {
     }
 
     @Test
+    fun `LiveConversationViewModel routes group MMS quick reaction through MMS preserves draft and defers feedback`() {
+        val mmsCoordinator = RecordingGroupMmsCoordinator()
+        val smsGateway = RecordingSmsGateway()
+        val vm =
+            createGroupTestViewModel(
+                mmsCoordinator = mmsCoordinator,
+                smsGateway = smsGateway,
+                groupMmsEnabled = true,
+            )
+
+        vm.bindConversation(senderAddress = "+14155550101", threadId = 55L)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.uiState.value.isGroupMmsThread &&
+                vm.uiState.value.messages
+                    .isNotEmpty()
+        }
+
+        vm.onReplyDraftChanged("Unsent composer draft")
+        vm.onAddAttachment(Uri.parse("content://test/photo.jpg"))
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.uiState.value.pendingAttachments.size == 1
+        }
+
+        val target =
+            vm.uiState.value.messages
+                .first()
+        vm.sendQuickReaction(targetMessage = target, emoji = "👍")
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            mmsCoordinator.sentRequests.size == 1 && !vm.uiState.value.isSendingReply
+        }
+
+        assertEquals(0, smsGateway.sentSmsCount)
+        val req = mmsCoordinator.sentRequests.single()
+        assertEquals(listOf("+14155550101", "+14155550102", "+14155550103"), req.recipients)
+        assertEquals(formatFallbackReactionSms("👍", target.sms.body), req.textBody)
+        assertTrue(req.attachments.isEmpty())
+        assertEquals("Reaction sent", vm.uiState.value.actionFeedbackMessage)
+        assertEquals("Unsent composer draft", vm.replyDraftState.value.draft)
+        assertEquals(1, vm.uiState.value.pendingAttachments.size)
+    }
+
+    @Test
+    fun `LiveConversationViewModel group MMS quick reaction failure does not show Reaction sent and keeps canRetry false`() {
+        val mmsCoordinator =
+            RecordingGroupMmsCoordinator(
+                forcedResult = MmsSubmissionResult.Rejected(MmsErrorMapper.groupMmsUnsupported()),
+            )
+        val smsGateway = RecordingSmsGateway()
+        val vm =
+            createGroupTestViewModel(
+                mmsCoordinator = mmsCoordinator,
+                smsGateway = smsGateway,
+                groupMmsEnabled = true,
+            )
+
+        vm.bindConversation(senderAddress = "+14155550101", threadId = 55L)
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            vm.uiState.value.isGroupMmsThread &&
+                vm.uiState.value.messages
+                    .isNotEmpty()
+        }
+
+        val target =
+            vm.uiState.value.messages
+                .first()
+        vm.sendQuickReaction(targetMessage = target, emoji = "❤️")
+        composeRule.waitUntil(timeoutMillis = 3_000L) {
+            mmsCoordinator.sentRequests.size == 1 && !vm.uiState.value.isSendingReply
+        }
+
+        assertEquals(0, smsGateway.sentSmsCount)
+        assertFalse(vm.uiState.value.actionFeedbackMessage == "Reaction sent")
+        assertFalse(vm.uiState.value.canRetryReplySend)
+        assertTrue(
+            !vm.uiState.value.mmsStatusMessage
+                .isNullOrBlank(),
+        )
+    }
+
+    @Test
     fun `LiveConversationViewModel routes attachment group reply with all non-self recipients`() {
         val mmsCoordinator = RecordingGroupMmsCoordinator()
         val smsGateway = RecordingSmsGateway()
@@ -686,18 +766,21 @@ class GroupMmsConversationTest {
         ) = Unit
     }
 
-    private class RecordingGroupMmsCoordinator : MmsTransportCoordinator {
+    private class RecordingGroupMmsCoordinator(
+        private val forcedResult: MmsSubmissionResult? = null,
+    ) : MmsTransportCoordinator {
         val sentRequests = mutableListOf<OutboundMmsRequest>()
         override val transferStates = MutableStateFlow<Map<String, MmsTransferState>>(emptyMap())
 
         override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
             sentRequests += request
-            return MmsSubmissionResult.InFlight(
-                transferId = "tx-group-${sentRequests.size}",
-                mmsId = 900L + sentRequests.size,
-                stagedContentUri = Uri.parse("content://mms/staged/${sentRequests.size}"),
-                slotId = "slot-${sentRequests.size}",
-            )
+            return forcedResult
+                ?: MmsSubmissionResult.InFlight(
+                    transferId = "tx-group-${sentRequests.size}",
+                    mmsId = 900L + sentRequests.size,
+                    stagedContentUri = Uri.parse("content://mms/staged/${sentRequests.size}"),
+                    slotId = "slot-${sentRequests.size}",
+                )
         }
 
         override fun handleInboundWapPush(

@@ -1,12 +1,18 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.net.Uri
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -248,6 +254,72 @@ class WaveG4aSmsTapbackReactionsTest {
         composeRule.onNodeWithTag("message_actions_quick_reaction_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("quick_reaction_emoji_❤️").assertIsDisplayed().performClick()
         assertEquals("❤️", sentEmoji)
+    }
+
+    @Test
+    fun `QuickReactionBar is hidden when SMS role is not held or carrier lacks group MMS support`() {
+        val m1 = evaluatedMsg("m1", "+919800000001", "Group update", 1_000L)
+        val bridge =
+            ConversationActionBridge(
+                onToggleMuteChat = {},
+                onSelectNotificationMode = {},
+                onSnoozeChat = {},
+                onClearChatSnooze = {},
+                onScheduleRemindMe = { _, _ -> },
+                onReportNotSpam = {},
+                onEmptySpam = {},
+                onSetCustomScheduleEpochMillis = {},
+                onEditScheduledMessage = { _, _, _ -> },
+                onSendScheduledMessageNow = {},
+                onCancelScheduledMessage = {},
+                onSelectChatThemeColor = {},
+                onSendQuickReaction = { _, _ -> },
+            )
+        val unsupportedGroupState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("group"),
+                messages = listOf(m1),
+                selectedMessageId = "m1",
+                activeSheetMode = ActiveSheetMode.MESSAGE_ACTIONS,
+                isSmsRoleHeld = true,
+                isGroupMmsThread = true,
+                isGroupMmsSupportedByCarrier = false,
+                actionBridge = bridge,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = unsupportedGroupState)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("message_actions_quick_reaction_bar").assertDoesNotExist()
+    }
+
+    @Test
+    fun `Reply bar reclaims input width on 360dp phone with adaptive Mic and metadata Schedule chip`() {
+        val activeDraftState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919800000001"),
+                messages = emptyList(),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isSmsRoleHeld = true,
+                replyDraft = "Running 5 minutes late",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(360.dp).height(640.dp)) {
+                    ConversationMoveRuleScreen(state = activeDraftState)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_reply_input").assertIsDisplayed().assertWidthIsAtLeast(170.dp)
+        composeRule.onNodeWithTag("conversation_voice_typing_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("conversation_schedule_button").assertIsDisplayed()
     }
 
     private fun evaluatedMsg(
