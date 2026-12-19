@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -36,6 +38,7 @@ internal data class MessageDetailsUiModel(
     val simLabel: String?,
     val deliveryStatusLabel: String?,
     val payloadSizeLabel: String?,
+    val bodyText: String? = null,
 )
 
 internal data class MessageDetailsMetadata(
@@ -70,6 +73,7 @@ internal object MessageDetailsFormatter {
             simLabel = resolveSimLabel(metadata.outboundMeta, metadata.mmsMeta, metadata.resolvedSimLabel),
             deliveryStatusLabel = resolveDeliveryStatus(metadata.outboundMeta),
             payloadSizeLabel = resolvePayloadSize(isMms, metadata.mmsMeta, formatConfig.locale),
+            bodyText = item.sms.body.takeIf { it.isNotBlank() },
         )
     }
 
@@ -215,6 +219,44 @@ internal fun MessageDetailsBottomSheetContent(
                 value = size,
                 testTag = "message_details_size",
             )
+        }
+
+        details.bodyText?.takeIf { it.isNotBlank() }?.let { body ->
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = LocalPrivateSmsExtendedColors.current.cardBorder,
+            )
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("message_details_body_section"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.inbox_message_details_body_label),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = colors.onSurfaceVariant,
+                )
+                Surface(
+                    color = colors.surfaceContainerLow,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SelectionContainer {
+                        Text(
+                            text = body,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.onSurface,
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp)
+                                    .testTag("message_details_selectable_body"),
+                        )
+                    }
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(4.dp))

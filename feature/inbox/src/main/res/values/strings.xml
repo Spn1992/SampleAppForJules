@@ -43,6 +43,7 @@
     <string name="inbox_message_details_sim">SIM</string>
     <string name="inbox_message_details_status">Status</string>
     <string name="inbox_message_details_size">Size</string>
+    <string name="inbox_message_details_body_label">Message</string>
     <string name="inbox_menu_media_links_files">Media, links, and files</string>
     <string name="inbox_gallery_close_cd">Close gallery</string>
     <string name="inbox_gallery_loading_cd">Loading media, links, and files</string>
@@ -115,6 +116,11 @@
     <string name="inbox_message_actions_otp_label">OTP %1$s</string>
     <string name="inbox_message_actions_copy_otp">Copy OTP</string>
     <string name="inbox_message_actions_copy_message">Copy message</string>
+    <string name="inbox_message_actions_select_text">Select text</string>
+    <string name="inbox_message_actions_select_text_subtitle">Highlight and copy part of this message</string>
+    <string name="inbox_select_text_sheet_title">Select text</string>
+    <string name="inbox_select_text_sheet_subtitle">Long-press and drag to copy part of this message.</string>
+    <string name="inbox_select_text_copy_all">Copy all</string>
     <string name="inbox_message_actions_details_subtitle">Timestamp, type, SIM, and delivery info</string>
     <string name="inbox_message_actions_move_and_rule">Move &amp; Set Rule</string>
     <string name="inbox_message_actions_custom_folder_format">Custom folder: %1$s</string>
@@ -226,6 +232,7 @@
     <string name="inbox_clipboard_label_sms">SMS message</string>
     <string name="inbox_clipboard_label_phone">Phone number</string>
     <string name="inbox_action_bar_copy">Copy</string>
+    <string name="inbox_action_bar_select_text">Select text</string>
     <string name="inbox_action_bar_forward">Forward</string>
     <string name="inbox_action_bar_star">Star</string>
     <string name="inbox_action_bar_delete">Delete</string>

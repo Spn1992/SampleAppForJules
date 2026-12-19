@@ -238,12 +238,12 @@ class WaveN4InboxUiA11yLocalizationTest {
 
         composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
-        assertTrue("First back press should clear multi-select", clearedSelection)
-        assertFalse(dismissedSheet)
+        assertTrue("First back press should dismiss MESSAGE_ACTION_BAR", dismissedSheet)
+        assertFalse(clearedSelection)
 
         composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
-        assertTrue("Second back press should dismiss MESSAGE_ACTION_BAR", dismissedSheet)
+        assertTrue("Second back press should clear multi-select", clearedSelection)
         assertFalse(closedSearch)
 
         composeRule.runOnUiThread { composeRule.activity.onBackPressedDispatcher.onBackPressed() }

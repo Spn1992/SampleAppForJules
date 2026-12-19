@@ -51,6 +51,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -167,6 +168,8 @@ import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
@@ -229,6 +232,7 @@ enum class ActiveSheetMode {
     MESSAGE_ACTIONS,
     MESSAGE_DETAILS,
     MESSAGE_REACTIONS,
+    SELECT_TEXT,
     MOVE_AND_SET_RULE,
     WHY_IS_THIS_HERE,
     GROUP_PARTICIPANTS,
@@ -639,6 +643,7 @@ fun ConversationMoveRuleScreen(
         mutableStateOf(false)
     }
     var showLocalMessageDetailsSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var showLocalSelectTextSheet by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showLocalThreadGallery by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var localThreadGalleryInitialTab by remember(state.threadHeader.rawSender) {
         mutableStateOf(ThreadGalleryTab.MEDIA)
@@ -844,6 +849,9 @@ fun ConversationMoveRuleScreen(
             showLocalMessageDetailsSheet = true
         }
     }
+    val handleOpenSelectText: () -> Unit = {
+        showLocalSelectTextSheet = true
+    }
     val trashMovedSnackbarText = stringResource(R.string.inbox_trash_message_moved_snackbar)
     val markedNotSpamFeedbackText = stringResource(R.string.inbox_feedback_marked_not_spam)
     val unsnoozedFeedbackText = stringResource(R.string.inbox_feedback_unsnoozed)
@@ -1000,6 +1008,7 @@ fun ConversationMoveRuleScreen(
     val handleDismissSheet: () -> Unit = {
         showLocalGroupParticipantsSheet = false
         showLocalMessageDetailsSheet = false
+        showLocalSelectTextSheet = false
         localReactionDetailMessageId = null
         onDismissSheet()
     }
@@ -1596,14 +1605,14 @@ fun ConversationMoveRuleScreen(
 
     BackHandler(
         enabled =
-            effectiveMultiSelectActive ||
-                isInlineMessageActionBarVisible ||
+            isInlineMessageActionBarVisible ||
+                effectiveMultiSelectActive ||
                 effectiveSearchOpen ||
                 showTextSizeControlBar,
     ) {
         when {
+            isInlineMessageActionBarVisible -> handleDismissSheet()
             effectiveMultiSelectActive -> handleClearSelection()
-            isInlineMessageActionBarVisible -> onDismissSheet()
             effectiveSearchOpen -> handleCloseThreadSearch()
             showTextSizeControlBar -> showTextSizeControlBar = false
         }
@@ -2181,6 +2190,12 @@ fun ConversationMoveRuleScreen(
                     onStarClick = { onToggleStarMessage(selectedItem.sms.messageId) },
                     onDeleteClick = { pendingDeleteMessage = selectedItem },
                     onMoveToClick = onMoveSelectedMessage,
+                    onSelectTextClick =
+                        if (selectedItem.sms.body.isNotBlank()) {
+                            handleOpenSelectText
+                        } else {
+                            null
+                        },
                     onInfoClick = handleOpenMessageDetails,
                 )
             }
@@ -2378,6 +2393,7 @@ fun ConversationMoveRuleScreen(
                 selectedItem = selectedItem,
                 showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
                 showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
+                showLocalSelectTextSheet = showLocalSelectTextSheet,
                 reactionDetailRecords =
                     localReactionDetailMessageId?.let { messageListState.reactionRecordsByMessageId[it] }
                         ?: selectedItem?.sms?.messageId?.let { messageListState.reactionRecordsByMessageId[it] }
@@ -2401,6 +2417,7 @@ fun ConversationMoveRuleScreen(
                     },
                 onDismissSheet = handleDismissSheet,
                 onOpenMessageDetails = handleOpenMessageDetails,
+                onOpenSelectText = handleOpenSelectText,
                 onOpenWhyIsThisHere = onOpenWhyIsThisHere,
                 onSelectDestination = onSelectDestination,
                 onSelectScope = onSelectScope,
@@ -2533,6 +2550,7 @@ private fun ConversationModalSheetOverlay(
     selectedItem: EvaluatedSmsMessage?,
     showLocalGroupParticipantsSheet: Boolean = false,
     showLocalMessageDetailsSheet: Boolean = false,
+    showLocalSelectTextSheet: Boolean = false,
     reactionDetailRecords: List<SmsReactionRecord> = emptyList(),
     showLocalReactionsSheet: Boolean = false,
     effectiveCustomGroupName: String? = null,
@@ -2540,6 +2558,7 @@ private fun ConversationModalSheetOverlay(
     onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)? = null,
     onDismissSheet: () -> Unit,
     onOpenMessageDetails: () -> Unit = {},
+    onOpenSelectText: () -> Unit = {},
     onOpenWhyIsThisHere: () -> Unit,
     onSelectDestination: (SmsCategory) -> Unit,
     onSelectScope: (RuleScope) -> Unit,
@@ -2563,6 +2582,7 @@ private fun ConversationModalSheetOverlay(
             activeSheetMode = state.activeSheetMode,
             showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
             showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
+            showLocalSelectTextSheet = showLocalSelectTextSheet,
             showLocalReactionsSheet = showLocalReactionsSheet,
             hasSelectedItem = selectedItem != null,
         ) ?: return
@@ -2607,6 +2627,7 @@ private fun ConversationModalSheetOverlay(
                     onQuickReactionClick = onSendQuickReaction?.let { callback -> { emoji -> callback(item, emoji) } },
                     onCopyOtp = { detectedOtp?.let(onCopyOtp) },
                     onCopyMessage = { onCopyMessage(item.sms.body) },
+                    onSelectTextClick = if (item.sms.body.isNotBlank()) onOpenSelectText else null,
                     onMessageDetailsClick = onOpenMessageDetails,
                     onRemindMeClick = onRemindMeForMessage?.let { callback -> { callback(item) } },
                     onMoveAndSetRuleClick = onOpenMoveAndSetRuleFromActions,
@@ -2649,6 +2670,14 @@ private fun ConversationModalSheetOverlay(
                 MessageDetailsBottomSheetContent(details = details)
             }
 
+            ActiveSheetMode.SELECT_TEXT -> {
+                SelectMessageTextSheetHost(
+                    item = checkNotNull(selectedItem),
+                    onCopyMessage = onCopyMessage,
+                    onDismissSheet = onDismissSheet,
+                )
+            }
+
             ActiveSheetMode.MOVE_AND_SET_RULE -> {
                 val item = checkNotNull(selectedItem)
                 MoveMessageBottomSheetContent(
@@ -2679,6 +2708,113 @@ private fun ConversationModalSheetOverlay(
             ActiveSheetMode.MESSAGE_ACTION_BAR,
             ActiveSheetMode.NONE,
             -> Unit
+        }
+    }
+}
+
+@Composable
+private fun SelectMessageTextSheetHost(
+    item: EvaluatedSmsMessage,
+    onCopyMessage: (String) -> Unit,
+    onDismissSheet: () -> Unit,
+) {
+    val context = LocalContext.current
+    val clipboardLabelSms = stringResource(R.string.inbox_clipboard_label_sms)
+    val isSensitive =
+        remember(item.sms.body, item.decision.labels) {
+            MessageLabel.OTP in item.decision.labels ||
+                OtpCodeExtractor.extractOtpCode(item.sms.body) != null
+        }
+    SelectMessageTextBottomSheetContent(
+        messageBody = item.sms.body,
+        onCopyAllClick = {
+            copyTextToClipboard(
+                context = context,
+                label =
+                    if (isSensitive) {
+                        SensitiveClipboardCopier.OTP_CLIP_LABEL
+                    } else {
+                        clipboardLabelSms
+                    },
+                text = item.sms.body,
+                isSensitive = isSensitive,
+            )
+            onCopyMessage(item.sms.body)
+            onDismissSheet()
+        },
+    )
+}
+
+@Composable
+private fun SelectMessageTextBottomSheetContent(
+    messageBody: String,
+    onCopyAllClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp)
+                .testTag("select_text_sheet_content"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.inbox_select_text_sheet_title),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.onSurface,
+            modifier =
+                Modifier
+                    .semantics { heading() }
+                    .testTag("select_text_sheet_title"),
+        )
+        Text(
+            text = stringResource(R.string.inbox_select_text_sheet_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+        Surface(
+            color = colors.surfaceContainerLow,
+            shape = MaterialTheme.shapes.medium,
+            border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.cardBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            SelectionContainer {
+                Text(
+                    text = messageBody,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.onSurface,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp)
+                            .testTag("select_text_body"),
+                )
+            }
+        }
+        PrivateSmsPrimaryButton(
+            onClick = onCopyAllClick,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("select_text_copy_all_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ContentCopy,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.inbox_select_text_copy_all),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            )
         }
     }
 }
@@ -2898,10 +3034,18 @@ private data class ConversationMessageListState(
     val reactionRecordsByMessageId: Map<String, List<SmsReactionRecord>> = emptyMap(),
 )
 
+private val NON_MODAL_SHEET_MODES =
+    setOf(ActiveSheetMode.NONE, ActiveSheetMode.MESSAGE_ACTION_BAR)
+
+private val SHEET_MODES_WITHOUT_SELECTED_ITEM =
+    setOf(ActiveSheetMode.GROUP_PARTICIPANTS, ActiveSheetMode.MESSAGE_REACTIONS)
+
+@Suppress("LongParameterList")
 private fun resolveEffectiveModalSheetMode(
     activeSheetMode: ActiveSheetMode,
     showLocalGroupParticipantsSheet: Boolean,
     showLocalMessageDetailsSheet: Boolean = false,
+    showLocalSelectTextSheet: Boolean = false,
     showLocalReactionsSheet: Boolean = false,
     hasSelectedItem: Boolean,
 ): ActiveSheetMode? {
@@ -2909,6 +3053,8 @@ private fun resolveEffectiveModalSheetMode(
         when {
             showLocalReactionsSheet && activeSheetMode != ActiveSheetMode.MESSAGE_REACTIONS ->
                 ActiveSheetMode.MESSAGE_REACTIONS
+            showLocalSelectTextSheet && activeSheetMode != ActiveSheetMode.SELECT_TEXT ->
+                ActiveSheetMode.SELECT_TEXT
             showLocalMessageDetailsSheet && activeSheetMode != ActiveSheetMode.MESSAGE_DETAILS ->
                 ActiveSheetMode.MESSAGE_DETAILS
             showLocalGroupParticipantsSheet && activeSheetMode == ActiveSheetMode.NONE ->
@@ -2916,10 +3062,8 @@ private fun resolveEffectiveModalSheetMode(
             else -> activeSheetMode
         }
     return when {
-        candidate == ActiveSheetMode.NONE || candidate == ActiveSheetMode.MESSAGE_ACTION_BAR -> null
-        candidate != ActiveSheetMode.GROUP_PARTICIPANTS &&
-            candidate != ActiveSheetMode.MESSAGE_REACTIONS &&
-            !hasSelectedItem -> null
+        candidate in NON_MODAL_SHEET_MODES -> null
+        candidate !in SHEET_MODES_WITHOUT_SELECTED_ITEM && !hasSelectedItem -> null
         else -> candidate
     }
 }
@@ -2929,6 +3073,7 @@ private fun resolveModalSheetTestTag(sheetMode: ActiveSheetMode): String? =
         ActiveSheetMode.MESSAGE_ACTIONS -> "message_actions_bottom_sheet"
         ActiveSheetMode.MESSAGE_DETAILS -> "message_details_bottom_sheet"
         ActiveSheetMode.MESSAGE_REACTIONS -> "message_reactions_bottom_sheet"
+        ActiveSheetMode.SELECT_TEXT -> "select_text_bottom_sheet"
         ActiveSheetMode.MOVE_AND_SET_RULE -> "move_message_bottom_sheet"
         ActiveSheetMode.WHY_IS_THIS_HERE -> "why_is_this_here_sheet"
         ActiveSheetMode.GROUP_PARTICIPANTS -> "group_participants_bottom_sheet"
@@ -3129,46 +3274,15 @@ private fun ConversationLoadingSkeleton(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ConversationEmptyState(modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        modifier =
-            modifier
-                .padding(horizontal = 32.dp, vertical = 24.dp)
-                .testTag("conversation_empty_state"),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                color = colors.surfaceContainerHigh,
-                shape = CircleShape,
-                modifier = Modifier.size(56.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.ChatBubbleOutline,
-                        contentDescription = null,
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-            }
-            Text(
-                text = stringResource(R.string.inbox_conversation_empty_title),
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = stringResource(R.string.inbox_conversation_empty_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
+    AccessibleStatePlaceholder(
+        kind = AccessibleStatePlaceholderKind.Empty,
+        title = stringResource(R.string.inbox_conversation_empty_title),
+        message = stringResource(R.string.inbox_conversation_empty_body),
+        icon = Icons.Outlined.ChatBubbleOutline,
+        iconTint = MaterialTheme.colorScheme.onSurfaceVariant,
+        titleIsHeading = true,
+        modifier = modifier.testTag("conversation_empty_state"),
+    )
 }
 
 @Composable
@@ -4937,6 +5051,7 @@ private fun MessageActionBar(
     onStarClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onMoveToClick: () -> Unit,
+    onSelectTextClick: (() -> Unit)? = null,
     onInfoClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -4973,6 +5088,16 @@ private fun MessageActionBar(
                     onClick = onCopyClick,
                     modifier = Modifier.widthIn(min = 54.dp),
                 )
+                if (onSelectTextClick != null) {
+                    MessageActionButton(
+                        icon = Icons.Outlined.SelectAll,
+                        label = stringResource(R.string.inbox_action_bar_select_text),
+                        tint = colors.onSurfaceVariant,
+                        testTag = "message_action_select_text",
+                        onClick = onSelectTextClick,
+                        modifier = Modifier.widthIn(min = 54.dp),
+                    )
+                }
                 MessageActionButton(
                     icon = Icons.AutoMirrored.Outlined.Forward,
                     label = stringResource(R.string.inbox_action_bar_forward),
@@ -5658,6 +5783,7 @@ fun MessageActionsBottomSheetContent(
     onReportSpam1909Click: () -> Unit,
     onMoveToTrashClick: () -> Unit,
     showBlockAndReportActions: Boolean = true,
+    onSelectTextClick: (() -> Unit)? = null,
     onMessageDetailsClick: (() -> Unit)? = null,
     onRemindMeClick: (() -> Unit)? = null,
     onQuickReactionClick: ((String) -> Unit)? = null,
@@ -5767,6 +5893,16 @@ fun MessageActionsBottomSheetContent(
         )
         Spacer(modifier = Modifier.height(4.dp))
 
+        if (onSelectTextClick != null) {
+            MessageActionRow(
+                icon = Icons.Outlined.SelectAll,
+                title = stringResource(R.string.inbox_message_actions_select_text),
+                subtitle = stringResource(R.string.inbox_message_actions_select_text_subtitle),
+                tint = colors.onSurface,
+                testTag = "message_action_select_text",
+                onClick = onSelectTextClick,
+            )
+        }
         if (onMessageDetailsClick != null) {
             MessageActionRow(
                 icon = Icons.Outlined.Info,

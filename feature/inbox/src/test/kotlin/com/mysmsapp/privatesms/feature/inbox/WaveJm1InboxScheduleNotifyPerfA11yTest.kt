@@ -16,6 +16,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.designsystem.component.DateTimePickerMath
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
@@ -98,7 +99,7 @@ class WaveJm1InboxScheduleNotifyPerfA11yTest {
         val utcDateMillis = Instant.parse("2026-12-25T00:00:00Z").toEpochMilli()
         val existingMillis = Instant.parse("2026-12-20T14:30:00Z").toEpochMilli()
         val merged =
-            InboxSchedulePickerMath.combinePickedDateUtcMillisWithTime(
+            DateTimePickerMath.combinePickedDateUtcMillisWithTime(
                 pickedUtcDateMillis = utcDateMillis,
                 baseEpochMillis = existingMillis,
                 zoneId = zone,

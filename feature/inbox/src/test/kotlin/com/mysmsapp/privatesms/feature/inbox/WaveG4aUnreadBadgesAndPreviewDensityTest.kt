@@ -1,11 +1,8 @@
 package com.mysmsapp.privatesms.feature.inbox
 
-import androidx.compose.ui.test.assertContentDescriptionEquals
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -148,48 +145,35 @@ class WaveG4aUnreadBadgesAndPreviewDensityTest {
 
             store.setPreviewDensity(InboxPreviewDensity.COMPACT)
             assertEquals(InboxPreviewDensity.COMPACT, store.getPreviewDensity())
-            assertEquals(1, readInboxPreviewDensity(dao).maxLines)
+            assertEquals(1, store.observePreviewDensity().first().maxLines)
 
             store.setPreviewDensity(InboxPreviewDensity.COMFORTABLE)
             assertEquals(InboxPreviewDensity.COMFORTABLE, store.getPreviewDensity())
-            assertEquals(3, readInboxPreviewDensity(dao).maxLines)
+            assertEquals(3, store.observePreviewDensity().first().maxLines)
         }
 
     @Test
-    fun `InboxFilterTabWithUnreadBadge preserves 48dp touch target hides zero badge and shows 99+`() {
+    fun `InboxUnreadCountBadge hides zero badge and shows 99+ while buildTabUnreadContentDescription formats plural copy`() {
         composeRule.setContent {
             MySmsTheme {
                 androidx.compose.foundation.layout.Column {
-                    InboxFilterTabWithUnreadBadge(
-                        label = "Personal",
-                        unreadCount = 0,
-                        selected = false,
-                        onClick = {},
-                    )
-                    InboxFilterTabWithUnreadBadge(
-                        label = "Transactions",
-                        unreadCount = 120,
-                        selected = true,
-                        onClick = {},
-                    )
+                    InboxUnreadCountBadge(count = 0, isSelected = false)
+                    InboxUnreadCountBadge(count = 120, isSelected = true)
                 }
             }
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag("inbox_filter_tab_personal")
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-            .assertContentDescriptionEquals("Personal")
         composeRule.onNodeWithTag("inbox_unread_badge_0").assertDoesNotExist()
-
-        composeRule
-            .onNodeWithTag("inbox_filter_tab_transactions")
-            .assertIsDisplayed()
-            .assertHeightIsAtLeast(48.dp)
-            .assertContentDescriptionEquals("Transactions, more than 99 unread conversations")
-        composeRule.onNodeWithTag("inbox_unread_badge_99+", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("inbox_unread_badge_99+").assertIsDisplayed()
+        assertEquals(
+            "Personal",
+            InboxUnreadBadgeCalculator.buildTabUnreadContentDescription("Personal", 0),
+        )
+        assertEquals(
+            "Transactions, more than 99 unread conversations",
+            InboxUnreadBadgeCalculator.buildTabUnreadContentDescription("Transactions", 120),
+        )
     }
 
     @Test

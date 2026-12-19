@@ -1,10 +1,5 @@
 package com.mysmsapp.privatesms.feature.inbox
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -12,21 +7,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -74,7 +63,14 @@ class InboxPreviewDensityStore(
             InboxPreviewDensity.fromStorageValue(entity?.metadataValue)
         }
 
-    suspend fun getPreviewDensity(): InboxPreviewDensity = readInboxPreviewDensity(appMetadataDao)
+    suspend fun getPreviewDensity(): InboxPreviewDensity {
+        val raw =
+            runCatching {
+                appMetadataDao.getByKey(PREF_INBOX_PREVIEW_LINES)?.metadataValue
+            }.onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+        return InboxPreviewDensity.fromStorageValue(raw)
+    }
 
     suspend fun setPreviewDensity(
         density: InboxPreviewDensity,
@@ -86,14 +82,6 @@ class InboxPreviewDensityStore(
             nowMillis = nowMillis,
         )
     }
-}
-
-suspend fun readInboxPreviewDensity(appMetadataDao: AppMetadataDao?): InboxPreviewDensity {
-    val raw =
-        runCatching {
-            appMetadataDao?.getByKey(PREF_INBOX_PREVIEW_LINES)?.metadataValue
-        }.getOrNull()
-    return InboxPreviewDensity.fromStorageValue(raw)
 }
 
 /**
@@ -277,64 +265,5 @@ fun InboxUnreadCountBadge(
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
-    }
-}
-
-/**
- * Reusable inbox filter tab / folder chip with an unread badge, preserving `>= 48.dp` touch target
- * and plural TalkBack `contentDescription`.
- */
-@Composable
-fun InboxFilterTabWithUnreadBadge(
-    label: String,
-    unreadCount: Int,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    testTagPrefix: String = "inbox_filter_tab",
-) {
-    val colors = MaterialTheme.colorScheme
-    val extended = LocalPrivateSmsExtendedColors.current
-    val tabContentDescription =
-        InboxUnreadBadgeCalculator.buildTabUnreadContentDescription(
-            tabLabel = label,
-            unreadCount = unreadCount,
-        )
-    Surface(
-        shape = CircleShape,
-        color = if (selected) colors.primaryContainer else colors.surfaceContainerLow,
-        border =
-            BorderStroke(
-                width = 1.dp,
-                color = if (selected) colors.primary else extended.controlBorder,
-            ),
-        modifier =
-            modifier
-                .heightIn(min = 48.dp)
-                .semantics(mergeDescendants = true) {
-                    this.selected = selected
-                    contentDescription = tabContentDescription
-                }.clickable(
-                    role = Role.Tab,
-                    onClick = onClick,
-                ).testTag("${testTagPrefix}_${label.lowercase().replace(' ', '_')}"),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium),
-                color = if (selected) colors.onPrimaryContainer else colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            InboxUnreadCountBadge(
-                count = unreadCount,
-                isSelected = selected,
-            )
-        }
     }
 }

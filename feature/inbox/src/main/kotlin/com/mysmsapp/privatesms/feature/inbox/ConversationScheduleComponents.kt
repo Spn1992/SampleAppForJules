@@ -72,41 +72,6 @@ data class InlineScheduledMessageUiModel(
     val exactAlarmGranted: Boolean = true,
 )
 
-internal object InboxSchedulePickerMath {
-    fun combinePickedDateUtcMillisWithTime(
-        pickedUtcDateMillis: Long,
-        baseEpochMillis: Long,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Long =
-        DateTimePickerMath.combinePickedDateUtcMillisWithTime(
-            pickedUtcDateMillis = pickedUtcDateMillis,
-            baseEpochMillis = baseEpochMillis,
-            zoneId = zoneId,
-        )
-
-    fun combineDateWithPickedTime(
-        baseEpochMillis: Long,
-        hour: Int,
-        minute: Int,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Long =
-        DateTimePickerMath.combineDateWithPickedTime(
-            baseEpochMillis = baseEpochMillis,
-            hour = hour,
-            minute = minute,
-            zoneId = zoneId,
-        )
-
-    fun toUtcDatePickerInitialMillis(
-        epochMillis: Long,
-        zoneId: ZoneId = ZoneId.systemDefault(),
-    ): Long =
-        DateTimePickerMath.toUtcDatePickerInitialMillis(
-            epochMillis = epochMillis,
-            zoneId = zoneId,
-        )
-}
-
 internal val InboxScheduleSendTestTags =
     ScheduleSendSheetTestTags.Default.copy(
         customPickDateButton = "inbox_schedule_pick_date_btn",

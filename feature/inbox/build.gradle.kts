@@ -31,6 +31,7 @@ dependencies {
     implementation(project(":intelligence:rules"))
     implementation(project(":intelligence:extractors"))
     implementation(project(":intelligence:scam"))
+    implementation(libs.androidx.activity.compose)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
