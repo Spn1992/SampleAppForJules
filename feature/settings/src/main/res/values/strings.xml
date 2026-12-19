@@ -1,6 +1,8 @@
 <resources>
     <string name="vault_bin_screen_title">Vault &amp; Recycle Bin</string>
     <string name="vault_bin_nav_back">Go back</string>
+    <string name="vault_banner_dismiss_cd">Dismiss message</string>
+    <string name="vault_default_sms_picker_unavailable">Open Android Settings &gt; Apps &gt; Default apps to change your SMS app.</string>
 
     <string name="assurance_card_title">Zero cleartext in system SMS storage</string>
     <string name="assurance_card_body">Vaulted and trashed chats are encrypted inside this app with attachments protected on device.</string>

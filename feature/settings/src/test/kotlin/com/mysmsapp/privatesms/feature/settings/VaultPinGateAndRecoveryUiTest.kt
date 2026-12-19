@@ -297,7 +297,7 @@ class VaultPinGateAndRecoveryUiTest {
                         roleController = roleController,
                         biometricAuthenticator = fakeBiometric,
                         onNavigateUpFromHub = {},
-                        onLaunchSystemDefaultSmsPicker = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
                         onRequestEncryptedSafBackup = {},
                     )
                 }

@@ -114,6 +114,48 @@ interface VaultTrashDao {
 
     @Query(
         """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
+          AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
+        ORDER BY timestamp_millis DESC
+        """,
+    )
+    fun observeNonVaultTrashedMessages(): Flow<List<MessageMetaEntity>>
+
+    @Query(
+        """
+        SELECT message_meta_id FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
+          AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
+        """,
+    )
+    suspend fun getNonVaultTrashedMessageIds(): List<Long>
+
+    @Query(
+        """
+        SELECT display_title, protocol
+        FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
+          AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
+        ORDER BY COALESCE(trashed_at_millis, timestamp_millis) DESC
+        LIMIT 1
+        """,
+    )
+    fun observeLatestNonVaultTrashLead(): Flow<TrashLeadItemProjection?>
+
+    @Query(
+        """
+        SELECT display_title, protocol
+        FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
+        ORDER BY COALESCE(trashed_at_millis, timestamp_millis) DESC
+        LIMIT 1
+        """,
+    )
+    fun observeLatestTrashLead(): Flow<TrashLeadItemProjection?>
+
+    @Query(
+        """
         SELECT EXISTS(
             SELECT 1 FROM message_meta
             WHERE storage_state = 'VAULT_OWNED'
@@ -776,6 +818,13 @@ data class VaultTrashInventoryMetrics(
     val hasProtectedVaultItems: Boolean
         get() = vaultMessageCount > 0 || vaultOriginatedTrashCount > 0
 }
+
+data class TrashLeadItemProjection(
+    @ColumnInfo(name = "display_title")
+    val displayTitle: String,
+    @ColumnInfo(name = "protocol")
+    val protocol: MessageProtocol,
+)
 
 data class ProviderBackedSyncKeyProjection(
     @ColumnInfo(name = "message_meta_id")
