@@ -262,15 +262,16 @@ interface ReminderScheduleDao {
         UPDATE reminder_schedules
         SET snoozed_until_millis = :snoozedUntilMillis,
             fired_at_epoch_millis = NULL,
+            fired_in_direct_boot = 0,
             updated_at_epoch_millis = :updatedAtEpochMillis
-        WHERE reminder_id = :reminderId
+        WHERE schedule_id = :scheduleId
         """,
     )
-    suspend fun snoozeReminderSchedules(
-        reminderId: String,
+    suspend fun snoozeSchedule(
+        scheduleId: String,
         snoozedUntilMillis: Long,
         updatedAtEpochMillis: Long,
-    )
+    ): Int
 
     @Query(
         """

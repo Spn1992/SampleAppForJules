@@ -10,24 +10,12 @@ import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceD
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
-import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
-
-@Deprecated(
-    message = "Unused in production; kept until :app PrivacySearchNotificationAndArchitectureTest migrates.",
-)
-data class NotificationPayloadCandidate(
-    val messageMetaId: Long,
-    val threadId: Long,
-    val senderDisplay: String,
-    val bodyPreview: String,
-    val storageState: MessageStorageState,
-)
 
 /**
  * Enforces `SPEC.md` Sections 4.12, 4.15 & 5.3:
@@ -135,24 +123,6 @@ class MessageNotificationPrivacyFilter private constructor(
         internalMarker = 0,
     )
 
-    @Deprecated(
-        message = "Unused in production; use shouldPostIncomingNotification. Kept solely for :app follow-up migration.",
-    )
-    suspend fun shouldPostNotification(record: MessageMetaRecord): Boolean {
-        if (record.storageState != MessageStorageState.PROVIDER_BACKED) {
-            return false
-        }
-        val persisted = dao.getMessageMetaById(record.messageMetaId) ?: return false
-        if (persisted.storageState != MessageStorageState.PROVIDER_BACKED) {
-            return false
-        }
-        return shouldPostIncomingNotification(
-            threadId = record.threadId,
-            senderAddress = record.address,
-            messageBody = record.previewSummary,
-        )
-    }
-
     /**
      * Evaluates whether an incoming SMS or MMS notification is permitted for [threadId],
      * [senderAddress], [providerMessageUri], and optional [messageBody]. Suppresses notifications
@@ -209,21 +179,6 @@ class MessageNotificationPrivacyFilter private constructor(
         }
         return true
     }
-
-    @Deprecated(
-        message = "Unused in production; use shouldPostIncomingNotification. Kept solely for :app follow-up migration.",
-    )
-    @Suppress("DEPRECATION")
-    suspend fun filterEligibleNotifications(candidates: List<NotificationPayloadCandidate>): List<NotificationPayloadCandidate> =
-        candidates.filter { candidate ->
-            candidate.storageState == MessageStorageState.PROVIDER_BACKED &&
-                dao.getMessageMetaById(candidate.messageMetaId)?.storageState == MessageStorageState.PROVIDER_BACKED &&
-                shouldPostIncomingNotification(
-                    threadId = candidate.threadId,
-                    senderAddress = candidate.senderDisplay,
-                    messageBody = candidate.bodyPreview,
-                )
-        }
 
     @Suppress("ReturnCount")
     private suspend fun isThreadOrSenderMuted(
