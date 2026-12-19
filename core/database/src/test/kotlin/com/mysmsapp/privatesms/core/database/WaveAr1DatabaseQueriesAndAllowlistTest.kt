@@ -228,7 +228,7 @@ class WaveAr1DatabaseQueriesAndAllowlistTest {
             assertNull(matcher.findMatchingRule("AD-HDFCBK-S", "Get instant loan now"))
 
             // Removing from trusted_senders restores deny rule matching
-            trustedSenderDao.deleteByNormalizedAddress(normalizedPhone)
+            trustedSenderDao.deleteById("ts-phone")
             assertFalse(matcher.isTrustedSender("+91 98201 44120"))
             assertNotNull(matcher.findMatchingRule("+91 98201 44120", "Hello"))
         }

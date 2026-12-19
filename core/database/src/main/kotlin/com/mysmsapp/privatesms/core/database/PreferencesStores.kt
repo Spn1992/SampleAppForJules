@@ -5,7 +5,7 @@ import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -65,19 +65,17 @@ class RetentionPreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observePreferences(): Flow<RetentionPreferences> =
-            combine(
-                appMetadataDao.observeByKey(KEY_RETENTION_OTP),
-                appMetadataDao.observeByKey(KEY_RETENTION_PROMOTIONS),
-                appMetadataDao.observeByKey(KEY_RETENTION_BLOCKED),
-                appMetadataDao.observeByKey(KEY_RETENTION_SPAM),
-            ) { otpEntity, promoEntity, blockedEntity, spamEntity ->
-                RetentionPreferences(
-                    otp = OtpRetentionWindow.fromStorageValue(otpEntity?.metadataValue),
-                    promotions = FolderRetentionWindow.fromStorageValue(promoEntity?.metadataValue),
-                    blocked = FolderRetentionWindow.fromStorageValue(blockedEntity?.metadataValue),
-                    spam = FolderRetentionWindow.fromStorageValue(spamEntity?.metadataValue),
-                )
-            }
+            appMetadataDao
+                .observeByKeys(ALL_KEYS)
+                .map { entities ->
+                    val valuesByKey = entities.associateBy({ it.metadataKey }, { it.metadataValue })
+                    RetentionPreferences(
+                        otp = OtpRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_OTP]),
+                        promotions = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_PROMOTIONS]),
+                        blocked = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_BLOCKED]),
+                        spam = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_SPAM]),
+                    )
+                }.distinctUntilChanged()
 
         suspend fun getPreferences(): RetentionPreferences =
             RetentionPreferences(
@@ -137,5 +135,12 @@ class RetentionPreferencesStore
             const val KEY_RETENTION_PROMOTIONS = "retention_promotions_window"
             const val KEY_RETENTION_BLOCKED = "retention_blocked_window"
             const val KEY_RETENTION_SPAM = "retention_spam_window"
+            private val ALL_KEYS =
+                listOf(
+                    KEY_RETENTION_OTP,
+                    KEY_RETENTION_PROMOTIONS,
+                    KEY_RETENTION_BLOCKED,
+                    KEY_RETENTION_SPAM,
+                )
         }
     }
