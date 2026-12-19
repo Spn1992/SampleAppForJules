@@ -25,6 +25,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
@@ -445,7 +446,7 @@ class ComposeA11yPerfAndSendFixesTest {
                 .toEpochMilli()
 
         val combinedDate =
-            ComposeSchedulePickerMath.combinePickedDateUtcMillisWithTime(
+            ScheduleSendTimeCalculator.combinePickedDateUtcMillisWithTime(
                 pickedUtcDateMillis = pickedUtcMidnight,
                 baseEpochMillis = baseEpoch,
                 zoneId = zone,
@@ -455,7 +456,7 @@ class ComposeA11yPerfAndSendFixesTest {
         assertEquals(LocalTime.of(9, 45), combinedZdt.toLocalTime())
 
         val combinedTime =
-            ComposeSchedulePickerMath.combineDateWithPickedTime(
+            ScheduleSendTimeCalculator.combineDateWithPickedTime(
                 baseEpochMillis = combinedDate,
                 hour = 18,
                 minute = 15,
