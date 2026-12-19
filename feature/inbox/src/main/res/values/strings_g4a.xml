@@ -1,0 +1,74 @@
+<resources>
+    <!-- Feature 1: SMS tapback reactions -->
+    <string name="inbox_reaction_bar_label">Quick reactions</string>
+    <string name="inbox_reaction_quick_button_cd">React with %1$s</string>
+    <plurals name="inbox_reaction_chip_cd">
+        <item quantity="one">%1$s reaction, 1 person. Tap to view details</item>
+        <item quantity="other">%1$s reaction, %2$d people. Tap to view details</item>
+    </plurals>
+    <string name="inbox_reactions_sheet_title">Reactions</string>
+    <plurals name="inbox_reactions_sheet_subtitle">
+        <item quantity="one">1 reaction on this message</item>
+        <item quantity="other">%1$d reactions on this message</item>
+    </plurals>
+    <string name="inbox_reactions_you">You</string>
+    <string name="inbox_reactions_empty">No reactions on this message yet.</string>
+    <string name="inbox_feedback_reaction_sent">Reaction sent</string>
+
+    <!-- Feature 2: Unanswered message nudges -->
+    <string name="inbox_nudge_reply_title">Time to reply?</string>
+    <string name="inbox_nudge_followup_title">Need to follow up?</string>
+    <string name="inbox_nudge_dismiss_cta">Dismiss</string>
+    <string name="inbox_nudge_snooze_cta">Snooze</string>
+    <string name="inbox_nudge_dismiss_cd">Dismiss nudge</string>
+    <string name="inbox_nudge_snooze_cd">Snooze nudge for 24 hours</string>
+    <string name="inbox_feedback_nudge_dismissed">Nudge dismissed</string>
+    <string name="inbox_feedback_nudge_snoozed">Nudge snoozed for 24 hours</string>
+
+    <!-- Feature 3: Tab unread badges & preview density -->
+    <string name="inbox_unread_badge_overflow">99+</string>
+    <plurals name="inbox_tab_unread_cd">
+        <item quantity="one">%1$s, 1 unread conversation</item>
+        <item quantity="other">%1$s, %2$d unread conversations</item>
+    </plurals>
+    <string name="inbox_tab_unread_overflow_cd">%1$s, more than 99 unread conversations</string>
+    <string name="inbox_preview_density_compact">Compact (1 line)</string>
+    <string name="inbox_preview_density_balanced">Balanced (2 lines)</string>
+    <string name="inbox_preview_density_comfortable">Comfortable (3 lines)</string>
+
+    <!-- Feature 4: Group chat rename -->
+    <string name="inbox_menu_rename_group">Rename group</string>
+    <string name="inbox_group_rename_dialog_title">Rename group</string>
+    <string name="inbox_group_rename_dialog_subtitle">Stored privately on this device. Other participants won\'t see this name.</string>
+    <string name="inbox_group_rename_input_label">Group name</string>
+    <string name="inbox_group_rename_input_placeholder">Enter a group name</string>
+    <string name="inbox_group_rename_counter">%1$d / %2$d</string>
+    <string name="inbox_group_rename_save_cta">Save</string>
+    <string name="inbox_group_rename_clear_cta">Reset</string>
+    <string name="inbox_group_rename_cancel_cta">Cancel</string>
+    <string name="inbox_feedback_group_renamed">Group renamed to %1$s</string>
+    <string name="inbox_feedback_group_name_cleared">Group name reset to default</string>
+
+    <!-- Feature 5: Per-chat export -->
+    <string name="inbox_menu_export_conversation">Export conversation</string>
+    <string name="inbox_export_dialog_title">Export conversation</string>
+    <plurals name="inbox_export_dialog_subtitle">
+        <item quantity="one">Choose a format for 1 message. OTP codes are automatically redacted.</item>
+        <item quantity="other">Choose a format for %1$d messages. OTP codes are automatically redacted.</item>
+    </plurals>
+    <string name="inbox_export_format_txt_title">Plain text (TXT)</string>
+    <string name="inbox_export_format_txt_subtitle">Readable transcript with timestamps</string>
+    <string name="inbox_export_format_csv_title">Spreadsheet (CSV)</string>
+    <string name="inbox_export_format_csv_subtitle">Structured rows for spreadsheets</string>
+    <string name="inbox_export_format_json_title">JSON</string>
+    <string name="inbox_export_format_json_subtitle">Machine-readable message archive</string>
+    <string name="inbox_export_format_pdf_title">PDF document</string>
+    <string name="inbox_export_format_pdf_subtitle">Printable conversation transcript</string>
+    <string name="inbox_export_cancel_cta">Cancel</string>
+    <plurals name="inbox_export_success_feedback">
+        <item quantity="one">Exported 1 message as %2$s (OTP codes redacted)</item>
+        <item quantity="other">Exported %1$d messages as %2$s (OTP codes redacted)</item>
+    </plurals>
+    <string name="inbox_export_failed_feedback">Couldn\'t export conversation. Please try again.</string>
+    <string name="inbox_export_empty_feedback">No messages to export in this conversation.</string>
+</resources>

@@ -143,6 +143,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -226,6 +227,7 @@ enum class ActiveSheetMode {
     MESSAGE_ACTION_BAR,
     MESSAGE_ACTIONS,
     MESSAGE_DETAILS,
+    MESSAGE_REACTIONS,
     MOVE_AND_SET_RULE,
     WHY_IS_THIS_HERE,
     GROUP_PARTICIPANTS,
@@ -324,6 +326,10 @@ class ConversationActionBridge(
     val onCancelScheduledMessage: (String) -> Unit,
     val onSelectChatThemeColor: (ChatThemeColor) -> Unit,
     val onOpenSystemNotificationSettings: (() -> Unit)? = null,
+    val onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)? = null,
+    val onDismissUnansweredNudge: (() -> Unit)? = null,
+    val onSnoozeUnansweredNudge: (() -> Unit)? = null,
+    val onRenameGroup: ((String?) -> Unit)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -396,6 +402,9 @@ data class ConversationMoveUiState(
     val unreadMessageCount: Int = 0,
     val threadId: Long = -1L,
     val chatThemeColor: ChatThemeColor = ChatThemeColor.DEFAULT,
+    val showIphoneReactionsAsEmoji: Boolean = true,
+    val activeUnansweredNudge: UnansweredNudgeResult? = null,
+    val customGroupName: String? = null,
     val actionBridge: ConversationActionBridge? = null,
 ) {
     val activeSignature: String?
@@ -420,8 +429,13 @@ data class ConversationMoveUiState(
 
     val headerDisplayTitle: String
         get() =
-            if (isGroupMmsThread && groupParticipants.isNotEmpty()) {
-                formatGroupParticipantTitle(groupParticipants, groupTotalPeopleCount)
+            if (isGroupMmsThread) {
+                customGroupName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: if (groupParticipants.isNotEmpty()) {
+                        formatGroupParticipantTitle(groupParticipants, groupTotalPeopleCount)
+                    } else {
+                        contactDisplayName?.takeIf { it.isNotBlank() } ?: threadHeader.rawSender
+                    }
             } else {
                 contactDisplayName?.takeIf { it.isNotBlank() } ?: threadHeader.rawSender
             }
@@ -602,6 +616,7 @@ fun ConversationMoveRuleScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val resources = LocalResources.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val selectedItem = remember(state.messages, state.selectedMessageId) { state.selectedItem }
@@ -640,6 +655,13 @@ fun ConversationMoveRuleScreen(
     var remindMeTargetMessage by remember(state.threadHeader.rawSender) { mutableStateOf<EvaluatedSmsMessage?>(null) }
     var localDismissedPhishingBanner by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
     var showEmptySpamDialog by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var localReactionDetailMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var localDismissedNudgeMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var showGroupRenameDialog by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var localCustomGroupName by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
+    var hasLocalCustomGroupNameOverride by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var showExportFormatDialog by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
+    var pendingExportFormat by remember(state.threadHeader.rawSender) { mutableStateOf<ChatExportFormat?>(null) }
     var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var highlightJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
     var localThreadSearchOpen by remember(state.threadHeader.rawSender) { mutableStateOf(false) }
@@ -965,8 +987,74 @@ fun ConversationMoveRuleScreen(
     val handleDismissSheet: () -> Unit = {
         showLocalGroupParticipantsSheet = false
         showLocalMessageDetailsSheet = false
+        localReactionDetailMessageId = null
         onDismissSheet()
     }
+
+    val effectiveCustomGroupName =
+        if (hasLocalCustomGroupNameOverride) localCustomGroupName else state.customGroupName
+    val effectiveHeaderDisplayTitle =
+        if (state.isGroupMmsThread && !effectiveCustomGroupName.isNullOrBlank()) {
+            effectiveCustomGroupName.trim()
+        } else {
+            state.headerDisplayTitle
+        }
+    val effectiveUnansweredNudge =
+        state.activeUnansweredNudge?.takeUnless { it.latestMessageId == localDismissedNudgeMessageId }
+    val messageListState =
+        remember(
+            state.messages,
+            state.outboundMetaByMessageId,
+            state.mmsMetaByMessageId,
+            state.senderDisplayNamesByAddress,
+            state.showIphoneReactionsAsEmoji,
+            state.isGroupMmsThread,
+            state.firstUnreadMessageId,
+            state.unreadMessageCount,
+        ) {
+            buildConversationMessageEntries(state = state)
+        }
+    val exportEmptyFeedbackText = stringResource(R.string.inbox_export_empty_feedback)
+    val exportFailedFeedbackText = stringResource(R.string.inbox_export_failed_feedback)
+    val localExportDocumentLauncher =
+        rememberLauncherForActivityResult(CreateChatExportDocumentContract()) { targetUri ->
+            val format = pendingExportFormat
+            pendingExportFormat = null
+            if (targetUri == null || format == null) {
+                return@rememberLauncherForActivityResult
+            }
+            val exportMessages =
+                buildExportableChatMessages(
+                    messages = state.messages,
+                    outboundMetaByMessageId = state.outboundMetaByMessageId,
+                    senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                )
+            coroutineScope.launch {
+                val result =
+                    runCatching {
+                        PerChatExporter.exportToUri(
+                            context = context,
+                            uri = targetUri,
+                            conversationTitle = effectiveHeaderDisplayTitle,
+                            messages = exportMessages,
+                            format = format,
+                        )
+                    }
+                result
+                    .onSuccess { exportResult ->
+                        val feedback =
+                            resources.getQuantityString(
+                                R.plurals.inbox_export_success_feedback,
+                                exportResult.exportedMessageCount,
+                                exportResult.exportedMessageCount,
+                                exportResult.format.displayName,
+                            )
+                        reportActionFeedback(feedback)
+                    }.onFailure {
+                        reportActionFeedback(exportFailedFeedbackText)
+                    }
+            }
+        }
 
     val contactVcardErrorText = stringResource(R.string.inbox_attach_contact_vcard_error)
     val contactPermissionDeniedText = stringResource(R.string.inbox_attach_contact_permission_denied)
@@ -1521,7 +1609,7 @@ fun ConversationMoveRuleScreen(
                 else -> {
                     ConversationTopBar(
                         header = state.threadHeader,
-                        displayTitle = state.headerDisplayTitle,
+                        displayTitle = effectiveHeaderDisplayTitle,
                         displaySubtitle = state.headerDisplaySubtitle,
                         contactPhotoUri = state.contactPhotoUri,
                         isGroupMmsThread = state.isGroupMmsThread,
@@ -1534,6 +1622,7 @@ fun ConversationMoveRuleScreen(
                         onOpenThreadSearch = handleOpenThreadSearch,
                         onOpenThreadGallery = handleOpenThreadGallery,
                         onOpenGroupParticipants = handleOpenGroupParticipants,
+                        onRenameGroup = { showGroupRenameDialog = true },
                         onBackClick = onBackClick,
                         canSelectMessages = state.messages.isNotEmpty(),
                         onSelectMessages = handleEnterSelectionMode,
@@ -1557,7 +1646,12 @@ fun ConversationMoveRuleScreen(
                                     showRemindMeSheet = true
                                 },
                                 onRequestEmptySpam = { showEmptySpamDialog = true },
-                                onExportChat = onExportChat,
+                                onExportChat =
+                                    onExportChat ?: if (state.messages.isNotEmpty()) {
+                                        { showExportFormatDialog = true }
+                                    } else {
+                                        null
+                                    },
                             ),
                     )
                 }
@@ -1582,22 +1676,32 @@ fun ConversationMoveRuleScreen(
                 )
             }
 
-            val messageListState =
-                remember(
-                    state.messages,
-                    state.outboundMetaByMessageId,
-                    state.isGroupMmsThread,
-                    state.firstUnreadMessageId,
-                    state.unreadMessageCount,
-                ) {
-                    buildConversationMessageEntries(
-                        messages = state.messages,
-                        outboundMetaByMessageId = state.outboundMetaByMessageId,
-                        isGroupMmsThread = state.isGroupMmsThread,
-                        firstUnreadMessageId = state.firstUnreadMessageId,
-                        unreadMessageCount = state.unreadMessageCount,
-                    )
-                }
+            if (effectiveUnansweredNudge != null) {
+                val nudgeDismissedText = stringResource(R.string.inbox_feedback_nudge_dismissed)
+                val nudgeSnoozedText = stringResource(R.string.inbox_feedback_nudge_snoozed)
+                UnansweredNudgeBanner(
+                    nudge = effectiveUnansweredNudge,
+                    onDismiss = {
+                        val callback = state.actionBridge?.onDismissUnansweredNudge
+                        if (callback != null) {
+                            callback()
+                        } else {
+                            localDismissedNudgeMessageId = effectiveUnansweredNudge.latestMessageId
+                            reportActionFeedback(nudgeDismissedText)
+                        }
+                    },
+                    onSnooze = {
+                        val callback = state.actionBridge?.onSnoozeUnansweredNudge
+                        if (callback != null) {
+                            callback()
+                        } else {
+                            localDismissedNudgeMessageId = effectiveUnansweredNudge.latestMessageId
+                            reportActionFeedback(nudgeSnoozedText)
+                        }
+                    },
+                )
+            }
+
             val hasDatePill = !messageListState.usePerDaySeparators && state.dateLabel.isNotBlank()
             val headerCount = (if (hasDatePill) 1 else 0) + (if (hasPhishingBanner) 1 else 0)
             val listState = rememberLazyListState()
@@ -1852,6 +1956,9 @@ fun ConversationMoveRuleScreen(
                                     },
                                     onPhoneClick = handleDialPhone,
                                     onEmailClick = handleSendEmail,
+                                    onReactionClick = {
+                                        localReactionDetailMessageId = messageId
+                                    },
                                 )
                             }
                         }
@@ -2122,6 +2229,23 @@ fun ConversationMoveRuleScreen(
                 selectedItem = selectedItem,
                 showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
                 showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
+                reactionDetailRecords =
+                    localReactionDetailMessageId?.let { messageListState.reactionRecordsByMessageId[it] }
+                        ?: selectedItem?.sms?.messageId?.let { messageListState.reactionRecordsByMessageId[it] }
+                        ?: emptyList(),
+                showLocalReactionsSheet = localReactionDetailMessageId != null,
+                effectiveCustomGroupName = effectiveCustomGroupName,
+                onOpenRenameGroup = {
+                    handleDismissSheet()
+                    showGroupRenameDialog = true
+                },
+                onSendQuickReaction =
+                    state.actionBridge?.onSendQuickReaction?.let { callback ->
+                        { targetMsg, emoji ->
+                            handleDismissSheet()
+                            callback(targetMsg, emoji)
+                        }
+                    },
                 onDismissSheet = handleDismissSheet,
                 onOpenMessageDetails = handleOpenMessageDetails,
                 onOpenWhyIsThisHere = onOpenWhyIsThisHere,
@@ -2184,6 +2308,65 @@ fun ConversationMoveRuleScreen(
                 onDismiss = onDismissCustomFolderDialog,
             )
         }
+
+        if (showGroupRenameDialog && state.isGroupMmsThread) {
+            val fallbackTitle =
+                if (state.groupParticipants.isNotEmpty()) {
+                    formatGroupParticipantTitle(state.groupParticipants, state.groupTotalPeopleCount)
+                } else {
+                    state.threadHeader.rawSender
+                }
+            GroupRenameDialog(
+                currentName = effectiveCustomGroupName,
+                fallbackTitle = fallbackTitle,
+                onSave = { normalizedName ->
+                    showGroupRenameDialog = false
+                    val callback = state.actionBridge?.onRenameGroup
+                    if (callback != null) {
+                        hasLocalCustomGroupNameOverride = false
+                        callback(normalizedName)
+                    } else {
+                        hasLocalCustomGroupNameOverride = true
+                        localCustomGroupName = normalizedName
+                        val feedback =
+                            if (normalizedName != null) {
+                                resources.getString(R.string.inbox_feedback_group_renamed, normalizedName)
+                            } else {
+                                resources.getString(R.string.inbox_feedback_group_name_cleared)
+                            }
+                        reportActionFeedback(feedback)
+                    }
+                },
+                onDismiss = { showGroupRenameDialog = false },
+            )
+        }
+
+        if (showExportFormatDialog) {
+            ChatExportFormatDialog(
+                conversationTitle = effectiveHeaderDisplayTitle,
+                messageCount = state.messages.size,
+                onSelectFormat = { format ->
+                    showExportFormatDialog = false
+                    if (state.messages.isEmpty()) {
+                        reportActionFeedback(exportEmptyFeedbackText)
+                    } else {
+                        pendingExportFormat = format
+                        val suggestedName =
+                            buildSanitizedExportFilename(
+                                conversationTitle = effectiveHeaderDisplayTitle,
+                                format = format,
+                            )
+                        localExportDocumentLauncher.launch(
+                            CreateExportDocumentRequest(
+                                format = format,
+                                fileName = suggestedName,
+                            ),
+                        )
+                    }
+                },
+                onDismiss = { showExportFormatDialog = false },
+            )
+        }
     }
 }
 
@@ -2193,6 +2376,11 @@ private fun ConversationModalSheetOverlay(
     selectedItem: EvaluatedSmsMessage?,
     showLocalGroupParticipantsSheet: Boolean = false,
     showLocalMessageDetailsSheet: Boolean = false,
+    reactionDetailRecords: List<SmsReactionRecord> = emptyList(),
+    showLocalReactionsSheet: Boolean = false,
+    effectiveCustomGroupName: String? = null,
+    onOpenRenameGroup: (() -> Unit)? = null,
+    onSendQuickReaction: ((EvaluatedSmsMessage, String) -> Unit)? = null,
     onDismissSheet: () -> Unit,
     onOpenMessageDetails: () -> Unit = {},
     onOpenWhyIsThisHere: () -> Unit,
@@ -2218,6 +2406,7 @@ private fun ConversationModalSheetOverlay(
             activeSheetMode = state.activeSheetMode,
             showLocalGroupParticipantsSheet = showLocalGroupParticipantsSheet,
             showLocalMessageDetailsSheet = showLocalMessageDetailsSheet,
+            showLocalReactionsSheet = showLocalReactionsSheet,
             hasSelectedItem = selectedItem != null,
         ) ?: return
     val colors = MaterialTheme.colorScheme
@@ -2235,7 +2424,15 @@ private fun ConversationModalSheetOverlay(
                     participants = state.groupParticipants,
                     totalPeopleCount = state.groupTotalPeopleCount,
                     selectedSimLabel = state.selectedSimChipLabel,
+                    customGroupName = effectiveCustomGroupName,
+                    onRenameGroupClick = onOpenRenameGroup,
                     onMessageParticipant = onMessageParticipant,
+                )
+            }
+
+            ActiveSheetMode.MESSAGE_REACTIONS -> {
+                MessageReactionsDetailBottomSheetContent(
+                    reactions = reactionDetailRecords,
                 )
             }
 
@@ -2250,6 +2447,7 @@ private fun ConversationModalSheetOverlay(
                     detectedOtp = detectedOtp,
                     selectedCustomFolderName = state.selectedCustomFolderName,
                     showBlockAndReportActions = !state.isGroupMmsThread || groupSenderAddress != null,
+                    onQuickReactionClick = onSendQuickReaction?.let { callback -> { emoji -> callback(item, emoji) } },
                     onCopyOtp = { detectedOtp?.let(onCopyOtp) },
                     onCopyMessage = { onCopyMessage(item.sms.body) },
                     onMessageDetailsClick = onOpenMessageDetails,
@@ -2333,6 +2531,8 @@ private fun GroupParticipantsBottomSheetContent(
     participants: List<GroupParticipantUiModel>,
     totalPeopleCount: Int,
     selectedSimLabel: String,
+    customGroupName: String? = null,
+    onRenameGroupClick: (() -> Unit)? = null,
     onMessageParticipant: (GroupParticipantUiModel) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -2346,15 +2546,37 @@ private fun GroupParticipantsBottomSheetContent(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
     ) {
-        Text(
-            text = stringResource(R.string.inbox_group_participants_title),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
-            color = colors.onSurface,
-            modifier =
-                Modifier
-                    .semantics { heading() }
-                    .testTag("group_participants_sheet_title"),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text =
+                    customGroupName?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: stringResource(R.string.inbox_group_participants_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .semantics { heading() }
+                        .testTag("group_participants_sheet_title"),
+            )
+            if (onRenameGroupClick != null) {
+                TextButton(
+                    onClick = onRenameGroupClick,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("group_participants_rename_button"),
+                ) {
+                    Text(stringResource(R.string.inbox_menu_rename_group))
+                }
+            }
+        }
         Text(
             text = stringResource(R.string.inbox_group_participants_subtitle, count),
             style = MaterialTheme.typography.bodySmall,
@@ -2486,6 +2708,7 @@ private data class ConversationMessageEntry(
     val isFirstMessage: Boolean,
     val topGapDp: Int,
     val isFirstInGroup: Boolean,
+    val reactions: List<MessageReactionGroup> = emptyList(),
 )
 
 private sealed interface ConversationTimelineItem {
@@ -2515,16 +2738,20 @@ private sealed interface ConversationTimelineItem {
 private data class ConversationMessageListState(
     val usePerDaySeparators: Boolean,
     val timelineItems: List<ConversationTimelineItem>,
+    val reactionRecordsByMessageId: Map<String, List<SmsReactionRecord>> = emptyMap(),
 )
 
 private fun resolveEffectiveModalSheetMode(
     activeSheetMode: ActiveSheetMode,
     showLocalGroupParticipantsSheet: Boolean,
     showLocalMessageDetailsSheet: Boolean = false,
+    showLocalReactionsSheet: Boolean = false,
     hasSelectedItem: Boolean,
 ): ActiveSheetMode? {
     val candidate =
         when {
+            showLocalReactionsSheet && activeSheetMode != ActiveSheetMode.MESSAGE_REACTIONS ->
+                ActiveSheetMode.MESSAGE_REACTIONS
             showLocalMessageDetailsSheet && activeSheetMode != ActiveSheetMode.MESSAGE_DETAILS ->
                 ActiveSheetMode.MESSAGE_DETAILS
             showLocalGroupParticipantsSheet && activeSheetMode == ActiveSheetMode.NONE ->
@@ -2533,7 +2760,9 @@ private fun resolveEffectiveModalSheetMode(
         }
     return when {
         candidate == ActiveSheetMode.NONE || candidate == ActiveSheetMode.MESSAGE_ACTION_BAR -> null
-        candidate != ActiveSheetMode.GROUP_PARTICIPANTS && !hasSelectedItem -> null
+        candidate != ActiveSheetMode.GROUP_PARTICIPANTS &&
+            candidate != ActiveSheetMode.MESSAGE_REACTIONS &&
+            !hasSelectedItem -> null
         else -> candidate
     }
 }
@@ -2542,6 +2771,7 @@ private fun resolveModalSheetTestTag(sheetMode: ActiveSheetMode): String? =
     when (sheetMode) {
         ActiveSheetMode.MESSAGE_ACTIONS -> "message_actions_bottom_sheet"
         ActiveSheetMode.MESSAGE_DETAILS -> "message_details_bottom_sheet"
+        ActiveSheetMode.MESSAGE_REACTIONS -> "message_reactions_bottom_sheet"
         ActiveSheetMode.MOVE_AND_SET_RULE -> "move_message_bottom_sheet"
         ActiveSheetMode.WHY_IS_THIS_HERE -> "why_is_this_here_sheet"
         ActiveSheetMode.GROUP_PARTICIPANTS -> "group_participants_bottom_sheet"
@@ -2565,35 +2795,58 @@ private fun shouldInsertUnreadDividerForMessage(
     messageId: String,
 ): Boolean = !alreadyInserted && !firstUnreadMessageId.isNullOrBlank() && messageId == firstUnreadMessageId
 
-private fun buildConversationMessageEntries(
-    messages: List<EvaluatedSmsMessage>,
-    outboundMetaByMessageId: Map<String, OutboundMessageMeta>,
-    isGroupMmsThread: Boolean = false,
-    firstUnreadMessageId: String? = null,
-    unreadMessageCount: Int = 0,
-): ConversationMessageListState {
+private fun buildConversationMessageEntries(state: ConversationMoveUiState): ConversationMessageListState {
+    val folded =
+        foldSmsTapbackReactions(
+            messages = state.messages,
+            outboundMetaByMessageId = state.outboundMetaByMessageId,
+            mmsMetaByMessageId = state.mmsMetaByMessageId,
+            senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+            enabled = state.showIphoneReactionsAsEmoji,
+        )
+    val displayMessages = folded.visibleMessages
     val distinctDates =
-        messages
+        displayMessages
             .mapNotNull {
                 it.sms.timestampEpochMs
                     .takeIf { ts -> ts > 0L }
                     ?.toLocalDateOrNull()
             }.distinct()
     val usePerDaySeparators = distinctDates.size > 1
+    val timelineItems =
+        buildConversationTimelineItems(
+            state = state,
+            displayMessages = displayMessages,
+            foldedReactions = folded.reactionsByMessageId,
+            usePerDaySeparators = usePerDaySeparators,
+            initialCapacity = displayMessages.size + distinctDates.size + 1,
+        )
+    return ConversationMessageListState(
+        usePerDaySeparators = usePerDaySeparators,
+        timelineItems = timelineItems,
+        reactionRecordsByMessageId = folded.reactionRecordsByMessageId,
+    )
+}
 
+private fun buildConversationTimelineItems(
+    state: ConversationMoveUiState,
+    displayMessages: List<EvaluatedSmsMessage>,
+    foldedReactions: Map<String, List<MessageReactionGroup>>,
+    usePerDaySeparators: Boolean,
+    initialCapacity: Int,
+): List<ConversationTimelineItem> {
     var previousDate: LocalDate? = null
     var previousWasOutbound: Boolean? = null
     var previousIncomingSenderKey: String? = null
     var insertedUnreadDivider = false
-
-    val timelineItems = ArrayList<ConversationTimelineItem>(messages.size + distinctDates.size + 1)
-    messages.forEachIndexed { index, item ->
-        val outboundMeta = outboundMetaByMessageId[item.sms.messageId]
+    val timelineItems = ArrayList<ConversationTimelineItem>(initialCapacity)
+    displayMessages.forEachIndexed { index, item ->
+        val outboundMeta = state.outboundMetaByMessageId[item.sms.messageId]
         val isOutbound = outboundMeta != null
         val currentSenderKey =
-            if (!isOutbound && isGroupMmsThread) ActiveSimProvider.normalizePhoneKey(item.sms.sender) else null
+            if (!isOutbound && state.isGroupMmsThread) ActiveSimProvider.normalizePhoneKey(item.sms.sender) else null
         val incomingSenderChanged =
-            isIncomingSenderChanged(isGroupMmsThread, isOutbound, previousWasOutbound, currentSenderKey, previousIncomingSenderKey)
+            isIncomingSenderChanged(state.isGroupMmsThread, isOutbound, previousWasOutbound, currentSenderKey, previousIncomingSenderKey)
         val currentDate =
             item.sms.timestampEpochMs
                 .takeIf { it > 0L }
@@ -2604,10 +2857,10 @@ private fun buildConversationMessageEntries(
             timelineItems += ConversationTimelineItem.DayHeader(currentDate.toString(), dateSeparatorLabel, isFirst = index == 0)
         }
         val shouldInsertUnreadDivider =
-            shouldInsertUnreadDividerForMessage(insertedUnreadDivider, firstUnreadMessageId, item.sms.messageId)
+            shouldInsertUnreadDividerForMessage(insertedUnreadDivider, state.firstUnreadMessageId, item.sms.messageId)
         if (shouldInsertUnreadDivider) {
             insertedUnreadDivider = true
-            timelineItems += ConversationTimelineItem.UnreadDivider(unreadCount = unreadMessageCount)
+            timelineItems += ConversationTimelineItem.UnreadDivider(unreadCount = state.unreadMessageCount)
         }
         val topGapDp = resolveMessageTopGapDp(index, isNewDay, previousWasOutbound, isOutbound, incomingSenderChanged)
         val isFirstInGroup =
@@ -2617,14 +2870,18 @@ private fun buildConversationMessageEntries(
         previousIncomingSenderKey = if (isOutbound) null else currentSenderKey
         timelineItems +=
             ConversationTimelineItem.MessageItem(
-                ConversationMessageEntry(item, outboundMeta, dateSeparatorLabel, index == 0, topGapDp, isFirstInGroup),
+                ConversationMessageEntry(
+                    item = item,
+                    outboundMeta = outboundMeta,
+                    dateSeparatorLabel = dateSeparatorLabel,
+                    isFirstMessage = index == 0,
+                    topGapDp = topGapDp,
+                    isFirstInGroup = isFirstInGroup,
+                    reactions = foldedReactions[item.sms.messageId].orEmpty(),
+                ),
             )
     }
-
-    return ConversationMessageListState(
-        usePerDaySeparators = usePerDaySeparators,
-        timelineItems = timelineItems,
-    )
+    return timelineItems
 }
 
 @Composable
@@ -2872,6 +3129,7 @@ private fun ConversationTopBar(
     onOpenThreadSearch: () -> Unit = {},
     onOpenThreadGallery: () -> Unit = {},
     onOpenGroupParticipants: () -> Unit = {},
+    onRenameGroup: () -> Unit = {},
     onBackClick: () -> Unit,
     canSelectMessages: Boolean = false,
     onSelectMessages: () -> Unit = {},
@@ -3027,6 +3285,25 @@ private fun ConversationTopBar(
                             expanded = overflowExpanded,
                             onDismissRequest = { overflowExpanded = false },
                         ) {
+                            if (isGroupMmsThread) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.inbox_menu_rename_group)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Edit,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        onRenameGroup()
+                                    },
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("conversation_menu_rename_group"),
+                                )
+                            }
                             if (canOpenOrAddContact) {
                                 DropdownMenuItem(
                                     text = { Text(contactActionLabel) },
@@ -3399,6 +3676,8 @@ private fun IncomingSmsBubble(
     onUrlClick: (String) -> Unit = {},
     onPhoneClick: (String) -> Unit = {},
     onEmailClick: (String) -> Unit = {},
+    reactions: List<MessageReactionGroup> = emptyList(),
+    onReactionClick: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
@@ -3546,6 +3825,12 @@ private fun IncomingSmsBubble(
                 )
             }
         }
+        BubbleReactionsSection(
+            messageId = item.sms.messageId,
+            reactions = reactions,
+            alignEnd = false,
+            onReactionClick = onReactionClick,
+        )
     }
 }
 
@@ -3571,6 +3856,8 @@ private fun OutboundSmsBubble(
     onUrlClick: (String) -> Unit = {},
     onPhoneClick: (String) -> Unit = {},
     onEmailClick: (String) -> Unit = {},
+    reactions: List<MessageReactionGroup> = emptyList(),
+    onReactionClick: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val outboundColors = LocalPrivateSmsExtendedColors.current.prominentContainer
@@ -3693,6 +3980,12 @@ private fun OutboundSmsBubble(
             }
         }
     }
+    BubbleReactionsSection(
+        messageId = item.sms.messageId,
+        reactions = reactions,
+        alignEnd = true,
+        onReactionClick = onReactionClick,
+    )
 }
 
 @Composable
@@ -4358,6 +4651,7 @@ private fun ConversationMessageListItem(
     onUrlClick: (String) -> Unit = {},
     onPhoneClick: (String) -> Unit = {},
     onEmailClick: (String) -> Unit = {},
+    onReactionClick: () -> Unit = {},
 ) {
     val messageId = entry.item.sms.messageId
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -4388,6 +4682,8 @@ private fun ConversationMessageListItem(
                 onUrlClick = onUrlClick,
                 onPhoneClick = onPhoneClick,
                 onEmailClick = onEmailClick,
+                reactions = entry.reactions,
+                onReactionClick = onReactionClick,
             )
         } else {
             IncomingSmsBubble(
@@ -4414,6 +4710,8 @@ private fun ConversationMessageListItem(
                 onUrlClick = onUrlClick,
                 onPhoneClick = onPhoneClick,
                 onEmailClick = onEmailClick,
+                reactions = entry.reactions,
+                onReactionClick = onReactionClick,
             )
         }
     }
@@ -5206,6 +5504,7 @@ fun MessageActionsBottomSheetContent(
     showBlockAndReportActions: Boolean = true,
     onMessageDetailsClick: (() -> Unit)? = null,
     onRemindMeClick: (() -> Unit)? = null,
+    onQuickReactionClick: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -5247,6 +5546,13 @@ fun MessageActionsBottomSheetContent(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+
+        if (onQuickReactionClick != null) {
+            QuickReactionBar(
+                onSelectEmoji = onQuickReactionClick,
+                modifier = Modifier.padding(bottom = 12.dp),
+            )
+        }
 
         Row(
             modifier =
@@ -5522,7 +5828,7 @@ private fun ConversationTopBarTriageMenuItems(
     }
     triageActions.onExportChat?.let { onExportChat ->
         DropdownMenuItem(
-            text = { Text(stringResource(R.string.inbox_menu_export_chat)) },
+            text = { Text(stringResource(R.string.inbox_menu_export_conversation)) },
             leadingIcon = { Icon(imageVector = Icons.Outlined.Download, contentDescription = null) },
             onClick = {
                 onDismissMenu()

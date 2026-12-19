@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
@@ -134,6 +135,7 @@ fun AllMessagesScreen(
     messageSubIdBySmsId: Map<String, Int> = emptyMap(),
     selectedSimSubscriptionId: Int? = null,
     onSelectSimFilter: ((Int?) -> Unit)? = null,
+    previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
 ) {
     val context = LocalContext.current
     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
@@ -333,6 +335,7 @@ fun AllMessagesScreen(
                         isSelected = isSelected,
                         simLabel = simSlot?.chipLabel,
                         simBadgeColors = simColors,
+                        previewMaxLines = previewDensity.maxLines,
                         onToggleSelection = { selected ->
                             selectedSmsIds = if (selected) selectedSmsIds + sms.smsId else selectedSmsIds - sms.smsId
                         },
@@ -414,6 +417,7 @@ private fun AllMessagesListCard(
     onClick: () -> Unit,
     simLabel: String? = null,
     simBadgeColors: SimBadgeColors? = null,
+    previewMaxLines: Int = InboxPreviewDensity.DEFAULT.maxLines,
 ) {
     val displayTitle = resolvedName ?: sms.senderAddress
     val showAddressCaption =
@@ -540,6 +544,9 @@ private fun AllMessagesListCard(
                 text = redactedBody,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = previewMaxLines,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag("all_messages_body_${sms.smsId}"),
             )
         }
     }
