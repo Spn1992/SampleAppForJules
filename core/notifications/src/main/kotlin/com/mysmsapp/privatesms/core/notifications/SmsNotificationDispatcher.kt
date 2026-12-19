@@ -414,7 +414,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 DatabaseDataErasureNotifier.unregisterListener(listener)
             } else {
                 runCatching { dispatcher.cancelAllActiveNotifications() }
-                NotificationsDataErasureCleaner.wipeNotificationState(dispatcher.context)
+                wipeNotificationState(dispatcher.context)
             }
         }
         erasureListener = listener
@@ -2016,6 +2016,25 @@ class AndroidSmsNotificationDispatcher private constructor(
                 ScheduleNotificationHelper.CHANNEL_BILLS,
                 ScheduleNotificationHelper.CHANNEL_SCHEDULED_MESSAGES,
             )
+
+        private fun wipeNotificationState(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            runCatching { manager?.cancelAll() }
+            PerThreadNotificationChannelManager.deleteAllPerThreadChannels(context)
+            runCatching {
+                val prefs =
+                    context.getSharedPreferences(
+                        NotificationActionContract.SECURITY_PREFS_NAME,
+                        Context.MODE_PRIVATE,
+                    )
+                if (prefs.contains(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)) {
+                    prefs
+                        .edit()
+                        .remove(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+                        .commit()
+                }
+            }
+        }
     }
 }
 

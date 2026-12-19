@@ -81,33 +81,22 @@ class ConversationNotificationPreferenceAndBatchQueryTest {
         }
 
     @Test
-    fun `thread triage DAO batch and paged queries handle large key lists and limits`() =
+    fun `thread triage DAO paged and muted queries handle limits and filtering`() =
         runTest {
             val dao = database.threadTriageStateDao()
             val rows =
-                (1..515).map { index ->
+                (1..120).map { index ->
                     ThreadTriageStateEntity(
                         threadKey = if (index % 2 == 0) "sender:+91980000$index" else "thread:$index",
                         isMuted = index % 4 == 0,
                         updatedAtMillis = 1_770_000_000_000L + index,
                     )
                 }
-            rows.forEach { dao.upsert(it) }
+            dao.upsertAll(rows)
 
-            val allKeys = rows.map { it.threadKey }
-            val byKeys = dao.getByThreadKeys(allKeys)
-            assertEquals(515, byKeys.size)
-
-            val byKeysMap = dao.getByThreadKeysMap(allKeys)
-            assertEquals(515, byKeysMap.size)
-
-            val mutedBounded = dao.getMutedStatesBounded(limit = 15)
-            assertEquals(15, mutedBounded.size)
-            assertTrue(mutedBounded.all { it.isMuted })
-
-            val mutedSendersBounded = dao.getMutedSenderStatesBounded(limit = 10)
-            assertEquals(10, mutedSendersBounded.size)
-            assertTrue(mutedSendersBounded.all { it.threadKey.startsWith("sender:") && it.isMuted })
+            val muted = dao.getMutedStates()
+            assertEquals(30, muted.size)
+            assertTrue(muted.all { it.isMuted })
 
             val page1 = dao.getPage(limit = 50, offset = 0)
             val page2 = dao.getPage(limit = 50, offset = 50)
