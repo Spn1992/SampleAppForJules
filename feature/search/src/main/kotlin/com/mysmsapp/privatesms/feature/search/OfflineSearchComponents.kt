@@ -321,9 +321,10 @@ private fun formatCustomDateSummary(
     startMillis: Long?,
     endMillis: Long?,
 ): String {
+    val locale = LocalLocale.current.platformLocale
     val (normalizedStart, normalizedEnd) = normalizeDateBounds(startMillis, endMillis)
-    val startText = normalizedStart?.let(::formatIsoDate)
-    val endText = normalizedEnd?.let(::formatIsoDate)
+    val startText = normalizedStart?.let { formatLocalizedDate(it, locale = locale) }
+    val endText = normalizedEnd?.let { formatLocalizedDate(it, locale = locale) }
     return when {
         startText != null && endText != null ->
             stringResource(R.string.offline_search_custom_date_summary_range, startText, endText)

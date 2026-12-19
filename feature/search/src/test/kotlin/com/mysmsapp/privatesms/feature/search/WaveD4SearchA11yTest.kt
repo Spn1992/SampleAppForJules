@@ -9,7 +9,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextInput
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Rule
 import org.junit.Test
@@ -54,7 +53,7 @@ class WaveD4SearchA11yTest {
     }
 
     @Test
-    fun filterSheet_exposesErrorSemanticsAndPoliteLiveRegionsForInvalidDateAndContactsGuidance() {
+    fun filterSheet_exposesPoliteLiveRegionForContactsGuidanceAndDatePickerDialogControls() {
         composeRule.setContent {
             MySmsTheme {
                 OfflineSearchTab(
@@ -64,6 +63,7 @@ class WaveD4SearchA11yTest {
                     onOpenConversation = {},
                     isDualSimAvailable = true,
                     isContactsPermissionGranted = false,
+                    onRequestContactsPermission = {},
                     onSetSenderTypeFilter = {},
                     onSetDateRange = {},
                     onSetCustomDateRange = { _, _ -> },
@@ -79,21 +79,20 @@ class WaveD4SearchA11yTest {
             .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-
         composeRule
-            .onNodeWithTag("search_custom_date_start_input")
-            .performScrollTo()
-            .performTextInput("not-a-date")
-        composeRule.onNodeWithTag("search_custom_date_apply").performScrollTo().performClick()
-        composeRule.waitForIdle()
-
-        val hasError = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
-        composeRule.onNodeWithTag("search_custom_date_start_input").performScrollTo().assert(hasError)
-        composeRule.onNodeWithTag("search_custom_date_end_input").performScrollTo().assert(hasError)
-        composeRule
-            .onNodeWithTag("search_custom_date_error", useUnmergedTree = true)
+            .onNodeWithTag("search_sender_type_grant_contacts_button")
             .performScrollTo()
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+
+        composeRule
+            .onNodeWithTag("search_custom_date_start_button")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("search_custom_date_picker_cancel").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("search_custom_date_picker_dialog").assertDoesNotExist()
     }
 }
