@@ -272,7 +272,7 @@ class WaveAu4ComposeFixesTest {
         composeRule
             .onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER)
             .assertIsDisplayed()
-            .assertTextContains("UCS-2", substring = true)
+            .assertTextContains("Unicode", substring = true)
         composeRule
             .onNodeWithTag(ComposeTestTags.SEGMENT_REMAINING_COUNTER)
             .assertIsDisplayed()
@@ -303,7 +303,7 @@ class WaveAu4ComposeFixesTest {
         composeRule
             .onNodeWithTag(ComposeTestTags.SEGMENT_COUNTER)
             .assertIsDisplayed()
-            .assertTextContains("GSM-7", substring = true)
+            .assertTextContains("Standard", substring = true)
         composeRule
             .onNodeWithTag(ComposeTestTags.SEGMENT_REMAINING_COUNTER)
             .assertIsDisplayed()

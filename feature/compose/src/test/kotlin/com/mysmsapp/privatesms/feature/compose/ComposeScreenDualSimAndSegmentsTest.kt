@@ -205,8 +205,8 @@ class ComposeScreenDualSimAndSegmentsTest {
         }
         composeRule.waitForIdle()
 
-        // 75-char Hindi string displays 2 SMS segments (UCS-2) instead of 1
-        composeRule.onNodeWithText("75 chars · 2 SMS (UCS-2)").assertIsDisplayed()
+        // 75-char Hindi string displays 2 SMS segments (Unicode) instead of 1
+        composeRule.onNodeWithText("75 chars · 2 SMS (Unicode)").assertIsDisplayed()
 
         // Verify SIM selector chip exposes at least 48.dp x 48.dp touch bounds
         val simChipBounds =

@@ -241,7 +241,7 @@ private fun ComposeStatusCounter(uiState: ComposeUiState) {
         when {
             effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
             uiState.isMmsMode -> stringResource(R.string.compose_group_mms_label)
-            else -> segmentMetrics?.formatSummary().orEmpty()
+            else -> segmentMetrics?.formatUserSummary().orEmpty()
         }
     val warningLevel = segmentMetrics?.let(::resolveSmsSegmentWarningLevel) ?: SmsSegmentWarningLevel.NONE
     val (counterColor, counterFontWeight) =
