@@ -1,7 +1,8 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
-import android.content.SharedPreferences
+import android.os.Build
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
@@ -25,12 +26,12 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.json.JSONArray
-import org.json.JSONException
-import org.json.JSONObject
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Singleton
 
 const val MANUAL_CASH_ID_PREFIX: String = "cash_"
@@ -256,32 +257,35 @@ class InMemoryPassbookLocalMetadataStore(
 }
 
 /**
- * SharedPreferences-backed JSON persistence for manual cash expenses and per-transaction notes/tags.
+ * Encrypted Room-backed persistence for manual cash expenses, per-transaction personal notes/tags,
+ * and hidden Passbook account IDs stored inside SQLCipher (`app_metadata`).
  *
- * Scoped inside `feature/finance` so no `:core:database` schema migration is required, while
- * registering with [DatabaseDataErasureNotifier] so full data erasure clears all local metadata.
+ * Performs a one-time idempotent migration from legacy plaintext `passbook_local_metadata`
+ * SharedPreferences into encrypted `app_metadata` rows and deletes both the `.xml` and `.xml.bak`
+ * legacy files only after encrypted persistence succeeds.
  */
-class SharedPreferencesPassbookLocalMetadataStore(
+class RoomPassbookLocalMetadataStore(
     context: Context,
-    prefsName: String = DEFAULT_PREFS_NAME,
+    private val appMetadataDao: AppMetadataDao,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMillis: () -> Long = System::currentTimeMillis,
-    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val legacyPrefsName: String = LEGACY_PREFS_NAME,
 ) : PassbookLocalMetadataStore {
-    private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    private val appContext: Context = context.applicationContext
     private val lock = Any()
     private val persistScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val persistMutex = Mutex()
+    private val migrationCompleted = AtomicBoolean(false)
+    private var hasLocalMutation: Boolean = false
     private var lastPersistJob: Job? = null
 
-    private val _manualCashExpenses = MutableStateFlow(loadManualExpenses(prefs))
+    private val _manualCashExpenses = MutableStateFlow<List<ManualCashExpense>>(emptyList())
     override val manualCashExpenses: StateFlow<List<ManualCashExpense>> = _manualCashExpenses.asStateFlow()
 
-    private val _annotations =
-        MutableStateFlow(seedAnnotations(_manualCashExpenses.value, loadAnnotations(prefs)))
+    private val _annotations = MutableStateFlow<Map<String, TransactionAnnotation>>(emptyMap())
     override val annotations: StateFlow<Map<String, TransactionAnnotation>> = _annotations.asStateFlow()
 
-    private val _hiddenAccountIds = MutableStateFlow(loadHiddenAccountIds(prefs))
+    private val _hiddenAccountIds = MutableStateFlow<Set<String>>(emptySet())
     override val hiddenAccountIds: StateFlow<Set<String>> = _hiddenAccountIds.asStateFlow()
 
     private val erasureListener: () -> Unit = {
@@ -290,6 +294,17 @@ class SharedPreferencesPassbookLocalMetadataStore(
 
     init {
         DatabaseDataErasureNotifier.registerListener(erasureListener)
+        val initialJob =
+            persistScope.launch {
+                runCatching {
+                    persistMutex.withLock {
+                        migrateAndHydrateLocked()
+                    }
+                }
+            }
+        synchronized(lock) {
+            lastPersistJob = initialJob
+        }
     }
 
     internal suspend fun awaitPendingWrites() {
@@ -297,9 +312,23 @@ class SharedPreferencesPassbookLocalMetadataStore(
         job?.join()
     }
 
+    /**
+     * One-time idempotent migration from legacy plaintext SharedPreferences into encrypted Room
+     * (`app_metadata`), followed by deletion of the legacy `.xml` and `.xml.bak` files.
+     * Safe to invoke directly in tests.
+     */
+    suspend fun migrateLegacySharedPreferencesIfNeeded() {
+        withContext(ioDispatcher) {
+            persistMutex.withLock {
+                migrateAndHydrateLocked()
+            }
+        }
+    }
+
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
         synchronized(lock) {
+            hasLocalMutation = true
             val nextExpenses =
                 (_manualCashExpenses.value.filterNot { it.id == sanitized.id } + sanitized)
                     .sortedByDescending { it.occurredAtEpochMillis }
@@ -327,6 +356,7 @@ class SharedPreferencesPassbookLocalMetadataStore(
     override fun deleteManualCashExpense(expenseId: String) {
         if (expenseId.isBlank()) return
         synchronized(lock) {
+            hasLocalMutation = true
             val nextExpenses = _manualCashExpenses.value.filterNot { it.id == expenseId }
             val nextAnnotations = _annotations.value - expenseId
             _manualCashExpenses.value = nextExpenses
@@ -345,6 +375,7 @@ class SharedPreferencesPassbookLocalMetadataStore(
         val normalizedTags = normalizeTagList(tags)
         val now = clockMillis()
         synchronized(lock) {
+            hasLocalMutation = true
             val nextAnnotations =
                 if (normalizedNote.isEmpty() && normalizedTags.isEmpty()) {
                     _annotations.value - transactionId
@@ -391,6 +422,7 @@ class SharedPreferencesPassbookLocalMetadataStore(
         synchronized(lock) {
             val nextHidden = if (hidden) _hiddenAccountIds.value + trimmed else _hiddenAccountIds.value - trimmed
             if (nextHidden == _hiddenAccountIds.value) return
+            hasLocalMutation = true
             _hiddenAccountIds.value = nextHidden
             schedulePersist(_manualCashExpenses.value, _annotations.value, nextHidden)
         }
@@ -399,6 +431,7 @@ class SharedPreferencesPassbookLocalMetadataStore(
     override fun restoreAllHiddenAccounts() {
         synchronized(lock) {
             if (_hiddenAccountIds.value.isEmpty()) return
+            hasLocalMutation = true
             _hiddenAccountIds.value = emptySet()
             schedulePersist(_manualCashExpenses.value, _annotations.value, emptySet())
         }
@@ -406,6 +439,7 @@ class SharedPreferencesPassbookLocalMetadataStore(
 
     override fun clearAll() {
         synchronized(lock) {
+            hasLocalMutation = true
             _manualCashExpenses.value = emptyList()
             _annotations.value = emptyMap()
             _hiddenAccountIds.value = emptySet()
@@ -414,9 +448,42 @@ class SharedPreferencesPassbookLocalMetadataStore(
                 persistScope.launch {
                     previousJob?.join()
                     persistMutex.withLock {
-                        prefs.edit().clear().apply()
+                        runCatching {
+                            appMetadataDao.deleteByKey(METADATA_KEY_MANUAL_EXPENSES)
+                            appMetadataDao.deleteByKey(METADATA_KEY_ANNOTATIONS)
+                            appMetadataDao.deleteByKey(METADATA_KEY_HIDDEN_ACCOUNTS)
+                        }
                     }
                 }
+        }
+    }
+
+    private suspend fun migrateAndHydrateLocked() {
+        val prefsFile = resolveSharedPrefsFile(appContext, legacyPrefsName)
+        val backupFile = File("${prefsFile.absolutePath}.bak")
+        val shouldInspect = prefsFile.exists() || backupFile.exists() || isRobolectricRuntime()
+        if (shouldInspect && migrationCompleted.compareAndSet(false, true)) {
+            val migrationResult =
+                runCatching {
+                    PassbookLocalMetadataCodec.migrateLegacyIfPresent(
+                        appContext = appContext,
+                        legacyPrefsName = legacyPrefsName,
+                        appMetadataDao = appMetadataDao,
+                        nowMillis = clockMillis(),
+                    )
+                }
+            if (migrationResult.isFailure) {
+                migrationCompleted.set(false)
+                throw migrationResult.exceptionOrNull()!!
+            }
+        }
+        val persisted = PassbookLocalMetadataCodec.readSnapshot(appMetadataDao)
+        synchronized(lock) {
+            if (!hasLocalMutation) {
+                _manualCashExpenses.value = persisted.expenses
+                _annotations.value = seedAnnotations(persisted.expenses, persisted.annotations)
+                _hiddenAccountIds.value = persisted.hiddenAccountIds
+            }
         }
     }
 
@@ -430,162 +497,63 @@ class SharedPreferencesPassbookLocalMetadataStore(
             persistScope.launch {
                 previousJob?.join()
                 persistMutex.withLock {
-                    prefs
-                        .edit()
-                        .putString(KEY_MANUAL_EXPENSES, encodeManualExpenses(expenses))
-                        .putString(KEY_ANNOTATIONS, encodeAnnotations(annotations))
-                        .putString(KEY_HIDDEN_ACCOUNTS, encodeHiddenAccountIds(hiddenAccounts))
-                        .apply()
+                    PassbookLocalMetadataCodec.writeSnapshot(
+                        appMetadataDao = appMetadataDao,
+                        expenses = expenses,
+                        annotations = annotations,
+                        hiddenAccounts = hiddenAccounts,
+                        nowMillis = clockMillis(),
+                    )
                 }
             }
     }
 
     companion object {
-        const val DEFAULT_PREFS_NAME: String = "passbook_local_metadata"
-        private const val KEY_MANUAL_EXPENSES = "manual_cash_expenses_json"
-        private const val KEY_ANNOTATIONS = "transaction_annotations_json"
-        private const val KEY_HIDDEN_ACCOUNTS = "hidden_account_ids_json"
+        const val LEGACY_PREFS_NAME: String = "passbook_local_metadata"
+        internal const val LEGACY_KEY_MANUAL_EXPENSES: String = "manual_cash_expenses_json"
+        internal const val LEGACY_KEY_ANNOTATIONS: String = "transaction_annotations_json"
+        internal const val LEGACY_KEY_HIDDEN_ACCOUNTS: String = "hidden_account_ids_json"
 
-        private fun encodeManualExpenses(expenses: List<ManualCashExpense>): String {
-            val array = JSONArray()
-            expenses.forEach { item ->
-                val obj =
-                    JSONObject()
-                        .put("id", item.id)
-                        .put("merchantName", item.merchantName)
-                        .put("amountPaise", item.amountPaise)
-                        .put("category", item.category?.name.orEmpty())
-                        .put("occurredAtEpochMillis", item.occurredAtEpochMillis)
-                        .put("note", item.note)
-                        .put("tags", JSONArray(item.tags))
-                        .put("updatedAtEpochMillis", item.updatedAtEpochMillis)
-                        .put("state", item.state.name)
-                array.put(obj)
-            }
-            return array.toString()
-        }
+        internal const val METADATA_KEY_MANUAL_EXPENSES: String = "passbook_local_manual_cash_expenses_json"
+        internal const val METADATA_KEY_ANNOTATIONS: String = "passbook_local_transaction_annotations_json"
+        internal const val METADATA_KEY_HIDDEN_ACCOUNTS: String = "passbook_local_hidden_account_ids_json"
 
-        private fun loadManualExpenses(prefs: SharedPreferences): List<ManualCashExpense> {
-            val raw = prefs.getString(KEY_MANUAL_EXPENSES, null).orEmpty()
-            if (raw.isBlank()) return emptyList()
-            return try {
-                val array = JSONArray(raw)
-                buildList {
-                    for (i in 0 until array.length()) {
-                        val obj = array.optJSONObject(i) ?: continue
-                        val id = obj.optString("id").trim()
-                        val merchant = obj.optString("merchantName").trim()
-                        val amount = obj.optLong("amountPaise", 0L)
-                        val occurredAt = obj.optLong("occurredAtEpochMillis", 0L)
-                        val hasRequiredText = id.isNotEmpty() && merchant.isNotEmpty()
-                        if (!hasRequiredText || amount <= 0L || occurredAt <= 0L) continue
-                        val category =
-                            PassbookExpenseCategory.fromPersistedNameOrNull(obj.optString("category"))
-                        val note = obj.optString("note").trim()
-                        val tags = decodeStringArray(obj.optJSONArray("tags"))
-                        val updatedAt = obj.optLong("updatedAtEpochMillis", occurredAt)
-                        val state = parseManualTransactionState(obj.optString("state"))
-                        add(
-                            ManualCashExpense(
-                                id = id,
-                                merchantName = merchant,
-                                amountPaise = amount,
-                                category = category,
-                                occurredAtEpochMillis = occurredAt,
-                                note = note,
-                                tags = tags,
-                                updatedAtEpochMillis = updatedAt,
-                                state = state,
-                            ),
-                        )
-                    }
-                }.sortedByDescending { it.occurredAtEpochMillis }
-            } catch (_: JSONException) {
-                emptyList()
+        private fun isRobolectricRuntime(): Boolean = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
+
+        internal fun resolveSharedPrefsFile(
+            context: Context,
+            prefsName: String,
+        ): File {
+            val dataDir = context.applicationInfo?.dataDir
+            return if (!dataDir.isNullOrBlank()) {
+                File(File(dataDir, "shared_prefs"), "$prefsName.xml")
+            } else {
+                File(File(context.filesDir.parentFile, "shared_prefs"), "$prefsName.xml")
             }
         }
 
-        private fun parseManualTransactionState(raw: String?): FinancialTransactionState {
-            val trimmed = raw?.trim().orEmpty()
-            if (trimmed.isEmpty()) return FinancialTransactionState.POSTED_EXPENSE
-            return FinancialTransactionState.entries.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
-                ?: FinancialTransactionState.POSTED_EXPENSE
-        }
-
-        private fun encodeHiddenAccountIds(accountIds: Set<String>): String {
-            val array = JSONArray()
-            accountIds.sorted().forEach { id ->
-                if (id.isNotBlank()) array.put(id)
+        internal fun deleteLegacySharedPreferencesFile(
+            context: Context,
+            prefsName: String,
+        ) {
+            runCatching {
+                context
+                    .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                    .edit()
+                    .clear()
+                    .commit()
             }
-            return array.toString()
-        }
-
-        private fun loadHiddenAccountIds(prefs: SharedPreferences): Set<String> {
-            val raw = prefs.getString(KEY_HIDDEN_ACCOUNTS, null).orEmpty()
-            if (raw.isBlank()) return emptySet()
-            return try {
-                val array = JSONArray(raw)
-                val result = LinkedHashSet<String>(array.length())
-                for (i in 0 until array.length()) {
-                    val id = array.optString(i).trim()
-                    if (id.isNotEmpty()) result.add(id)
-                }
-                result
-            } catch (_: JSONException) {
-                emptySet()
+            runCatching {
+                context.deleteSharedPreferences(prefsName)
             }
-        }
-
-        private fun encodeAnnotations(annotations: Map<String, TransactionAnnotation>): String {
-            val array = JSONArray()
-            annotations.values.forEach { item ->
-                if (item.isEmpty) return@forEach
-                val obj =
-                    JSONObject()
-                        .put("transactionId", item.transactionId)
-                        .put("note", item.note)
-                        .put("tags", JSONArray(item.tags))
-                        .put("updatedAtEpochMillis", item.updatedAtEpochMillis)
-                array.put(obj)
+            val xmlFile = resolveSharedPrefsFile(context, prefsName)
+            if (xmlFile.exists()) {
+                runCatching { xmlFile.delete() }
             }
-            return array.toString()
-        }
-
-        private fun loadAnnotations(prefs: SharedPreferences): Map<String, TransactionAnnotation> {
-            val raw = prefs.getString(KEY_ANNOTATIONS, null).orEmpty()
-            if (raw.isBlank()) return emptyMap()
-            return try {
-                val array = JSONArray(raw)
-                val result = LinkedHashMap<String, TransactionAnnotation>(array.length())
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    val txnId = obj.optString("transactionId").trim()
-                    if (txnId.isEmpty()) continue
-                    val note = obj.optString("note").trim()
-                    val tags = decodeStringArray(obj.optJSONArray("tags"))
-                    if (note.isEmpty() && tags.isEmpty()) continue
-                    result[txnId] =
-                        TransactionAnnotation(
-                            transactionId = txnId,
-                            note = note,
-                            tags = tags,
-                            updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", 0L),
-                        )
-                }
-                result
-            } catch (_: JSONException) {
-                emptyMap()
+            val backupFile = File("${xmlFile.absolutePath}.bak")
+            if (backupFile.exists()) {
+                runCatching { backupFile.delete() }
             }
-        }
-
-        private fun decodeStringArray(array: JSONArray?): List<String> {
-            if (array == null || array.length() == 0) return emptyList()
-            val items = ArrayList<String>(array.length())
-            for (i in 0 until array.length()) {
-                val value = array.optString(i).trim()
-                if (value.isNotEmpty()) items.add(value)
-            }
-            return normalizeTagList(items)
         }
     }
 }
@@ -615,7 +583,7 @@ private fun sanitizeManualExpense(
     )
 }
 
-private fun normalizeTagList(tags: List<String>): List<String> {
+internal fun normalizeTagList(tags: List<String>): List<String> {
     if (tags.isEmpty()) return emptyList()
     val seen = HashSet<String>()
     val normalized = ArrayList<String>(tags.size)
@@ -628,7 +596,7 @@ private fun normalizeTagList(tags: List<String>): List<String> {
     return normalized
 }
 
-private fun seedAnnotations(
+internal fun seedAnnotations(
     expenses: List<ManualCashExpense>,
     annotations: Map<String, TransactionAnnotation>,
 ): Map<String, TransactionAnnotation> {
@@ -683,8 +651,12 @@ object PassbookLocalMetadataModule {
     @Singleton
     fun providePassbookLocalMetadataStore(
         @ApplicationContext context: Context,
+        appMetadataDao: AppMetadataDao,
     ): PassbookLocalMetadataStore =
-        SharedPreferencesPassbookLocalMetadataStore(context = context).also { store ->
+        RoomPassbookLocalMetadataStore(
+            context = context,
+            appMetadataDao = appMetadataDao,
+        ).also { store ->
             PassbookLocalMetadataStoreRegistry.register(context, store)
         }
 }

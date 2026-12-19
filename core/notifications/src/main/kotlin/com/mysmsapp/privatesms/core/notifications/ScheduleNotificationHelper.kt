@@ -131,13 +131,7 @@ class ScheduleNotificationHelper private constructor(
                 .setContentText(body)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setPriority(
-                    if (entry.itemType == DirectBootItemType.SCHEDULED_SMS) {
-                        NotificationCompat.PRIORITY_LOW
-                    } else {
-                        NotificationCompat.PRIORITY_HIGH
-                    },
-                ).setAutoCancel(true)
+                .setAutoCancel(true)
                 .apply {
                     buildDestinationLaunchPendingIntent(
                         requestCode = notificationId,
@@ -201,7 +195,6 @@ class ScheduleNotificationHelper private constructor(
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(redactedPublicVersion)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .apply {
                     buildDestinationLaunchPendingIntent(

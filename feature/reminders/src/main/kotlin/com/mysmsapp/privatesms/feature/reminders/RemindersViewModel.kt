@@ -643,7 +643,11 @@ private fun mapReminderCard(
 ): ReminderCardUiModel {
     val reminder = bundle.reminder
     val type = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
-    val primarySchedule = bundle.schedules.minByOrNull { it.snoozedUntilMillis ?: it.triggerEpochMillis }
+    val candidateSchedules =
+        bundle.schedules
+            .filter { it.firedAtEpochMillis == null }
+            .ifEmpty { bundle.schedules }
+    val primarySchedule = candidateSchedules.minByOrNull { it.snoozedUntilMillis ?: it.triggerEpochMillis }
     val hydrated = bundle.schedules.any { it.firedInDirectBoot }
     val triggerTime = primarySchedule?.snoozedUntilMillis ?: primarySchedule?.triggerEpochMillis ?: reminder.eventEpochMillis
     val (modeSuffix, modeRes) =

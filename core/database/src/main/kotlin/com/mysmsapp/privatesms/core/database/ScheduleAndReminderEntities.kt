@@ -370,6 +370,31 @@ interface ReminderScheduleDao {
     )
     suspend fun getReminderWithSchedules(reminderId: String): ReminderWithSchedules?
 
+    @Query(
+        """
+        SELECT r.* FROM reminders r
+        WHERE r.reminder_id IN (:reminderIds)
+          AND (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+          )
+        """,
+    )
+    suspend fun getRemindersByIds(reminderIds: List<String>): List<ReminderEntity>
+
     @Transaction
     @Query("SELECT * FROM reminders WHERE source_message_id IN (:sourceMessageIds)")
     suspend fun getRemindersWithSchedulesBySourceMessageIds(sourceMessageIds: List<Long>): List<ReminderWithSchedules>
@@ -568,14 +593,16 @@ interface ScheduledMessageLedgerDao {
             attempt_count = :attemptCount,
             updated_at_epoch_millis = :updatedAtEpochMillis
         WHERE schedule_uuid = :scheduleUuid
+          AND state = :expectedState
         """,
     )
     suspend fun updateMessageStateAndAttempts(
         scheduleUuid: String,
+        expectedState: String,
         state: String,
         attemptCount: Int,
         updatedAtEpochMillis: Long,
-    )
+    ): Int
 
     @Query(
         """
@@ -614,15 +641,18 @@ interface ScheduledMessageLedgerDao {
             radio_result_code = NULL,
             failure_reason = NULL,
             updated_at_epoch_millis = :dispatchedAtEpochMillis
-        WHERE schedule_uuid = :scheduleUuid AND part_index IN (:partIndices)
+        WHERE schedule_uuid = :scheduleUuid
+          AND part_index IN (:partIndices)
+          AND state = :expectedPartState
         """,
     )
     suspend fun markPartsDispatchedToRadio(
         scheduleUuid: String,
         partIndices: List<Int>,
+        expectedPartState: String,
         state: String = ScheduledMessagePartState.DISPATCHED_TO_RADIO.name,
         dispatchedAtEpochMillis: Long,
-    )
+    ): Int
 
     @Query(
         """
@@ -651,19 +681,37 @@ interface ScheduledMessageLedgerDao {
     suspend fun markPartsDispatchedBeforeSend(
         scheduleUuid: String,
         partIndices: List<Int>,
+        expectedMessageState: String,
+        expectedPartState: String,
         dispatchedAtEpochMillis: Long,
-    ) {
-        val current = getWithParts(scheduleUuid) ?: return
-        updateMessageStateAndAttempts(
-            scheduleUuid = scheduleUuid,
-            state = ScheduledMessageState.SENDING.name,
-            attemptCount = current.message.attemptCount + 1,
-            updatedAtEpochMillis = dispatchedAtEpochMillis,
-        )
-        markPartsDispatchedToRadio(
-            scheduleUuid = scheduleUuid,
-            partIndices = partIndices,
-            dispatchedAtEpochMillis = dispatchedAtEpochMillis,
-        )
+    ): Boolean {
+        val distinctPartIndices = partIndices.distinct()
+        if (distinctPartIndices.isEmpty()) return false
+        val current = getWithParts(scheduleUuid) ?: return false
+        if (current.message.state != expectedMessageState) return false
+        val eligiblePartCount =
+            current.parts.count { part ->
+                part.partIndex in distinctPartIndices && part.state == expectedPartState
+            }
+        if (eligiblePartCount != distinctPartIndices.size) return false
+
+        val claimedMessageRows =
+            updateMessageStateAndAttempts(
+                scheduleUuid = scheduleUuid,
+                expectedState = expectedMessageState,
+                state = ScheduledMessageState.SENDING.name,
+                attemptCount = current.message.attemptCount + 1,
+                updatedAtEpochMillis = dispatchedAtEpochMillis,
+            )
+        if (claimedMessageRows != 1) return false
+
+        val claimedPartRows =
+            markPartsDispatchedToRadio(
+                scheduleUuid = scheduleUuid,
+                partIndices = distinctPartIndices,
+                expectedPartState = expectedPartState,
+                dispatchedAtEpochMillis = dispatchedAtEpochMillis,
+            )
+        return claimedPartRows == distinctPartIndices.size
     }
 }

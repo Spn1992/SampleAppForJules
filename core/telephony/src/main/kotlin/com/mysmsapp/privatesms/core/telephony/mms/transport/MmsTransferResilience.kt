@@ -12,23 +12,16 @@ import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
-import com.mysmsapp.privatesms.core.model.IncomingSms
-import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
-import com.mysmsapp.privatesms.core.notifications.OtpNotificationMetadata
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
-import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPostPersistenceCoordinator
+import com.mysmsapp.privatesms.core.telephony.custody.InboundMmsPostPersistenceRequest
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
-import com.mysmsapp.privatesms.core.telephony.custody.evaluateInboundSmsSafetySuspend
-import com.mysmsapp.privatesms.core.telephony.custody.isThreadOrSenderMutedSuspend
-import com.mysmsapp.privatesms.core.telephony.custody.resolveQuarantineSmsId
-import com.mysmsapp.privatesms.core.telephony.custody.routeUnknownSenderMessageToQuarantineSuspend
-import com.mysmsapp.privatesms.core.telephony.custody.shouldQuarantineUnknownSenderSuspend
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
@@ -37,7 +30,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.persistence.PersistedMmsTransf
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
-import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -209,6 +201,7 @@ data class InboundMmsCompletedEvent(
     val subject: String?,
     val textSnippet: String?,
     val receivedAtEpochMs: Long,
+    val isGroupThread: Boolean = false,
 )
 
 data class InboundMmsDeferredEvent(
@@ -219,6 +212,7 @@ data class InboundMmsDeferredEvent(
     val senderAddress: String?,
     val subject: String?,
     val receivedAtEpochMs: Long,
+    val isGroupThread: Boolean = false,
 )
 
 data class InboundMmsDownloadFailedEvent(
@@ -230,6 +224,7 @@ data class InboundMmsDownloadFailedEvent(
     val subject: String?,
     val error: MmsUiErrorState,
     val occurredAtEpochMs: Long,
+    val isGroupThread: Boolean = false,
 )
 
 data class OutboundMmsFailedEvent(
@@ -268,64 +263,26 @@ object NoOpMmsTransferLifecycleHooks : MmsTransferLifecycleHooks
  * notifications, failed-message alerts, and debounced inbox refresh.
  */
 @Singleton
-@Suppress("LongParameterList", "TooManyFunctions")
+@Suppress("LongParameterList")
 class DefaultMmsTransferLifecycleHooks private constructor(
-    private val context: Context?,
     private val notificationDispatcher: SmsNotificationDispatcher,
     private val backgroundInboxSorter: BackgroundInboxSorter,
-    private val notificationPrivacyFilterProvider: (() -> MessageNotificationPrivacyFilter?)?,
-    private val notificationAllowPredicate: (suspend (threadId: Long?, senderAddress: String?, providerMessageUri: String?) -> Boolean)?,
-    private val telephonySyncReconcilerProvider: (() -> TelephonySyncReconciler?)?,
-    private val contactsResolver: ContactsResolver,
-    private val smsScorer: JointSmsScorer,
-    private val scamDetector: ScamSignalBoundary,
-    private val preferenceReader: TelephonyMetadataPreferenceReader,
-    private val passbookDaoProvider: (() -> PassbookDao?)?,
-    private val threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)?,
-    private val scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)?,
-    private val keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)?,
-    private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
-    private val trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
-    private val isUserUnlocked: () -> Boolean,
+    private val postPersistenceCoordinator: InboundMmsPostPersistenceCoordinator,
     private val hookDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : MmsTransferLifecycleHooks {
     private val legacyHookScope =
         CoroutineScope(SupervisorJob() + hookDispatcher + CoroutineExceptionHandler { _, _ -> })
 
     @Inject
-    constructor(
-        @ApplicationContext context: Context,
+    internal constructor(
         notificationDispatcher: SmsNotificationDispatcher,
         backgroundInboxSorter: BackgroundInboxSorter,
-        notificationPrivacyFilter: Lazy<MessageNotificationPrivacyFilter>,
-        telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
-        contactsResolver: ContactsResolver,
-        scamDetector: DeterministicScamDetector,
-        preferenceReader: TelephonyMetadataPreferenceReader,
-        passbookDao: Lazy<PassbookDao>,
-        threadTriageStateDao: Lazy<ThreadTriageStateDao>,
-        scopedMoveRuleDao: Lazy<ScopedMoveRuleDao>,
-        keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
-        singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
-        trustedSenderDao: Lazy<TrustedSenderDao>,
+        postPersistenceCoordinator: InboundMmsPostPersistenceCoordinator,
     ) : this(
-        context = context,
         notificationDispatcher = notificationDispatcher,
         backgroundInboxSorter = backgroundInboxSorter,
-        notificationPrivacyFilterProvider = { notificationPrivacyFilter.get() },
-        notificationAllowPredicate = null,
-        telephonySyncReconcilerProvider = { telephonySyncReconciler.get() },
-        contactsResolver = contactsResolver,
-        smsScorer = JointSmsScorer(),
-        scamDetector = scamDetector,
-        preferenceReader = preferenceReader,
-        passbookDaoProvider = { passbookDao.get() },
-        threadTriageStateDaoProvider = { threadTriageStateDao.get() },
-        scopedMoveRuleDaoProvider = { scopedMoveRuleDao.get() },
-        keywordSortingRuleDaoProvider = { keywordSortingRuleDao.get() },
-        singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
-        trustedSenderDaoProvider = { trustedSenderDao.get() },
-        isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
+        postPersistenceCoordinator = postPersistenceCoordinator,
+        hookDispatcher = Dispatchers.IO,
     )
 
     constructor(
@@ -347,23 +304,28 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         isUserUnlocked: () -> Boolean = { true },
         hookDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) : this(
-        context = null,
         notificationDispatcher = notificationDispatcher,
         backgroundInboxSorter = backgroundInboxSorter,
-        notificationPrivacyFilterProvider = notificationPrivacyFilter?.let { filter -> { filter } },
-        notificationAllowPredicate = notificationAllowPredicate,
-        telephonySyncReconcilerProvider = telephonySyncReconciler?.let { reconciler -> { reconciler } },
-        contactsResolver = contactsResolver,
-        smsScorer = smsScorer,
-        scamDetector = scamDetector,
-        preferenceReader = preferenceReader,
-        passbookDaoProvider = passbookDao?.let { dao -> { dao } },
-        threadTriageStateDaoProvider = threadTriageStateDao?.let { dao -> { dao } },
-        scopedMoveRuleDaoProvider = scopedMoveRuleDao?.let { dao -> { dao } },
-        keywordSortingRuleDaoProvider = keywordSortingRuleDao?.let { dao -> { dao } },
-        singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
-        trustedSenderDaoProvider = trustedSenderDao?.let { dao -> { dao } },
-        isUserUnlocked = isUserUnlocked,
+        postPersistenceCoordinator =
+            InboundMmsPostPersistenceCoordinator(
+                context = null,
+                notificationDispatcher = notificationDispatcher,
+                backgroundInboxSorter = backgroundInboxSorter,
+                notificationPrivacyFilter = notificationPrivacyFilter,
+                telephonySyncReconciler = telephonySyncReconciler,
+                contactsResolver = contactsResolver,
+                smsScorer = smsScorer,
+                notificationAllowPredicate = notificationAllowPredicate,
+                preferenceReader = preferenceReader,
+                scamDetector = scamDetector,
+                passbookDao = passbookDao,
+                threadTriageStateDao = threadTriageStateDao,
+                scopedMoveRuleDao = scopedMoveRuleDao,
+                keywordSortingRuleDao = keywordSortingRuleDao,
+                trustedSenderDao = trustedSenderDao,
+                singleMessageOverrideDao = singleMessageOverrideDao,
+                isUserUnlocked = isUserUnlocked,
+            ),
         hookDispatcher = hookDispatcher,
     )
 
@@ -374,39 +336,19 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     }
 
     override suspend fun onInboundMmsCompletedSuspend(event: InboundMmsCompletedEvent) {
-        reconcileVaultSafelySuspend(event.mmsUri)
-        val previewText = event.textSnippet ?: event.subject.orEmpty()
-        val isQuarantined =
-            quarantineUnknownSenderIfNeededSuspend(
+        postPersistenceCoordinator.processInboundMms(
+            InboundMmsPostPersistenceRequest(
                 mmsUri = event.mmsUri,
                 senderAddress = event.senderAddress,
-                previewBody = previewText,
+                subject = event.subject,
+                previewText = event.textSnippet ?: event.subject.orEmpty(),
+                retryableDownloadPending = false,
+                subId = event.subscriptionId,
                 threadId = event.threadId,
                 receivedAtEpochMs = event.receivedAtEpochMs,
-            )
-        val allowNotification =
-            !isQuarantined &&
-                shouldPostInboundNotificationSuspend(
-                    threadId = event.threadId,
-                    senderAddress = event.senderAddress,
-                    mmsUri = event.mmsUri,
-                    messageBody = previewText,
-                )
-        if (allowNotification) {
-            dispatchInboundMmsNotificationSuspend(
-                InboundNotificationPayload(
-                    mmsUri = event.mmsUri,
-                    sender = event.senderAddress,
-                    subject = event.subject,
-                    previewText = previewText,
-                    retryableDownloadPending = false,
-                    subId = event.subscriptionId,
-                    threadId = event.threadId,
-                    timestampEpochMs = event.receivedAtEpochMs,
-                ),
-            )
-        }
-        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                isGroupThread = event.isGroupThread,
+            ),
+        )
     }
 
     override fun onInboundMmsDeferred(event: InboundMmsDeferredEvent) {
@@ -416,39 +358,19 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     }
 
     override suspend fun onInboundMmsDeferredSuspend(event: InboundMmsDeferredEvent) {
-        reconcileVaultSafelySuspend(event.mmsUri)
-        val previewText = event.subject.orEmpty()
-        val isQuarantined =
-            quarantineUnknownSenderIfNeededSuspend(
+        postPersistenceCoordinator.processInboundMms(
+            InboundMmsPostPersistenceRequest(
                 mmsUri = event.mmsUri,
                 senderAddress = event.senderAddress,
-                previewBody = previewText,
+                subject = event.subject,
+                previewText = event.subject.orEmpty(),
+                retryableDownloadPending = true,
+                subId = event.subscriptionId,
                 threadId = event.threadId,
                 receivedAtEpochMs = event.receivedAtEpochMs,
-            )
-        val allowNotification =
-            !isQuarantined &&
-                shouldPostInboundNotificationSuspend(
-                    threadId = event.threadId,
-                    senderAddress = event.senderAddress,
-                    mmsUri = event.mmsUri,
-                    messageBody = previewText,
-                )
-        if (allowNotification) {
-            dispatchInboundMmsNotificationSuspend(
-                InboundNotificationPayload(
-                    mmsUri = event.mmsUri,
-                    sender = event.senderAddress,
-                    subject = event.subject,
-                    previewText = previewText,
-                    retryableDownloadPending = true,
-                    subId = event.subscriptionId,
-                    threadId = event.threadId,
-                    timestampEpochMs = event.receivedAtEpochMs,
-                ),
-            )
-        }
-        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                isGroupThread = event.isGroupThread,
+            ),
+        )
     }
 
     override fun onInboundMmsDownloadFailed(event: InboundMmsDownloadFailedEvent) {
@@ -458,39 +380,19 @@ class DefaultMmsTransferLifecycleHooks private constructor(
     }
 
     override suspend fun onInboundMmsDownloadFailedSuspend(event: InboundMmsDownloadFailedEvent) {
-        reconcileVaultSafelySuspend(event.mmsUri)
-        val previewText = event.subject.orEmpty()
-        val isQuarantined =
-            quarantineUnknownSenderIfNeededSuspend(
+        postPersistenceCoordinator.processInboundMms(
+            InboundMmsPostPersistenceRequest(
                 mmsUri = event.mmsUri,
                 senderAddress = event.senderAddress,
-                previewBody = previewText,
+                subject = event.subject,
+                previewText = event.subject.orEmpty(),
+                retryableDownloadPending = event.error.canRetry,
+                subId = event.subscriptionId,
                 threadId = event.threadId,
                 receivedAtEpochMs = event.occurredAtEpochMs,
-            )
-        val allowNotification =
-            !isQuarantined &&
-                shouldPostInboundNotificationSuspend(
-                    threadId = event.threadId,
-                    senderAddress = event.senderAddress,
-                    mmsUri = event.mmsUri,
-                    messageBody = previewText,
-                )
-        if (allowNotification) {
-            dispatchInboundMmsNotificationSuspend(
-                InboundNotificationPayload(
-                    mmsUri = event.mmsUri,
-                    sender = event.senderAddress,
-                    subject = event.subject,
-                    previewText = previewText,
-                    retryableDownloadPending = event.error.canRetry,
-                    subId = event.subscriptionId,
-                    threadId = event.threadId,
-                    timestampEpochMs = event.occurredAtEpochMs,
-                ),
-            )
-        }
-        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+                isGroupThread = event.isGroupThread,
+            ),
+        )
     }
 
     override fun onOutboundMmsFailed(event: OutboundMmsFailedEvent) {
@@ -502,168 +404,6 @@ class DefaultMmsTransferLifecycleHooks private constructor(
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
     }
-
-    private suspend fun quarantineUnknownSenderIfNeededSuspend(
-        mmsUri: Uri,
-        senderAddress: String?,
-        previewBody: String,
-        threadId: Long?,
-        receivedAtEpochMs: Long,
-    ): Boolean {
-        val isQuarantined =
-            shouldQuarantineUnknownSenderSuspend(
-                context = context,
-                preferenceReader = preferenceReader,
-                contactsResolver = contactsResolver,
-                senderAddress = senderAddress,
-                trustedSenderDaoProvider = trustedSenderDaoProvider,
-            )
-        if (!isQuarantined) return false
-        val mmsMetaId = resolveQuarantineSmsId(prefix = "mms", uri = mmsUri, fallbackEpochMs = receivedAtEpochMs)
-        val evaluation =
-            evaluateInboundSmsSafetySuspend(
-                scorer = smsScorer,
-                scamDetector = scamDetector,
-                sms =
-                    IncomingSms(
-                        messageId = mmsMetaId,
-                        sender = senderAddress.orEmpty(),
-                        body = previewBody,
-                        timestampEpochMs = receivedAtEpochMs,
-                        isSavedContact = false,
-                    ),
-                scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
-                keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
-                singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
-                isUserUnlocked = isUserUnlocked,
-            )
-        routeUnknownSenderMessageToQuarantineSuspend(
-            passbookDaoProvider = passbookDaoProvider,
-            threadTriageStateDaoProvider = threadTriageStateDaoProvider,
-            smsId = mmsMetaId,
-            sender = senderAddress.orEmpty(),
-            previewBody = previewBody,
-            threadId = threadId,
-            receivedAtEpochMs = receivedAtEpochMs,
-            category = evaluation.category ?: SmsCategory.GENERAL,
-        )
-        return true
-    }
-
-    private suspend fun reconcileVaultSafelySuspend(mmsUri: Uri) {
-        telephonySyncReconcilerProvider?.let { provider ->
-            runCatching {
-                provider.invoke()?.let { reconciler ->
-                    reconciler.reconcileWithProvider(
-                        triggeredUri = mmsUri.toString(),
-                        includeHiddenCounts = false,
-                    )
-                }
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-            }
-        }
-    }
-
-    private suspend fun shouldPostInboundNotificationSuspend(
-        threadId: Long?,
-        senderAddress: String?,
-        mmsUri: Uri,
-        messageBody: String?,
-    ): Boolean {
-        if (isThreadOrSenderMutedSuspend(threadTriageStateDaoProvider, threadId, senderAddress, isUserUnlocked)) {
-            return false
-        }
-        return notificationAllowPredicate?.let { predicate ->
-            runCatching {
-                predicate(threadId, senderAddress, mmsUri.toString())
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-            }.getOrDefault(false)
-        } ?: notificationPrivacyFilterProvider?.let { provider ->
-            runCatching {
-                provider.invoke()?.let { filter ->
-                    filter.shouldPostIncomingNotification(
-                        threadId = threadId,
-                        senderAddress = senderAddress,
-                        providerMessageUri = mmsUri.toString(),
-                        messageBody = messageBody,
-                    )
-                }
-            }.onFailure { throwable ->
-                if (throwable is CancellationException) throw throwable
-            }.getOrNull()
-        } ?: false
-    }
-
-    private suspend fun dispatchInboundMmsNotificationSuspend(payload: InboundNotificationPayload) {
-        val resolvedContact =
-            payload.sender?.takeIf { it.isNotBlank() }?.let { address ->
-                runCatching {
-                    if (contactsResolver.hasReadContactsPermission()) {
-                        contactsResolver.lookupByPhoneNumber(address)
-                    } else {
-                        null
-                    }
-                }.getOrNull()
-            }
-        val senderDisplayName = resolvedContact?.displayName?.trim()?.takeIf { it.isNotEmpty() }
-        val evaluation =
-            evaluateInboundSmsSafetySuspend(
-                scorer = smsScorer,
-                scamDetector = scamDetector,
-                sms =
-                    IncomingSms(
-                        messageId = payload.mmsUri.toString(),
-                        sender = payload.sender.orEmpty(),
-                        body = payload.previewText,
-                        timestampEpochMs = payload.timestampEpochMs,
-                        isSavedContact = resolvedContact != null,
-                    ),
-                scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
-                keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
-                singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
-                isUserUnlocked = isUserUnlocked,
-            )
-        runCatching {
-            val otpMetadata =
-                OtpNotificationMetadata(
-                    clipboardAutoClearSeconds = preferenceReader.getOtpClipboardAutoClearSecondsSuspend(),
-                    receivedAtEpochMs = payload.timestampEpochMs,
-                )
-            notificationDispatcher.notifyIncomingMmsSuspend(
-                mmsUri = payload.mmsUri,
-                sender = payload.sender,
-                subject = payload.subject,
-                retryableDownloadPending = payload.retryableDownloadPending,
-                subId = payload.subId,
-                threadId = payload.threadId,
-                senderDisplayName = senderDisplayName,
-                category = evaluation.category,
-                otpMetadata = otpMetadata,
-                isScamFlagged = evaluation.isScamFlagged,
-                routingOptions =
-                    IncomingNotificationRoutingOptions(
-                        categoryOverride = evaluation.categoryOverride,
-                        phishingBanner = evaluation.phishingBanner,
-                        privacyFilterPreVerified = true,
-                    ),
-            )
-        }.onFailure { throwable ->
-            if (throwable is CancellationException) throw throwable
-        }
-    }
-
-    private data class InboundNotificationPayload(
-        val mmsUri: Uri,
-        val sender: String?,
-        val subject: String?,
-        val previewText: String,
-        val retryableDownloadPending: Boolean,
-        val subId: Int,
-        val threadId: Long?,
-        val timestampEpochMs: Long,
-    )
 }
 
 internal object MmsTransferHookDispatcher {
@@ -831,15 +571,23 @@ internal object MmsTransferHookDispatcher {
             retrieveConf.parts
                 .firstOrNull { it.contentType.equals("text/plain", ignoreCase = true) }
                 ?.decodeTextPayload()
+        val sender = retrieveConf.from?.address ?: persistedRow?.senderAddress
+        val pduRecipients =
+            buildList {
+                retrieveConf.to.forEach { add(it.address) }
+                retrieveConf.cc.forEach { add(it.address) }
+            }
+        val recipients = pduRecipients.ifEmpty { persistedRow?.recipientAddresses.orEmpty() }
         return InboundMmsCompletedEvent(
             mmsId = persistedMmsId,
             mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, persistedMmsId),
             subscriptionId = subscriptionId,
             threadId = persistedRow?.threadId?.takeIf { it > 0L },
-            senderAddress = retrieveConf.from?.address ?: persistedRow?.senderAddress,
+            senderAddress = sender,
             subject = retrieveConf.subject?.text ?: persistedRow?.subject,
             textSnippet = textPreview,
             receivedAtEpochMs = receivedAtEpochMs,
+            isGroupThread = isGroupMmsParticipantSet(senderAddress = sender, recipientAddresses = recipients),
         )
     }
 
@@ -856,14 +604,20 @@ internal object MmsTransferHookDispatcher {
             } else {
                 null
             }
+        val sender = notificationInd.from?.address ?: persistedRow?.senderAddress
         return InboundMmsDeferredEvent(
             mmsId = notificationMmsId,
             mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, notificationMmsId.coerceAtLeast(0L)),
             subscriptionId = subscriptionId,
             threadId = persistedRow?.threadId?.takeIf { it > 0L },
-            senderAddress = notificationInd.from?.address ?: persistedRow?.senderAddress,
+            senderAddress = sender,
             subject = notificationInd.subject?.text ?: persistedRow?.subject,
             receivedAtEpochMs = receivedAtEpochMs,
+            isGroupThread =
+                isGroupMmsParticipantSet(
+                    senderAddress = sender,
+                    recipientAddresses = persistedRow?.recipientAddresses.orEmpty(),
+                ),
         )
     }
 
@@ -892,6 +646,41 @@ internal object MmsTransferHookDispatcher {
             subject = resolvedRow?.subject,
             error = error,
             occurredAtEpochMs = occurredAtEpochMs,
+            isGroupThread =
+                isGroupMmsParticipantSet(
+                    senderAddress = resolvedRow?.senderAddress,
+                    recipientAddresses = resolvedRow?.recipientAddresses.orEmpty(),
+                ),
         )
     }
 }
+
+internal fun isGroupMmsParticipantSet(
+    senderAddress: String?,
+    recipientAddresses: Collection<String>,
+    selfNumbers: Collection<String> = emptyList(),
+): Boolean {
+    val cleanedRecipients =
+        recipientAddresses
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals(INSERT_ADDRESS_TOKEN_SENTINEL, ignoreCase = true) }
+    if (cleanedRecipients.isEmpty()) return false
+    if (selfNumbers.isNotEmpty()) {
+        val allParticipants =
+            buildList(cleanedRecipients.size + 1) {
+                senderAddress
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && !it.equals(INSERT_ADDRESS_TOKEN_SENTINEL, ignoreCase = true) }
+                    ?.let(::add)
+                addAll(cleanedRecipients)
+            }
+        return ActiveSimProvider.filterOutSelfNumbers(allParticipants, selfNumbers).size > 1
+    }
+    val distinctRecipientKeys =
+        cleanedRecipients
+            .mapTo(HashSet(cleanedRecipients.size)) { ActiveSimProvider.normalizePhoneKey(it) }
+            .filter { it.isNotEmpty() }
+    return distinctRecipientKeys.size > 1
+}
+
+private const val INSERT_ADDRESS_TOKEN_SENTINEL = "insert-address-token"

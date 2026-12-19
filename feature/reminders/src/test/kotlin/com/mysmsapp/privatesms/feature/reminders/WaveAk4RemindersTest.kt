@@ -153,7 +153,9 @@ class WaveAk4RemindersTest {
         composeRule.waitForIdle()
         assertEquals(listOf("done-1"), reopenedIds)
 
-        composeRule.onNodeWithTag("completed_delete_done-1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("completed_more_done-1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("completed_delete_done-1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(RemindersTestTags.DELETE_CONFIRM_BUTTON).assertIsDisplayed().performClick()
         composeRule.waitForIdle()
@@ -186,7 +188,9 @@ class WaveAk4RemindersTest {
             }
         }
 
-        composeRule.onNodeWithTag("reminder_edit_snoozed-1").performScrollTo().performClick()
+        composeRule.onNodeWithTag("reminder_more_snoozed-1").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("reminder_edit_snoozed-1").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("new_reminder_save_button").performScrollTo().performClick()
         composeRule.waitForIdle()

@@ -6,6 +6,7 @@ import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
 /**
@@ -180,12 +181,28 @@ object InrCurrencyFormatter {
     }
 }
 
+internal class LocaleDateTimeFormatterCache(
+    private val pattern: String,
+    initialEntries: Map<Locale, DateTimeFormatter> = emptyMap(),
+) {
+    private val cache = ConcurrentHashMap<Locale, DateTimeFormatter>(initialEntries)
+
+    fun forLocale(locale: Locale = Locale.getDefault()): DateTimeFormatter =
+        cache.computeIfAbsent(locale) { DateTimeFormatter.ofPattern(pattern, it) }
+}
+
 object SmsDateFormatter {
     private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
     private val MULTI_SPACE: Regex = Regex("\\s+")
     private const val SHORT_DAY_MONTH_PATTERN = "d MMM"
     private const val MONTH_YEAR_PATTERN = "MMM yyyy"
     private val MONTH_YEAR_ENGLISH_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern(MONTH_YEAR_PATTERN, Locale.ENGLISH)
+    internal val dayMonthFormatters = LocaleDateTimeFormatterCache(SHORT_DAY_MONTH_PATTERN)
+    internal val monthYearFormatters =
+        LocaleDateTimeFormatterCache(
+            pattern = MONTH_YEAR_PATTERN,
+            initialEntries = mapOf(Locale.ENGLISH to MONTH_YEAR_ENGLISH_FMT),
+        )
     private val DD_MM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH)
     private val D_M_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("d-M-yyyy", Locale.ENGLISH)
     private val DD_MMM_YYYY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MMM-yyyy", Locale.ENGLISH)
@@ -210,21 +227,27 @@ object SmsDateFormatter {
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(INDIA_ZONE)
-            .format(DateTimeFormatter.ofPattern(SHORT_DAY_MONTH_PATTERN, Locale.getDefault()))
+            .format(dayMonthFormatters.forLocale(Locale.getDefault()))
 
     fun formatMonthYear(epochMillis: Long): String =
         Instant
             .ofEpochMilli(epochMillis)
             .atZone(INDIA_ZONE)
-            .format(DateTimeFormatter.ofPattern(MONTH_YEAR_PATTERN, Locale.getDefault()))
+            .format(monthYearFormatters.forLocale(Locale.getDefault()))
 
     fun yearMonthOf(epochMillis: Long): YearMonth = YearMonth.from(Instant.ofEpochMilli(epochMillis).atZone(INDIA_ZONE))
 
     fun parseMonthYearOrNull(monthLabel: String): YearMonth? {
         val trimmed = monthLabel.trim()
-        val localeFormatter = DateTimeFormatter.ofPattern(MONTH_YEAR_PATTERN, Locale.getDefault())
+        if (trimmed.isEmpty()) return null
+        val locale = Locale.getDefault()
+        val localeFormatter = monthYearFormatters.forLocale(locale)
         return runCatching { YearMonth.parse(trimmed, localeFormatter) }.getOrNull()
-            ?: runCatching { YearMonth.parse(trimmed, MONTH_YEAR_ENGLISH_FMT) }.getOrNull()
+            ?: if (locale != Locale.ENGLISH) {
+                runCatching { YearMonth.parse(trimmed, MONTH_YEAR_ENGLISH_FMT) }.getOrNull()
+            } else {
+                null
+            }
     }
 
     fun monthEpochBounds(yearMonth: YearMonth): Pair<Long, Long> {

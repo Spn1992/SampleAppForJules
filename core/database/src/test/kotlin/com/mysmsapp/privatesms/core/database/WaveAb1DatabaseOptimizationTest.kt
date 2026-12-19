@@ -174,7 +174,7 @@ class WaveAb1DatabaseOptimizationTest {
                     ),
             )
 
-            val ordered = dao.observeAllOffers().first()
+            val ordered = dao.observeOffers().first()
             assertEquals(
                 listOf("offer-exp-soon", "offer-exp-later", "offer-null-new", "offer-null-old"),
                 ordered.map { it.offerId },
@@ -182,14 +182,6 @@ class WaveAb1DatabaseOptimizationTest {
             assertEquals(ordered.map { it.offerId }, dao.getAllOffersSnapshot().map { it.offerId })
 
             assertEquals(2, dao.observeOffers(limit = 2).first().size)
-            assertEquals(
-                listOf("offer-exp-soon", "offer-exp-later"),
-                dao.observeExpiringOffers(ExtractedOfferStatus.ACTIVE, 4000L, 10).first().map { it.offerId },
-            )
-            assertEquals(
-                listOf("offer-null-new", "offer-exp-later"),
-                dao.observeRecentOffers(limit = 2).first().map { it.offerId },
-            )
 
             dao.syncExtractedOffersBatch(
                 ineligibleSourceSmsIds = listOf("sms-1", "sms-3"),

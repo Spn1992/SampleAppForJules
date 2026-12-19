@@ -5,24 +5,50 @@ package com.mysmsapp.privatesms.core.common
  * payloads (CWE-1236) before applying RFC 4180 quoting.
  */
 object CsvSanitizer {
+    private const val BOM_CODE_POINT: Int = 0xFEFF
     private val LEADING_FORMULA_TRIGGERS: Set<Char> = setOf('=', '+', '-', '@', '\t', '\r')
     private val NON_WHITESPACE_FORMULA_TRIGGERS: Set<Char> = setOf('=', '+', '-', '@')
 
     /**
      * Returns `true` if [value] begins with a spreadsheet formula trigger (`=`, `+`, `-`, `@`,
-     * `\t`, `\r`) or begins with leading whitespace / Unicode BOM (`\uFEFF`) followed by a
-     * formula trigger (`=`, `+`, `-`, `@`).
+     * `\t`, `\r`) or begins with leading invisible/zero-width Unicode format characters
+     * (`Character.FORMAT`, BOM `\uFEFF`, ISO control / identifier-ignorable characters) and/or
+     * whitespace followed by a formula trigger.
      */
     fun isFormulaTrigger(value: String): Boolean {
         if (value.isEmpty()) return false
-        val firstChar = value[0]
-        if (firstChar in LEADING_FORMULA_TRIGGERS) return true
-        val firstContentChar = value.firstOrNull { !isIgnorableLeadingChar(it) }
-        return firstContentChar != null && firstContentChar in NON_WHITESPACE_FORMULA_TRIGGERS
+        if (value[0] in LEADING_FORMULA_TRIGGERS) return true
+
+        var index = 0
+        var seenNonInvisible = false
+        var triggerFound = false
+        var done = false
+        while (index < value.length && !done) {
+            val codePoint = value.codePointAt(index)
+            val charCount = Character.charCount(codePoint)
+            if (charCount == 1) {
+                val ch = value[index]
+                when {
+                    (!seenNonInvisible && ch in LEADING_FORMULA_TRIGGERS) ||
+                        ch in NON_WHITESPACE_FORMULA_TRIGGERS -> {
+                        triggerFound = true
+                        done = true
+                    }
+
+                    !isIgnorableLeadingCodePoint(codePoint) -> done = true
+                    !isInvisibleLeadingCodePoint(codePoint) -> seenNonInvisible = true
+                }
+            } else if (!isIgnorableLeadingCodePoint(codePoint)) {
+                done = true
+            }
+            index += charCount
+        }
+        return triggerFound
     }
 
     /**
-     * Neutralizes any cell whose first character or first non-whitespace/non-BOM character is a
+     * Neutralizes any cell whose first character or first non-ignorable character (skipping
+     * leading whitespace, BOM, zero-width / Unicode format, and control characters) is a
      * spreadsheet formula trigger (`=`, `+`, `-`, `@`, `\t`, `\r`) by prefixing a single quote (`'`).
      */
     fun neutralizeFormula(value: String): String = if (isFormulaTrigger(value)) "'$value" else value
@@ -52,7 +78,21 @@ object CsvSanitizer {
      */
     fun escapeCsvRow(vararg cells: String): String = cells.joinToString(separator = ",") { escapeCsvCell(it) }
 
-    private fun isIgnorableLeadingChar(ch: Char): Boolean = ch.isWhitespace() || ch == '\uFEFF'
+    private fun isInvisibleLeadingCodePoint(codePoint: Int): Boolean {
+        val type = Character.getType(codePoint)
+        return codePoint == BOM_CODE_POINT ||
+            type == Character.FORMAT.toInt() ||
+            (Character.isISOControl(codePoint) && !isLineOrTabControl(codePoint)) ||
+            Character.isIdentifierIgnorable(codePoint)
+    }
+
+    private fun isIgnorableLeadingCodePoint(codePoint: Int): Boolean =
+        Character.isWhitespace(codePoint) ||
+            Character.isSpaceChar(codePoint) ||
+            isInvisibleLeadingCodePoint(codePoint) ||
+            Character.isISOControl(codePoint)
+
+    private fun isLineOrTabControl(codePoint: Int): Boolean = codePoint == '\t'.code || codePoint == '\r'.code || codePoint == '\n'.code
 }
 
 /**

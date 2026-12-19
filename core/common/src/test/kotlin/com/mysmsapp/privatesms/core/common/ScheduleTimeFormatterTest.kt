@@ -2,6 +2,8 @@ package com.mysmsapp.privatesms.core.common
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotSame
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
 import java.time.Instant
 import java.time.ZoneId
@@ -81,5 +83,20 @@ class ScheduleTimeFormatterTest {
             ScheduleTimeFormatter.formatDateTime(epochMillis, systemZone),
             ScheduleTimeFormatter.formatDateTime(epochMillis),
         )
+    }
+
+    @Test
+    fun `caches DateTimeFormatter instances per locale and isolates distinct locales`() {
+        val usTime1 = ScheduleTimeFormatter.timeOnlyFormatters.forLocale(Locale.US)
+        val usTime2 = ScheduleTimeFormatter.timeOnlyFormatters.forLocale(Locale.US)
+        val frTime = ScheduleTimeFormatter.timeOnlyFormatters.forLocale(Locale.FRANCE)
+        assertSame(usTime1, usTime2)
+        assertNotSame(usTime1, frTime)
+
+        val usDateTime1 = ScheduleTimeFormatter.dateTimeFormatters.forLocale(Locale.US)
+        val usDateTime2 = ScheduleTimeFormatter.dateTimeFormatters.forLocale(Locale.US)
+        val frDateTime = ScheduleTimeFormatter.dateTimeFormatters.forLocale(Locale.FRANCE)
+        assertSame(usDateTime1, usDateTime2)
+        assertNotSame(usDateTime1, frDateTime)
     }
 }

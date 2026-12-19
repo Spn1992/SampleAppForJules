@@ -23,9 +23,21 @@ data class ActiveSimSlot(
     val displayName: String,
     val isDefaultSms: Boolean = false,
     val phoneNumber: String? = null,
+    val iconTintArgb: Int? = null,
+    val countryIso: String? = null,
+    val isEmbedded: Boolean = false,
 ) {
     val slotNumber: Int
         get() = (simSlotIndex + 1).coerceAtLeast(1)
+
+    /**
+     * Resolved per-SIM ARGB highlight color: uses [iconTintArgb] from `SubscriptionInfo.iconTint`
+     * when non-zero, falling back to a deterministic high-contrast per-slot color.
+     */
+    val highlightColorArgb: Int
+        get() =
+            iconTintArgb?.takeIf { it != 0 }
+                ?: defaultHighlightColorForSlotIndex(simSlotIndex)
 
     val chipLabel: String
         get() {
@@ -36,6 +48,26 @@ data class ActiveSimSlot(
                 "SIM $slotNumber"
             }
         }
+
+    companion object {
+        const val DEFAULT_SIM_1_COLOR_ARGB: Int = 0xFF00796B.toInt()
+        const val DEFAULT_SIM_2_COLOR_ARGB: Int = 0xFF3949AB.toInt()
+        const val DEFAULT_SIM_3_COLOR_ARGB: Int = 0xFF8E24AA.toInt()
+        const val DEFAULT_SIM_4_COLOR_ARGB: Int = 0xFFD84315.toInt()
+
+        private val DEFAULT_SLOT_COLORS: IntArray =
+            intArrayOf(
+                DEFAULT_SIM_1_COLOR_ARGB,
+                DEFAULT_SIM_2_COLOR_ARGB,
+                DEFAULT_SIM_3_COLOR_ARGB,
+                DEFAULT_SIM_4_COLOR_ARGB,
+            )
+
+        fun defaultHighlightColorForSlotIndex(simSlotIndex: Int): Int {
+            val normalizedIndex = simSlotIndex.coerceAtLeast(0) % DEFAULT_SLOT_COLORS.size
+            return DEFAULT_SLOT_COLORS[normalizedIndex]
+        }
+    }
 }
 
 /**
@@ -95,6 +127,12 @@ interface ActiveSimProvider {
             includeCarrier = includeCarrier,
         )
     }
+
+    /**
+     * Resolves the per-SIM ARGB highlight color for [subscriptionId] from active SIM metadata,
+     * returning `null` when permission is missing, the SIM is inactive/removed, or the ID is invalid.
+     */
+    fun resolveSimHighlightColorArgb(subscriptionId: Int): Int? = findSimBySubscriptionId(subscriptionId)?.highlightColorArgb
 
     companion object {
         fun normalizePhoneKey(address: String): String {
@@ -183,6 +221,19 @@ class AndroidActiveSimProvider
                                     .trim(),
                             isDefaultSms = info.subscriptionId == defaultSubId,
                             phoneNumber = readSimPhoneNumber(subscriptionManager, info),
+                            iconTintArgb = runCatching { info.iconTint }.getOrNull()?.takeIf { it != 0 },
+                            countryIso =
+                                runCatching { info.countryIso }
+                                    .getOrNull()
+                                    ?.trim()
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?.uppercase(Locale.ROOT),
+                            isEmbedded =
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                    runCatching { info.isEmbedded }.getOrDefault(false)
+                                } else {
+                                    false
+                                },
                         )
                     }
             }.getOrDefault(emptyList())

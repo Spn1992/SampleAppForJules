@@ -60,9 +60,10 @@ private object AndroidClipboardPlatform : ClipboardPlatform {
 }
 
 /**
- * Centralized clipboard writer that marks sensitive content (such as OTP codes and OTP messages)
- * with [ClipDescription.EXTRA_IS_SENSITIVE] on Android 13+ (API 33+) so clipboard previews hide
- * sensitive digits (`SPEC.md` Section 4.4), and supports opt-in delayed auto-clear for copied OTPs.
+ * Centralized clipboard writer that marks sensitive content (such as OTP codes, OTP messages, and
+ * recovery keys) with [ClipDescription.EXTRA_IS_SENSITIVE] on Android 13+ (API 33+) so clipboard
+ * previews hide sensitive characters (`SPEC.md` Section 4.4), and supports opt-in delayed
+ * auto-clear for copied OTPs and sensitive text.
  *
  * Never logs clipboard text or OTP digits.
  */
@@ -90,17 +91,23 @@ object SensitiveClipboardCopier {
             platform = AndroidClipboardPlatform,
         )
 
+    @Suppress("LongParameterList")
+    @JvmOverloads
     fun copyText(
         context: Context,
         label: String,
         text: String,
         isSensitive: Boolean,
+        autoClearDelaySeconds: Int = 0,
+        clearScheduler: ClipboardClearScheduler = defaultScheduler,
     ): Boolean =
         copyTextInternal(
             context = context,
             label = label,
             text = text,
             isSensitive = isSensitive,
+            autoClearDelaySeconds = autoClearDelaySeconds,
+            clearScheduler = clearScheduler,
             platform = AndroidClipboardPlatform,
         )
 
@@ -110,14 +117,35 @@ object SensitiveClipboardCopier {
         autoClearDelaySeconds: Int = 0,
         clearScheduler: ClipboardClearScheduler = defaultScheduler,
         platform: ClipboardPlatform = AndroidClipboardPlatform,
+    ): Boolean =
+        copyTextInternal(
+            context = context,
+            label = OTP_CLIP_LABEL,
+            text = otpCode,
+            isSensitive = true,
+            autoClearDelaySeconds = autoClearDelaySeconds,
+            clearScheduler = clearScheduler,
+            platform = platform,
+        )
+
+    @Suppress("LongParameterList")
+    @JvmOverloads
+    internal fun copyTextInternal(
+        context: Context,
+        label: String,
+        text: String,
+        isSensitive: Boolean,
+        autoClearDelaySeconds: Int = 0,
+        clearScheduler: ClipboardClearScheduler = defaultScheduler,
+        platform: ClipboardPlatform = AndroidClipboardPlatform,
     ): Boolean {
         val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return false
         val copied =
             copyTextToManager(
                 clipboardManager = clipboardManager,
-                label = OTP_CLIP_LABEL,
-                text = otpCode,
-                isSensitive = true,
+                label = label,
+                text = text,
+                isSensitive = isSensitive,
                 platform = platform,
             )
         if (!copied) return false
@@ -125,31 +153,14 @@ object SensitiveClipboardCopier {
         if (autoClearDelaySeconds > 0) {
             val delayMillis = autoClearDelaySeconds.toLong() * MILLIS_PER_SECOND
             clearScheduler.schedule(delayMillis) {
-                clearIfMatchingOtp(
+                clearIfMatchingText(
                     clipboardManager = clipboardManager,
-                    expectedOtp = otpCode,
+                    expectedText = text,
                     platform = platform,
                 )
             }
         }
         return true
-    }
-
-    internal fun copyTextInternal(
-        context: Context,
-        label: String,
-        text: String,
-        isSensitive: Boolean,
-        platform: ClipboardPlatform = AndroidClipboardPlatform,
-    ): Boolean {
-        val clipboardManager = context.getSystemService(ClipboardManager::class.java) ?: return false
-        return copyTextToManager(
-            clipboardManager = clipboardManager,
-            label = label,
-            text = text,
-            isSensitive = isSensitive,
-            platform = platform,
-        )
     }
 
     private fun copyTextToManager(
@@ -167,9 +178,9 @@ object SensitiveClipboardCopier {
         return true
     }
 
-    private fun clearIfMatchingOtp(
+    private fun clearIfMatchingText(
         clipboardManager: ClipboardManager,
-        expectedOtp: String,
+        expectedText: String,
         platform: ClipboardPlatform,
     ) {
         val currentText =
@@ -183,7 +194,7 @@ object SensitiveClipboardCopier {
                 return
             }
 
-        if (currentText != expectedOtp) return
+        if (currentText != expectedText) return
 
         try {
             if (platform.sdkInt >= Build.VERSION_CODES.P) {

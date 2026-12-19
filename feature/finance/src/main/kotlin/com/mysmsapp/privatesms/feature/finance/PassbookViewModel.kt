@@ -143,7 +143,7 @@ class PassbookDerivedCache {
         val selectedYearMonth =
             summary.monthLabel
                 .takeIf { it.isNotBlank() }
-                ?.let(SmsDateFormatter::parseMonthYearOrNull)
+                ?.let(PassbookDateFormatters::parseMonthYearOrNull)
         val availableYearMonths =
             summary.allTransactions
                 .asSequence()
@@ -153,7 +153,7 @@ class PassbookDerivedCache {
                 .toList()
         val availableMonths =
             availableYearMonths.map { ym ->
-                SmsDateFormatter.formatMonthYear(SmsDateFormatter.monthEpochBounds(ym).first)
+                PassbookDateFormatters.formatMonthYear(SmsDateFormatter.monthEpochBounds(ym).first)
             }
         val selectedMonthIndex =
             if (selectedYearMonth == null) -1 else availableYearMonths.indexOf(selectedYearMonth)
@@ -1096,7 +1096,7 @@ class PassbookViewModel(
         val anchorMillis =
             txnsInMonth.maxOfOrNull { it.occurredAtEpochMillis }
                 ?: (endExclusive - 1L)
-        val formattedLabel = SmsDateFormatter.formatMonthYear(startInclusive)
+        val formattedLabel = PassbookDateFormatters.formatMonthYear(startInclusive)
         setReferenceTime(
             epochMillis = anchorMillis,
             monthLabelOverride = formattedLabel,
@@ -1675,9 +1675,9 @@ private fun excludeHiddenAccountsFromSummary(
     val effectiveMonthLabel =
         monthLabelOverride?.takeIf { it.isNotBlank() }
             ?: baseSummary.monthLabel.takeIf { it.isNotBlank() }
-            ?: SmsDateFormatter.formatMonthYear(referenceTimeMillis)
+            ?: PassbookDateFormatters.formatMonthYear(referenceTimeMillis)
     val targetYearMonth =
-        SmsDateFormatter.parseMonthYearOrNull(effectiveMonthLabel)
+        PassbookDateFormatters.parseMonthYearOrNull(effectiveMonthLabel)
             ?: SmsDateFormatter.yearMonthOf(referenceTimeMillis)
     val (monthStart, monthEnd) = SmsDateFormatter.monthEpochBounds(targetYearMonth)
 
@@ -1781,11 +1781,11 @@ internal fun mergeManualCashIntoSummary(
     val effectiveMonthLabel =
         monthLabelOverride?.takeIf { it.isNotBlank() }
             ?: baseSummary.monthLabel.takeIf { it.isNotBlank() }
-            ?: SmsDateFormatter.formatMonthYear(
+            ?: PassbookDateFormatters.formatMonthYear(
                 manualExpenses.maxOfOrNull { it.occurredAtEpochMillis } ?: referenceTimeMillis,
             )
     val targetYearMonth =
-        SmsDateFormatter.parseMonthYearOrNull(effectiveMonthLabel)
+        PassbookDateFormatters.parseMonthYearOrNull(effectiveMonthLabel)
             ?: SmsDateFormatter.yearMonthOf(referenceTimeMillis)
     val (monthStartInclusive, nextMonthStartExclusive) = SmsDateFormatter.monthEpochBounds(targetYearMonth)
 

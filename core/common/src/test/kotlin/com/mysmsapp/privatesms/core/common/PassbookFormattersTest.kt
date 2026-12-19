@@ -3,7 +3,9 @@ package com.mysmsapp.privatesms.core.common
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -105,6 +107,41 @@ class PassbookFormattersTest {
             assertNotEquals(usDayMonth, frDayMonth)
             assertEquals(YearMonth.of(2026, 2), SmsDateFormatter.parseMonthYearOrNull(frMonthYear))
             assertEquals(YearMonth.of(2026, 2), SmsDateFormatter.parseMonthYearOrNull(usMonthYear))
+        } finally {
+            Locale.setDefault(originalLocale)
+        }
+    }
+
+    @Test
+    fun `SmsDateFormatter caches DateTimeFormatter instances per locale`() {
+        val usDay1 = SmsDateFormatter.dayMonthFormatters.forLocale(Locale.US)
+        val usDay2 = SmsDateFormatter.dayMonthFormatters.forLocale(Locale.US)
+        val frDay = SmsDateFormatter.dayMonthFormatters.forLocale(Locale.FRANCE)
+        assertSame(usDay1, usDay2)
+        assertNotSame(usDay1, frDay)
+
+        val usMonth1 = SmsDateFormatter.monthYearFormatters.forLocale(Locale.US)
+        val usMonth2 = SmsDateFormatter.monthYearFormatters.forLocale(Locale.US)
+        val frMonth = SmsDateFormatter.monthYearFormatters.forLocale(Locale.FRANCE)
+        val enMonth1 = SmsDateFormatter.monthYearFormatters.forLocale(Locale.ENGLISH)
+        val enMonth2 = SmsDateFormatter.monthYearFormatters.forLocale(Locale.ENGLISH)
+        assertSame(usMonth1, usMonth2)
+        assertSame(enMonth1, enMonth2)
+        assertNotSame(usMonth1, frMonth)
+    }
+
+    @Test
+    fun `formatAsPerLastSms and parseMonthYearOrNull handle prefixes and edge cases`() {
+        val originalLocale = Locale.getDefault()
+        val dec5 = expectedIst9Am(2026, 12, 5)
+        try {
+            Locale.setDefault(Locale.US)
+            assertEquals("as per last SMS on 5 Dec", SmsDateFormatter.formatAsPerLastSms(dec5))
+            assertEquals("as per SMS on 5 Dec", SmsDateFormatter.formatAsPerLastSms(dec5, compactPrefix = true))
+            assertNull(SmsDateFormatter.parseMonthYearOrNull(""))
+            assertNull(SmsDateFormatter.parseMonthYearOrNull("   "))
+            assertNull(SmsDateFormatter.parseMonthYearOrNull("Invalid 2026"))
+            assertEquals(YearMonth.of(2026, 12), SmsDateFormatter.parseMonthYearOrNull("  Dec 2026  "))
         } finally {
             Locale.setDefault(originalLocale)
         }

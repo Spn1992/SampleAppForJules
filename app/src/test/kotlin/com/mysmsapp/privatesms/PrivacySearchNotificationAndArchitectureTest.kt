@@ -8,7 +8,6 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
-import com.mysmsapp.privatesms.core.notifications.NotificationPayloadCandidate
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.InsertedProviderMessage
@@ -101,43 +100,53 @@ class PrivacySearchNotificationAndArchitectureTest {
             val updatedMeta1 = dao.getMessageMetaById(meta1.messageMetaId)!!.toDomainModel()
             val updatedMeta2 = dao.getMessageMetaById(meta2.messageMetaId)!!.toDomainModel()
             val updatedMeta3 = dao.getMessageMetaById(meta3.messageMetaId)!!.toDomainModel()
-            assertTrue(notificationFilter.shouldPostNotification(updatedMeta1))
-            assertFalse(notificationFilter.shouldPostNotification(updatedMeta2))
-            assertFalse(notificationFilter.shouldPostNotification(updatedMeta3))
+            assertTrue(
+                notificationFilter.shouldPostIncomingNotification(
+                    threadId = updatedMeta1.threadId,
+                    senderAddress = updatedMeta1.address,
+                    providerMessageUri = provider.canonicalUri(MessageProtocol.SMS, s1),
+                    messageBody = "Project emerald launch schedule confirmed",
+                ),
+            )
+            assertFalse(
+                notificationFilter.shouldPostIncomingNotification(
+                    threadId = updatedMeta2.threadId,
+                    senderAddress = updatedMeta2.address,
+                    providerMessageUri = provider.canonicalUri(MessageProtocol.SMS, s2),
+                    messageBody = "Project emerald secret acquisition terms",
+                ),
+            )
+            assertFalse(
+                notificationFilter.shouldPostIncomingNotification(
+                    threadId = updatedMeta3.threadId,
+                    senderAddress = updatedMeta3.address,
+                    providerMessageUri = provider.canonicalUri(MessageProtocol.SMS, s3),
+                    messageBody = "Project emerald obsolete draft",
+                ),
+            )
 
-            val filteredBatch =
-                notificationFilter.filterEligibleNotifications(
-                    listOf(
-                        NotificationPayloadCandidate(
-                            updatedMeta1.messageMetaId,
-                            updatedMeta1.threadId,
-                            "A",
-                            "1",
-                            updatedMeta1.storageState,
-                        ),
-                        NotificationPayloadCandidate(
-                            updatedMeta2.messageMetaId,
-                            updatedMeta2.threadId,
-                            "B",
-                            "2",
-                            updatedMeta2.storageState,
-                        ),
-                        NotificationPayloadCandidate(
-                            updatedMeta3.messageMetaId,
-                            updatedMeta3.threadId,
-                            "C",
-                            "3",
-                            updatedMeta3.storageState,
-                        ),
-                    ),
-                )
-            assertEquals(listOf(updatedMeta1.messageMetaId), filteredBatch.map { it.messageMetaId })
-
-            // Restoring s2 and s3 back to PROVIDER_BACKED re-indexes them in FTS search!
+            // Restoring s2 and s3 back to PROVIDER_BACKED re-indexes them in FTS search and allows notifications again
             stateMachine.unvaultToInbox(listOf(meta2.messageMetaId))
             stateMachine.restoreFromTrash(listOf(meta3.messageMetaId), MessageStorageState.PROVIDER_BACKED)
             assertEquals(3, searchRepo.searchInboxMessages("emerald").size)
             assertEquals(1, searchRepo.searchInboxMessages("acquisition").size)
+
+            val restoredMeta2 = dao.getMessageMetaById(meta2.messageMetaId)!!.toDomainModel()
+            val restoredMeta3 = dao.getMessageMetaById(meta3.messageMetaId)!!.toDomainModel()
+            assertTrue(
+                notificationFilter.shouldPostIncomingNotification(
+                    threadId = restoredMeta2.threadId,
+                    senderAddress = restoredMeta2.address,
+                    providerMessageUri = provider.canonicalUri(MessageProtocol.SMS, restoredMeta2.providerMessageId!!),
+                ),
+            )
+            assertTrue(
+                notificationFilter.shouldPostIncomingNotification(
+                    threadId = restoredMeta3.threadId,
+                    senderAddress = restoredMeta3.address,
+                    providerMessageUri = provider.canonicalUri(MessageProtocol.SMS, restoredMeta3.providerMessageId!!),
+                ),
+            )
         }
 
     @Test

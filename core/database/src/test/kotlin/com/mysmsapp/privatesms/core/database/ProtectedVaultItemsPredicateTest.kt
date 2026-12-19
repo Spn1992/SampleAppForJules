@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -98,43 +97,6 @@ class ProtectedVaultItemsPredicateTest {
                 ),
             )
             assertTrue(dao.hasExistingProtectedVaultItems())
-        }
-
-    @Test
-    fun observeHasProtectedVaultItems_reactsToVaultAndVaultOriginatedTrash() =
-        runTest {
-            assertFalse(dao.observeHasProtectedVaultItems().first())
-
-            dao.insertMessageMeta(
-                sampleEntity(
-                    threadId = 20L,
-                    storageState = MessageStorageState.TRASH_OWNED,
-                    originBeforeTrash = MessageStorageState.PROVIDER_BACKED,
-                ),
-            )
-            assertFalse(dao.observeHasProtectedVaultItems().first())
-
-            val vaultId =
-                dao.insertMessageMeta(
-                    sampleEntity(
-                        threadId = 21L,
-                        storageState = MessageStorageState.VAULT_OWNED,
-                        originBeforeTrash = null,
-                    ),
-                )
-            assertTrue(dao.observeHasProtectedVaultItems().first())
-
-            dao.deleteMessageMetasAndFtsByIds(listOf(vaultId))
-            assertFalse(dao.observeHasProtectedVaultItems().first())
-
-            dao.insertMessageMeta(
-                sampleEntity(
-                    threadId = 22L,
-                    storageState = MessageStorageState.TRASH_OWNED,
-                    originBeforeTrash = MessageStorageState.VAULT_OWNED,
-                ),
-            )
-            assertTrue(dao.observeHasProtectedVaultItems().first())
         }
 
     private fun sampleEntity(

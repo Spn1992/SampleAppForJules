@@ -6,7 +6,6 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
-import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -18,12 +17,14 @@ import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.core.telephony.schedule.ExtractedReminderRequest
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicSmartCardExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.ExtractionConfidence
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.Locale
 import java.util.UUID
@@ -101,36 +102,82 @@ class SqlCipherTelephonySmsBatchIngestor(
         if (visibleMessages.isEmpty()) return emptyMap()
         val nowMs = clockMillis()
         val incoming = mapToIncomingSmsBatch(visibleMessages)
+        val visibleSmsIds = visibleMessages.mapTo(HashSet(visibleMessages.size)) { it.smsId }
+        val previouslyFinancialSmsIds = findPreviouslyFinancialSmsIds(visibleSmsIds)
         val evaluated =
             scopedInboxRepository.evaluateAndPersistBatch(
                 messages = incoming,
                 nowEpochMs = nowMs,
+                persistDerivedLedger = false,
+                suppressedSmsIds = suppressedIds,
+                pruneHiddenSuppressed = false,
             )
         val decisionById = evaluated.associate { it.sms.messageId to it.decision }
-        recordPassbookDirtyState(evaluated)
+        recordPassbookDirtyState(evaluated, previouslyFinancialSmsIds)
         autoUnarchiveThreadsForNewMessages(visibleMessages, nowMs)
         extractSmartCards(evaluated, nowMs)
         return decisionById
     }
 
-    private fun recordPassbookDirtyState(evaluated: List<com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage>) {
+    private suspend fun findPreviouslyFinancialSmsIds(smsIds: Set<String>): Set<String> {
+        if (smsIds.isEmpty()) return emptySet()
+        val previouslyFinancial = HashSet<String>()
+        synchronized(dirtyFinancialSmsIdsLock) {
+            for (smsId in smsIds) {
+                if (smsId in dirtyFinancialSmsIds) {
+                    previouslyFinancial.add(smsId)
+                }
+            }
+        }
+        for (txn in offlinePassbookRepository.observeTransactions().first()) {
+            if (txn.sourceSmsId in smsIds) {
+                previouslyFinancial.add(txn.sourceSmsId)
+            }
+            val pairedId = txn.pairedSourceSmsId
+            if (pairedId != null && pairedId in smsIds) {
+                previouslyFinancial.add(pairedId)
+            }
+        }
+        for (reminder in offlinePassbookRepository.observeReminders().first()) {
+            if (reminder.sourceSmsId in smsIds) {
+                previouslyFinancial.add(reminder.sourceSmsId)
+            }
+        }
+        for (smsId in smsIds) {
+            if (smsId !in previouslyFinancial && offlinePassbookRepository.getSmsById(smsId)?.category == SmsCategory.TRANSACTIONS.name) {
+                previouslyFinancial.add(smsId)
+            }
+        }
+        return previouslyFinancial
+    }
+
+    private fun recordPassbookDirtyState(
+        evaluated: List<com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage>,
+        previouslyFinancialSmsIds: Set<String>,
+    ) {
         val batchFinancialIds = ArrayList<String>()
+        val demotedIds = ArrayList<String>()
         var hasPhishing = false
         for (item in evaluated) {
             if (item.decision.phishingBanner != null) {
                 hasPhishing = true
             }
-            if (isFinancialDecision(item.decision)) {
+            if (isPassbookEligibleDecision(item.decision)) {
                 batchFinancialIds.add(item.sms.messageId)
+            } else if (item.sms.messageId in previouslyFinancialSmsIds) {
+                demotedIds.add(item.sms.messageId)
             }
         }
-        if (batchFinancialIds.isNotEmpty()) {
+        if (batchFinancialIds.isNotEmpty() || demotedIds.isNotEmpty()) {
             synchronized(dirtyFinancialSmsIdsLock) {
                 dirtyFinancialSmsIds.addAll(batchFinancialIds)
+                if (demotedIds.isNotEmpty()) {
+                    dirtyFinancialSmsIds.removeAll(demotedIds.toSet())
+                }
             }
             passbookDirty.set(true)
         }
-        if (hasPhishing) {
+        if (hasPhishing || demotedIds.isNotEmpty()) {
             fullRebuildRequired.set(true)
             passbookDirty.set(true)
         }
@@ -196,6 +243,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         val coordinator = scheduleCoordinator ?: return
         if (!capabilities.nonAutoPayTravelAndBillRemindersEnabled) return
 
+        val requests = mutableListOf<ExtractedReminderRequest>()
         for (record in evaluated) {
             if (record.decision.phishingBanner != null) continue
             val header = TraiHeaderParser.parse(record.sms.sender)
@@ -223,8 +271,8 @@ class SqlCipherTelephonySmsBatchIngestor(
                     ExtractionConfidence.HIGH -> ReminderStatus.ACTIVE
                     ExtractionConfidence.MEDIUM -> ReminderStatus.SUGGESTED
                 }
-            runCatching {
-                coordinator.scheduleExtractedReminder(
+            requests +=
+                ExtractedReminderRequest(
                     reminderId = reminderId,
                     sourceMessageId = extracted.sourceMessageNumericId,
                     reminderType = extracted.reminderType,
@@ -235,9 +283,16 @@ class SqlCipherTelephonySmsBatchIngestor(
                     amountPaise = extracted.amountPaise,
                     referenceCode = extracted.referenceCode,
                     status = status,
-                    nowEpochMillis = nowMs,
                 )
-            }
+        }
+        if (requests.isEmpty()) return
+        runCatching {
+            coordinator.scheduleExtractedReminders(
+                requests = requests,
+                nowEpochMillis = nowMs,
+            )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
     }
 
@@ -352,7 +407,17 @@ class SqlCipherTelephonySmsBatchIngestor(
         if (extraction.extractedTransactions.isEmpty()) return
 
         val maxExistingAccountTs = existingAccounts.maxOfOrNull { it.lastSmsTimestampMillis } ?: 0L
-        if (ledgerEngine.requiresFullRebuildForOutOfOrderDelta(extraction.extractedTransactions, maxExistingAccountTs)) {
+        val maxPersistedTransactionTs =
+            offlinePassbookRepository.getMaxPersistedTransactionTimestampMillis(
+                excludeSourceSmsIds = dirtySmsIds,
+            )
+        if (
+            ledgerEngine.requiresFullRebuildForOutOfOrderDelta(
+                extractedTransactions = extraction.extractedTransactions,
+                persistedAccounts = existingAccounts,
+                maxPersistedTransactionTimestampMillis = maxPersistedTransactionTs,
+            )
+        ) {
             runFullPassbookRebuild(nowMs)
             return
         }
@@ -369,7 +434,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         val referenceTime =
             computeIncrementalReferenceTime(
                 newMessages = newMessages,
-                maxExistingAccountTs = maxExistingAccountTs,
+                maxExistingAccountTs = maxOf(maxExistingAccountTs, maxPersistedTransactionTs),
                 reconciliationCandidates = candidates,
                 existingAccountTransactions = existingAccountTransactions,
                 fallbackNowMs = nowMs,
@@ -415,27 +480,11 @@ class SqlCipherTelephonySmsBatchIngestor(
 
     override suspend fun getRulesRevisionToken(): String = scopedInboxRepository.getRulesRevisionToken()
 
-    private fun isFinancialDecision(decision: ClassificationDecision): Boolean {
-        if (decision.passbookEligible && decision.phishingBanner == null) return true
-        if (decision.category == SmsCategory.TRANSACTIONS) return true
-        return decision.labels.any { it in FINANCIAL_LABELS }
-    }
+    private fun isPassbookEligibleDecision(decision: ClassificationDecision): Boolean =
+        decision.passbookEligible && decision.phishingBanner == null
 
     companion object {
         const val DEFAULT_PRUNE_RECONCILE_INTERVAL_MS: Long = 5L * 60L * 1000L
-
-        private val FINANCIAL_LABELS =
-            setOf(
-                MessageLabel.BANKING,
-                MessageLabel.FINANCIAL_TRANSACTION,
-                MessageLabel.DEBIT,
-                MessageLabel.CREDIT,
-                MessageLabel.REFUND,
-                MessageLabel.BALANCE_UPDATE,
-                MessageLabel.BILL,
-                MessageLabel.MANDATE,
-                MessageLabel.LOAN,
-            )
     }
 }
 
@@ -503,8 +552,8 @@ private suspend fun loadIncrementalReconciliationCandidates(
         } else {
             emptyList()
         }
-    val openMandates = repository.getOpenUpcomingMandates()
-    return (rrnCandidates + transferCandidates + openMandates).distinctBy { it.id }
+    val reconcilableMandates = repository.getReconcilableUpcomingMandates()
+    return (rrnCandidates + transferCandidates + reconcilableMandates).distinctBy { it.id }
 }
 
 private fun collectAffectedAccountIds(

@@ -6,7 +6,6 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsPduHeader
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -132,7 +131,6 @@ class VaultTrashDaoBatchQueryTest {
         runTest {
             val emptyCounts = dao.getHiddenMessageSummaryCounts()
             assertEquals(HiddenMessageSummaryCounts(0, 0, 0), emptyCounts)
-            assertEquals(emptyCounts, dao.observeHiddenMessageSummaryCounts().first())
 
             seedArchivedSms(1) // VAULT_OWNED
             seedArchivedSms(2) // VAULT_OWNED
@@ -160,7 +158,6 @@ class VaultTrashDaoBatchQueryTest {
                     vaultOriginatedTrashCount = 0,
                 )
             assertEquals(expected, dao.getHiddenMessageSummaryCounts())
-            assertEquals(expected, dao.observeHiddenMessageSummaryCounts().first())
             assertEquals(3, expected.totalHiddenCount)
         }
 

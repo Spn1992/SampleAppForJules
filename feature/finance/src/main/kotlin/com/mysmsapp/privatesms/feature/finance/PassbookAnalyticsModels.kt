@@ -177,7 +177,7 @@ object PassbookAnalyticsCalculator {
                 val monthStart = SmsDateFormatter.monthEpochBounds(ym).first
                 PassbookMonthlySpendTrendPoint(
                     yearMonth = ym,
-                    monthLabel = SmsDateFormatter.formatMonthYear(monthStart),
+                    monthLabel = PassbookDateFormatters.formatMonthYear(monthStart),
                     spendPaise = totalsByMonth[ym] ?: 0L,
                     transactionCount = countsByMonth[ym] ?: 0,
                     isSelectedMonth = ym == anchorMonth,

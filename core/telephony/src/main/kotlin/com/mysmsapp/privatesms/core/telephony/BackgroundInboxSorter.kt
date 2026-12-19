@@ -48,6 +48,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -2985,6 +2986,9 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                 .thenByDescending { it.timestampEpochMs }
         private val AUTOPAY_PRE_DEBIT_REGEX =
             Regex("""(?i)\b(will be debited|pre[- ]?debit|autopay|e[- ]?mandate)\b""")
+        private val AVATAR_WORD_SPLIT_REGEX = Regex("[\\s\\-_]+")
+        private val TIME_ONLY_FORMATTERS_BY_LOCALE = ConcurrentHashMap<Locale, DateTimeFormatter>()
+        private val DAY_MONTH_FORMATTERS_BY_LOCALE = ConcurrentHashMap<Locale, DateTimeFormatter>()
         private const val MMS_ADDR_TYPE_FROM = 137 // PduHeaders.FROM (0x89)
         private const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
         private const val MMS_STATUS_DOWNLOADING = 129 // 0x81
@@ -3042,7 +3046,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         internal fun computeAvatarInitials(displayTitle: String): String {
             val cleaned = displayTitle.trim()
             if (cleaned.isEmpty()) return "SM"
-            val words = cleaned.split(Regex("[\\s\\-_]+")).filter { it.isNotEmpty() }
+            val words = cleaned.split(AVATAR_WORD_SPLIT_REGEX).filter { it.isNotEmpty() }
             val letters = cleaned.filter { it.isLetter() }
             return when {
                 words.size >= 2 && words[0].first().isLetter() && words[1].first().isLetter() -> {
@@ -3090,11 +3094,21 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
 
             val locale = Locale.getDefault()
             return when {
-                msgDate == today -> msgZoned.format(DateTimeFormatter.ofPattern("h:mm a", locale))
+                msgDate == today -> msgZoned.format(timeOnlyFormatter(locale))
                 msgDate == today.minusDays(1) -> "Yesterday"
-                else -> msgZoned.format(DateTimeFormatter.ofPattern("d MMM", locale))
+                else -> msgZoned.format(dayMonthFormatter(locale))
             }
         }
+
+        internal fun timeOnlyFormatter(locale: Locale): DateTimeFormatter =
+            TIME_ONLY_FORMATTERS_BY_LOCALE.computeIfAbsent(locale) {
+                DateTimeFormatter.ofPattern("h:mm a", it)
+            }
+
+        internal fun dayMonthFormatter(locale: Locale): DateTimeFormatter =
+            DAY_MONTH_FORMATTERS_BY_LOCALE.computeIfAbsent(locale) {
+                DateTimeFormatter.ofPattern("d MMM", it)
+            }
     }
 }
 

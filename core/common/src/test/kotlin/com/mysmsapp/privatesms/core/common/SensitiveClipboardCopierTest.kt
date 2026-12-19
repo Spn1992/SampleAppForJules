@@ -247,4 +247,168 @@ class SensitiveClipboardCopierTest {
         assertEquals(0, scheduler.scheduleCount)
         assertTrue(platform.createdClips.isEmpty())
     }
+
+    @Test
+    fun `copyText schedules delayed auto-clear and clears matching clip when timer fires`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val scheduler = RecordingScheduler()
+        var currentClip: ClipData? = null
+        val clipboardManager = mockk<ClipboardManager>(relaxed = true)
+        every { clipboardManager.setPrimaryClip(any()) } answers {
+            currentClip = firstArg()
+        }
+        every { clipboardManager.primaryClip } answers { currentClip }
+        val context = mockContextWithClipboard(clipboardManager)
+
+        val copied =
+            SensitiveClipboardCopier.copyTextInternal(
+                context = context,
+                label = "Recovery key",
+                text = "recovery-key-1234",
+                isSensitive = true,
+                autoClearDelaySeconds = 60,
+                clearScheduler = scheduler,
+                platform = platform,
+            )
+
+        assertTrue(copied)
+        assertEquals(listOf("Recovery key" to "recovery-key-1234"), platform.createdClips)
+        assertEquals(1, platform.sensitiveClips.size)
+        assertEquals(1, scheduler.scheduleCount)
+        assertEquals(60_000L, scheduler.scheduledDelayMillis)
+        verify(exactly = 0) { clipboardManager.clearPrimaryClip() }
+
+        scheduler.runScheduled()
+        verify(exactly = 1) { clipboardManager.clearPrimaryClip() }
+    }
+
+    @Test
+    fun `copyText delayed clear preserves overwritten clipboard content`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+        val scheduler = RecordingScheduler()
+        var currentClip: ClipData? = null
+        val clipboardManager = mockk<ClipboardManager>(relaxed = true)
+        every { clipboardManager.setPrimaryClip(any()) } answers {
+            currentClip = firstArg()
+        }
+        every { clipboardManager.primaryClip } answers { currentClip }
+        val context = mockContextWithClipboard(clipboardManager)
+
+        assertTrue(
+            SensitiveClipboardCopier.copyTextInternal(
+                context = context,
+                label = "Recovery key",
+                text = "recovery-key-1234",
+                isSensitive = true,
+                autoClearDelaySeconds = 45,
+                clearScheduler = scheduler,
+                platform = platform,
+            ),
+        )
+
+        currentClip = platform.newPlainText("Other", "newer-clipboard-entry")
+        scheduler.runScheduled()
+
+        verify(exactly = 0) { clipboardManager.clearPrimaryClip() }
+        verify(exactly = 1) { clipboardManager.setPrimaryClip(any()) }
+    }
+
+    @Test
+    fun `copyText does not schedule delayed clear when autoClearDelaySeconds is zero or negative`() {
+        val platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val scheduler = RecordingScheduler()
+        val clipboardManager = mockk<ClipboardManager>(relaxed = true)
+        val context = mockContextWithClipboard(clipboardManager)
+
+        assertTrue(
+            SensitiveClipboardCopier.copyTextInternal(
+                context = context,
+                label = "Message",
+                text = "hello-world",
+                isSensitive = false,
+                autoClearDelaySeconds = 0,
+                clearScheduler = scheduler,
+                platform = platform,
+            ),
+        )
+        assertTrue(
+            SensitiveClipboardCopier.copyTextInternal(
+                context = context,
+                label = "Recovery key",
+                text = "recovery-key-1234",
+                isSensitive = true,
+                autoClearDelaySeconds = -5,
+                clearScheduler = scheduler,
+                platform = platform,
+            ),
+        )
+
+        assertEquals(0, scheduler.scheduleCount)
+        assertEquals(1, platform.sensitiveClips.size)
+    }
+
+    @Test
+    fun `copyText applies EXTRA_IS_SENSITIVE only when isSensitive is true on API 33 plus`() {
+        val api33Platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.TIRAMISU)
+        val api32Platform = FakeClipboardPlatform(sdkInt = Build.VERSION_CODES.S_V2)
+        val clipboardManager = mockk<ClipboardManager>(relaxed = true)
+        val context = mockContextWithClipboard(clipboardManager)
+
+        assertTrue(
+            SensitiveClipboardCopier.copyTextInternal(
+                context = context,
+                label = "Sensitive",
+                text = "secret-text-1",
+                isSensitive = true,
+                platform = api33Platform,
+            ),
+        )
+        assertTrue(
+            SensitiveClipboardCopier.copyTextInternal(
+                context = context,
+                label = "Public",
+                text = "plain-text-1",
+                isSensitive = false,
+                platform = api33Platform,
+            ),
+        )
+        assertTrue(
+            SensitiveClipboardCopier.copyTextInternal(
+                context = context,
+                label = "Sensitive pre-33",
+                text = "secret-text-2",
+                isSensitive = true,
+                platform = api32Platform,
+            ),
+        )
+
+        assertEquals(1, api33Platform.sensitiveClips.size)
+        assertTrue(api32Platform.sensitiveClips.isEmpty())
+    }
+
+    @Test
+    fun `copyText public overloads preserve defaults and return false when ClipboardManager is unavailable`() {
+        val scheduler = RecordingScheduler()
+        val context = mockContextWithClipboard(null)
+
+        assertFalse(
+            SensitiveClipboardCopier.copyText(
+                context = context,
+                label = "Message",
+                text = "plain-text",
+                isSensitive = false,
+            ),
+        )
+        assertFalse(
+            SensitiveClipboardCopier.copyText(
+                context = context,
+                label = "Recovery key",
+                text = "recovery-key-1234",
+                isSensitive = true,
+                autoClearDelaySeconds = 30,
+                clearScheduler = scheduler,
+            ),
+        )
+        assertEquals(0, scheduler.scheduleCount)
+    }
 }

@@ -181,38 +181,36 @@ class PerChatNotificationSettingsRegressionTest {
             val appMetadataDao = database.appMetadataDao()
             val prefDao = database.conversationNotificationPreferenceDao()
 
-            val expiredMetaId =
-                vaultDao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 51L,
-                        address = "+919800000051",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = 51L,
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        timestampMillis = fakeNowMillis,
-                        isRead = false,
-                        displayTitle = "Snoozed Expired",
-                        previewSummary = "Wake up",
-                        createdAtMillis = fakeNowMillis,
-                        updatedAtMillis = fakeNowMillis,
-                    ),
-                )
-            val explicitlyMutedMetaId =
-                vaultDao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 52L,
-                        address = "+919800000052",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = 52L,
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        timestampMillis = fakeNowMillis,
-                        isRead = false,
-                        displayTitle = "Explicit Mute",
-                        previewSummary = "Stay silent",
-                        createdAtMillis = fakeNowMillis,
-                        updatedAtMillis = fakeNowMillis,
-                    ),
-                )
+            vaultDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 51L,
+                    address = "+919800000051",
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = 51L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = fakeNowMillis,
+                    isRead = false,
+                    displayTitle = "Snoozed Expired",
+                    previewSummary = "Wake up",
+                    createdAtMillis = fakeNowMillis,
+                    updatedAtMillis = fakeNowMillis,
+                ),
+            )
+            vaultDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 52L,
+                    address = "+919800000052",
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = 52L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = fakeNowMillis,
+                    isRead = false,
+                    displayTitle = "Explicit Mute",
+                    previewSummary = "Stay silent",
+                    createdAtMillis = fakeNowMillis,
+                    updatedAtMillis = fakeNowMillis,
+                ),
+            )
 
             // Thread 51: snooze expired + leaked isMuted = true
             appMetadataDao.upsertValue(
@@ -235,28 +233,22 @@ class PerChatNotificationSettingsRegressionTest {
                     clockMillis = { fakeNowMillis },
                 )
 
-            val eligible =
-                filter.filterEligibleNotifications(
-                    listOf(
-                        NotificationPayloadCandidate(
-                            expiredMetaId,
-                            51L,
-                            "+919800000051",
-                            "Wake up",
-                            MessageStorageState.PROVIDER_BACKED,
-                        ),
-                        NotificationPayloadCandidate(
-                            explicitlyMutedMetaId,
-                            52L,
-                            "+919800000052",
-                            "Stay silent",
-                            MessageStorageState.PROVIDER_BACKED,
-                        ),
-                    ),
-                )
-
-            assertEquals(1, eligible.size)
-            assertEquals(expiredMetaId, eligible.single().messageMetaId)
+            assertTrue(
+                filter.shouldPostIncomingNotification(
+                    threadId = 51L,
+                    senderAddress = "+919800000051",
+                    providerMessageUri = "content://sms/51",
+                    messageBody = "Wake up",
+                ),
+            )
+            assertFalse(
+                filter.shouldPostIncomingNotification(
+                    threadId = 52L,
+                    senderAddress = "+919800000052",
+                    providerMessageUri = "content://sms/52",
+                    messageBody = "Stay silent",
+                ),
+            )
             assertFalse(triageDao.getByThreadKey("thread:51")?.isMuted == true)
             assertTrue(triageDao.getByThreadKey("thread:52")?.isMuted == true)
         }

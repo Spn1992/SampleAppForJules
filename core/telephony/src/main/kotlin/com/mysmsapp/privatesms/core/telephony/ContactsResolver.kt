@@ -49,10 +49,12 @@ data class ContactSummary(
             }
 
     companion object {
+        private val INITIALS_WORD_SPLIT_REGEX = Regex("[\\s\\-_]+")
+
         fun computeContactInitials(name: String): String {
             val cleaned = name.trim()
             if (cleaned.isEmpty()) return "#"
-            val words = cleaned.split(Regex("[\\s\\-_]+")).filter { it.isNotEmpty() }
+            val words = cleaned.split(INITIALS_WORD_SPLIT_REGEX).filter { it.isNotEmpty() }
             val letters = cleaned.filter { it.isLetter() }
             return when {
                 words.size >= 2 && words[0].first().isLetter() && words[1].first().isLetter() ->

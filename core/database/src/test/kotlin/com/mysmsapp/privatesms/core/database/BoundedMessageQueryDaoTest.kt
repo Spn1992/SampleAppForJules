@@ -94,10 +94,14 @@ class BoundedMessageQueryDaoTest {
                     BoundedMessageQueryDao.SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL
                         .replace(":ftsQuery", "'Invoice*'")
                         .replace(":minTimestampMillis", "NULL")
+                        .replace(":maxTimestampMillis", "NULL")
                         .replace(":simSlot", "NULL")
                         .replace(":hasFallbackSubIds", "0")
                         .replace(":fallbackSubIds", "-1")
                         .replace(":attachmentsOnly", "0")
+                        .replace(":imagesOnly", "0")
+                        .replace(":unreadOnly", "0")
+                        .replace(":contactFilterPattern", "NULL")
                         .replace(":category", "NULL")
                         .replace(":starredOnly", "0")
                         .replace(":cursorTimestampMillis", "NULL")
@@ -454,5 +458,187 @@ class BoundedMessageQueryDaoTest {
             db.starredMessageDao().unstar("sms:30")
             val afterUnstar = dao.queryProviderBackedFilteredPage(starredOnly = true, limit = 50)
             assertEquals(listOf(20L, 10L), afterUnstar.map { it.providerMessageId })
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `all four bounded page queries enforce inclusive maxTimestampMillis and metadata-only filters`() =
+        runTest {
+            val base = 1_765_700_000_000L
+
+            suspend fun seed(
+                providerId: Long,
+                timestampMillis: Long,
+                address: String = "+15550001001",
+                displayTitle: String = "Alice",
+                isRead: Boolean = true,
+                mmsPhotoCount: Int = 0,
+                storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
+            ) {
+                val body = "Statement #$providerId for Rs. 500"
+                val id =
+                    db.vaultTrashDao().insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = providerId,
+                            address = address,
+                            protocol = if (mmsPhotoCount > 0) MessageProtocol.MMS else MessageProtocol.SMS,
+                            providerMessageId = providerId,
+                            storageState = storageState,
+                            timestampMillis = timestampMillis,
+                            isRead = isRead,
+                            displayTitle = displayTitle,
+                            previewSummary = body,
+                            mmsPhotoCount = mmsPhotoCount,
+                            createdAtMillis = timestampMillis,
+                            updatedAtMillis = timestampMillis,
+                        ),
+                    )
+                db.vaultTrashDao().upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = id,
+                        senderAddress = address,
+                        displayTitle = displayTitle,
+                        searchableBody = body,
+                    ),
+                )
+            }
+
+            // Below min
+            seed(providerId = 1L, timestampMillis = base + 1_000L)
+            // At exact min boundary
+            seed(providerId = 2L, timestampMillis = base + 2_000L, isRead = false, mmsPhotoCount = 1, displayTitle = "Bob")
+            // Two rows sharing exact max boundary to verify inclusive pagination
+            seed(providerId = 3L, timestampMillis = base + 3_000L, isRead = false)
+            seed(providerId = 4L, timestampMillis = base + 3_000L, isRead = true)
+            // Above max
+            seed(providerId = 5L, timestampMillis = base + 4_000L)
+            // Vault inside range must stay excluded
+            seed(
+                providerId = 900L,
+                timestampMillis = base + 2_500L,
+                storageState = MessageStorageState.VAULT_OWNED,
+            )
+
+            val dao = db.boundedMessageQueryDao()
+            val minTs = base + 2_000L
+            val maxTs = base + 3_000L
+
+            val filteredMeta =
+                dao.queryProviderBackedFilteredPage(
+                    minTimestampMillis = minTs,
+                    maxTimestampMillis = maxTs,
+                    limit = 50,
+                )
+            assertEquals(listOf(4L, 3L, 2L), filteredMeta.map { it.providerMessageId })
+
+            // Keyset pagination across tied maxTimestampMillis rows
+            val page1 =
+                dao.queryProviderBackedFilteredPage(
+                    minTimestampMillis = minTs,
+                    maxTimestampMillis = maxTs,
+                    limit = 1,
+                )
+            assertEquals(listOf(4L), page1.map { it.providerMessageId })
+            val page2 =
+                dao.queryProviderBackedFilteredPage(
+                    minTimestampMillis = minTs,
+                    maxTimestampMillis = maxTs,
+                    cursorTimestampMillis = page1.last().timestampMillis,
+                    cursorMessageMetaId = page1.last().messageMetaId,
+                    limit = 2,
+                )
+            assertEquals(listOf(3L, 2L), page2.map { it.providerMessageId })
+
+            val ftsMeta =
+                dao.searchProviderBackedFtsPage(
+                    ftsQuery = "Statement*",
+                    minTimestampMillis = minTs,
+                    maxTimestampMillis = maxTs,
+                    limit = 50,
+                )
+            assertEquals(listOf(4L, 3L, 2L), ftsMeta.map { it.providerMessageId })
+
+            val filteredWithBody =
+                dao.queryProviderBackedFilteredWithBodyPage(
+                    minTimestampMillis = minTs,
+                    maxTimestampMillis = maxTs,
+                    limit = 50,
+                )
+            assertEquals(listOf(4L, 3L, 2L), filteredWithBody.map { it.meta.providerMessageId })
+
+            val ftsWithBody =
+                dao.searchProviderBackedFtsWithBodyPage(
+                    ftsQuery = "Statement*",
+                    minTimestampMillis = minTs,
+                    maxTimestampMillis = maxTs,
+                    limit = 50,
+                )
+            assertEquals(listOf(4L, 3L, 2L), ftsWithBody.map { it.meta.providerMessageId })
+
+            // Metadata-only queries support imagesOnly, unreadOnly, and contactFilterPattern
+            val imagesUnreadContact =
+                dao.queryProviderBackedFilteredPage(
+                    minTimestampMillis = minTs,
+                    maxTimestampMillis = maxTs,
+                    imagesOnly = true,
+                    unreadOnly = true,
+                    contactFilterPattern = "%bob%",
+                    limit = 50,
+                )
+            assertEquals(listOf(2L), imagesUnreadContact.map { it.providerMessageId })
+
+            val ftsUnread =
+                dao.searchProviderBackedFtsPage(
+                    ftsQuery = "Statement*",
+                    minTimestampMillis = minTs,
+                    maxTimestampMillis = maxTs,
+                    unreadOnly = true,
+                    limit = 50,
+                )
+            assertEquals(listOf(3L, 2L), ftsUnread.map { it.providerMessageId })
+        }
+
+    @Test
+    fun `EXPLAIN QUERY PLAN for queryProviderBackedFilteredPage uses storage_state and timestamp_millis index`() =
+        runTest {
+            val sqliteDb = db.openHelper.readableDatabase
+            val explainSql =
+                "EXPLAIN QUERY PLAN " +
+                    BoundedMessageQueryDao.QUERY_PROVIDER_BACKED_FILTERED_PAGE_SQL
+                        .replace(":minTimestampMillis", "1000")
+                        .replace(":maxTimestampMillis", "5000")
+                        .replace(":simSlot", "NULL")
+                        .replace(":hasFallbackSubIds", "0")
+                        .replace(":fallbackSubIds", "-1")
+                        .replace(":attachmentsOnly", "0")
+                        .replace(":imagesOnly", "0")
+                        .replace(":unreadOnly", "0")
+                        .replace(":contactFilterPattern", "NULL")
+                        .replace(":category", "NULL")
+                        .replace(":starredOnly", "0")
+                        .replace(":cursorTimestampMillis", "NULL")
+                        .replace(":cursorMessageMetaId", Long.MAX_VALUE.toString())
+                        .replace(":limit", "50")
+
+            val planDetails = mutableListOf<String>()
+            sqliteDb.query(SimpleSQLiteQuery(explainSql)).use { cursor ->
+                val detailIndex = cursor.getColumnIndexOrThrow("detail")
+                while (cursor.moveToNext()) {
+                    planDetails += cursor.getString(detailIndex)
+                }
+            }
+
+            assertTrue(
+                "Expected queryProviderBackedFilteredPage to use (storage_state, timestamp_millis) index, got: $planDetails",
+                planDetails.any { detail ->
+                    detail.contains("index_message_meta_storage_state_timestamp_millis", ignoreCase = true)
+                },
+            )
+            assertTrue(
+                "Expected metadata-only query not to join message_search_fts, got: $planDetails",
+                planDetails.none { detail ->
+                    detail.contains("message_search_fts", ignoreCase = true)
+                },
+            )
         }
 }

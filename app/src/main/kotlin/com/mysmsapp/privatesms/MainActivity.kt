@@ -185,6 +185,7 @@ import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
@@ -199,6 +200,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
@@ -1551,6 +1553,7 @@ class MainActivity : FragmentActivity() {
                                             )
                                             showInboxStatus(getString(R.string.inbox_feedback_code_copied))
                                         },
+                                        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                         otpExpiryMinutes = otpExpiryMinutes,
                                         onOtpExpiryMinutesChange = { minutes ->
                                             otpExpiryStore.setExpiryMinutes(minutes)
@@ -2253,11 +2256,12 @@ class MainActivity : FragmentActivity() {
                                                         MessageLabel.OTP in selected.decision.labels
                                                     } == true ||
                                                         OtpCodeExtractor.isOtpMessage(messageBody)
-                                                SensitiveClipboardCopier.copyText(
+                                                copyConversationMessageToClipboard(
                                                     context = this@MainActivity,
                                                     label = getString(R.string.inbox_feedback_message_clipboard_label),
-                                                    text = messageBody,
-                                                    isSensitive = isOtp,
+                                                    messageBody = messageBody,
+                                                    isOtp = isOtp,
+                                                    otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                                 )
                                                 conversationViewModel.dismissSheet()
                                                 conversationViewModel.showActionFeedback(
@@ -2713,6 +2717,18 @@ class MainActivity : FragmentActivity() {
                                             ) {
                                                 launchSingleTop = true
                                             }
+                                        },
+                                        onScheduleExpiryReminder = { request ->
+                                            directBootScheduleCoordinator.scheduleReminder(
+                                                reminderId = request.reminderId,
+                                                scheduleId = request.scheduleId,
+                                                reminderType = ReminderType.CUSTOM,
+                                                title = request.title,
+                                                providerName = request.providerName,
+                                                eventEpochMillis = request.eventEpochMillis,
+                                                triggerEpochMillis = request.triggerEpochMillis,
+                                                referenceCode = request.referenceCode,
+                                            )
                                         },
                                     )
                                 }
@@ -3460,6 +3476,7 @@ internal fun MainWorkspaceShell(
     retryingMmsThreadKeys: Set<String> = emptySet(),
     onRetryMmsClick: (InboxThreadSummary) -> Unit = {},
     onCopyRecentOtp: (RecentOtpItem) -> Unit = {},
+    otpClipboardAutoClearSeconds: Int = 0,
     otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
     showDeviceIntegrityWarning: Boolean = false,
@@ -3538,6 +3555,7 @@ internal fun MainWorkspaceShell(
                                 retryingMmsThreadKeys = retryingMmsThreadKeys,
                                 onRetryMmsClick = onRetryMmsClick,
                                 onCopyRecentOtp = onCopyRecentOtp,
+                                otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
                                 otpExpiryMinutes = otpExpiryMinutes,
                                 onOtpExpiryMinutesChange = onOtpExpiryMinutesChange,
                                 onOpenGuidedOffboarding = {
@@ -3647,6 +3665,7 @@ fun InboxHomeScreen(
     onOpenGuidedOffboarding: () -> Unit = { onOpenVaultAndRecycleBinClick?.invoke() },
     onRequestDefaultSmsRole: () -> Unit = onOpenSettingsClick,
     onCopyRecentOtp: ((RecentOtpItem) -> Unit)? = null,
+    otpClipboardAutoClearSeconds: Int = 0,
     otpExpiryMinutes: Int = DEFAULT_OTP_EXPIRY_MINUTES,
     onOtpExpiryMinutesChange: ((Int) -> Unit)? = null,
     nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
@@ -4306,6 +4325,7 @@ fun InboxHomeScreen(
                                     SensitiveClipboardCopier.copyOtp(
                                         context = inboxContext,
                                         otpCode = otpItem.code,
+                                        autoClearDelaySeconds = otpClipboardAutoClearSeconds,
                                     )
                                     localOtpCopiedBanner = otpCopiedMessage
                                 }
