@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.ReminderRecord
+import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
@@ -31,6 +32,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
@@ -38,9 +40,12 @@ import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsPartBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.SmsRecordWithThread
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
@@ -66,6 +71,8 @@ internal class StreamingDeviceBackupDataSource(
 ) : StreamingBackupDataSource {
     private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
     private val currentBatchSmsCustomFolders = HashMap<Long, String>()
+    private val currentBatchSmsThreadIds = HashMap<Long, Long>()
+    private val addressNormalizer = SenderAddressNormalizer()
     private val hiddenMetasByProtocol: Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> by lazy {
         loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE)
     }
@@ -87,6 +94,7 @@ internal class StreamingDeviceBackupDataSource(
 
     override fun close() {
         currentBatchSmsCustomFolders.clear()
+        currentBatchSmsThreadIds.clear()
         while (true) {
             val resource = openResources.poll() ?: break
             runCatching { resource.close() }
@@ -94,14 +102,21 @@ internal class StreamingDeviceBackupDataSource(
     }
 
     override fun smsMessages(): Sequence<SmsMessageRecord> {
-        val stream = BackupDeviceDataReader.openTelephonySmsStream(context.contentResolver).also { openResources.add(it) }
+        val stream =
+            BackupDeviceDataReader.openTelephonySmsStreamWithThreadId(context.contentResolver).also {
+                openResources.add(it)
+            }
         return stream
             .asSequence()
             .chunked(SMS_AUDIT_BATCH_SIZE)
-            .flatMap { batch -> enrichSmsBatchWithAudits(database, batch, currentBatchSmsCustomFolders) }
+            .flatMap { batch ->
+                enrichSmsBatchWithAudits(database, batch, currentBatchSmsCustomFolders, currentBatchSmsThreadIds)
+            }
     }
 
     override fun smsCustomFolderName(providerMessageId: Long): String? = currentBatchSmsCustomFolders[providerMessageId]
+
+    override fun smsThreadId(providerMessageId: Long): Long? = currentBatchSmsThreadIds[providerMessageId]
 
     override fun mmsMessages(): Sequence<MmsMessageBackupSource> {
         val gateway = providerGateway ?: return emptySequence()
@@ -206,6 +221,87 @@ internal class StreamingDeviceBackupDataSource(
                     normalizedAddressKey = normalizedAddressKey,
                 )
             }
+        }.asSequence()
+
+    override fun conversationNotificationPreferences(): Sequence<ConversationNotificationPreferenceBackupRecord> =
+        runBlocking {
+            val entities =
+                database
+                    .conversationNotificationPreferenceDao()
+                    .observeAll(limit = Int.MAX_VALUE)
+                    .first()
+            val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
+            val addressByThreadId =
+                if (hasThreadIdKeys) {
+                    loadSourceNormalizedAddressByThreadId(context)
+                } else {
+                    emptyMap()
+                }
+            entities.map { entity ->
+                val normalizedAddressKey =
+                    if (entity.threadKey.startsWith(THREAD_KEY_PREFIX)) {
+                        entity.threadKey
+                            .removePrefix(THREAD_KEY_PREFIX)
+                            .toLongOrNull()
+                            ?.let { addressByThreadId[it] }
+                    } else {
+                        null
+                    }
+                ConversationNotificationPreferenceBackupRecord(
+                    threadKey = entity.threadKey,
+                    alertLevel = entity.alertLevel,
+                    isMuted = entity.isMuted,
+                    soundUri = entity.soundUri,
+                    vibrationEnabled = entity.vibrationEnabled,
+                    bypassDnd = entity.bypassDnd,
+                    customChannelId = entity.customChannelId,
+                    updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                    normalizedAddressKey = normalizedAddressKey,
+                )
+            }
+        }.asSequence()
+
+    override fun pendingScheduledSms(): Sequence<PendingScheduledSmsBackupRecord> =
+        runBlocking {
+            database
+                .scheduledMessageLedgerDao()
+                .getAllWithParts()
+                .filter { it.message.state == ScheduledMessageState.SCHEDULED.name }
+                .map { withParts ->
+                    val entity = withParts.message
+                    val normalizedRecipient =
+                        addressNormalizer.normalize(entity.recipientAddress).takeIf { it.isNotEmpty() }
+                    PendingScheduledSmsBackupRecord(
+                        scheduleUuid = entity.scheduleUuid,
+                        conversationId = entity.conversationId,
+                        recipientAddress = entity.recipientAddress,
+                        recipientDisplayName = entity.recipientDisplayName,
+                        bodyText = entity.bodyText,
+                        subId = entity.subId,
+                        simLabel = entity.simLabel,
+                        scheduledForEpochMillis = entity.scheduledForEpochMillis,
+                        exactAlarmGranted = entity.exactAlarmGranted,
+                        state = entity.state,
+                        attemptCount = entity.attemptCount,
+                        createdAtEpochMillis = entity.createdAtEpochMillis,
+                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
+                        normalizedRecipientAddress = normalizedRecipient,
+                        parts =
+                            withParts.orderedParts.map { part ->
+                                PendingScheduledSmsPartBackupRecord(
+                                    partIndex = part.partIndex,
+                                    totalParts = part.totalParts,
+                                    charStartOffset = part.charStartOffset,
+                                    charEndOffset = part.charEndOffset,
+                                    state = part.state,
+                                    requestCode = part.requestCode,
+                                    attemptCount = part.attemptCount,
+                                    createdAtEpochMillis = part.createdAtEpochMillis,
+                                    updatedAtEpochMillis = part.updatedAtEpochMillis,
+                                )
+                            },
+                    )
+                }
         }.asSequence()
 
     override fun reminders(): Sequence<ReminderRecord> =
@@ -432,11 +528,20 @@ private fun loadHiddenMetasPartitioned(
 
 private fun enrichSmsBatchWithAudits(
     database: PrivateSmsDatabase,
-    batch: List<SmsMessageRecord>,
+    batch: List<SmsRecordWithThread>,
     currentBatchCustomFolders: MutableMap<Long, String>,
+    currentBatchThreadIds: MutableMap<Long, Long>,
 ): Sequence<SmsMessageRecord> {
     currentBatchCustomFolders.clear()
-    val messageIds = batch.mapNotNull { it.providerMessageId?.toString() }.distinct()
+    currentBatchThreadIds.clear()
+    for (item in batch) {
+        val providerId = item.record.providerMessageId
+        val threadId = item.threadId
+        if (providerId != null && threadId != null) {
+            currentBatchThreadIds[providerId] = threadId
+        }
+    }
+    val messageIds = batch.mapNotNull { it.record.providerMessageId?.toString() }.distinct()
     val auditsByMessageId =
         if (messageIds.isEmpty()) {
             emptyMap()
@@ -448,7 +553,8 @@ private fun enrichSmsBatchWithAudits(
                     .associateBy { it.messageId }
             }
         }
-    return batch.asSequence().map { record ->
+    return batch.asSequence().map { item ->
+        val record = item.record
         val providerId = record.providerMessageId
         val audit = providerId?.let { auditsByMessageId[it.toString()] }
         if (audit != null) {

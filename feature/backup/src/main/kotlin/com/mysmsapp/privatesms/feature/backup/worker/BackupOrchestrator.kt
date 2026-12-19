@@ -439,6 +439,14 @@ class BackupOrchestrator
                                 for (triageState in dataSource.threadTriageStates()) {
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.ThreadTriageState(triageState))
                                 }
+                                for (notificationPref in dataSource.conversationNotificationPreferences()) {
+                                    ndjsonWriter.writeRecord(
+                                        NdjsonArchiveRecord.ConversationNotificationPreference(notificationPref),
+                                    )
+                                }
+                                for (scheduledSms in dataSource.pendingScheduledSms()) {
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.PendingScheduledSms(scheduledSms))
+                                }
                                 for (savedOffer in dataSource.savedOfferBookmarks()) {
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.SavedOfferBookmark(savedOffer))
                                 }

@@ -1,22 +1,34 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material3.Button
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,18 +39,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import java.time.Instant
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -50,25 +66,45 @@ object PassbookManualCashTestTags {
     const val MERCHANT_INPUT = "passbook_cash_merchant_input"
     const val MERCHANT_ERROR = "passbook_cash_merchant_error"
     const val DATE_INPUT = "passbook_cash_date_input"
-    const val DATE_ERROR = "passbook_cash_date_error"
+    const val DATE_PICKER_BUTTON = "passbook_cash_date_picker_button"
+    const val DATE_PICKER_CONFIRM = "passbook_cash_date_picker_confirm"
+    const val DATE_PICKER_CANCEL = "passbook_cash_date_picker_cancel"
     const val NOTE_INPUT = "passbook_cash_note_input"
     const val TAGS_INPUT = "passbook_cash_tags_input"
     const val SAVE_BUTTON = "passbook_cash_save_button"
     const val DELETE_BUTTON = "passbook_cash_delete_button"
+    const val DELETE_CONFIRM_DIALOG = "passbook_cash_delete_confirm_dialog"
+    const val DELETE_CONFIRM_BUTTON = "passbook_cash_delete_confirm_button"
+    const val DELETE_CANCEL_BUTTON = "passbook_cash_delete_cancel_button"
+    const val CATEGORY_AUTO_CHIP = "passbook_cash_category_AUTO"
 
     fun categoryChip(category: PassbookExpenseCategory): String = "passbook_cash_category_${category.name}"
 }
 
 private val CASH_DATE_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
-private val CASH_DATE_INPUT_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy", Locale.ENGLISH)
+private val CASH_DATE_DISPLAY_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.ENGLISH)
 
-internal fun formatEpochMillisForCashDateInput(epochMillis: Long): String =
-    Instant.ofEpochMilli(epochMillis).atZone(CASH_DATE_ZONE).format(CASH_DATE_INPUT_FMT)
+internal fun formatEpochMillisForCashDateDisplay(epochMillis: Long): String =
+    Instant.ofEpochMilli(epochMillis).atZone(CASH_DATE_ZONE).format(CASH_DATE_DISPLAY_FMT)
 
-internal fun parseCashDateInputToEpochMillis(
-    rawInput: String,
-    fallbackYear: Int,
-): Long? = SmsDateFormatter.parseIndianDateToEpochMillis(rawInput, defaultYear = fallbackYear)
+internal fun toUtcCashDatePickerInitialMillis(epochMillis: Long): Long =
+    Instant
+        .ofEpochMilli(epochMillis)
+        .atZone(CASH_DATE_ZONE)
+        .toLocalDate()
+        .atStartOfDay(ZoneOffset.UTC)
+        .toInstant()
+        .toEpochMilli()
+
+internal fun fromUtcCashDatePickerSelectedMillis(utcMillis: Long): Long =
+    Instant
+        .ofEpochMilli(utcMillis)
+        .atZone(ZoneOffset.UTC)
+        .toLocalDate()
+        .atTime(12, 0)
+        .atZone(CASH_DATE_ZONE)
+        .toInstant()
+        .toEpochMilli()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Suppress("LongMethod", "CyclomaticComplexMethod")
@@ -76,37 +112,39 @@ internal fun parseCashDateInputToEpochMillis(
 internal fun PassbookManualCashEditorSheet(
     existingExpense: ManualCashExpense?,
     defaultEpochMillis: Long,
+    hideBalances: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (ManualCashExpense) -> Unit,
     onDelete: ((String) -> Unit)? = null,
 ) {
     val isEditing = existingExpense != null
     val initialEpochMillis = existingExpense?.occurredAtEpochMillis ?: defaultEpochMillis
-    val fallbackYear = remember(initialEpochMillis) { SmsDateFormatter.yearMonthOf(initialEpochMillis).year }
+    val stateKey = existingExpense?.id to existingExpense?.updatedAtEpochMillis
 
-    var amountText by remember(existingExpense?.id) {
+    var amountText by remember(stateKey) {
         mutableStateOf(
             existingExpense?.let { PassbookBudgetCalculator.formatPaiseForInput(it.amountPaise) }.orEmpty(),
         )
     }
-    var merchantText by remember(existingExpense?.id) {
+    var merchantText by remember(stateKey) {
         mutableStateOf(existingExpense?.merchantName.orEmpty())
     }
-    var selectedCategory by remember(existingExpense?.id) {
-        mutableStateOf(existingExpense?.category ?: PassbookExpenseCategory.FOOD_AND_DINING)
+    var selectedCategory by remember(stateKey) {
+        mutableStateOf(existingExpense?.category)
     }
-    var dateText by remember(existingExpense?.id, initialEpochMillis) {
-        mutableStateOf(formatEpochMillisForCashDateInput(initialEpochMillis))
+    var selectedEpochMillis by remember(stateKey, initialEpochMillis) {
+        mutableStateOf(initialEpochMillis)
     }
-    var noteText by remember(existingExpense?.id) {
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var noteText by remember(stateKey) {
         mutableStateOf(existingExpense?.note.orEmpty())
     }
-    var tagsText by remember(existingExpense?.id) {
+    var tagsText by remember(stateKey) {
         mutableStateOf(existingExpense?.let { formatTransactionTags(it.tags) }.orEmpty())
     }
-    var showAmountError by remember(existingExpense?.id) { mutableStateOf(false) }
-    var showMerchantError by remember(existingExpense?.id) { mutableStateOf(false) }
-    var showDateError by remember(existingExpense?.id) { mutableStateOf(false) }
+    var showAmountError by remember(stateKey) { mutableStateOf(false) }
+    var showMerchantError by remember(stateKey) { mutableStateOf(false) }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -190,6 +228,13 @@ internal fun PassbookManualCashEditorSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                PrivateSmsFilterChip(
+                    selected = selectedCategory == null,
+                    onClick = { selectedCategory = null },
+                    label = { Text(stringResource(R.string.passbook_cash_category_auto)) },
+                    role = Role.RadioButton,
+                    modifier = Modifier.testTag(PassbookManualCashTestTags.CATEGORY_AUTO_CHIP),
+                )
                 PassbookExpenseCategory.entries.forEach { category ->
                     PrivateSmsFilterChip(
                         selected = selectedCategory == category,
@@ -201,26 +246,9 @@ internal fun PassbookManualCashEditorSheet(
                 }
             }
 
-            PrivateSmsLabeledTextField(
-                value = dateText,
-                onValueChange = { next ->
-                    dateText = next
-                    showDateError = false
-                },
-                label = stringResource(R.string.passbook_cash_date_label),
-                placeholder = stringResource(R.string.passbook_cash_date_placeholder),
-                errorMessage =
-                    if (showDateError) {
-                        stringResource(R.string.passbook_cash_date_error)
-                    } else {
-                        null
-                    },
-                errorTestTag = PassbookManualCashTestTags.DATE_ERROR,
-                singleLine = true,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(PassbookManualCashTestTags.DATE_INPUT),
+            ManualCashDateSelectorField(
+                selectedEpochMillis = selectedEpochMillis,
+                onOpenDatePicker = { showDatePicker = true },
             )
 
             PrivateSmsLabeledTextField(
@@ -250,10 +278,7 @@ internal fun PassbookManualCashEditorSheet(
 
             if (isEditing && onDelete != null) {
                 PrivateSmsOutlinedButton(
-                    onClick = {
-                        onDelete(existingExpense.id)
-                        onDismiss()
-                    },
+                    onClick = { showDeleteConfirm = true },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -279,18 +304,16 @@ internal fun PassbookManualCashEditorSheet(
                     onClick = {
                         val paise = PassbookBudgetCalculator.parseRupeeInputToPaise(amountText)
                         val trimmedMerchant = merchantText.trim()
-                        val parsedEpoch = parseCashDateInputToEpochMillis(dateText, fallbackYear)
                         showAmountError = paise == null
                         showMerchantError = trimmedMerchant.isEmpty()
-                        showDateError = parsedEpoch == null
-                        if (paise != null && trimmedMerchant.isNotEmpty() && parsedEpoch != null) {
+                        if (paise != null && trimmedMerchant.isNotEmpty()) {
                             val updated =
                                 if (existingExpense != null) {
                                     existingExpense.copy(
                                         merchantName = trimmedMerchant,
                                         amountPaise = paise,
                                         category = selectedCategory,
-                                        occurredAtEpochMillis = parsedEpoch,
+                                        occurredAtEpochMillis = selectedEpochMillis,
                                         note = noteText.trim(),
                                         tags = parseTransactionTags(tagsText),
                                     )
@@ -299,7 +322,7 @@ internal fun PassbookManualCashEditorSheet(
                                         merchantName = trimmedMerchant,
                                         amountPaise = paise,
                                         category = selectedCategory,
-                                        occurredAtEpochMillis = parsedEpoch,
+                                        occurredAtEpochMillis = selectedEpochMillis,
                                         note = noteText.trim(),
                                         tags = parseTransactionTags(tagsText),
                                     )
@@ -318,4 +341,175 @@ internal fun PassbookManualCashEditorSheet(
             }
         }
     }
+
+    if (showDatePicker) {
+        ManualCashDatePickerModal(
+            initialEpochMillis = selectedEpochMillis,
+            onDismiss = { showDatePicker = false },
+            onConfirmEpochMillis = { pickedMillis ->
+                selectedEpochMillis = pickedMillis
+                showDatePicker = false
+            },
+        )
+    }
+
+    if (showDeleteConfirm && existingExpense != null && onDelete != null) {
+        ManualCashDeleteConfirmDialog(
+            expense = existingExpense,
+            hideBalances = hideBalances,
+            onDismiss = { showDeleteConfirm = false },
+            onConfirmDelete = {
+                showDeleteConfirm = false
+                onDelete(existingExpense.id)
+                onDismiss()
+            },
+        )
+    }
+}
+
+@Composable
+private fun ManualCashDateSelectorField(
+    selectedEpochMillis: Long,
+    onOpenDatePicker: () -> Unit,
+) {
+    val formattedDate = remember(selectedEpochMillis) { formatEpochMillisForCashDateDisplay(selectedEpochMillis) }
+    val dateButtonCd = stringResource(R.string.passbook_cash_date_button_cd, formattedDate)
+    val buttonBorder = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SectionHeader(
+            title = stringResource(R.string.passbook_cash_date_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedButton(
+            onClick = onOpenDatePicker,
+            border = buttonBorder,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = dateButtonCd }
+                    .testTag(PassbookManualCashTestTags.DATE_PICKER_BUTTON),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.CalendarToday,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = formattedDate,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.testTag(PassbookManualCashTestTags.DATE_INPUT),
+                    )
+                }
+                Text(
+                    text = stringResource(R.string.passbook_cash_pick_date_button),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ManualCashDatePickerModal(
+    initialEpochMillis: Long,
+    onDismiss: () -> Unit,
+    onConfirmEpochMillis: (Long) -> Unit,
+) {
+    val initialUtcMillis = remember(initialEpochMillis) { toUtcCashDatePickerInitialMillis(initialEpochMillis) }
+    val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialUtcMillis)
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val selectedUtc = datePickerState.selectedDateMillis
+                    if (selectedUtc != null) {
+                        onConfirmEpochMillis(fromUtcCashDatePickerSelectedMillis(selectedUtc))
+                    } else {
+                        onDismiss()
+                    }
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookManualCashTestTags.DATE_PICKER_CONFIRM),
+            ) {
+                Text(stringResource(R.string.passbook_cash_date_picker_ok))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookManualCashTestTags.DATE_PICKER_CANCEL),
+            ) {
+                Text(stringResource(R.string.passbook_cancel))
+            }
+        },
+    ) {
+        DatePicker(state = datePickerState)
+    }
+}
+
+@Composable
+internal fun ManualCashDeleteConfirmDialog(
+    expense: ManualCashExpense,
+    hideBalances: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit,
+) {
+    val formattedAmount = InrCurrencyFormatter.formatMaskedOrValue(expense.amountPaise, hideBalances)
+    PrivateSmsAlertDialog(
+        modifier = Modifier.testTag(PassbookManualCashTestTags.DELETE_CONFIRM_DIALOG),
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.passbook_cash_delete_confirm_title),
+        text = {
+            Text(
+                text =
+                    stringResource(
+                        R.string.passbook_cash_delete_confirm_body,
+                        expense.merchantName,
+                        formattedAmount,
+                    ),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirmDelete,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookManualCashTestTags.DELETE_CONFIRM_BUTTON),
+            ) {
+                Text(
+                    text = stringResource(R.string.passbook_cash_delete_confirm_action),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookManualCashTestTags.DELETE_CANCEL_BUTTON),
+            ) {
+                Text(stringResource(R.string.passbook_cancel))
+            }
+        },
+    )
 }

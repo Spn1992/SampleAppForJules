@@ -53,22 +53,13 @@ class MmsTransferResultReceiver(
             CoroutineScope(SupervisorJob() + dispatcher + receiverExceptionHandler).launch {
                 try {
                     val resolvedCoordinator = resolveCoordinator(appContext) ?: return@launch
-                    if (transferMetadata != null) {
-                        resolvedCoordinator.onPendingIntentResult(
-                            transferId = transferId,
-                            resultCode = capturedResultCode,
-                            responseData = responseData,
-                            httpStatusCode = httpStatus,
-                            transferMetadata = transferMetadata,
-                        )
-                    } else {
-                        resolvedCoordinator.onPendingIntentResult(
-                            transferId = transferId,
-                            resultCode = capturedResultCode,
-                            responseData = responseData,
-                            httpStatusCode = httpStatus,
-                        )
-                    }
+                    resolvedCoordinator.onPendingIntentResultSuspend(
+                        transferId = transferId,
+                        resultCode = capturedResultCode,
+                        responseData = responseData,
+                        httpStatusCode = httpStatus,
+                        transferMetadata = transferMetadata,
+                    )
                 } finally {
                     pendingResult?.finish()
                 }

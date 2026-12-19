@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AudioFile
@@ -42,6 +41,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,7 +108,7 @@ fun StagedAttachmentStrip(
                         modifier =
                             Modifier
                                 .fillMaxSize()
-                                .clip(RoundedCornerShape(12.dp)),
+                                .clip(MaterialTheme.shapes.medium),
                     )
                     IconButton(
                         onClick = { onRemoveAttachment(attachment.uri) },
@@ -152,7 +152,7 @@ fun StagedAttachmentStrip(
                     }
                 Surface(
                     color = colors.surfaceContainerLow,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
                     modifier = Modifier.heightIn(min = 56.dp),
                 ) {
@@ -167,13 +167,15 @@ fun StagedAttachmentStrip(
                             tint = colors.primary,
                             modifier = Modifier.size(20.dp),
                         )
+                        val fontScale = LocalDensity.current.fontScale
+                        val chipTextMaxWidth = (140f * fontScale.coerceAtLeast(1f)).dp.coerceAtMost(240.dp)
                         Text(
                             text = attachment.displayName,
                             style = MaterialTheme.typography.labelMedium,
                             color = colors.onSurface,
-                            maxLines = 1,
+                            maxLines = if (fontScale >= 1.5f) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 140.dp),
+                            modifier = Modifier.widthIn(max = chipTextMaxWidth),
                         )
                         IconButton(
                             onClick = { onRemoveAttachment(attachment.uri) },
@@ -231,7 +233,7 @@ fun SampledLocalImageThumbnail(
     } else {
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(10.dp),
+            shape = MaterialTheme.shapes.small,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = modifier,
         ) {

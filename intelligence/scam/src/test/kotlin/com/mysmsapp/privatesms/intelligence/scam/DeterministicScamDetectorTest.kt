@@ -96,4 +96,142 @@ class DeterministicScamDetectorTest {
         val avgMillis = (System.nanoTime() - startNanos) / 1_000_000.0 / 200.0
         assertTrue("Expected < 20ms per message, was ${avgMillis}ms", avgMillis < 20.0)
     }
+
+    @Test
+    fun `flags at-userinfo URLs wrapping IP literal, shortener, punycode, and plain domains`() {
+        val ipSpoofResult =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "AD-HDFCBK-S",
+                    body = "Review statement at https://hdfcbank.com@192.168.1.50/kyc",
+                ),
+            )
+        assertTrue(ipSpoofResult.isHighRisk)
+        val ipSpoofTypes = ipSpoofResult.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.RISKY_URL_USERINFO_SPOOF in ipSpoofTypes)
+        assertTrue(ScamSignalType.RISKY_URL_IP_LITERAL in ipSpoofTypes)
+
+        val shortenerSpoofResult =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "AX-SBIINB-S",
+                    body = "Check details at https://sbi.co.in@bit.ly/x",
+                ),
+            )
+        assertTrue(shortenerSpoofResult.isHighRisk)
+        val shortenerSpoofTypes = shortenerSpoofResult.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.RISKY_URL_USERINFO_SPOOF in shortenerSpoofTypes)
+        assertTrue(ScamSignalType.RISKY_URL_SHORTENER in shortenerSpoofTypes)
+
+        val punycodeSpoofResult =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "AD-HDFCBK-S",
+                    body = "Sign in at https://hdfcbank.com:443@xn--sbi-verify-9a.com/login",
+                ),
+            )
+        assertTrue(punycodeSpoofResult.isHighRisk)
+        val punycodeSpoofTypes = punycodeSpoofResult.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.RISKY_URL_USERINFO_SPOOF in punycodeSpoofTypes)
+        assertTrue(ScamSignalType.RISKY_URL_PUNYCODE in punycodeSpoofTypes)
+
+        val plainSpoofResult =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "AD-HDFCBK-S",
+                    body = "Confirm details at https://hdfcbank.com@evil-verify.example/login",
+                ),
+            )
+        assertTrue(plainSpoofResult.isSuspicious)
+        assertEquals(ScamSignalSeverity.MEDIUM, plainSpoofResult.severity)
+        val plainSpoofTypes = plainSpoofResult.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.RISKY_URL_USERINFO_SPOOF in plainSpoofTypes)
+    }
+
+    @Test
+    fun `flags raw Unicode lookalike domains as RISKY_URL_PUNYCODE`() {
+        // Cyrillic small letter 'а' (U+0430) in place of ASCII 'a'
+        val result =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "AD-HDFCBK-S",
+                    body = "Open https://hdfcb\u0430nk.com/kyc to review your statement.",
+                ),
+            )
+        assertTrue(result.isSuspicious)
+        assertEquals(ScamSignalSeverity.MEDIUM, result.severity)
+        val types = result.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.RISKY_URL_PUNYCODE in types)
+        assertTrue(
+            result.signals
+                .first { it.type == ScamSignalType.RISKY_URL_PUNYCODE }
+                .reason
+                .contains("non-ASCII", ignoreCase = true),
+        )
+    }
+
+    @Test
+    fun `flags single-trigger 140-series bank and urgency lures as promotional mismatch`() {
+        val bankLureResult =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "1408800123",
+                    body = "Dear customer, your HDFC Bank account has a pending KYC update.",
+                ),
+            )
+        assertTrue(bankLureResult.isSuspicious)
+        assertEquals(ScamSignalSeverity.MEDIUM, bankLureResult.severity)
+        val bankLureTypes = bankLureResult.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.HEADER_CONTENT_MISMATCH in bankLureTypes)
+        assertFalse(ScamSignalType.PERSONAL_NUMBER_IMPERSONATION in bankLureTypes)
+        assertTrue(
+            bankLureResult.signals
+                .first { it.type == ScamSignalType.HEADER_CONTENT_MISMATCH }
+                .reason
+                .contains("140-series", ignoreCase = true),
+        )
+
+        val urgencyLureResult =
+            detector.evaluate(
+                ScamEvaluationInput(
+                    sender = "+91 140-8800123",
+                    body = "Urgent action required: avoid disconnection tonight by replying immediately.",
+                ),
+            )
+        assertTrue(urgencyLureResult.isHighRisk)
+        val urgencyLureTypes = urgencyLureResult.signals.map { it.type }.toSet()
+        assertTrue(ScamSignalType.HEADER_CONTENT_MISMATCH in urgencyLureTypes)
+        assertTrue(ScamSignalType.URGENCY_COERCION_THREAT in urgencyLureTypes)
+        assertFalse(ScamSignalType.PERSONAL_NUMBER_IMPERSONATION in urgencyLureTypes)
+    }
+
+    @Test
+    fun `does not falsely flag 160-series transactional senders, UPI VPAs, or ASCII URLs with trailing punctuation`() {
+        val legitSamples =
+            listOf(
+                ScamEvaluationInput(
+                    sender = "1600123456",
+                    body = "Dear customer, your HDFC Bank account statement for April is ready.",
+                ),
+                ScamEvaluationInput(
+                    sender = "+91 160-0123456",
+                    body = "Your SBI credit card statement is generated. Visit https://sbi.co.in for details.",
+                ),
+                ScamEvaluationInput(
+                    sender = "AD-HDFCBK-S",
+                    body = "Paid Rs.420.00 to swiggy@axisbank via UPI. Receipt at https://hdfcbank.com/help?ref=user@domain.com",
+                ),
+                ScamEvaluationInput(
+                    sender = "AX-SBIINB-S",
+                    body =
+                        "Read the official notice at \u201Chttps://sbi.co.in\u201D, " +
+                            "or check https://hdfcbank.com\u2019 and [https://rbi.org.in].",
+                ),
+            )
+        for (sample in legitSamples) {
+            val result = detector.evaluate(sample)
+            assertFalse("Unexpected scam flag on legitimate message: ${sample.body}", result.isSuspicious)
+            assertEquals("Expected zero signals for legitimate message: ${sample.body}", emptyList<ScamSignalHit>(), result.signals)
+        }
+    }
 }

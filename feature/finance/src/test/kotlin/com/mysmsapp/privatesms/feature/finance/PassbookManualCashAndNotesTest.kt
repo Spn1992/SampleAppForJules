@@ -87,6 +87,7 @@ class PassbookManualCashAndNotesTest {
             note = "Client lunch receipt",
             tags = parseTransactionTags("work, #reimburse, Work"),
         )
+        runBlocking { store1.awaitPendingWrites() }
 
         // Re-instantiate store against the same SharedPreferences
         val store2 = SharedPreferencesPassbookLocalMetadataStore(context, prefsName = prefsName)
@@ -105,6 +106,7 @@ class PassbookManualCashAndNotesTest {
 
         // Full erasure wipes persisted store
         DatabaseDataErasureNotifier.notifyAllAppDataErased()
+        runBlocking { store2.awaitPendingWrites() }
         assertTrue(store2.manualCashExpenses.value.isEmpty())
         assertTrue(store2.annotations.value.isEmpty())
 
@@ -327,6 +329,9 @@ class PassbookManualCashAndNotesTest {
         composeRule.onNodeWithTag("txn_row_manual_$cashId").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("detail_delete_cash_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.DELETE_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookManualCashTestTags.DELETE_CONFIRM_BUTTON).performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) {
             ShadowLooper.idleMainLooper()
             vm.uiState.value.manualCashExpenses

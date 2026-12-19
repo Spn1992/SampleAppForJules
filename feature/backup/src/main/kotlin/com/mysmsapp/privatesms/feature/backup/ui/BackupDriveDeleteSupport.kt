@@ -13,10 +13,23 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.PushbackInputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import com.mysmsapp.privatesms.feature.backup.BackupUnlockCredential as StreamingUnlockCredential
+
+private const val DEFAULT_MAX_CONCURRENT_ARCHIVE_DOWNLOADS = 4
 
 internal sealed interface DriveSingleDeleteResult {
     data class Success(
@@ -56,8 +69,11 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
     nowEpochMs: Long,
     ioDispatcher: CoroutineDispatcher,
     streamingEngine: StreamingBackupEngine = StreamingBackupEngine(),
-): DriveSingleDeleteResult =
-    withContext(ioDispatcher) {
+    maxConcurrentArchiveDownloads: Int = DEFAULT_MAX_CONCURRENT_ARCHIVE_DOWNLOADS,
+): DriveSingleDeleteResult {
+    require(maxConcurrentArchiveDownloads >= 1) { "maxConcurrentArchiveDownloads must be >= 1" }
+    return withContext(ioDispatcher) {
+        currentCoroutineContext().ensureActive()
         val driveStatus = configRepository.getDriveSyncStatus()
         val tokenResolution =
             resolveValidDriveAccessToken(
@@ -84,6 +100,7 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
             is DriveDeleteOutcome.Success -> Unit
         }
 
+        currentCoroutineContext().ensureActive()
         val remainingOutcome = driveSyncClient.listRemoteArchives(accessToken, scopeMode)
         val remainingArchives =
             when (remainingOutcome) {
@@ -98,10 +115,7 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
             }
 
         if (remainingArchives.isEmpty()) {
-            val pruned =
-                runCatching {
-                    driveSyncClient.pruneUnreferencedBlobs(accessToken, scopeMode, emptySet())
-                }.getOrDefault(0)
+            val pruned = pruneUnreferencedBlobsSafely(driveSyncClient, accessToken, scopeMode, emptySet())
             return@withContext DriveSingleDeleteResult.Success(
                 deletedArchive = archive,
                 remainingArchives = emptyList(),
@@ -109,48 +123,24 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
             )
         }
 
-        val referencedShas = LinkedHashSet<String>()
-        val passphrase = runCatching { configRepository.getPassphraseChars() }.getOrNull()
-        val recoveryKey = runCatching { RecoveryKey.parse(configRepository.getPrintableRecoveryKey()) }.getOrNull()
-        var allVerified = true
-
-        try {
-            for (remaining in remainingArchives) {
-                val shas =
-                    extractVerifiedRemoteArchiveBlobShas(
-                        accessToken = accessToken,
-                        scopeMode = scopeMode,
-                        fileId = remaining.fileId,
-                        driveSyncClient = driveSyncClient,
-                        streamingEngine = streamingEngine,
-                        passphrase = passphrase,
-                        recoveryKey = recoveryKey,
-                    )
-                if (shas == null) {
-                    allVerified = false
-                    break
-                }
-                referencedShas.addAll(shas)
-            }
-        } finally {
-            if (passphrase != null) {
-                SecretMemory.zeroize(passphrase)
-            }
-        }
-
-        if (!allVerified) {
-            return@withContext DriveSingleDeleteResult.Success(
-                deletedArchive = archive,
+        val referencedShas =
+            collectVerifiedRemoteArchiveBlobShas(
+                accessToken = accessToken,
+                scopeMode = scopeMode,
                 remainingArchives = remainingArchives,
-                prunedBlobCount = 0,
-                skippedBlobPruningReason = "Some remaining cloud backups could not be verified; cloud attachments were kept safely.",
+                configRepository = configRepository,
+                driveSyncClient = driveSyncClient,
+                streamingEngine = streamingEngine,
+                maxConcurrentArchiveDownloads = maxConcurrentArchiveDownloads,
             )
-        }
+                ?: return@withContext DriveSingleDeleteResult.Success(
+                    deletedArchive = archive,
+                    remainingArchives = remainingArchives,
+                    prunedBlobCount = 0,
+                    skippedBlobPruningReason = "Some remaining cloud backups could not be verified; cloud attachments were kept safely.",
+                )
 
-        val pruned =
-            runCatching {
-                driveSyncClient.pruneUnreferencedBlobs(accessToken, scopeMode, referencedShas)
-            }.getOrDefault(0)
+        val pruned = pruneUnreferencedBlobsSafely(driveSyncClient, accessToken, scopeMode, referencedShas)
 
         DriveSingleDeleteResult.Success(
             deletedArchive = archive,
@@ -158,6 +148,96 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
             prunedBlobCount = pruned,
         )
     }
+}
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun pruneUnreferencedBlobsSafely(
+    driveSyncClient: DriveSyncClient,
+    accessToken: String,
+    scopeMode: DriveSyncScopeMode,
+    referencedShas: Set<String>,
+): Int {
+    currentCoroutineContext().ensureActive()
+    return try {
+        driveSyncClient.pruneUnreferencedBlobs(accessToken, scopeMode, referencedShas)
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        0
+    }
+}
+
+@Suppress("LongParameterList", "TooGenericExceptionCaught")
+private suspend fun collectVerifiedRemoteArchiveBlobShas(
+    accessToken: String,
+    scopeMode: DriveSyncScopeMode,
+    remainingArchives: List<DriveRemoteArchive>,
+    configRepository: BackupConfigRepository,
+    driveSyncClient: DriveSyncClient,
+    streamingEngine: StreamingBackupEngine,
+    maxConcurrentArchiveDownloads: Int,
+): Set<String>? {
+    val passphrase =
+        try {
+            configRepository.getPassphraseChars()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        }
+    val recoveryKey =
+        try {
+            RecoveryKey.parse(configRepository.getPrintableRecoveryKey())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            null
+        }
+
+    val allVerified = AtomicBoolean(true)
+    val collectedShas = ConcurrentHashMap.newKeySet<String>()
+    val semaphore = Semaphore(maxConcurrentArchiveDownloads)
+    val siblingJobs = CopyOnWriteArrayList<Job>()
+
+    try {
+        coroutineScope {
+            for (remaining in remainingArchives) {
+                val job =
+                    launch {
+                        semaphore.withPermit {
+                            currentCoroutineContext().ensureActive()
+                            if (!allVerified.get()) return@withPermit
+                            val shas =
+                                extractVerifiedRemoteArchiveBlobShas(
+                                    accessToken = accessToken,
+                                    scopeMode = scopeMode,
+                                    fileId = remaining.fileId,
+                                    driveSyncClient = driveSyncClient,
+                                    streamingEngine = streamingEngine,
+                                    passphrase = passphrase,
+                                    recoveryKey = recoveryKey,
+                                )
+                            if (shas == null) {
+                                if (allVerified.compareAndSet(true, false)) {
+                                    siblingJobs.forEach { it.cancel() }
+                                }
+                            } else {
+                                collectedShas.addAll(shas)
+                            }
+                        }
+                    }
+                siblingJobs.add(job)
+            }
+        }
+    } finally {
+        if (passphrase != null) {
+            SecretMemory.zeroize(passphrase)
+        }
+    }
+
+    currentCoroutineContext().ensureActive()
+    return if (allVerified.get()) collectedShas else null
+}
 
 @Suppress("LongParameterList", "TooGenericExceptionCaught")
 private suspend fun extractVerifiedRemoteArchiveBlobShas(
@@ -169,6 +249,7 @@ private suspend fun extractVerifiedRemoteArchiveBlobShas(
     passphrase: CharArray?,
     recoveryKey: RecoveryKey?,
 ): Set<String>? {
+    currentCoroutineContext().ensureActive()
     if (recoveryKey != null) {
         val byRecoveryKey =
             tryExtractWithCredential(
@@ -181,6 +262,7 @@ private suspend fun extractVerifiedRemoteArchiveBlobShas(
             )
         if (byRecoveryKey != null) return byRecoveryKey
     }
+    currentCoroutineContext().ensureActive()
     if (passphrase != null && passphrase.isNotEmpty()) {
         val copy = passphrase.copyOf()
         try {
@@ -209,7 +291,9 @@ private suspend fun tryExtractWithCredential(
     credential: StreamingUnlockCredential,
 ): Set<String>? =
     try {
+        currentCoroutineContext().ensureActive()
         driveSyncClient.openRemoteArchiveInputStream(accessToken, scopeMode, fileId).use { raw ->
+            currentCoroutineContext().ensureActive()
             val pushback = PushbackInputStream(raw, 8)
             val prefix = ByteArray(8)
             val read = pushback.read(prefix)
@@ -226,6 +310,8 @@ private suspend fun tryExtractWithCredential(
                 null
             }
         }
+    } catch (ce: CancellationException) {
+        throw ce
     } catch (_: Exception) {
         null
     }

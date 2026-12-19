@@ -2,7 +2,9 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
+import com.mysmsapp.privatesms.core.database.CustomFolderEntity
 import com.mysmsapp.privatesms.core.database.DefaultInboxTabPreferencesStore
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -47,6 +49,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 import kotlin.math.ceil
@@ -102,6 +105,8 @@ data class SettingsUiState(
     val simpleCharactersEnabled: Boolean = false,
     val leftSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(leftSwipeAction),
     val rightSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(rightSwipeAction),
+    val batteryOptimizationStatus: BatteryOptimizationStatus = BatteryOptimizationStatus.UNKNOWN,
+    val quickReplyTemplates: List<String> = QuickReplyDefaults.DEFAULT_TEMPLATES,
 )
 
 sealed interface SettingsEffect {
@@ -129,6 +134,8 @@ sealed interface SettingsEffect {
     ) : SettingsEffect
 
     data object RequestEraseAllAuthentication : SettingsEffect
+
+    data object OpenBatteryOptimizationSettings : SettingsEffect
 }
 
 @HiltViewModel
@@ -162,6 +169,8 @@ class SettingsViewModel private constructor(
     private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
     private val financeAuthSessionManager: FinanceAuthSessionManager? = null,
     private val settingsExperiencePreferencesStore: SettingsExperiencePreferencesStore? = null,
+    private val batteryOptimizationChecker: BatteryOptimizationChecker? = null,
+    private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -192,6 +201,8 @@ class SettingsViewModel private constructor(
         vaultAuthSessionManager: VaultAuthSessionManager,
         financeAuthSessionManager: FinanceAuthSessionManager,
         settingsExperiencePreferencesStore: SettingsExperiencePreferencesStore,
+        batteryOptimizationChecker: BatteryOptimizationChecker,
+        customQuickRepliesStore: CustomQuickRepliesStore,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -222,6 +233,8 @@ class SettingsViewModel private constructor(
         vaultAuthSessionManager = vaultAuthSessionManager,
         financeAuthSessionManager = financeAuthSessionManager,
         settingsExperiencePreferencesStore = settingsExperiencePreferencesStore,
+        batteryOptimizationChecker = batteryOptimizationChecker,
+        customQuickRepliesStore = customQuickRepliesStore,
     )
 
     constructor(
@@ -306,6 +319,8 @@ class SettingsViewModel private constructor(
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
         financeAuthSessionManager: FinanceAuthSessionManager? = null,
         settingsExperiencePreferencesStore: SettingsExperiencePreferencesStore? = null,
+        batteryOptimizationChecker: BatteryOptimizationChecker? = null,
+        customQuickRepliesStore: CustomQuickRepliesStore? = null,
     ) : this(
         installSourceDetector = installSourceDetector,
         smsRoleController = smsRoleController,
@@ -339,6 +354,8 @@ class SettingsViewModel private constructor(
         vaultAuthSessionManager = vaultAuthSessionManager,
         financeAuthSessionManager = financeAuthSessionManager,
         settingsExperiencePreferencesStore = settingsExperiencePreferencesStore,
+        batteryOptimizationChecker = batteryOptimizationChecker,
+        customQuickRepliesStore = customQuickRepliesStore,
     )
 
     private val initialSource = installSourceDetector.classifyInstallSource()
@@ -366,6 +383,8 @@ class SettingsViewModel private constructor(
                     vaultAuthSessionManager?.isPinConfigured?.value == true ||
                         financeAuthSessionManager?.isPinConfigured?.value == true,
                 eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
+                batteryOptimizationStatus =
+                    batteryOptimizationChecker?.checkStatus() ?: BatteryOptimizationStatus.UNKNOWN,
             ),
         )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -585,6 +604,13 @@ class SettingsViewModel private constructor(
                 }
             }
         }
+        if (customQuickRepliesStore != null) {
+            viewModelScope.launch {
+                customQuickRepliesStore.observeTemplates().collect { templates ->
+                    _uiState.update { it.copy(quickReplyTemplates = templates) }
+                }
+            }
+        }
     }
 
     fun onSelectThemePreference(preference: ThemePreference) {
@@ -672,6 +698,8 @@ class SettingsViewModel private constructor(
         val previousContactsGranted = _uiState.value.isContactsGranted
         val contactsGranted = contactsResolver?.hasReadContactsPermission() ?: previousContactsGranted
         val contactsNewlyGranted = !previousContactsGranted && contactsGranted
+        val refreshedBatteryStatus =
+            batteryOptimizationChecker?.checkStatus() ?: _uiState.value.batteryOptimizationStatus
         backgroundInboxSorter.syncAuthorizationState()
 
         if (contactsNewlyGranted) {
@@ -687,6 +715,7 @@ class SettingsViewModel private constructor(
                     hasRequestedContactsPermission = if (contactsGranted) false else it.hasRequestedContactsPermission,
                     showRestrictedUnlockGuide = false,
                     awaitingReturnFromAppInfo = false,
+                    batteryOptimizationStatus = refreshedBatteryStatus,
                     statusAnnouncement =
                         if (contactsNewlyGranted) {
                             "Contacts access granted. Updating conversation names offline."
@@ -705,6 +734,7 @@ class SettingsViewModel private constructor(
                 isNotificationsGranted = notifGranted,
                 isContactsGranted = contactsGranted,
                 hasRequestedContactsPermission = if (contactsGranted) false else it.hasRequestedContactsPermission,
+                batteryOptimizationStatus = refreshedBatteryStatus,
             )
         }
 
@@ -1774,6 +1804,147 @@ class SettingsViewModel private constructor(
                 )
             }
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
+        }
+    }
+
+    fun onCreateCustomFolder(folderName: String) {
+        val trimmed = folderName.trim()
+        if (trimmed.isEmpty()) {
+            _uiState.update { it.copy(statusAnnouncement = "Enter a folder name before creating.") }
+            return
+        }
+        val normalized = trimmed.lowercase(Locale.ROOT)
+        viewModelScope.launch {
+            val duplicateInState =
+                _uiState.value.customFolders.any { it.displayName.trim().equals(trimmed, ignoreCase = true) }
+            val duplicateInDao = customFolderDao?.getByNormalizedName(normalized) != null
+            if (duplicateInState || duplicateInDao) {
+                _uiState.update {
+                    it.copy(statusAnnouncement = "A folder named \"$trimmed\" already exists.")
+                }
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            val newId = "folder_${UUID.randomUUID().toString().take(8)}"
+            if (customFolderDao != null) {
+                customFolderDao.upsertFolder(
+                    CustomFolderEntity(
+                        folderId = newId,
+                        displayName = trimmed,
+                        normalizedName = normalized,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            } else {
+                _uiState.update { current ->
+                    current.copy(
+                        customFolders =
+                            (current.customFolders + CustomFolderSummary(folderId = newId, displayName = trimmed))
+                                .sortedBy { it.displayName.lowercase(Locale.ROOT) },
+                    )
+                }
+            }
+            _uiState.update {
+                it.copy(statusAnnouncement = "Custom folder \"$trimmed\" created.")
+            }
+        }
+    }
+
+    fun onOpenBatteryOptimizationSettingsClicked() {
+        _effects.trySend(SettingsEffect.OpenBatteryOptimizationSettings)
+    }
+
+    fun onBatteryOptimizationSettingsUnavailable() {
+        _uiState.update {
+            it.copy(statusAnnouncement = "Battery optimization settings are not available on this device.")
+        }
+    }
+
+    fun onAddQuickReply(rawText: String) {
+        viewModelScope.launch {
+            val result =
+                if (customQuickRepliesStore != null) {
+                    customQuickRepliesStore.addTemplate(rawText)
+                } else {
+                    CustomQuickRepliesStore.validateAndAdd(_uiState.value.quickReplyTemplates, rawText)
+                }
+            _uiState.update { current ->
+                current.copy(
+                    quickReplyTemplates = result.templates,
+                    statusAnnouncement =
+                        when (result.error) {
+                            null -> "Quick reply added."
+                            CustomQuickReplyValidationError.EMPTY -> "Enter quick reply text before saving."
+                            CustomQuickReplyValidationError.DUPLICATE -> "This quick reply already exists."
+                            CustomQuickReplyValidationError.TOO_LONG ->
+                                "Quick reply must be ${CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH} characters or fewer."
+                            CustomQuickReplyValidationError.LIMIT_REACHED ->
+                                "You can save up to ${CustomQuickRepliesStore.MAX_TEMPLATES_COUNT} quick replies."
+                            CustomQuickReplyValidationError.INVALID_INDEX -> current.statusAnnouncement
+                        },
+                )
+            }
+        }
+    }
+
+    fun onEditQuickReply(
+        index: Int,
+        newText: String,
+    ) {
+        viewModelScope.launch {
+            val result =
+                if (customQuickRepliesStore != null) {
+                    customQuickRepliesStore.updateTemplate(index = index, rawText = newText)
+                } else {
+                    CustomQuickRepliesStore.validateAndUpdate(_uiState.value.quickReplyTemplates, index, newText)
+                }
+            _uiState.update { current ->
+                current.copy(
+                    quickReplyTemplates = result.templates,
+                    statusAnnouncement =
+                        when (result.error) {
+                            null -> "Quick reply updated."
+                            CustomQuickReplyValidationError.EMPTY -> "Enter quick reply text before saving."
+                            CustomQuickReplyValidationError.DUPLICATE -> "This quick reply already exists."
+                            CustomQuickReplyValidationError.TOO_LONG ->
+                                "Quick reply must be ${CustomQuickRepliesStore.MAX_TEMPLATE_LENGTH} characters or fewer."
+                            CustomQuickReplyValidationError.LIMIT_REACHED ->
+                                "You can save up to ${CustomQuickRepliesStore.MAX_TEMPLATES_COUNT} quick replies."
+                            CustomQuickReplyValidationError.INVALID_INDEX -> current.statusAnnouncement
+                        },
+                )
+            }
+        }
+    }
+
+    fun onDeleteQuickReply(index: Int) {
+        viewModelScope.launch {
+            val updated =
+                if (customQuickRepliesStore != null) {
+                    customQuickRepliesStore.deleteTemplate(index)
+                } else {
+                    _uiState.value.quickReplyTemplates.filterIndexed { i, _ -> i != index }
+                }
+            _uiState.update {
+                it.copy(
+                    quickReplyTemplates = updated,
+                    statusAnnouncement = "Quick reply deleted.",
+                )
+            }
+        }
+    }
+
+    fun onResetQuickRepliesToDefaults() {
+        viewModelScope.launch {
+            val defaults =
+                customQuickRepliesStore?.resetToDefaults() ?: QuickReplyDefaults.DEFAULT_TEMPLATES
+            _uiState.update {
+                it.copy(
+                    quickReplyTemplates = defaults,
+                    statusAnnouncement = "Quick replies reset to defaults.",
+                )
+            }
         }
     }
 

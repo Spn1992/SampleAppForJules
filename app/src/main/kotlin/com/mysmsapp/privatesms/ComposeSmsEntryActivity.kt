@@ -85,7 +85,7 @@ class ComposeSmsEntryActivity : ComponentActivity() {
     private fun buildReadGrantClipData(attachmentUris: List<String>): ClipData? {
         val parsed = attachmentUris.map { Uri.parse(it) }
         val first = parsed.firstOrNull() ?: return null
-        val clip = ClipData.newRawUri("Shared MMS attachments", first)
+        val clip = ClipData.newRawUri(getString(R.string.compose_shared_mms_attachments_label), first)
         for (index in 1 until parsed.size) {
             clip.addItem(ClipData.Item(parsed[index]))
         }

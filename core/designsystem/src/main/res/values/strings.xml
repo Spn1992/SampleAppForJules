@@ -1,5 +1,12 @@
 <resources>
     <string name="destructive_dialog_cancel_default">Cancel</string>
+    <string name="destructive_dialog_confirm_cd_format">%1$s: %2$s</string>
+
+    <!-- AttachmentPickerMenu -->
+    <string name="attachment_picker_menu_media">Photos &amp; videos</string>
+    <string name="attachment_picker_menu_contact">Contact</string>
+    <string name="attachment_picker_menu_files">Audio &amp; files</string>
+    <string name="attachment_picker_menu_files_fallback">Audio &amp; contact card</string>
 
     <!-- ScheduleSendBottomSheet -->
     <string name="schedule_send_title">Schedule send</string>
@@ -27,6 +34,23 @@
     <string name="schedule_send_cancel_label">Cancel</string>
     <string name="schedule_send_cancel_cd">Cancel scheduling</string>
     <string name="schedule_send_preset_selected_suffix">, selected</string>
+    <string name="schedule_send_pick_date_cta">Pick date</string>
+    <string name="schedule_send_pick_time_cta">Pick time</string>
+
+    <!-- Shared Date/Time Picker Modals & Delta Adjuster -->
+    <string name="date_time_picker_ok">OK</string>
+    <string name="date_time_picker_cancel">Cancel</string>
+    <string name="date_time_picker_select_time">Select time</string>
+    <string name="date_time_pick_date_label">Pick date</string>
+    <string name="date_time_pick_time_label">Pick time</string>
+    <string name="date_time_adjust_minus_1d">-1d</string>
+    <string name="date_time_adjust_plus_1d">+1d</string>
+    <string name="date_time_adjust_minus_1h">-1h</string>
+    <string name="date_time_adjust_plus_1h">+1h</string>
+    <string name="date_time_adjust_minus_15m">-15m</string>
+    <string name="date_time_adjust_plus_15m">+15m</string>
+    <string name="date_time_adjust_minus_1m">-1m</string>
+    <string name="date_time_adjust_plus_1m">+1m</string>
 
     <!-- SharedVaultPinSheet -->
     <string name="vault_pin_title_enter">Enter Vault PIN</string>
@@ -67,7 +91,7 @@
     <string name="sim_selector_switch_sim">Switch SIM</string>
     <string name="sim_selector_request_permission">Request SIM permission</string>
     <string name="sim_permission_dialog_title">Choose which SIM sends your SMS</string>
-    <string name="sim_permission_dialog_body">Allow phone state access so MySMSApp can list your active SIM cards. If you decline, messages still send using your default SIM.</string>
+    <string name="sim_permission_dialog_body">Allow SIM card access so MySMSApp can list your active SIM cards. If you decline, messages still send using your default SIM.</string>
     <string name="sim_permission_dialog_allow">Allow</string>
     <string name="sim_permission_dialog_use_default">Use default SIM</string>
 
@@ -80,7 +104,7 @@
     <string name="schedule_exact_timing_paused_body">Android turned off exact alarms. Reminders and scheduled texts use a 10-minute battery window until you restore exact timing.</string>
     <string name="schedule_allow_exact_timing_cd">Allow Exact Timing in Android Alarms and reminders settings</string>
     <string name="schedule_allow_exact_timing_cta">Allow Exact Timing</string>
-    <string name="schedule_locked_reboot_ready_default">Locked-reboot ready: encrypted wake times active before first unlock (zero message text exposed)</string>
+    <string name="schedule_locked_reboot_ready_default">Locked-reboot ready: scheduled alarms stay encrypted before you unlock your phone (no message text is exposed)</string>
     <string name="schedule_segment_status_format">Part %1$d of %2$d: %3$s</string>
     <string name="schedule_retry_action_cd_format">%1$s for %2$s</string>
     <string name="schedule_edit_or_cancel_cd_format">Edit or cancel scheduled message for %1$s</string>
@@ -112,9 +136,10 @@
     <string name="unlock_step3_subtitle_active">Confirm the Android prompt to finish setup and start offline inbox sorting.</string>
     <string name="unlock_step3_subtitle_upcoming">Return here and we will finish setup automatically.</string>
     <string name="unlock_confirm_biometric_pin">Confirm with your fingerprint or screen PIN.</string>
-    <string name="unlock_phone_skin_steps_format">Phone skin steps (%1$s)</string>
-    <string name="unlock_collapse_skin_steps_cd">Collapse phone skin steps</string>
-    <string name="unlock_expand_skin_steps_cd">Expand phone skin steps</string>
+    <string name="unlock_phone_skin_steps_format">Steps for your phone (%1$s)</string>
+    <string name="unlock_state_expanded">Expanded</string>
+    <string name="unlock_state_collapsed">Collapsed</string>
+    <string name="unlock_numbered_step_format">%1$d. %2$s</string>
     <string name="unlock_diagram_cd_format">Visual diagram of Android App info screen: %1$s opens Allow restricted settings for %2$s.</string>
     <string name="unlock_diagram_app_info">App info</string>
     <string name="unlock_diagram_installed">Installed</string>

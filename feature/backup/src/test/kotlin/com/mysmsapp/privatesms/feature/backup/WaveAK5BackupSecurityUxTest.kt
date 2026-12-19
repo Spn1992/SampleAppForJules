@@ -122,26 +122,11 @@ class WaveAK5BackupSecurityUxTest {
         val exporter = PlaintextMessageExporter()
         val messages =
             listOf(
-                SmsMessageRecord(
-                    address = "=CMD|' /C calc'!A0",
-                    timestampEpochMs = 1_764_900_000_000L,
-                    body = "+SUM(A1:A2)",
-                ),
-                SmsMessageRecord(
-                    address = "-2+3",
-                    timestampEpochMs = 1_764_900_001_000L,
-                    body = "@SUM(1+1), \"quoted\"\nline2",
-                ),
-                SmsMessageRecord(
-                    address = "  =HYPERLINK(\"http://evil\")",
-                    timestampEpochMs = 1_764_900_002_000L,
-                    body = "\t=1+1",
-                ),
-                SmsMessageRecord(
-                    address = "\r+1+2",
-                    timestampEpochMs = 1_764_900_003_000L,
-                    body = "Normal message, with comma",
-                ),
+                SmsMessageRecord(address = "=CMD|' /C calc'!A0", timestampEpochMs = 1_764_900_000_000L, body = "+SUM(A1:A2)"),
+                SmsMessageRecord(address = "-2+3", timestampEpochMs = 1_764_900_001_000L, body = "@SUM(1+1), \"quoted\"\nline2"),
+                SmsMessageRecord(address = "  =HYPERLINK(\"http://evil\")", timestampEpochMs = 1_764_900_002_000L, body = "\t=1+1"),
+                SmsMessageRecord(address = "\r+1+2", timestampEpochMs = 1_764_900_003_000L, body = "Normal message, with comma"),
+                SmsMessageRecord(address = "\uFEFF=1+1", timestampEpochMs = 1_764_900_004_000L, body = "\uFEFF  +cmd|' /C calc'!A0"),
             )
         val out = ByteArrayOutputStream()
         runBlocking {
@@ -167,6 +152,8 @@ class WaveAK5BackupSecurityUxTest {
         )
         assertTrue("Leading tab must be neutralized", csv.contains("'\t=1+1"))
         assertTrue("Leading carriage return must be neutralized", csv.contains("\"'\r+1+2\""))
+        assertTrue("Leading BOM before = must be neutralized", csv.contains("'\uFEFF=1+1"))
+        assertTrue("Leading BOM + whitespace before + must be neutralized", csv.contains("'\uFEFF  +cmd|' /C calc'!A0"))
         assertTrue(
             "Safe message with comma must remain RFC4180 quoted without apostrophe",
             csv.contains("\"Normal message, with comma\""),

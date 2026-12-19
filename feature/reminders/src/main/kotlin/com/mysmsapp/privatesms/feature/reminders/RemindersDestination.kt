@@ -187,6 +187,7 @@ data class ReminderCardUiModel(
     val isCompleted: Boolean = false,
     val recurrenceRule: String? = null,
     val repeatLabel: String? = ReminderRecurrencePreset.formatLabel(recurrenceRule),
+    val alertOffsetsMillis: List<Long> = listOf(0L),
 )
 
 data class RemindersUiState(
@@ -331,7 +332,10 @@ fun RemindersRoute(
         onEditReminderClick = { id, title, type, triggerMillis ->
             viewModel.onEditReminder(id, title, type, triggerMillis)
         },
-        onEditReminderWithRecurrence = viewModel::onEditReminder,
+        onEditReminderWithRecurrence = { id, title, type, triggerMillis, recurrenceRule ->
+            viewModel.onEditReminder(id, title, type, triggerMillis, recurrenceRule)
+        },
+        onEditReminderWithAlerts = viewModel::onEditReminder,
         onSmartAssistActionClick = { action ->
             val resolvedActionLabel = action.labelRes?.let(resources::getString) ?: action.label
             runCatching { context.startActivity(SmartAssistActionHelper.createViewUrlIntent(action.url)) }
@@ -365,7 +369,10 @@ fun RemindersRoute(
         onCreateReminder = { title, type, triggerMillis, providerName ->
             viewModel.onCreateReminder(title, type, triggerMillis, providerName)
         },
-        onCreateReminderWithRecurrence = viewModel::onCreateReminder,
+        onCreateReminderWithRecurrence = { title, type, triggerMillis, providerName, recurrenceRule ->
+            viewModel.onCreateReminder(title, type, triggerMillis, providerName, recurrenceRule)
+        },
+        onCreateReminderWithAlerts = viewModel::onCreateReminder,
         onReopenReminderClick = viewModel::onReopenReminder,
         onRestoreSuggestedReminderClick = viewModel::onRestoreSuggestedReminder,
         onDeleteReminderClick = viewModel::onDeleteReminder,
@@ -410,6 +417,8 @@ fun RemindersScreen(
     onDismissErrorClick: () -> Unit = {},
     onCreateReminderWithRecurrence: ((String, ReminderType, Long, String?, String?) -> Unit)? = null,
     onEditReminderWithRecurrence: ((String, String, ReminderType, Long, String?) -> Unit)? = null,
+    onCreateReminderWithAlerts: ((String, ReminderType, Long, String?, String?, List<Long>) -> Unit)? = null,
+    onEditReminderWithAlerts: ((String, String, ReminderType, Long, String?, List<Long>) -> Unit)? = null,
     onStageReminderCompletionClick: ((String) -> Unit)? = null,
     onCancelStagedReminderCompletionClick: ((String) -> Unit)? = null,
     onCommitStagedReminderCompletionClick: ((String) -> Unit)? = null,
@@ -751,7 +760,6 @@ fun RemindersScreen(
                             AccessibleProgressIndicator(
                                 contentDescription = loadingLabel,
                                 variant = AccessibleProgressIndicatorVariant.Circular,
-                                trackColor = MaterialTheme.colorScheme.outline,
                             )
                             Text(
                                 text = loadingLabel,
@@ -796,12 +804,22 @@ fun RemindersScreen(
                 initialType = ReminderType.CUSTOM,
                 initialEventEpochMillis = null,
                 initialRecurrenceRule = null,
+                initialAlertOffsetsMillis = listOf(0L),
                 onDismiss = { showCreateSheet = false },
-                onSave = { title, type, triggerMillis, recurrenceRule ->
-                    if (onCreateReminderWithRecurrence != null) {
-                        onCreateReminderWithRecurrence(title, type, triggerMillis, null, recurrenceRule)
-                    } else {
-                        onCreateReminder(title, type, triggerMillis, null)
+                onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis ->
+                    when {
+                        onCreateReminderWithAlerts != null ->
+                            onCreateReminderWithAlerts(
+                                title,
+                                type,
+                                triggerMillis,
+                                null,
+                                recurrenceRule,
+                                alertOffsetsMillis,
+                            )
+                        onCreateReminderWithRecurrence != null ->
+                            onCreateReminderWithRecurrence(title, type, triggerMillis, null, recurrenceRule)
+                        else -> onCreateReminder(title, type, triggerMillis, null)
                     }
                     showCreateSheet = false
                 },
@@ -809,18 +827,34 @@ fun RemindersScreen(
         }
 
         editingReminder?.let { target ->
+            val initialEditTimestamp =
+                when {
+                    target.triggerEpochMillis > target.eventEpochMillis -> target.triggerEpochMillis
+                    target.eventEpochMillis > 0L -> target.eventEpochMillis
+                    else -> target.triggerEpochMillis
+                }
             ReminderEditorBottomSheet(
                 sheetTitle = stringResource(R.string.reminders_edit_sheet_title),
                 initialTitle = target.title,
                 initialType = target.reminderType,
-                initialEventEpochMillis = target.triggerEpochMillis.takeIf { it > 0L } ?: target.eventEpochMillis,
+                initialEventEpochMillis = initialEditTimestamp,
                 initialRecurrenceRule = target.recurrenceRule,
+                initialAlertOffsetsMillis = target.alertOffsetsMillis,
                 onDismiss = { editingReminderId = null },
-                onSave = { title, type, triggerMillis, recurrenceRule ->
-                    if (onEditReminderWithRecurrence != null) {
-                        onEditReminderWithRecurrence(target.reminderId, title, type, triggerMillis, recurrenceRule)
-                    } else {
-                        onEditReminderClick(target.reminderId, title, type, triggerMillis)
+                onSave = { title, type, triggerMillis, recurrenceRule, alertOffsetsMillis ->
+                    when {
+                        onEditReminderWithAlerts != null ->
+                            onEditReminderWithAlerts(
+                                target.reminderId,
+                                title,
+                                type,
+                                triggerMillis,
+                                recurrenceRule,
+                                alertOffsetsMillis,
+                            )
+                        onEditReminderWithRecurrence != null ->
+                            onEditReminderWithRecurrence(target.reminderId, title, type, triggerMillis, recurrenceRule)
+                        else -> onEditReminderClick(target.reminderId, title, type, triggerMillis)
                     }
                     editingReminderId = null
                 },

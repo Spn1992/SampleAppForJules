@@ -6,6 +6,7 @@ import android.net.Uri
 import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 
 internal const val DEFAULT_AVATAR_TARGET_PX = 144
 private const val AVATAR_CACHE_MAX_ENTRIES = 64
@@ -16,6 +17,12 @@ private const val AVATAR_CACHE_MAX_ENTRIES = 64
  */
 internal object InboxAvatarBitmapCache {
     private val cache = LruCache<String, ImageBitmap>(AVATAR_CACHE_MAX_ENTRIES)
+
+    init {
+        DatabaseDataErasureNotifier.registerListener {
+            clear()
+        }
+    }
 
     fun get(
         uriString: String,

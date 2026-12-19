@@ -131,6 +131,10 @@ object SettingsTestTags {
     const val SETTINGS_SMART_SORTING_CARD = "settings_smart_sorting_card"
     const val SETTINGS_SMART_SORTING_MANAGE_BUTTON = "settings_smart_sorting_manage_button"
     const val SETTINGS_SMART_SORTING_RESORT_BUTTON = "settings_smart_sorting_resort_button"
+    const val SETTINGS_SMART_SORTING_CREATE_FOLDER_BUTTON = "settings_smart_sorting_create_folder_button"
+    const val SETTINGS_CREATE_FOLDER_INPUT = "settings_create_folder_input"
+    const val SETTINGS_CREATE_FOLDER_CONFIRM_BUTTON = "settings_create_folder_confirm_button"
+    const val SETTINGS_CREATE_FOLDER_CANCEL_BUTTON = "settings_create_folder_cancel_button"
     const val SETTINGS_STATUS_ANNOUNCEMENT = "settings_status_announcement"
     const val SETTINGS_DELIVERY_REPORTS_CARD = "settings_delivery_reports_card"
     const val SETTINGS_DELIVERY_REPORTS_SWITCH = "settings_delivery_reports_switch"
@@ -507,6 +511,17 @@ fun SettingsRoute(
                 SettingsEffect.RequestEraseAllAuthentication -> {
                     latestTriggerEraseAllAuthentication()
                 }
+
+                SettingsEffect.OpenBatteryOptimizationSettings -> {
+                    val opened =
+                        BatteryOptimizationIntentFactory.openBatteryOptimizationSettings(
+                            context = context,
+                            packageName = uiState.packageName,
+                        )
+                    if (!opened) {
+                        viewModel.onBatteryOptimizationSettingsUnavailable()
+                    }
+                }
             }
         }
     }
@@ -590,6 +605,12 @@ fun SettingsRoute(
             onToggleSimpleCharacters = viewModel::onToggleSimpleCharacters,
             onSelectLeftSwipeOption = viewModel::onSelectLeftSwipeOption,
             onSelectRightSwipeOption = viewModel::onSelectRightSwipeOption,
+            onCreateCustomFolder = viewModel::onCreateCustomFolder,
+            onOpenBatteryOptimizationSettingsClick = viewModel::onOpenBatteryOptimizationSettingsClicked,
+            onAddQuickReply = viewModel::onAddQuickReply,
+            onEditQuickReply = viewModel::onEditQuickReply,
+            onDeleteQuickReply = viewModel::onDeleteQuickReply,
+            onResetQuickRepliesToDefaults = viewModel::onResetQuickRepliesToDefaults,
         )
 
         val canShowErasePinOverlay = isPinConfigured || (authSessionManager != null && authOrchestrator != null)
@@ -711,6 +732,12 @@ fun SettingsScreen(
         option.coreAction?.let(onSelectRightSwipeAction)
     },
     onToggleGroupMmsDefault: (Boolean) -> Unit = {},
+    onCreateCustomFolder: (String) -> Unit = {},
+    onOpenBatteryOptimizationSettingsClick: () -> Unit = {},
+    onAddQuickReply: (String) -> Unit = {},
+    onEditQuickReply: (index: Int, newText: String) -> Unit = { _, _ -> },
+    onDeleteQuickReply: (index: Int) -> Unit = {},
+    onResetQuickRepliesToDefaults: () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(uiState.statusAnnouncement) {
@@ -772,93 +799,15 @@ fun SettingsScreen(
         var isAdvancedExpanded by rememberSaveable { mutableStateOf(false) }
         val isSearching = searchQuery.isNotBlank()
 
-        val showAppearance =
-            matchesSettingsSearch(searchQuery, "appearance theme dark light amoled font text size dynamic color")
-        val showDefaultSms =
-            matchesSettingsSearch(searchQuery, "default sms app role restore restricted unlock")
-        val showSwipeGestures =
-            matchesSettingsSearch(searchQuery, "inbox swipe gestures left right archive pin delete star")
-        val showDefaultTab =
-            matchesSettingsSearch(searchQuery, "default inbox tab personal transactions promotions starred")
-        val showDeliveryReports =
-            matchesSettingsSearch(searchQuery, "sms delivery reports carrier status")
-        val showSimpleCharacters =
-            matchesSettingsSearch(searchQuery, "simple characters gsm transliteration unicode sms")
-        val showMmsAutoDownload =
-            matchesSettingsSearch(searchQuery, "mms auto download roaming media group mass sms")
-        val showSmsSignature =
-            matchesSettingsSearch(searchQuery, "sms signature global sim")
-        val showMessagingSection =
-            showAppearance ||
-                showDefaultSms ||
-                showSwipeGestures ||
-                showDefaultTab ||
-                showDeliveryReports ||
-                showSimpleCharacters ||
-                showMmsAutoDownload ||
-                showSmsSignature
-
-        val showNotifications =
-            matchesSettingsSearch(searchQuery, "notifications preview hide sensitive alerts channels")
-        val showContacts =
-            !uiState.isContactsGranted &&
-                matchesSettingsSearch(searchQuery, "contacts permission names")
-        val showRootWarning =
-            uiState.rootTamperStatus.isRiskDetected &&
-                !uiState.isRootWarningDismissed &&
-                matchesSettingsSearch(searchQuery, "root tamper security warning device")
-        val showFlagSecure =
-            matchesSettingsSearch(searchQuery, "block screenshots screen capture flag secure privacy")
-        val showOtpClipboard =
-            matchesSettingsSearch(searchQuery, "otp clipboard auto clear verification code")
-        val showAppLock =
-            onOpenAppLockClick != null &&
-                matchesSettingsSearch(searchQuery, "app lock pin biometric security")
-        val showVaultAndBin =
-            onOpenVaultAndRecycleBinClick != null &&
-                matchesSettingsSearch(searchQuery, "private vault recycle bin hidden trash")
-        val showSpamAndBlocked =
-            onOpenSpamAndBlockedClick != null &&
-                matchesSettingsSearch(searchQuery, "spam blocked numbers sender")
-        val showNotificationsPrivacySection =
-            showNotifications ||
-                showContacts ||
-                showRootWarning ||
-                showFlagSecure ||
-                showOtpClipboard ||
-                showAppLock ||
-                showVaultAndBin ||
-                showSpamAndBlocked
-
-        val showBackup =
-            onOpenBackupClick != null &&
-                matchesSettingsSearch(searchQuery, "encrypted backup restore export import")
-        val showAutoDelete =
-            matchesSettingsSearch(searchQuery, "auto delete cleanup retention otp promotions spam")
-        val showSmartSorting =
-            matchesSettingsSearch(searchQuery, "smart sorting rules folders keyword move")
-        val showBackupStorageSection = showBackup || showAutoDelete || showSmartSorting
-
-        val showDbEncryption =
-            matchesSettingsSearch(searchQuery, "database encryption key rotation rekey sqlcipher recovery advanced")
-        val showDataManagement =
-            matchesSettingsSearch(searchQuery, "data management maintenance storage vacuum integrity cache erase wipe advanced")
-        val showAdvancedSection = showDbEncryption || showDataManagement
-
-        val showAboutLegal =
-            matchesSettingsSearch(searchQuery, "about legal privacy policy licenses offline")
-        val showInstallSummary =
-            matchesSettingsSearch(searchQuery, "install source diagnostics version package network access export")
-        val showHelpSupport =
-            matchesSettingsSearch(searchQuery, "help support faq troubleshooting diagnostics")
-        val showAboutSupportSection = showAboutLegal || showInstallSummary || showHelpSupport
-
-        val hasAnyMatch =
-            showMessagingSection ||
-                showNotificationsPrivacySection ||
-                showBackupStorageSection ||
-                showAdvancedSection ||
-                showAboutSupportSection
+        val visibility =
+            evaluateSettingsSearchVisibility(
+                searchQuery = searchQuery,
+                uiState = uiState,
+                hasAppLockCallback = onOpenAppLockClick != null,
+                hasVaultAndBinCallback = onOpenVaultAndRecycleBinClick != null,
+                hasSpamAndBlockedCallback = onOpenSpamAndBlockedClick != null,
+                hasBackupCallback = onOpenBackupClick != null,
+            )
 
         Column(
             modifier =
@@ -875,18 +824,18 @@ fun SettingsScreen(
                 onQueryChange = { searchQuery = it },
             )
 
-            if (!hasAnyMatch) {
+            if (!visibility.hasAnyMatch) {
                 SettingsSearchEmptyState(query = searchQuery.trim())
             }
 
-            if (showMessagingSection) {
+            if (visibility.showMessagingSection) {
                 SettingsCategoryHeading(
                     title = stringResource(R.string.settings_section_messaging),
                     testTag = SettingsTestTags.SETTINGS_SECTION_MESSAGING,
                 )
 
                 // Default SMS Role Status Card
-                if (showDefaultSms) {
+                if (visibility.showDefaultSms) {
                     SettingsDefaultSmsRoleCard(
                         uiState = uiState,
                         onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
@@ -961,7 +910,7 @@ fun SettingsScreen(
                 }
 
                 // Appearance Card (System / Light / Dark / AMOLED + Chat text size + Android 12+ Dynamic colour)
-                if (showAppearance) {
+                if (visibility.showAppearance) {
                     SettingsAppearanceCard(
                         selectedPreference = uiState.themePreference,
                         selectedChatFontSize = uiState.chatFontSize,
@@ -974,7 +923,7 @@ fun SettingsScreen(
                 }
 
                 // Inbox Swipe Gestures Card
-                if (showSwipeGestures) {
+                if (visibility.showSwipeGestures) {
                     Surface(
                         modifier =
                             Modifier
@@ -1017,7 +966,7 @@ fun SettingsScreen(
                 }
 
                 // Default Inbox Tab Card
-                if (showDefaultTab) {
+                if (visibility.showDefaultTab) {
                     SettingsDefaultInboxTabCard(
                         selectedTab = uiState.defaultInboxTab,
                         onSelectDefaultTab = onSelectDefaultInboxTab,
@@ -1025,7 +974,7 @@ fun SettingsScreen(
                 }
 
                 // SMS Delivery Reports Toggle Card
-                if (showDeliveryReports) {
+                if (visibility.showDeliveryReports) {
                     SettingsSmsDeliveryReportsCard(
                         enabled = uiState.smsDeliveryReportsEnabled,
                         onToggleEnabled = onToggleSmsDeliveryReports,
@@ -1033,7 +982,7 @@ fun SettingsScreen(
                 }
 
                 // Simple Characters (GSM-7 Transliteration) Toggle Card
-                if (showSimpleCharacters) {
+                if (visibility.showSimpleCharacters) {
                     SettingsSimpleCharactersCard(
                         enabled = uiState.simpleCharactersEnabled,
                         onToggleEnabled = onToggleSimpleCharacters,
@@ -1041,7 +990,7 @@ fun SettingsScreen(
                 }
 
                 // MMS Auto-Download & Roaming Card
-                if (showMmsAutoDownload) {
+                if (visibility.showMmsAutoDownload) {
                     SettingsMmsAutoDownloadCard(
                         autoDownloadMms = uiState.autoDownloadMmsEnabled,
                         autoDownloadMmsWhenRoaming = uiState.autoDownloadMmsWhenRoamingEnabled,
@@ -1053,7 +1002,7 @@ fun SettingsScreen(
                 }
 
                 // Global & Per-SIM SMS Signatures Card
-                if (showSmsSignature) {
+                if (visibility.showSmsSignature) {
                     SettingsSmsSignatureCard(
                         isSignatureEnabled = uiState.isSmsSignatureEnabled,
                         globalSignature = uiState.globalSmsSignature,
@@ -1064,16 +1013,27 @@ fun SettingsScreen(
                         onSavePerSimSignature = onSavePerSimSmsSignature,
                     )
                 }
+
+                // Custom Quick Replies Card
+                if (visibility.showQuickReplies) {
+                    SettingsCustomQuickRepliesCard(
+                        templates = uiState.quickReplyTemplates,
+                        onAddQuickReply = onAddQuickReply,
+                        onEditQuickReply = onEditQuickReply,
+                        onDeleteQuickReply = onDeleteQuickReply,
+                        onResetQuickRepliesToDefaults = onResetQuickRepliesToDefaults,
+                    )
+                }
             }
 
-            if (showNotificationsPrivacySection) {
+            if (visibility.showNotificationsPrivacySection) {
                 SettingsCategoryHeading(
                     title = stringResource(R.string.settings_section_notifications_privacy),
                     testTag = SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS_PRIVACY,
                 )
 
                 // Notifications Card
-                if (showNotifications) {
+                if (visibility.showNotifications) {
                     SettingsNotificationsCard(
                         isNotificationsGranted = uiState.isNotificationsGranted,
                         channels = uiState.notificationChannels,
@@ -1084,8 +1044,18 @@ fun SettingsScreen(
                     )
                 }
 
+                // Battery Optimization & Background Reliability Guide Card
+                if (visibility.showBatteryExemption) {
+                    SettingsBatteryExemptionCard(
+                        status = uiState.batteryOptimizationStatus,
+                        selectedOemSkin = uiState.selectedOemSkin,
+                        onSelectOemSkin = onSelectOemSkin,
+                        onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
+                    )
+                }
+
                 // Contacts Permission Recovery Card (shown when READ_CONTACTS was skipped or revoked)
-                if (showContacts) {
+                if (visibility.showContacts) {
                     SettingsContactsCard(
                         hasRequestedContactsPermission = uiState.hasRequestedContactsPermission,
                         onRequestContactsPermissionClick = onRequestContactsPermissionClick,
@@ -1093,14 +1063,14 @@ fun SettingsScreen(
                     )
                 }
 
-                if (showRootWarning) {
+                if (visibility.showRootWarning) {
                     SettingsRootTamperWarningBanner(
                         indicators = uiState.rootTamperStatus.indicators,
                         onDismiss = onDismissRootWarning,
                     )
                 }
 
-                if (showFlagSecure) {
+                if (visibility.showFlagSecure) {
                     SettingsWholeAppFlagSecureCard(
                         enabled = uiState.wholeAppFlagSecureEnabled,
                         onToggle = onToggleWholeAppFlagSecure,
@@ -1108,14 +1078,14 @@ fun SettingsScreen(
                 }
 
                 // Opt-in OTP Clipboard Auto-Clear Delay Card
-                if (showOtpClipboard) {
+                if (visibility.showOtpClipboard) {
                     SettingsOtpClipboardAutoClearCard(
                         selectedDelaySeconds = uiState.otpClipboardAutoClearSeconds,
                         onSelectDelaySeconds = onSelectOtpClipboardAutoClearSeconds,
                     )
                 }
 
-                if (showAppLock) {
+                if (visibility.showAppLock) {
                     val openAppLock = requireNotNull(onOpenAppLockClick)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -1160,7 +1130,7 @@ fun SettingsScreen(
                     }
                 }
 
-                if (showVaultAndBin) {
+                if (visibility.showVaultAndBin) {
                     val openVaultAndBin = requireNotNull(onOpenVaultAndRecycleBinClick)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -1206,21 +1176,21 @@ fun SettingsScreen(
                 }
 
                 // Spam & Blocked Entry Card (only rendered when navigation callback is wired)
-                if (showSpamAndBlocked) {
+                if (visibility.showSpamAndBlocked) {
                     SettingsSpamAndBlockedCard(
                         onOpenSpamAndBlockedClick = requireNotNull(onOpenSpamAndBlockedClick),
                     )
                 }
             }
 
-            if (showBackupStorageSection) {
+            if (visibility.showBackupStorageSection) {
                 SettingsCategoryHeading(
                     title = stringResource(R.string.settings_section_backup_storage),
                     testTag = SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE,
                 )
 
                 // Encrypted Backup & Restore Card
-                if (showBackup) {
+                if (visibility.showBackup) {
                     val openBackup = requireNotNull(onOpenBackupClick)
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -1266,7 +1236,7 @@ fun SettingsScreen(
                 }
 
                 // Auto-Delete & Cleanup Card
-                if (showAutoDelete) {
+                if (visibility.showAutoDelete) {
                     SettingsAutoDeleteCard(
                         preferences = uiState.retentionPreferences,
                         onSelectOtpRetention = onSelectOtpRetention,
@@ -1278,7 +1248,7 @@ fun SettingsScreen(
                 }
 
                 // Smart Sorting & Rules Card
-                if (showSmartSorting) {
+                if (visibility.showSmartSorting) {
                     SettingsSmartSortingCard(
                         savedMoveRules = uiState.savedMoveRules,
                         customFolders = uiState.customFolders,
@@ -1286,6 +1256,7 @@ fun SettingsScreen(
                         onDeleteCustomFolder = onDeleteCustomFolder,
                         onRenameCustomFolder = onRenameCustomFolder,
                         onResortAllMessages = onResortAllMessages,
+                        onCreateCustomFolder = onCreateCustomFolder,
                         savedKeywordRules = uiState.savedKeywordRules,
                         onUpdateMoveRule = onUpdateMoveRule,
                         onSaveKeywordRule = onSaveKeywordRule,
@@ -1295,7 +1266,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAdvancedSection) {
+            if (visibility.showAdvancedSection) {
                 val advancedVisible = isAdvancedExpanded || isSearching
                 SettingsCollapsibleAdvancedHeader(
                     expanded = advancedVisible,
@@ -1304,7 +1275,7 @@ fun SettingsScreen(
 
                 if (advancedVisible) {
                     // Database Encryption & Key Rotation Card
-                    if (showDbEncryption) {
+                    if (visibility.showDbEncryption) {
                         SettingsDatabaseEncryptionCard(
                             encryptionState = uiState.databaseEncryptionState,
                             onRefreshStatus = onRefreshDatabaseEncryptionStatus,
@@ -1314,7 +1285,7 @@ fun SettingsScreen(
                     }
 
                     // Data Management & Maintenance Card
-                    if (showDataManagement) {
+                    if (visibility.showDataManagement) {
                         SettingsDataManagementCard(
                             storageBreakdown = uiState.storageBreakdown,
                             maintenanceResult = uiState.dbMaintenanceResult,
@@ -1329,19 +1300,19 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAboutSupportSection) {
+            if (visibility.showAboutSupportSection) {
                 SettingsCategoryHeading(
                     title = stringResource(R.string.settings_section_about_support),
                     testTag = SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT,
                 )
 
                 // About & Legal Card (Offline Privacy Policy & Open-Source Licenses)
-                if (showAboutLegal) {
+                if (visibility.showAboutLegal) {
                     SettingsAboutAndLegalCard()
                 }
 
                 // Install Source & Privacy Diagnostics Card
-                if (showInstallSummary) {
+                if (visibility.showInstallSummary) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -1463,7 +1434,7 @@ fun SettingsScreen(
                 }
 
                 // Help & Support Card (offline-safe FAQ + privacy-safe diagnostics share)
-                if (showHelpSupport) {
+                if (visibility.showHelpSupport) {
                     SettingsHelpAndSupportCard(
                         onShareDiagnosticsClick = onShareDiagnosticsClick,
                     )

@@ -18,7 +18,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -31,7 +30,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsTextFieldDefaults
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -82,16 +81,14 @@ internal fun TrustedSendersAllowlistCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = inputValue,
                 onValueChange = onInputChanged,
-                label = { Text(stringResource(R.string.blocking_trusted_senders_input_label)) },
-                placeholder = { Text(stringResource(R.string.blocking_trusted_senders_input_placeholder)) },
-                isError = inputError != null,
-                supportingText = inputError?.let { err -> { Text(err) } },
+                label = stringResource(R.string.blocking_trusted_senders_input_label),
+                placeholder = stringResource(R.string.blocking_trusted_senders_input_placeholder),
+                errorMessage = inputError,
+                errorTestTag = "blocking_trusted_sender_error",
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
-                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()

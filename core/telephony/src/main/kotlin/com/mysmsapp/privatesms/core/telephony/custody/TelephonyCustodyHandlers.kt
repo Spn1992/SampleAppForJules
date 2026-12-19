@@ -53,6 +53,17 @@ import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusRecei
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.MmsNotificationIndParser
 import com.mysmsapp.privatesms.core.telephony.mms.MmsStagingProvider
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsCharset
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeResult
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecoderLimits
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsMessageType
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPart
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
+import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
+import com.mysmsapp.privatesms.core.telephony.mms.codec.Wap209Headers
+import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentTypeCodec
+import com.mysmsapp.privatesms.core.telephony.putMmsDateSent
 import com.mysmsapp.privatesms.core.telephony.putSmsTimestamps
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
@@ -62,8 +73,12 @@ import com.mysmsapp.privatesms.intelligence.scam.ScamEvaluationInput
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -449,7 +464,19 @@ class InboundSmsPersistenceHandler private constructor(
                 }
             }
 
-        val insertedUri = context.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)
+        val insertedUri = insertInboundSmsWithRetry(values = values, segmentCount = messages.size)
+        if (insertedUri == null) {
+            logger.error(
+                "InboundSmsCustody",
+                LogEvent.DATABASE_MAINTENANCE,
+                attributes =
+                    mapOf(
+                        "segments" to LogAttributeValue.of(messages.size),
+                        "persisted" to LogAttributeValue.of(false),
+                    ),
+            )
+            return null
+        }
         logger.info(
             "InboundSmsCustody",
             LogEvent.INBOUND_SMS_PERSISTED,
@@ -459,10 +486,12 @@ class InboundSmsPersistenceHandler private constructor(
             runCatching {
                 provider.invoke()?.let { reconciler ->
                     reconciler.reconcileWithProvider(
-                        triggeredUri = insertedUri?.toString(),
+                        triggeredUri = insertedUri.toString(),
                         includeHiddenCounts = false,
                     )
                 }
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
             }
         }
         val isUnknownSenderQuarantined =
@@ -584,11 +613,59 @@ class InboundSmsPersistenceHandler private constructor(
         }.getOrNull() ?: false
     }
 
+    private suspend fun insertInboundSmsWithRetry(
+        values: ContentValues,
+        segmentCount: Int,
+    ): Uri? {
+        var lastError: Throwable? = null
+        for (attempt in 1..MAX_INBOUND_SMS_INSERT_ATTEMPTS) {
+            val attemptResult =
+                runCatching {
+                    context.contentResolver.insert(Telephony.Sms.Inbox.CONTENT_URI, values)
+                }
+            val failure = attemptResult.exceptionOrNull()
+            if (failure is CancellationException) {
+                throw failure
+            }
+            if (failure == null) {
+                val inserted = attemptResult.getOrNull()
+                if (inserted != null) {
+                    return inserted
+                }
+                lastError = null
+            } else {
+                lastError = failure
+            }
+            if (attempt < MAX_INBOUND_SMS_INSERT_ATTEMPTS) {
+                delay(INBOUND_SMS_INSERT_RETRY_DELAY_MS)
+            }
+        }
+        if (lastError != null) {
+            logger.error(
+                "InboundSmsCustody",
+                LogEvent.DATABASE_MAINTENANCE,
+                throwable = lastError,
+                attributes =
+                    mapOf(
+                        "segments" to LogAttributeValue.of(segmentCount),
+                        "persisted" to LogAttributeValue.of(false),
+                    ),
+            )
+            throw lastError
+        }
+        return null
+    }
+
     private fun resolveOrCreateThreadIdSafely(address: String): Long? {
         if (address.isBlank()) return null
         return runCatching {
             Telephony.Threads.getOrCreateThreadId(context, address)
         }.getOrNull()?.takeIf { it > 0L }
+    }
+
+    companion object {
+        private const val MAX_INBOUND_SMS_INSERT_ATTEMPTS = 2
+        private const val INBOUND_SMS_INSERT_RETRY_DELAY_MS = 50L
     }
 }
 
@@ -984,17 +1061,224 @@ class InboundMmsPersistenceHandler private constructor(
         stagingUri: Uri?,
     ) {
         if (mmsId <= 0L) return
-        val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
-        val update =
-            ContentValues().apply {
-                put(Telephony.Mms.STATUS, TelephonyCustodyContract.MMS_STATUS_UNSTARTED)
-                put(Telephony.Mms.MESSAGE_TYPE, TelephonyCustodyContract.MMS_MESSAGE_TYPE_RETRIEVE_CONF)
-            }
-        runCatching { context.contentResolver.update(rowUri, update, null, null) }
-        if (stagingUri != null) {
-            runCatching { context.contentResolver.delete(stagingUri, null, null) }
+        if (stagingUri == null) {
+            markMmsDownloadRetryable(mmsId)
+            logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
+            return
         }
+
+        val limits = MmsDecoderLimits()
+        val downloadedBytes = readBoundedStagingBytes(stagingUri, limits.maxPduBytes)
+        if (downloadedBytes == null || downloadedBytes.isEmpty()) {
+            markMmsDownloadRetryable(mmsId)
+            logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
+            return
+        }
+
+        val retrieveConf = decodeRetrieveConfOrNull(downloadedBytes, limits)
+        if (retrieveConf == null) {
+            markMmsDownloadRetryable(mmsId)
+            logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
+            return
+        }
+
+        val persisted = persistFallbackRetrieveConf(mmsId = mmsId, pdu = retrieveConf)
+        if (!persisted) {
+            markMmsDownloadRetryable(mmsId)
+            logger.warn("InboundMmsCustody", LogEvent.INBOUND_MMS_DOWNLOAD_FAILED)
+            return
+        }
+
+        runCatching { context.contentResolver.delete(stagingUri, null, null) }
+        logger.info(
+            "InboundMmsCustody",
+            LogEvent.INBOUND_MMS_PERSISTED,
+            mapOf("parts" to LogAttributeValue.of(retrieveConf.parts.size)),
+        )
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+    }
+
+    private fun readBoundedStagingBytes(
+        stagingUri: Uri,
+        maxBytes: Int,
+    ): ByteArray? =
+        runCatching {
+            context.contentResolver.openInputStream(stagingUri)?.use { input ->
+                val out = ByteArrayOutputStream()
+                val buffer = ByteArray(STAGING_READ_BUFFER_BYTES)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        throw IOException("Downloaded MMS payload exceeds maximum size ($maxBytes)")
+                    }
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull()
+
+    private fun decodeRetrieveConfOrNull(
+        downloadedBytes: ByteArray,
+        limits: MmsDecoderLimits,
+    ): RetrieveConfPdu? {
+        val decoded = MmsPduCodec.decode(downloadedBytes, limits) as? MmsDecodeResult.Success ?: return null
+        val retrieveConf = decoded.pdu as? RetrieveConfPdu ?: return null
+        return retrieveConf.takeIf { it.retrieveStatus.isSuccess }
+    }
+
+    private fun persistFallbackRetrieveConf(
+        mmsId: Long,
+        pdu: RetrieveConfPdu,
+    ): Boolean =
+        runCatching {
+            persistFallbackAddresses(mmsId, pdu)
+            pdu.parts.forEachIndexed { index, part ->
+                persistFallbackPart(mmsId, index, part)
+            }
+            val rowUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
+            val update = buildFallbackRetrieveConfUpdateValues(pdu)
+            context.contentResolver.update(rowUri, update, null, null)
+            true
+        }.getOrDefault(false)
+
+    private fun persistFallbackAddresses(
+        mmsId: Long,
+        pdu: RetrieveConfPdu,
+    ) {
+        val existingFrom = readExistingFromAddresses(mmsId)
+        pdu.from?.let { fromAddr ->
+            if (fromAddr.address.isNotBlank() && fromAddr.address !in existingFrom) {
+                insertFallbackAddress(mmsId, fromAddr, Wap209Headers.FROM)
+            }
+        }
+        pdu.to.forEach { addr ->
+            if (addr.address.isNotBlank()) {
+                insertFallbackAddress(mmsId, addr, Wap209Headers.TO)
+            }
+        }
+        pdu.cc.forEach { addr ->
+            if (addr.address.isNotBlank()) {
+                insertFallbackAddress(mmsId, addr, Wap209Headers.CC)
+            }
+        }
+    }
+
+    private fun readExistingFromAddresses(mmsId: Long): Set<String> =
+        runCatching {
+            context.contentResolver
+                .query(
+                    MmsUris.addrUriForMessage(mmsId),
+                    arrayOf(Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE),
+                    null,
+                    null,
+                    null,
+                )?.use { cursor ->
+                    val existing = HashSet<String>()
+                    val addrIdx = cursor.getColumnIndex(Telephony.Mms.Addr.ADDRESS)
+                    val typeIdx = cursor.getColumnIndex(Telephony.Mms.Addr.TYPE)
+                    while (cursor.moveToNext()) {
+                        if (addrIdx < 0) continue
+                        val type = if (typeIdx >= 0) cursor.getInt(typeIdx) else Wap209Headers.FROM
+                        if (type == Wap209Headers.FROM) {
+                            cursor.getString(addrIdx)?.takeIf { it.isNotBlank() }?.let(existing::add)
+                        }
+                    }
+                    existing
+                }.orEmpty()
+        }.getOrDefault(emptySet())
+
+    private fun insertFallbackAddress(
+        mmsId: Long,
+        address: MmsAddress,
+        addrType: Int,
+    ) {
+        val values =
+            ContentValues().apply {
+                put(Telephony.Mms.Addr.MSG_ID, mmsId)
+                put(Telephony.Mms.Addr.ADDRESS, address.address)
+                put(Telephony.Mms.Addr.TYPE, addrType)
+                put(Telephony.Mms.Addr.CHARSET, address.charsetMibEnum)
+            }
+        context.contentResolver.insert(MmsUris.addrUriForMessage(mmsId), values)
+            ?: throw IOException("Failed to insert fallback MMS addr row")
+    }
+
+    private fun persistFallbackPart(
+        mmsId: Long,
+        seqOrder: Int,
+        part: MmsPart,
+    ) {
+        val normalizedMime = part.contentType.lowercase(Locale.ROOT)
+        val isInlineText = isInlineTextMime(normalizedMime)
+        val partValues = buildFallbackPartValues(mmsId, seqOrder, part, normalizedMime, isInlineText)
+        val insertedPartUri =
+            context.contentResolver.insert(MmsUris.partUriForMessage(mmsId), partValues)
+                ?: throw IOException("Failed to insert fallback MMS part row")
+        if (!isInlineText && part.payload.isNotEmpty()) {
+            writeFallbackBinaryPart(insertedPartUri, part.payload)
+        }
+    }
+
+    private fun isInlineTextMime(normalizedMime: String): Boolean =
+        normalizedMime == "text/plain" ||
+            normalizedMime == "text/html" ||
+            normalizedMime == WspContentTypeCodec.MIME_SMIL
+
+    private fun buildFallbackPartValues(
+        mmsId: Long,
+        seqOrder: Int,
+        part: MmsPart,
+        normalizedMime: String,
+        isInlineText: Boolean,
+    ): ContentValues =
+        ContentValues().apply {
+            put(Telephony.Mms.Part.MSG_ID, mmsId)
+            put(Telephony.Mms.Part.SEQ, if (normalizedMime == WspContentTypeCodec.MIME_SMIL) -1 else seqOrder)
+            put(Telephony.Mms.Part.CONTENT_TYPE, normalizedMime)
+            val effectiveCharset = part.charsetMibEnum ?: if (isInlineText) MmsCharset.MIB_UTF_8 else null
+            effectiveCharset?.let { put(Telephony.Mms.Part.CHARSET, it) }
+            part.contentId?.let { put(Telephony.Mms.Part.CONTENT_ID, it) }
+            part.contentLocation?.let { put(Telephony.Mms.Part.CONTENT_LOCATION, it) }
+            part.name?.let { put(Telephony.Mms.Part.NAME, it) }
+            part.filename?.let { put(Telephony.Mms.Part.FILENAME, it) }
+            if (isInlineText) {
+                put(Telephony.Mms.Part.TEXT, part.decodeTextPayload().orEmpty())
+            }
+        }
+
+    private fun writeFallbackBinaryPart(
+        partUri: Uri,
+        payload: ByteArray,
+    ) {
+        context.contentResolver.openOutputStream(partUri)?.use { output ->
+            output.write(payload)
+            output.flush()
+        } ?: throw IOException("Failed to open output stream for fallback MMS binary part")
+    }
+
+    private fun buildFallbackRetrieveConfUpdateValues(pdu: RetrieveConfPdu): ContentValues =
+        ContentValues().apply {
+            put(Telephony.Mms.STATUS, TelephonyCustodyContract.MMS_STATUS_UNSTARTED)
+            put(Telephony.Mms.MESSAGE_TYPE, MmsMessageType.RETRIEVE_CONF.wireOctet)
+            put(Telephony.Mms.CONTENT_TYPE, pdu.contentType.normalizedMimeType)
+            put(Telephony.Mms.RETRIEVE_STATUS, pdu.retrieveStatus.wireOctet)
+            put(Telephony.Mms.MESSAGE_SIZE, pdu.parts.sumOf { it.payload.size })
+            pdu.messageId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.MESSAGE_ID, it) }
+            pdu.transactionId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.TRANSACTION_ID, it) }
+            pdu.subject?.text?.takeIf { it.isNotBlank() }?.let { subjectText ->
+                put(Telephony.Mms.SUBJECT, subjectText)
+                put(Telephony.Mms.SUBJECT_CHARSET, pdu.subject.charsetMibEnum)
+            }
+            if (pdu.dateEpochSeconds > 0L) {
+                putMmsDateSent(EpochMillis.fromMmsProvider(pdu.dateEpochSeconds))
+            }
+        }
+
+    companion object {
+        private const val STAGING_READ_BUFFER_BYTES = 8_192
     }
 
     private fun buildMmsDownloadResultPendingIntent(

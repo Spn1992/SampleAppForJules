@@ -10,6 +10,10 @@ import android.os.IBinder
 import android.provider.Telephony
 import android.telephony.SmsMessage
 import android.telephony.TelephonyManager
+import com.mysmsapp.privatesms.core.logging.AppLogger
+import com.mysmsapp.privatesms.core.logging.LogAttributeValue
+import com.mysmsapp.privatesms.core.logging.LogEvent
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.telephony.ComposeSmsUriParser
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
@@ -29,6 +33,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import dagger.hilt.internal.GeneratedComponentManagerHolder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -166,15 +171,33 @@ class SmsDeliverReceiver(
     private val accessGuardOverride: TelephonyAccessGuard? = null,
     private val persistenceHandlerOverride: InboundSmsPersistenceHandler? = null,
     private val asyncDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val logger: AppLogger = PrivacySafeLogger(),
 ) : BroadcastReceiver() {
     constructor() : this(
         accessGuardOverride = null,
         persistenceHandlerOverride = null,
         asyncDispatcher = Dispatchers.IO,
+        logger = PrivacySafeLogger(),
     )
 
+    @Volatile
+    internal var lastPersistenceError: Throwable? = null
+        private set
+
     private val receiverScope =
-        CoroutineScope(SupervisorJob() + asyncDispatcher + CoroutineExceptionHandler { _, _ -> })
+        CoroutineScope(
+            SupervisorJob() +
+                asyncDispatcher +
+                CoroutineExceptionHandler { _, throwable ->
+                    lastPersistenceError = throwable
+                    logger.error(
+                        "SmsDeliverReceiver",
+                        LogEvent.DATABASE_MAINTENANCE,
+                        throwable = throwable,
+                        attributes = mapOf("persisted" to LogAttributeValue.of(false)),
+                    )
+                },
+        )
 
     @Volatile
     internal var lastAsyncJob: Job? = null
@@ -197,29 +220,63 @@ class SmsDeliverReceiver(
         val subId = SubscriptionIdExtractor.extractSubId(intent)
         val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
+        lastPersistenceError = null
 
         lastAsyncJob =
             receiverScope.launch {
                 try {
-                    val resolved =
-                        if (accessGuardOverride != null && persistenceHandlerOverride != null) {
-                            null
-                        } else {
-                            TelephonyCustodyDependencyResolver.resolve(appContext)
+                    val result =
+                        runCatching {
+                            val resolved =
+                                if (accessGuardOverride != null && persistenceHandlerOverride != null) {
+                                    null
+                                } else {
+                                    TelephonyCustodyDependencyResolver.resolve(appContext)
+                                }
+                            val guard = accessGuardOverride ?: resolved!!.accessGuard
+                            if (!guard.canAcceptInboundCustody()) {
+                                return@runCatching
+                            }
+                            val handler = persistenceHandlerOverride ?: resolved!!.inboundSmsHandler
+                            val insertedUri =
+                                handler.persistInboundSmsSuspend(
+                                    messages = messages,
+                                    subId = subId,
+                                )
+                            if (insertedUri == null) {
+                                val failure = IllegalStateException("Inbound SMS persistence returned null URI")
+                                recordPersistenceFailure(pendingResult, messages.size, failure)
+                            }
                         }
-                    val guard = accessGuardOverride ?: resolved!!.accessGuard
-                    if (!guard.canAcceptInboundCustody()) {
-                        return@launch
+                    result.exceptionOrNull()?.let { failure ->
+                        if (failure is CancellationException) {
+                            throw failure
+                        }
+                        recordPersistenceFailure(pendingResult, messages.size, failure)
                     }
-                    val handler = persistenceHandlerOverride ?: resolved!!.inboundSmsHandler
-                    handler.persistInboundSmsSuspend(
-                        messages = messages,
-                        subId = subId,
-                    )
                 } finally {
                     pendingResult?.finish()
                 }
             }
+    }
+
+    private fun recordPersistenceFailure(
+        pendingResult: PendingResult?,
+        segmentCount: Int,
+        throwable: Throwable,
+    ) {
+        lastPersistenceError = throwable
+        runCatching { pendingResult?.resultCode = Activity.RESULT_CANCELED }
+        logger.error(
+            "SmsDeliverReceiver",
+            LogEvent.DATABASE_MAINTENANCE,
+            throwable = throwable,
+            attributes =
+                mapOf(
+                    "segments" to LogAttributeValue.of(segmentCount),
+                    "persisted" to LogAttributeValue.of(false),
+                ),
+        )
     }
 }
 
@@ -316,7 +373,7 @@ class WapPushDeliverReceiver(
                             null
                         }
                     if (resolvedCoordinator != null) {
-                        resolvedCoordinator.handleInboundWapPush(
+                        resolvedCoordinator.handleInboundWapPushSuspend(
                             rawPduBytes = pduBytes,
                             subscriptionId = subId,
                             autoDownload = autoDownload,

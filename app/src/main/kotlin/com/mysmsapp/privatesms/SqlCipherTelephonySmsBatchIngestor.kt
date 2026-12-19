@@ -143,9 +143,10 @@ class SqlCipherTelephonySmsBatchIngestor(
         val dao = threadTriageStateDao ?: return
         val maxTimestampByKey = buildMaxTimestampByThreadKey(messages)
         if (maxTimestampByKey.isEmpty()) return
+        val existingByKey = dao.getAll().associateBy { it.threadKey }
         val toUnarchive =
             maxTimestampByKey.mapNotNull { (threadKey, latestMsgMs) ->
-                val existing = dao.getByThreadKey(threadKey)
+                val existing = existingByKey[threadKey]
                 if (existing != null && existing.isArchived && latestMsgMs > existing.updatedAtMillis) {
                     existing.copy(isArchived = false, updatedAtMillis = nowMs)
                 } else {
@@ -153,7 +154,9 @@ class SqlCipherTelephonySmsBatchIngestor(
                 }
             }
         if (toUnarchive.isNotEmpty()) {
-            dao.upsertAll(toUnarchive)
+            for (chunk in toUnarchive.chunked(TRIAGE_UPSERT_CHUNK_SIZE)) {
+                dao.upsertAll(chunk)
+            }
         }
     }
 
@@ -437,6 +440,7 @@ class SqlCipherTelephonySmsBatchIngestor(
 }
 
 private const val GROUPING_PHONE_DIGITS = 10
+private const val TRIAGE_UPSERT_CHUNK_SIZE = 500
 
 private fun buildMaxTimestampByThreadKey(messages: List<IngestedTelephonyMessage>): Map<String, Long> {
     val maxTimestampByKey = HashMap<String, Long>()

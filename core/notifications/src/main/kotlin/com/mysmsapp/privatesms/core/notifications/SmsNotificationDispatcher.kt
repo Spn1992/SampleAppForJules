@@ -382,6 +382,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     private val smartRepliesEnabledDefault: Boolean = true,
     private val routingStoresProvider: (() -> NotificationRoutingStores?)? = null,
     private val previewPreferencesStoreProvider: (() -> NotificationPreviewPreferencesStore?)? = null,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : SmsNotificationDispatcher {
     private data class ThreadMessageEntry(
         val text: String,
@@ -400,14 +401,26 @@ class AndroidSmsNotificationDispatcher private constructor(
     )
 
     private val threadStates = ConcurrentHashMap<Int, ThreadNotificationState>()
+    private val erasureListener: () -> Unit
 
     init {
         val weakSelf = WeakReference(this)
-        DatabaseDataErasureNotifier.registerListener {
-            val dispatcher = weakSelf.get() ?: return@registerListener
-            dispatcher.cancelAllActiveNotifications()
-            NotificationsDataErasureCleaner.wipeNotificationState(dispatcher.context)
+        lateinit var listener: () -> Unit
+        listener = {
+            val dispatcher = weakSelf.get()
+            if (dispatcher == null) {
+                DatabaseDataErasureNotifier.unregisterListener(listener)
+            } else {
+                runCatching { dispatcher.cancelAllActiveNotifications() }
+                NotificationsDataErasureCleaner.wipeNotificationState(dispatcher.context)
+            }
         }
+        erasureListener = listener
+        DatabaseDataErasureNotifier.registerListener(listener)
+    }
+
+    internal fun unregisterDataErasureListener() {
+        DatabaseDataErasureNotifier.unregisterListener(erasureListener)
     }
 
     @Inject
@@ -443,6 +456,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         smartRepliesEnabled: Boolean = true,
         routingStores: NotificationRoutingStores = NotificationRoutingStores(),
         previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
+        clockMillis: () -> Long = System::currentTimeMillis,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter },
@@ -451,6 +465,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         smartRepliesEnabledDefault = smartRepliesEnabled,
         routingStoresProvider = { routingStores },
         previewPreferencesStoreProvider = previewPreferencesStore?.let { store -> { store } },
+        clockMillis = clockMillis,
     )
 
     override fun ensureChannelsRegistered() {
@@ -596,6 +611,10 @@ class AndroidSmsNotificationDispatcher private constructor(
         routingOptions: IncomingNotificationRoutingOptions,
     ) {
         if (routingOptions.isMutedSender) return
+        val stores = resolveRoutingStores()
+        if (reconcileChatSnoozeBeforeDispatchSuspend(stores = stores, threadId = threadId, sender = sender)) {
+            return
+        }
         if (
             !routingOptions.privacyFilterPreVerified &&
             !isIncomingNotificationPermittedSuspend(threadId, sender, messageUri, body)
@@ -605,7 +624,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
 
-        val stores = resolveRoutingStores()
         val routing =
             NotificationSafetyAndRoutingResolver.resolveSuspend(
                 messageUri = messageUri,
@@ -620,16 +638,16 @@ class AndroidSmsNotificationDispatcher private constructor(
         val effectiveCategory = routing.resolvedCategory
         val scamOrPhishing = routing.isScamOrPhishing
         val conversationPreference =
-            stores?.conversationNotificationPreferenceDaoOrNull()?.let { prefDao ->
-                runCatching {
-                    PerThreadNotificationChannelManager.resolvePreferenceForConversation(
-                        dao = prefDao,
-                        threadId = threadId,
-                        sender = sender,
-                    )
-                }.getOrNull()
-            }
-        if (conversationPreference?.isEffectivelyMuted() == true) {
+            PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
+                preferenceDao = stores?.conversationNotificationPreferenceDaoOrNull(),
+                appMetadataDao = stores?.appMetadataDaoOrNull(),
+                threadId = threadId,
+                sender = sender,
+            )
+        val resolvedAlertLevel =
+            conversationPreference?.let(PerThreadNotificationChannelManager::resolveEffectiveAlertLevel)
+                ?: ConversationAlertLevel.DEFAULT
+        if (resolvedAlertLevel == ConversationAlertLevel.MUTED) {
             return
         }
         val baseChannelId =
@@ -641,15 +659,14 @@ class AndroidSmsNotificationDispatcher private constructor(
                 isMutedSender = routingOptions.isMutedSender,
             )
         val channelId =
-            if (conversationPreference != null && conversationPreference.hasCustomChannelOverrides()) {
-                PerThreadNotificationChannelManager.ensurePerThreadChannel(
-                    context = context,
-                    preference = conversationPreference,
-                )
-            } else {
-                baseChannelId
-            }
-        val silentOverride = conversationPreference?.resolvedAlertLevel() == ConversationAlertLevel.SILENT
+            resolveTargetChannelId(
+                baseChannelId = baseChannelId,
+                conversationPreference = conversationPreference,
+                threadId = threadId,
+                sender = sender,
+            )
+        val silentOverride = resolvedAlertLevel == ConversationAlertLevel.SILENT
+        val highPriorityOverride = resolvedAlertLevel == ConversationAlertLevel.HIGH_PRIORITY
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
@@ -661,6 +678,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     channelId = channelId,
                     redactedText = redactedNewMessage,
                     silentOverride = silentOverride,
+                    highPriorityOverride = highPriorityOverride,
                 )
             postGroupSummaryNotification(channelId = channelId)
             postSafely(notificationId, notification)
@@ -679,10 +697,10 @@ class AndroidSmsNotificationDispatcher private constructor(
             } else {
                 null
             }
-        val nowEpochMs = System.currentTimeMillis()
+        val nowEpochMs = clockMillis()
         val smartReplyChoices =
             resolveSmartReplyChoices(
-                channelId = channelId,
+                channelId = baseChannelId,
                 sender = sender,
                 body = body,
                 category = effectiveCategory,
@@ -728,6 +746,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 otpCode = otpCode,
                 messageUri = messageUri,
                 silentOverride = silentOverride,
+                highPriorityOverride = highPriorityOverride,
                 otpMetadata = otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
                 allowGeneratedReplies = isPersonalReplyEligible,
@@ -859,6 +878,11 @@ class AndroidSmsNotificationDispatcher private constructor(
         routingOptions: IncomingNotificationRoutingOptions,
     ) {
         if (routingOptions.isMutedSender) return
+        val normalizedSender = sender.orEmpty().trim()
+        val stores = resolveRoutingStores()
+        if (reconcileChatSnoozeBeforeDispatchSuspend(stores = stores, threadId = threadId, sender = normalizedSender)) {
+            return
+        }
         if (
             !routingOptions.privacyFilterPreVerified &&
             !isIncomingNotificationPermittedSuspend(threadId, sender, mmsUri, subject)
@@ -868,8 +892,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
 
-        val normalizedSender = sender.orEmpty().trim()
-        val stores = resolveRoutingStores()
         val routing =
             NotificationSafetyAndRoutingResolver.resolveSuspend(
                 messageUri = mmsUri,
@@ -884,16 +906,16 @@ class AndroidSmsNotificationDispatcher private constructor(
         val effectiveCategory = routing.resolvedCategory
         val scamOrPhishing = routing.isScamOrPhishing
         val conversationPreference =
-            stores?.conversationNotificationPreferenceDaoOrNull()?.let { prefDao ->
-                runCatching {
-                    PerThreadNotificationChannelManager.resolvePreferenceForConversation(
-                        dao = prefDao,
-                        threadId = threadId,
-                        sender = normalizedSender,
-                    )
-                }.getOrNull()
-            }
-        if (conversationPreference?.isEffectivelyMuted() == true) {
+            PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
+                preferenceDao = stores?.conversationNotificationPreferenceDaoOrNull(),
+                appMetadataDao = stores?.appMetadataDaoOrNull(),
+                threadId = threadId,
+                sender = normalizedSender,
+            )
+        val resolvedAlertLevel =
+            conversationPreference?.let(PerThreadNotificationChannelManager::resolveEffectiveAlertLevel)
+                ?: ConversationAlertLevel.DEFAULT
+        if (resolvedAlertLevel == ConversationAlertLevel.MUTED) {
             return
         }
         val baseChannelId =
@@ -905,15 +927,14 @@ class AndroidSmsNotificationDispatcher private constructor(
                 isMutedSender = routingOptions.isMutedSender,
             )
         val channelId =
-            if (conversationPreference != null && conversationPreference.hasCustomChannelOverrides()) {
-                PerThreadNotificationChannelManager.ensurePerThreadChannel(
-                    context = context,
-                    preference = conversationPreference,
-                )
-            } else {
-                baseChannelId
-            }
-        val silentOverride = conversationPreference?.resolvedAlertLevel() == ConversationAlertLevel.SILENT
+            resolveTargetChannelId(
+                baseChannelId = baseChannelId,
+                conversationPreference = conversationPreference,
+                threadId = threadId,
+                sender = normalizedSender,
+            )
+        val silentOverride = resolvedAlertLevel == ConversationAlertLevel.SILENT
+        val highPriorityOverride = resolvedAlertLevel == ConversationAlertLevel.HIGH_PRIORITY
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
         val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
@@ -925,6 +946,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     channelId = channelId,
                     redactedText = redactedNewMms,
                     silentOverride = silentOverride,
+                    highPriorityOverride = highPriorityOverride,
                 )
             postGroupSummaryNotification(channelId = channelId)
             postSafely(notificationId, notification)
@@ -943,7 +965,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             }
         val otpCode = subject?.let(NotificationChannelRouter::extractOtpCode)
         val displayPreview = maskTextIfNeeded(preview, otpCode, previewPrivacyMode)
-        val nowEpochMs = System.currentTimeMillis()
+        val nowEpochMs = clockMillis()
 
         val entries =
             recordThreadMessage(
@@ -976,6 +998,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 otpCode = otpCode,
                 messageUri = mmsUri,
                 silentOverride = silentOverride,
+                highPriorityOverride = highPriorityOverride,
                 otpMetadata = otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
                 allowGeneratedReplies = false,
@@ -1161,11 +1184,51 @@ class AndroidSmsNotificationDispatcher private constructor(
         postSafely(notificationIdFor(messageUri, "failed"), notification)
     }
 
+    private suspend fun reconcileChatSnoozeBeforeDispatchSuspend(
+        stores: NotificationRoutingStores?,
+        threadId: Long?,
+        sender: String?,
+    ): Boolean {
+        val status =
+            PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+                appMetadataDao = stores?.appMetadataDaoOrNull(),
+                threadTriageStateDao = stores?.threadTriageStateDaoOrNull(),
+                conversationNotificationPreferenceDao = stores?.conversationNotificationPreferenceDaoOrNull(),
+                threadId = threadId,
+                sender = sender,
+                nowMillis = clockMillis(),
+            )
+        return status == ChatSnoozeStatus.ACTIVE
+    }
+
+    private fun resolveTargetChannelId(
+        baseChannelId: String,
+        conversationPreference: com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity?,
+        threadId: Long?,
+        sender: String?,
+    ): String {
+        if (
+            conversationPreference != null &&
+            PerThreadNotificationChannelManager.hasEffectiveCustomChannelOverrides(conversationPreference)
+        ) {
+            return PerThreadNotificationChannelManager.ensurePerThreadChannel(
+                context = context,
+                preference = conversationPreference,
+            )
+        }
+        return PerThreadNotificationChannelManager.findExistingPerThreadChannelId(
+            context = context,
+            threadId = threadId,
+            sender = sender,
+        ) ?: baseChannelId
+    }
+
     private fun buildRedactedLockedNotification(
         notificationId: Int,
         channelId: String,
         redactedText: String,
         silentOverride: Boolean,
+        highPriorityOverride: Boolean = false,
     ): Notification {
         val publicRedacted =
             buildRedactedPublicNotification(
@@ -1185,6 +1248,11 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setPublicVersion(publicRedacted)
                 .setAutoCancel(true)
                 .setSilent(silentOverride)
+
+        when {
+            silentOverride -> builder.setPriority(NotificationCompat.PRIORITY_LOW)
+            highPriorityOverride -> builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+        }
 
         buildLaunchPendingIntent(requestCode = notificationId)?.let { builder.setContentIntent(it) }
         return builder.build()
@@ -1269,6 +1337,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         otpCode: String?,
         messageUri: Uri? = null,
         silentOverride: Boolean,
+        highPriorityOverride: Boolean = false,
         otpMetadata: OtpNotificationMetadata = OtpNotificationMetadata(),
         receivedAtEpochMs: Long = System.currentTimeMillis(),
         allowGeneratedReplies: Boolean = false,
@@ -1327,6 +1396,11 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setAutoCancel(true)
                 .setSilent(silentOverride)
                 .setAllowSystemGeneratedContextualActions(allowSystemGeneratedContextualActions)
+
+        when {
+            silentOverride -> builder.setPriority(NotificationCompat.PRIORITY_LOW)
+            highPriorityOverride -> builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+        }
 
         buildLaunchPendingIntent(
             requestCode = notificationId,

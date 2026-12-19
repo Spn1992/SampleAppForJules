@@ -94,6 +94,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.WorkManagerMmsStagedFilePruneScheduler
@@ -433,9 +434,10 @@ private fun MmsPhotoViewerPageNavButtons(
     onNext: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
     Box(modifier = modifier.padding(horizontal = 8.dp)) {
         Surface(
-            color = Color.Black.copy(alpha = if (canGoPrevious) 0.5f else 0.25f),
+            color = if (canGoPrevious) mediaOverlay.container else Color.Black.copy(alpha = 0.25f),
             shape = CircleShape,
             modifier =
                 Modifier
@@ -453,13 +455,13 @@ private fun MmsPhotoViewerPageNavButtons(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
                     contentDescription = stringResource(R.string.inbox_photo_viewer_previous_cd),
-                    tint = if (canGoPrevious) Color.White else Color.White.copy(alpha = 0.35f),
+                    tint = if (canGoPrevious) mediaOverlay.content else Color.White.copy(alpha = 0.35f),
                 )
             }
         }
 
         Surface(
-            color = Color.Black.copy(alpha = if (canGoNext) 0.5f else 0.25f),
+            color = if (canGoNext) mediaOverlay.container else Color.Black.copy(alpha = 0.25f),
             shape = CircleShape,
             modifier =
                 Modifier
@@ -477,7 +479,7 @@ private fun MmsPhotoViewerPageNavButtons(
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = stringResource(R.string.inbox_photo_viewer_next_cd),
-                    tint = if (canGoNext) Color.White else Color.White.copy(alpha = 0.35f),
+                    tint = if (canGoNext) mediaOverlay.content else Color.White.copy(alpha = 0.35f),
                 )
             }
         }
@@ -493,18 +495,19 @@ private fun MmsPhotoViewerTopBar(
     onSaveClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
+    val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
     Row(
         modifier =
             modifier
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.55f))
+                .background(mediaOverlay.container)
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Surface(
-            color = Color.Black.copy(alpha = 0.45f),
+            color = mediaOverlay.container,
             shape = CircleShape,
             modifier = Modifier.size(48.dp),
         ) {
@@ -518,7 +521,7 @@ private fun MmsPhotoViewerTopBar(
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = stringResource(R.string.inbox_photo_viewer_close_cd),
-                    tint = Color.White,
+                    tint = mediaOverlay.content,
                 )
             }
         }
@@ -532,7 +535,7 @@ private fun MmsPhotoViewerTopBar(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
+                color = mediaOverlay.content,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() },
@@ -541,7 +544,7 @@ private fun MmsPhotoViewerTopBar(
                 Text(
                     text = pageCounterLabel,
                     style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.85f),
+                    color = mediaOverlay.content,
                     maxLines = 1,
                     modifier =
                         Modifier
@@ -557,7 +560,7 @@ private fun MmsPhotoViewerTopBar(
         ) {
             if (onSaveClick != null) {
                 Surface(
-                    color = Color.Black.copy(alpha = 0.45f),
+                    color = mediaOverlay.container,
                     shape = CircleShape,
                     modifier = Modifier.size(48.dp),
                 ) {
@@ -571,13 +574,13 @@ private fun MmsPhotoViewerTopBar(
                         Icon(
                             imageVector = Icons.Outlined.Download,
                             contentDescription = stringResource(R.string.inbox_photo_viewer_save_cd),
-                            tint = Color.White,
+                            tint = mediaOverlay.content,
                         )
                     }
                 }
             }
             Surface(
-                color = Color.Black.copy(alpha = 0.45f),
+                color = mediaOverlay.container,
                 shape = CircleShape,
                 modifier = Modifier.size(48.dp),
             ) {
@@ -591,7 +594,7 @@ private fun MmsPhotoViewerTopBar(
                     Icon(
                         imageVector = Icons.Outlined.Share,
                         contentDescription = stringResource(R.string.inbox_photo_viewer_share_cd),
-                        tint = Color.White,
+                        tint = mediaOverlay.content,
                     )
                 }
             }
@@ -611,10 +614,11 @@ private fun MmsPhotoViewerBottomControls(
     onPanRight: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val mediaOverlay = LocalPrivateSmsExtendedColors.current.mediaOverlay
     val isZoomed = scale > MIN_ZOOM_SCALE
     val canZoomIn = scale < MAX_ZOOM_SCALE
     Surface(
-        color = Color.Black.copy(alpha = 0.65f),
+        color = mediaOverlay.container,
         shape = RoundedCornerShape(24.dp),
         modifier =
             modifier
@@ -648,7 +652,7 @@ private fun MmsPhotoViewerBottomControls(
             Text(
                 text = formatZoomPercentage(scale),
                 style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
+                color = mediaOverlay.content,
                 modifier =
                     Modifier
                         .padding(horizontal = 4.dp)

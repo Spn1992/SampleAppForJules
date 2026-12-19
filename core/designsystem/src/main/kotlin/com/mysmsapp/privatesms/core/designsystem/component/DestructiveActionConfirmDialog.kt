@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
@@ -67,9 +66,10 @@ fun DestructiveActionConfirmDialog(
             )
         },
         confirmButton = {
+            val confirmCd = stringResource(R.string.destructive_dialog_confirm_cd_format, confirmLabel, title)
             Button(
                 onClick = onConfirm,
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 colors =
                     ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
@@ -80,7 +80,7 @@ fun DestructiveActionConfirmDialog(
                         .heightIn(min = 48.dp)
                         .testTag(confirmTestTag)
                         .semantics {
-                            contentDescription = "$confirmLabel: $title"
+                            contentDescription = confirmCd
                         },
             ) {
                 Text(
@@ -92,7 +92,7 @@ fun DestructiveActionConfirmDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                shape = RoundedCornerShape(12.dp),
+                shape = MaterialTheme.shapes.medium,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)

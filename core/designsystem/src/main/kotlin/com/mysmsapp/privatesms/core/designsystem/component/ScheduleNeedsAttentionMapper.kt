@@ -83,7 +83,7 @@ object NeedsAttentionMessageCardMapper {
                         }
                     "Failed ($reason)"
                 }
-                ScheduledMessagePartState.DISPATCHED_TO_RADIO -> "Dispatched to radio"
+                ScheduledMessagePartState.DISPATCHED_TO_RADIO -> "Sending"
                 ScheduledMessagePartState.QUEUED -> "Queued"
             }
         return SegmentStatusRowUiModel(

@@ -239,7 +239,7 @@ class WaveAp2SettingsTest {
             assertEquals(2, added.size)
 
             // Delete rule
-            val remaining = store.deleteRule("kw-legacy", nowMillis = 4_000L)
+            val remaining = store.deleteRule("kw-legacy")
             assertEquals(1, remaining.size)
             assertEquals("kw-new", remaining.first().ruleId)
         }

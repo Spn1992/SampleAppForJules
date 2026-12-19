@@ -18,10 +18,16 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.telephony.CloseableSequence
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal data class SmsRecordWithThread(
+    val record: SmsMessageRecord,
+    val threadId: Long?,
+)
+
 internal object BackupDeviceDataReader {
     private val SMS_PROJECTION =
         arrayOf(
             Telephony.Sms._ID,
+            Telephony.Sms.THREAD_ID,
             Telephony.Sms.ADDRESS,
             Telephony.Sms.BODY,
             Telephony.Sms.DATE,
@@ -34,6 +40,12 @@ internal object BackupDeviceDataReader {
         )
 
     fun openTelephonySmsStream(contentResolver: ContentResolver): CloseableSequence<SmsMessageRecord> =
+        CursorBackedSmsRecordStream(
+            cursor = querySmsCursor(contentResolver),
+            readRow = { c, cols -> readSmsRow(c, cols).record },
+        )
+
+    fun openTelephonySmsStreamWithThreadId(contentResolver: ContentResolver): CloseableSequence<SmsRecordWithThread> =
         CursorBackedSmsRecordStream(
             cursor = querySmsCursor(contentResolver),
             readRow = ::readSmsRow,
@@ -63,6 +75,7 @@ internal object BackupDeviceDataReader {
 
     private data class SmsCursorColumns(
         val idCol: Int,
+        val threadIdCol: Int,
         val addressCol: Int,
         val bodyCol: Int,
         val dateCol: Int,
@@ -77,6 +90,7 @@ internal object BackupDeviceDataReader {
             fun from(c: Cursor): SmsCursorColumns =
                 SmsCursorColumns(
                     idCol = c.getColumnIndex(Telephony.Sms._ID),
+                    threadIdCol = c.getColumnIndex(Telephony.Sms.THREAD_ID),
                     addressCol = c.getColumnIndex(Telephony.Sms.ADDRESS),
                     bodyCol = c.getColumnIndex(Telephony.Sms.BODY),
                     dateCol = c.getColumnIndex(Telephony.Sms.DATE),
@@ -93,8 +107,9 @@ internal object BackupDeviceDataReader {
     private fun readSmsRow(
         c: Cursor,
         cols: SmsCursorColumns,
-    ): SmsMessageRecord {
+    ): SmsRecordWithThread {
         val id = c.getLongOrNull(cols.idCol)
+        val threadId = c.getLongOrNull(cols.threadIdCol)?.takeIf { it > 0L }
         val address = c.getStringOrEmpty(cols.addressCol).trim()
         val body = c.getStringOrEmpty(cols.bodyCol)
         val date = c.getLongOrDefault(cols.dateCol, 0L)
@@ -112,17 +127,21 @@ internal object BackupDeviceDataReader {
         val isRead = c.getIntOrDefault(cols.readCol, 1) != 0
         val isSeen = c.getIntOrDefault(cols.seenCol, 1) != 0
 
-        return SmsMessageRecord(
-            address = address,
-            timestampEpochMs = effectiveDate,
-            body = body,
-            isIncoming = isIncoming,
-            simSlot = if (subId >= 0) subId else 1,
-            isStarred = locked,
-            providerMessageId = id,
-            smsType = messageType,
-            isRead = isRead,
-            isSeen = isSeen,
+        return SmsRecordWithThread(
+            record =
+                SmsMessageRecord(
+                    address = address,
+                    timestampEpochMs = effectiveDate,
+                    body = body,
+                    isIncoming = isIncoming,
+                    simSlot = if (subId >= 0) subId else 1,
+                    isStarred = locked,
+                    providerMessageId = id,
+                    smsType = messageType,
+                    isRead = isRead,
+                    isSeen = isSeen,
+                ),
+            threadId = threadId,
         )
     }
 
@@ -152,13 +171,13 @@ internal object BackupDeviceDataReader {
         return getInt(idx)
     }
 
-    private class CursorBackedSmsRecordStream(
+    private class CursorBackedSmsRecordStream<T>(
         private val cursor: Cursor?,
-        private val readRow: (Cursor, SmsCursorColumns) -> SmsMessageRecord,
-    ) : CloseableSequence<SmsMessageRecord> {
+        private val readRow: (Cursor, SmsCursorColumns) -> T,
+    ) : CloseableSequence<T> {
         private val closed = AtomicBoolean(false)
 
-        override fun asSequence(): Sequence<SmsMessageRecord> =
+        override fun asSequence(): Sequence<T> =
             if (cursor == null) {
                 emptySequence()
             } else {
@@ -174,8 +193,8 @@ internal object BackupDeviceDataReader {
         private inner class SmsCursorIterator(
             private val c: Cursor,
             private val cols: SmsCursorColumns,
-        ) : Iterator<SmsMessageRecord> {
-            private var nextItem: SmsMessageRecord? = null
+        ) : Iterator<T> {
+            private var nextItem: T? = null
             private var computed = false
 
             private fun advance() {
@@ -202,7 +221,7 @@ internal object BackupDeviceDataReader {
                 return nextItem != null
             }
 
-            override fun next(): SmsMessageRecord {
+            override fun next(): T {
                 if (!computed) advance()
                 val item = nextItem ?: throw NoSuchElementException()
                 nextItem = null
