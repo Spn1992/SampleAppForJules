@@ -185,6 +185,7 @@ import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
@@ -2713,6 +2714,18 @@ class MainActivity : FragmentActivity() {
                                             ) {
                                                 launchSingleTop = true
                                             }
+                                        },
+                                        onScheduleExpiryReminder = { request ->
+                                            directBootScheduleCoordinator.scheduleReminder(
+                                                reminderId = request.reminderId,
+                                                scheduleId = request.scheduleId,
+                                                reminderType = ReminderType.CUSTOM,
+                                                title = request.title,
+                                                providerName = request.providerName,
+                                                eventEpochMillis = request.eventEpochMillis,
+                                                triggerEpochMillis = request.triggerEpochMillis,
+                                                referenceCode = request.referenceCode,
+                                            )
                                         },
                                     )
                                 }
