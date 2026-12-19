@@ -19,6 +19,7 @@ enum class ScamSignalType(
     RISKY_URL_SHORTENER("Shortened URL hides destination"),
     RISKY_URL_IP_LITERAL("Direct IP address URL"),
     RISKY_URL_PUNYCODE("Lookalike punycode domain"),
+    RISKY_URL_USERINFO_SPOOF("URL uses @ userinfo to spoof domain"),
     RISKY_URL_INSECURE_HTTP("Unencrypted HTTP link"),
     RISKY_URL_APK_DOWNLOAD("Direct Android APK download link"),
     URGENCY_COERCION_THREAT("Urgent threat or account/service suspension lure"),
