@@ -370,6 +370,31 @@ interface ReminderScheduleDao {
     )
     suspend fun getReminderWithSchedules(reminderId: String): ReminderWithSchedules?
 
+    @Query(
+        """
+        SELECT r.* FROM reminders r
+        WHERE r.reminder_id IN (:reminderIds)
+          AND (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+          )
+        """,
+    )
+    suspend fun getRemindersByIds(reminderIds: List<String>): List<ReminderEntity>
+
     @Transaction
     @Query("SELECT * FROM reminders WHERE source_message_id IN (:sourceMessageIds)")
     suspend fun getRemindersWithSchedulesBySourceMessageIds(sourceMessageIds: List<Long>): List<ReminderWithSchedules>
