@@ -85,6 +85,44 @@ class CsvSanitizerTest {
     }
 
     @Test
+    fun `zero-width and unicode format prefixed formula payloads are neutralized`() {
+        assertEquals("'\u200B=CMD|' /C calc'!A0", CsvSanitizer.escapeCsvCell("\u200B=CMD|' /C calc'!A0"))
+        assertEquals("'\u200C+1+1", CsvSanitizer.escapeCsvCell("\u200C+1+1"))
+        assertEquals("'\u200D-1+1", CsvSanitizer.escapeCsvCell("\u200D-1+1"))
+        assertEquals("\"'\u2060@SUM(1,1)\"", CsvSanitizer.escapeCsvCell("\u2060@SUM(1,1)"))
+        assertEquals("'\u200E=1+1", CsvSanitizer.escapeCsvCell("\u200E=1+1"))
+        assertEquals("'\u200F+1+1", CsvSanitizer.escapeCsvCell("\u200F+1+1"))
+        assertEquals("'\u00AD-1+1", CsvSanitizer.escapeCsvCell("\u00AD-1+1"))
+        assertEquals("'\u061C@SUM(A1:A2)", CsvSanitizer.escapeCsvCell("\u061C@SUM(A1:A2)"))
+        // Supplementary Unicode Format (Cf) code point U+E0001 followed by '='
+        val supplementaryTagPrefix = String(Character.toChars(0xE0001)) + "=1+1"
+        assertEquals("'$supplementaryTagPrefix", CsvSanitizer.escapeCsvCell(supplementaryTagPrefix))
+        // Benign text with zero-width prefix should remain unchanged
+        assertEquals("\u200Bplain text", CsvSanitizer.escapeCsvCell("\u200Bplain text"))
+    }
+
+    @Test
+    fun `combinations of bom, zero-width, whitespace, and control chars before formula triggers are neutralized`() {
+        assertEquals("'\uFEFF\u200B  =1+1", CsvSanitizer.escapeCsvCell("\uFEFF\u200B  =1+1"))
+        assertEquals("'\u200B\u200C\u200D\u2060\u00A0+1+1", CsvSanitizer.escapeCsvCell("\u200B\u200C\u200D\u2060\u00A0+1+1"))
+        assertEquals("'\u0000=1+1", CsvSanitizer.escapeCsvCell("\u0000=1+1"))
+        assertEquals("'\u0007\u200B-1+1", CsvSanitizer.escapeCsvCell("\u0007\u200B-1+1"))
+        assertEquals("'\u200B\tplain", CsvSanitizer.escapeCsvCell("\u200B\tplain"))
+        assertEquals("\"'\u200B\rplain\"", CsvSanitizer.escapeCsvCell("\u200B\rplain"))
+        assertEquals("'\uFEFF\t=1+1", CsvSanitizer.escapeCsvCell("\uFEFF\t=1+1"))
+        assertEquals("\"'\u200C\n@SUM(1,1)\"", CsvSanitizer.escapeCsvCell("\u200C\n@SUM(1,1)"))
+
+        assertTrue(CsvSanitizer.isFormulaTrigger("\u200B=CMD|'/C calc'!A0"))
+        assertTrue(CsvSanitizer.isFormulaTrigger("\u200C+1+1"))
+        assertTrue(CsvSanitizer.isFormulaTrigger("\u200D-1+1"))
+        assertTrue(CsvSanitizer.isFormulaTrigger("\u2060@SUM(1,1)"))
+        assertTrue(CsvSanitizer.isFormulaTrigger("\u200B\tplain"))
+        assertTrue(CsvSanitizer.isFormulaTrigger("\u200B\rplain"))
+        assertFalse(CsvSanitizer.isFormulaTrigger("\u200B\u200C\u200D\u2060"))
+        assertFalse(CsvSanitizer.isFormulaTrigger("\u200BNormal merchant"))
+    }
+
+    @Test
     fun `isFormulaTrigger accurately classifies formula and benign cells`() {
         assertTrue(CsvSanitizer.isFormulaTrigger("=1+1"))
         assertTrue(CsvSanitizer.isFormulaTrigger("  +1"))
