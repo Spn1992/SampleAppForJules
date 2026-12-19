@@ -1,0 +1,363 @@
+package com.mysmsapp.privatesms.feature.backup.worker
+
+import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
+import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.drive.collectVerifiedRemoteArchiveBlobShas
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlin.coroutines.cancellation.CancellationException
+
+@Suppress("LongParameterList", "LongMethod")
+internal suspend fun mirrorBackupToDrive(
+    configRepository: BackupConfigRepository,
+    safStorage: SafBackupStorage,
+    driveSyncClient: DriveSyncClient,
+    driveOAuthClient: com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient,
+    logger: PrivacySafeLogger,
+    maxConcurrentDriveBlobUploads: Int,
+    safConfig: com.mysmsapp.privatesms.core.model.SafFolderConfig,
+    schedule: com.mysmsapp.privatesms.core.model.BackupScheduleConfig,
+    driveStatus: com.mysmsapp.privatesms.core.model.DriveSyncStatus,
+    safResult: com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult,
+    referencedBlobTable: Map<String, com.mysmsapp.privatesms.core.model.SidecarBlobReference>,
+    blobIndex: com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex,
+    passphrase: CharArray,
+    recoveryKey: RecoveryKey,
+    nowEpochMs: Long,
+    counts: BackupExecutionCounts,
+): BackupExecutionReport {
+    var activeDriveStatus = driveStatus
+    val resolvedTokenResult =
+        com.mysmsapp.privatesms.feature.backup.ui.resolveValidDriveAccessToken(
+            configRepository = configRepository,
+            driveOAuthClient = driveOAuthClient,
+            driveStatus = activeDriveStatus,
+            nowEpochMs = nowEpochMs,
+        )
+    val token =
+        when (resolvedTokenResult) {
+            is com.mysmsapp.privatesms.feature.backup.ui.DriveTokenResolution.Valid -> {
+                activeDriveStatus = resolvedTokenResult.updatedStatus
+                resolvedTokenResult.accessToken
+            }
+            is com.mysmsapp.privatesms.feature.backup.ui.DriveTokenResolution.Failure -> {
+                configRepository.updateDriveSyncStatus(
+                    activeDriveStatus.copy(lastErrorType = resolvedTokenResult.errorType),
+                )
+                return buildExecutionReport(
+                    safResult = safResult,
+                    driveMirrored = false,
+                    driveError = resolvedTokenResult.errorType,
+                    counts = counts,
+                )
+            }
+        }
+
+    var driveBlobsUploaded = 0
+    var driveBlobsSkipped = 0
+    var knownRemoteBlobs: MutableSet<String>? = null
+    if (referencedBlobTable.isNotEmpty()) {
+        val remoteBlobs =
+            driveSyncClient
+                .listRemoteBlobs(token, activeDriveStatus.scopeMode)
+                .mapTo(HashSet()) { it.lowercase() }
+        knownRemoteBlobs = remoteBlobs
+        val uploadSummary =
+            uploadMissingDriveBlobs(
+                driveSyncClient = driveSyncClient,
+                maxConcurrentDriveBlobUploads = maxConcurrentDriveBlobUploads,
+                token = token,
+                scopeMode = activeDriveStatus.scopeMode,
+                referencedBlobTable = referencedBlobTable,
+                remoteBlobs = remoteBlobs,
+                blobIndex = blobIndex,
+            )
+        driveBlobsUploaded = uploadSummary.uploadedCount
+        driveBlobsSkipped = uploadSummary.skippedCount
+        val failure = uploadSummary.failure
+        if (failure != null) {
+            configRepository.updateDriveSyncStatus(activeDriveStatus.copy(lastErrorType = failure.errorType))
+            return buildExecutionReport(
+                safResult = safResult,
+                driveMirrored = false,
+                driveError = failure.errorType,
+                driveErrorDiagnosticCode = failure.diagnosticCode,
+                driveBlobsUploaded = driveBlobsUploaded,
+                driveBlobsSkipped = driveBlobsSkipped,
+                counts = counts,
+            )
+        }
+    }
+
+    return when (
+        val upload =
+            driveSyncClient.uploadEncryptedArchiveStream(
+                accessToken = token,
+                scopeMode = activeDriveStatus.scopeMode,
+                fileName = safResult.writtenEntry.name,
+                archiveSizeBytes = safResult.writtenEntry.sizeBytes,
+                openArchiveStream = { safStorage.openBackupStream(safConfig.treeUri, safResult.writtenEntry.uriString) },
+                keepLastN = schedule.keepLastN,
+            )
+    ) {
+        is com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Success -> {
+            val drivePruned =
+                pruneRemoteDriveBlobsFailClosed(
+                    driveSyncClient = driveSyncClient,
+                    logger = logger,
+                    token = token,
+                    scopeMode = activeDriveStatus.scopeMode,
+                    uploadedArchiveFileId = upload.fileId,
+                    currentArchiveBlobShas = referencedBlobTable.keys,
+                    knownRemoteBlobs = knownRemoteBlobs,
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                )
+            configRepository.updateDriveSyncStatus(
+                activeDriveStatus.copy(
+                    lastSyncedEpochMs = nowEpochMs,
+                    lastErrorType = com.mysmsapp.privatesms.core.model.DriveOAuthErrorType.NONE,
+                    remoteFolderId = upload.folderId ?: activeDriveStatus.remoteFolderId,
+                ),
+            )
+            buildExecutionReport(
+                safResult = safResult,
+                driveMirrored = true,
+                driveError = com.mysmsapp.privatesms.core.model.DriveOAuthErrorType.NONE,
+                driveBlobsUploaded = driveBlobsUploaded,
+                driveBlobsSkipped = driveBlobsSkipped,
+                driveBlobsPruned = drivePruned,
+                counts = counts,
+            )
+        }
+        is com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Failure -> {
+            configRepository.updateDriveSyncStatus(activeDriveStatus.copy(lastErrorType = upload.errorType))
+            buildExecutionReport(
+                safResult = safResult,
+                driveMirrored = false,
+                driveError = upload.errorType,
+                driveErrorDiagnosticCode = upload.diagnosticCode,
+                driveBlobsUploaded = driveBlobsUploaded,
+                driveBlobsSkipped = driveBlobsSkipped,
+                counts = counts,
+            )
+        }
+    }
+}
+
+internal data class BackupExecutionCounts(
+    val newBlobsEncrypted: Int,
+    val existingBlobsSkipped: Int,
+    val messageCount: Int,
+    val senderRuleCount: Int,
+    val financeRecordCount: Int,
+)
+
+@Suppress("LongParameterList")
+private fun buildExecutionReport(
+    safResult: com.mysmsapp.privatesms.feature.backup.saf.SafWriteAndVerifyResult,
+    driveMirrored: Boolean,
+    driveError: com.mysmsapp.privatesms.core.model.DriveOAuthErrorType,
+    counts: BackupExecutionCounts,
+    driveErrorDiagnosticCode: String? = null,
+    driveBlobsUploaded: Int = 0,
+    driveBlobsSkipped: Int = 0,
+    driveBlobsPruned: Int = 0,
+): BackupExecutionReport =
+    BackupExecutionReport(
+        safResult = safResult,
+        driveMirrored = driveMirrored,
+        driveError = driveError,
+        driveErrorDiagnosticCode = driveErrorDiagnosticCode,
+        newBlobsEncrypted = counts.newBlobsEncrypted,
+        existingBlobsSkipped = counts.existingBlobsSkipped,
+        driveBlobsUploaded = driveBlobsUploaded,
+        driveBlobsSkipped = driveBlobsSkipped,
+        driveBlobsPruned = driveBlobsPruned,
+        messageCount = counts.messageCount,
+        senderRuleCount = counts.senderRuleCount,
+        financeRecordCount = counts.financeRecordCount,
+    )
+
+@Suppress("LongParameterList", "TooGenericExceptionCaught")
+internal suspend fun pruneRemoteDriveBlobsFailClosed(
+    driveSyncClient: DriveSyncClient,
+    logger: PrivacySafeLogger,
+    token: String,
+    scopeMode: DriveSyncScopeMode,
+    uploadedArchiveFileId: String,
+    currentArchiveBlobShas: Set<String>,
+    knownRemoteBlobs: Set<String>?,
+    passphrase: CharArray,
+    recoveryKey: RecoveryKey,
+): Int {
+    val normalizedCurrentShas = currentArchiveBlobShas.mapTo(HashSet()) { it.lowercase() }
+    val remoteBlobs = resolveRemoteBlobsForPruning(driveSyncClient, logger, token, scopeMode, knownRemoteBlobs) ?: return 0
+    if (remoteBlobs.none { it !in normalizedCurrentShas }) {
+        return 0
+    }
+
+    val retainedArchives = listRetainedRemoteArchivesForPruning(driveSyncClient, logger, token, scopeMode) ?: return 0
+    val verifiedReferencedShas =
+        collectVerifiedRemoteArchiveBlobShas(
+            accessToken = token,
+            scopeMode = scopeMode,
+            retainedArchives = retainedArchives,
+            passphrase = passphrase,
+            recoveryKey = recoveryKey,
+            driveSyncClient = driveSyncClient,
+            preResolvedShasByFileId = mapOf(uploadedArchiveFileId to normalizedCurrentShas),
+        )
+    if (verifiedReferencedShas == null) {
+        logger.warn("drive_blob_gc_skipped_unverified_remote_archive")
+        return 0
+    }
+
+    if (remoteBlobs.none { it !in verifiedReferencedShas }) {
+        return 0
+    }
+
+    return try {
+        driveSyncClient.pruneUnreferencedBlobs(
+            accessToken = token,
+            scopeMode = scopeMode,
+            referencedBlobShas = verifiedReferencedShas,
+        )
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        logger.warn("drive_blob_gc_prune_failed")
+        0
+    }
+}
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun resolveRemoteBlobsForPruning(
+    driveSyncClient: DriveSyncClient,
+    logger: PrivacySafeLogger,
+    token: String,
+    scopeMode: DriveSyncScopeMode,
+    knownRemoteBlobs: Set<String>?,
+): Set<String>? =
+    knownRemoteBlobs ?: try {
+        driveSyncClient
+            .listRemoteBlobs(token, scopeMode)
+            .mapTo(HashSet()) { it.lowercase() }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        logger.warn("drive_blob_gc_skipped_list_remote_blobs_failed")
+        null
+    }
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun listRetainedRemoteArchivesForPruning(
+    driveSyncClient: DriveSyncClient,
+    logger: PrivacySafeLogger,
+    token: String,
+    scopeMode: DriveSyncScopeMode,
+): List<DriveRemoteArchive>? =
+    try {
+        when (val listOutcome = driveSyncClient.listRemoteArchives(token, scopeMode)) {
+            is DriveArchiveListOutcome.Success -> listOutcome.archives
+            is DriveArchiveListOutcome.Failure -> {
+                logger.warn("drive_blob_gc_skipped_list_remote_archives_failed")
+                null
+            }
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        logger.warn("drive_blob_gc_skipped_list_remote_archives_failed")
+        null
+    }
+
+@Suppress("LongParameterList")
+internal suspend fun uploadMissingDriveBlobs(
+    driveSyncClient: DriveSyncClient,
+    maxConcurrentDriveBlobUploads: Int,
+    token: String,
+    scopeMode: DriveSyncScopeMode,
+    referencedBlobTable: Map<String, com.mysmsapp.privatesms.core.model.SidecarBlobReference>,
+    remoteBlobs: MutableSet<String>,
+    blobIndex: com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex,
+): BlobUploadBatchResult {
+    val (alreadyRemote, pendingUploads) =
+        referencedBlobTable.entries.partition { (sha256, _) -> sha256.lowercase() in remoteBlobs }
+    val skippedCount = alreadyRemote.size
+    if (pendingUploads.isEmpty()) {
+        return BlobUploadBatchResult(uploadedCount = 0, skippedCount = skippedCount, failure = null)
+    }
+
+    val semaphore = Semaphore(maxConcurrentDriveBlobUploads)
+    val uploadedCount =
+        java.util.concurrent.atomic
+            .AtomicInteger(0)
+    val uploadedShas =
+        java.util.concurrent.ConcurrentHashMap
+            .newKeySet<String>()
+    val firstFailure =
+        java.util.concurrent.atomic
+            .AtomicReference<com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Failure?>(
+                null,
+            )
+
+    val failure =
+        try {
+            coroutineScope {
+                for ((sha256, ref) in pendingUploads) {
+                    launch {
+                        semaphore.withPermit {
+                            ensureActive()
+                            val outcome =
+                                driveSyncClient.uploadEncryptedBlobStream(
+                                    accessToken = token,
+                                    scopeMode = scopeMode,
+                                    sha256Hex = sha256,
+                                    encryptedSizeBytes = ref.encryptedSizeBytes.takeIf { it > 0L } ?: -1L,
+                                    openBlobStream = { blobIndex.openInputStream(sha256) },
+                                )
+                            when (outcome) {
+                                is com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Success -> {
+                                    uploadedCount.incrementAndGet()
+                                    uploadedShas.add(sha256.lowercase())
+                                }
+                                is com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Failure -> {
+                                    firstFailure.compareAndSet(null, outcome)
+                                    throw BlobUploadFailureException(outcome)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            null
+        } catch (abort: BlobUploadFailureException) {
+            firstFailure.get() ?: abort.failure
+        }
+
+    remoteBlobs.addAll(uploadedShas)
+    return BlobUploadBatchResult(
+        uploadedCount = uploadedCount.get(),
+        skippedCount = skippedCount,
+        failure = failure,
+    )
+}
+
+internal data class BlobUploadBatchResult(
+    val uploadedCount: Int,
+    val skippedCount: Int,
+    val failure: com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Failure?,
+)
+
+private class BlobUploadFailureException(
+    val failure: com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome.Failure,
+) : RuntimeException("Drive blob upload failed: ${failure.diagnosticCode}")

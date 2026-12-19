@@ -27,6 +27,8 @@ import com.mysmsapp.privatesms.core.security.PsmsbakHeader
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.Slot1KdfAlgorithm
 import com.mysmsapp.privatesms.core.security.Slot1KdfSpec
+import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
+import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveUploadOutcome
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -860,8 +862,17 @@ class SidecarBlobStreamingAcceptanceTest {
     private class RecordingDriveSyncClient(
         override val isSupportedInFlavor: Boolean = true,
     ) : DriveSyncClient {
+        private data class StoredRemoteArchive(
+            val fileId: String,
+            val name: String,
+            val bytes: ByteArray,
+            val modifiedEpochMs: Long,
+        )
+
         val remoteBlobs: MutableSet<String> = ConcurrentHashMap.newKeySet()
         val uploadedArchives: MutableList<String> = Collections.synchronizedList(ArrayList())
+        private val storedArchives: MutableList<StoredRemoteArchive> = Collections.synchronizedList(ArrayList())
+        private var nextFileSequence: Int = 0
 
         override suspend fun uploadEncryptedArchiveStream(
             accessToken: String,
@@ -871,19 +882,52 @@ class SidecarBlobStreamingAcceptanceTest {
             openArchiveStream: () -> InputStream,
             keepLastN: Int,
         ): DriveUploadOutcome {
-            openArchiveStream().use { input ->
-                val buf = ByteArray(8192)
-                while (input.read(buf) >= 0) {
-                    // drain stream without buffering
-                }
-            }
+            val bytes = openArchiveStream().use { it.readBytes() }
+            nextFileSequence += 1
+            val fileId = "drive_file_$nextFileSequence"
             uploadedArchives.add(fileName)
+            storedArchives.add(
+                StoredRemoteArchive(
+                    fileId = fileId,
+                    name = fileName,
+                    bytes = bytes,
+                    modifiedEpochMs = nextFileSequence.toLong() * 1_000L,
+                ),
+            )
             var rotated = 0
             while (uploadedArchives.size > keepLastN) {
                 uploadedArchives.removeAt(0)
+                storedArchives.removeAt(0)
                 rotated++
             }
-            return DriveUploadOutcome.Success("drive_file_${uploadedArchives.size}", "folder_1", rotated)
+            return DriveUploadOutcome.Success(fileId, "folder_1", rotated)
+        }
+
+        override suspend fun listRemoteArchives(
+            accessToken: String,
+            scopeMode: DriveSyncScopeMode,
+        ): DriveArchiveListOutcome =
+            DriveArchiveListOutcome.Success(
+                storedArchives.sortedByDescending { it.modifiedEpochMs }.map { archive ->
+                    DriveRemoteArchive(
+                        fileId = archive.fileId,
+                        name = archive.name,
+                        sizeBytes = archive.bytes.size.toLong(),
+                        createdTimeEpochMs = archive.modifiedEpochMs,
+                        scopeMode = scopeMode,
+                    )
+                },
+            )
+
+        override suspend fun openRemoteArchiveInputStream(
+            accessToken: String,
+            scopeMode: DriveSyncScopeMode,
+            fileId: String,
+        ): InputStream {
+            val archive =
+                storedArchives.firstOrNull { it.fileId == fileId }
+                    ?: throw java.io.FileNotFoundException("Remote archive not found: $fileId")
+            return ByteArrayInputStream(archive.bytes)
         }
 
         override suspend fun listRemoteBlobs(
@@ -1038,7 +1082,6 @@ class SidecarBlobStreamingAcceptanceTest {
                     h.treeUri,
                     h.passphrase,
                     RecoveryKey.generate(),
-                    requireConfirmedReferencedBlobs = true,
                 )
             assertTrue("Slot 1 fallback must authenticate all 10 archives", fallback.unauthenticatedArchiveUris.isEmpty())
             assertEquals(10, fallback.referencedShasByArchiveUri.size)

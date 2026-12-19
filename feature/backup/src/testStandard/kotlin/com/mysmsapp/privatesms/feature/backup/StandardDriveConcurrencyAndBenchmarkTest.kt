@@ -179,6 +179,11 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                         return when {
                             path.startsWith("/upload/drive/v3/files") -> {
                                 val reqNum = uploadRequestCount.incrementAndGet()
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .addHeader("Location", server.url("/resumable/bench-$reqNum").toString())
+                            }
+                            path.startsWith("/resumable/bench-") -> {
                                 val current = inFlightUploads.incrementAndGet()
                                 maxInFlightUploads.accumulateAndGet(current, Math::max)
                                 try {
@@ -186,9 +191,10 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                                 } finally {
                                     inFlightUploads.decrementAndGet()
                                 }
+                                val id = path.substringAfterLast('/')
                                 MockResponse()
                                     .setResponseCode(200)
-                                    .setBody("""{"id":"uploaded_$reqNum","name":"file_$reqNum"}""")
+                                    .setBody("""{"id":"uploaded_$id","name":"file_$id"}""")
                             }
                             path.contains("blobs_upload_dir") ->
                                 MockResponse().setResponseCode(200).setBody("""{"files":[]}""")
@@ -282,6 +288,10 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                                 MockResponse().setResponseCode(204)
                             }
                             path.startsWith("/upload/drive/v3/files") ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .addHeader("Location", server.url("/resumable/prune-newest").toString())
+                            path == "/resumable/prune-newest" ->
                                 MockResponse()
                                     .setResponseCode(200)
                                     .setBody("""{"id":"arc_newest","name":"sms-backup-newest.psmsbak"}""")
@@ -388,7 +398,13 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                                 val num = blobUploadCount.incrementAndGet()
                                 MockResponse()
                                     .setResponseCode(200)
-                                    .setBody("""{"id":"uploaded_blob_$num","name":"blob_$num.psmsblob"}""")
+                                    .addHeader("Location", server.url("/resumable/init-$num").toString())
+                            }
+                            method == "PUT" && path.startsWith("/resumable/init-") -> {
+                                val id = path.substringAfterLast('-')
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"id":"uploaded_blob_$id","name":"blob_$id.psmsblob"}""")
                             }
                             method == "POST" && path.startsWith("/drive/v3/files") -> {
                                 val bodyText = request.body.readUtf8()
@@ -473,7 +489,11 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                     override fun dispatch(request: RecordedRequest): MockResponse {
                         val path = request.path.orEmpty()
                         return when {
-                            path.startsWith("/upload/drive/v3/files") -> {
+                            path.startsWith("/upload/drive/v3/files") ->
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .addHeader("Location", server.url("/resumable/cancel-1").toString())
+                            path == "/resumable/cancel-1" -> {
                                 uploadStarted.countDown()
                                 releaseServer.await(5, TimeUnit.SECONDS)
                                 MockResponse()
@@ -548,8 +568,14 @@ class StandardDriveConcurrencyAndBenchmarkTest {
                                 failResponse()
                             } else {
                                 Thread.sleep(150L)
-                                MockResponse().setResponseCode(200).setBody("""{"id":"ok_$attempt","name":"ok_$attempt"}""")
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .addHeader("Location", server.url("/resumable/ff-$attempt").toString())
                             }
+                        }
+                        path.startsWith("/resumable/ff-") -> {
+                            val id = path.substringAfterLast('-')
+                            MockResponse().setResponseCode(200).setBody("""{"id":"ok_$id","name":"ok_$id"}""")
                         }
                         path.contains("blobs_ff_dir") ->
                             MockResponse().setResponseCode(200).setBody("""{"files":[]}""")

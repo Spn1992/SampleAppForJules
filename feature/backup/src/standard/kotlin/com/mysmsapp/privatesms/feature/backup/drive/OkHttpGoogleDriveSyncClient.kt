@@ -21,14 +21,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
-import okio.BufferedSink
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
@@ -79,12 +75,23 @@ class OkHttpGoogleDriveSyncClient(
     private val baseApiUrl: String = DEFAULT_DRIVE_API_BASE_URL,
     private val httpClient: OkHttpClient = StandardBackupTransportModule.provideDriveBackupHttpClient(),
     private val maxConcurrentDeletes: Int = DEFAULT_MAX_CONCURRENT_REQUESTS,
+    private val uploadChunkSizeBytes: Int = DEFAULT_RESUMABLE_CHUNK_BYTES,
 ) : DriveSyncClient {
     init {
         require(maxConcurrentDeletes >= 1) { "maxConcurrentDeletes must be >= 1" }
+        require(uploadChunkSizeBytes > 0 && uploadChunkSizeBytes % RESUMABLE_CHUNK_ALIGNMENT_BYTES == 0) {
+            "uploadChunkSizeBytes must be a positive multiple of $RESUMABLE_CHUNK_ALIGNMENT_BYTES"
+        }
     }
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val resumableUploader =
+        GoogleDriveResumableUploader(
+            baseApiUrl = baseApiUrl,
+            chunkSizeBytes = uploadChunkSizeBytes,
+            logger = logger,
+            executeCancellable = ::executeCancellable,
+        )
     private val folderResolutionLock = Any()
     private val rootFolderCache = ConcurrentHashMap<FolderCacheKey, String>()
     private val subfolderCache = ConcurrentHashMap<SubfolderCacheKey, String>()
@@ -123,49 +130,22 @@ class OkHttpGoogleDriveSyncClient(
                         mimeType = OCTET_STREAM_MIME,
                         parents = listOf(parentFolderId),
                     )
-                val metadataBody =
-                    json
-                        .encodeToString(metadata)
-                        .toRequestBody(JSON_MEDIA_TYPE)
-                val archiveBody =
-                    streamingRequestBody(
-                        contentLength = archiveSizeBytes,
-                        contentType = OCTET_STREAM_MEDIA_TYPE,
-                        openStream = openArchiveStream,
-                    )
-
-                val multipart =
-                    MultipartBody
-                        .Builder()
-                        .setType("multipart/related".toMediaType())
-                        .addPart(metadataBody)
-                        .addPart(archiveBody)
-                        .build()
-
-                val uploadUrl = "$baseApiUrl/upload/drive/v3/files?uploadType=multipart&fields=id,name"
-                val uploadRequest =
-                    Request
-                        .Builder()
-                        .url(uploadUrl)
-                        .header("Authorization", "Bearer $accessToken")
-                        .post(multipart)
-                        .build()
-
                 val uploadedFile: DriveFileItem =
-                    httpClient.newCall(uploadRequest).execute().use { resp ->
-                        val respBody = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful) {
-                            if (resp.code == HTTP_NOT_FOUND || resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
-                                evictFolderCache(accessToken, scopeMode)
-                            }
-                            val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, respBody)
-                            logger.warn(
-                                event = "drive_upload_failed",
-                                attributes = mapOf("statusCode" to resp.code.toString()),
+                    when (
+                        val uploadResult =
+                            resumableUploader.upload(
+                                accessToken = accessToken,
+                                metadataJson = json.encodeToString(metadata),
+                                totalSizeBytes = archiveSizeBytes,
+                                openStream = openArchiveStream,
+                                onAuthOrNotFound = { evictFolderCache(accessToken, scopeMode) },
+                                diagnosticPrefix = "http",
+                                logFailureEvent = "drive_upload_failed",
+                                parseCompleted = { body -> json.decodeFromString<DriveFileItem>(body) },
                             )
-                            return@withContext DriveUploadOutcome.Failure(errType, "http_${resp.code}")
-                        }
-                        json.decodeFromString<DriveFileItem>(respBody)
+                    ) {
+                        is ResumableUploadResult.Success -> uploadResult.value
+                        is ResumableUploadResult.Failure -> return@withContext uploadResult.failure
                     }
 
                 val rotated =
@@ -417,46 +397,22 @@ class OkHttpGoogleDriveSyncClient(
                         mimeType = OCTET_STREAM_MIME,
                         parents = listOf(blobsFolderId),
                     )
-                val metadataBody = json.encodeToString(metadata).toRequestBody(JSON_MEDIA_TYPE)
-                val blobBody =
-                    streamingRequestBody(
-                        contentLength = encryptedSizeBytes,
-                        contentType = OCTET_STREAM_MEDIA_TYPE,
-                        openStream = openBlobStream,
-                    )
-
-                val multipart =
-                    MultipartBody
-                        .Builder()
-                        .setType("multipart/related".toMediaType())
-                        .addPart(metadataBody)
-                        .addPart(blobBody)
-                        .build()
-
-                val uploadUrl = "$baseApiUrl/upload/drive/v3/files?uploadType=multipart&fields=id,name"
-                val uploadRequest =
-                    Request
-                        .Builder()
-                        .url(uploadUrl)
-                        .header("Authorization", "Bearer $accessToken")
-                        .post(multipart)
-                        .build()
-
                 val uploaded: DriveFileItem =
-                    executeCancellable(uploadRequest).use { resp ->
-                        val respBody = resp.body?.string().orEmpty()
-                        if (!resp.isSuccessful) {
-                            if (resp.code == HTTP_NOT_FOUND || resp.code == HTTP_UNAUTHORIZED || resp.code == HTTP_FORBIDDEN) {
-                                evictFolderCache(accessToken, scopeMode)
-                            }
-                            val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, respBody)
-                            logger.warn(
-                                event = "drive_blob_upload_failed",
-                                attributes = mapOf("statusCode" to resp.code.toString()),
+                    when (
+                        val uploadResult =
+                            resumableUploader.upload(
+                                accessToken = accessToken,
+                                metadataJson = json.encodeToString(metadata),
+                                totalSizeBytes = encryptedSizeBytes,
+                                openStream = openBlobStream,
+                                onAuthOrNotFound = { evictFolderCache(accessToken, scopeMode) },
+                                diagnosticPrefix = "blob_http",
+                                logFailureEvent = "drive_blob_upload_failed",
+                                parseCompleted = { body -> json.decodeFromString<DriveFileItem>(body) },
                             )
-                            return@withContext DriveUploadOutcome.Failure(errType, "blob_http_${resp.code}")
-                        }
-                        json.decodeFromString<DriveFileItem>(respBody)
+                    ) {
+                        is ResumableUploadResult.Success -> uploadResult.value
+                        is ResumableUploadResult.Failure -> return@withContext uploadResult.failure
                     }
 
                 DriveUploadOutcome.Success(
@@ -1349,35 +1305,12 @@ class OkHttpGoogleDriveSyncClient(
     private fun driveSpaceFor(scopeMode: DriveSyncScopeMode): String =
         if (scopeMode == DriveSyncScopeMode.DRIVE_APPDATA_HIDDEN) "appDataFolder" else "drive"
 
-    private fun streamingRequestBody(
-        contentLength: Long,
-        contentType: MediaType,
-        openStream: () -> InputStream,
-    ): RequestBody =
-        object : RequestBody() {
-            override fun contentType(): MediaType = contentType
-
-            override fun contentLength(): Long = contentLength
-
-            override fun writeTo(sink: BufferedSink) {
-                openStream().use { input ->
-                    val buffer = ByteArray(STREAM_COPY_BUFFER_BYTES)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (read > 0) sink.write(buffer, 0, read)
-                    }
-                }
-            }
-        }
-
     companion object {
         const val DEFAULT_DRIVE_API_BASE_URL = "https://www.googleapis.com"
         const val DEFAULT_MAX_CONCURRENT_REQUESTS = 4
         private const val ARCHIVE_EXTENSION = ".psmsbak"
         private const val FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
         private const val OCTET_STREAM_MIME = "application/octet-stream"
-        private const val STREAM_COPY_BUFFER_BYTES = 64 * 1024
         private const val BLOB_LIST_PAGE_SIZE = 1000
         private const val MAX_FOLDER_CACHE_ENTRIES = 16
         private const val MAX_BLOB_FILE_ID_CACHE_ENTRIES = 10_000
@@ -1386,7 +1319,6 @@ class OkHttpGoogleDriveSyncClient(
         private const val HTTP_FORBIDDEN = 403
         private const val HTTP_NOT_FOUND = 404
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
-        private val OCTET_STREAM_MEDIA_TYPE = OCTET_STREAM_MIME.toMediaType()
     }
 }
 

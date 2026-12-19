@@ -66,6 +66,9 @@ sealed interface NdjsonArchiveRecord {
     @SerialName("reminder")
     data class Reminder(
         val record: ReminderRecord,
+        val sourceMessageId: Long? = null,
+        val sourceMessageFingerprint: String? = null,
+        val protocol: String? = null,
     ) : NdjsonArchiveRecord
 
     @Serializable

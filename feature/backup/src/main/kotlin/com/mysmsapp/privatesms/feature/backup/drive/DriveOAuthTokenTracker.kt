@@ -103,25 +103,74 @@ object DriveOAuthTokenTracker {
         return when {
             lower.contains("invalid_grant") -> DriveOAuthErrorType.INVALID_GRANT
             isClientMismatchPayload(httpStatus, lower) -> DriveOAuthErrorType.CLIENT_USER_MISMATCH
+            isQuotaOrUploadRejectionPayload(httpStatus, lower) -> DriveOAuthErrorType.NONE
             isInsufficientScopePayload(httpStatus, lower) -> DriveOAuthErrorType.INSUFFICIENT_SCOPE
-            httpStatus == 401 -> DriveOAuthErrorType.INVALID_GRANT
+            httpStatus == HTTP_UNAUTHORIZED -> DriveOAuthErrorType.INVALID_GRANT
+            httpStatus in HTTP_CLIENT_ERROR_MIN..HTTP_CLIENT_ERROR_MAX &&
+                httpStatus != HTTP_REQUEST_TIMEOUT &&
+                httpStatus != HTTP_TOO_MANY_REQUESTS -> DriveOAuthErrorType.NONE
             else -> DriveOAuthErrorType.NETWORK_UNAVAILABLE
         }
     }
+
+    fun isQuotaErrorPayload(responseBody: String): Boolean {
+        val lower = responseBody.lowercase()
+        return QUOTA_REJECTION_MARKERS.any { lower.contains(it) }
+    }
+
+    fun formatNonAuthDriveRejectionMessage(diagnosticCode: String?): String {
+        val lower = diagnosticCode?.lowercase().orEmpty()
+        return when {
+            lower.contains("quota") ->
+                "Google Drive storage quota is full. Free up space in Google Drive and try again."
+            lower.contains("413") || lower.contains("too_large") ->
+                "Google Drive rejected the backup because the file exceeded the upload limit."
+            else ->
+                "Google Drive rejected the backup request. Please try again later."
+        }
+    }
+
+    private fun isQuotaOrUploadRejectionPayload(
+        httpStatus: Int,
+        lowerBody: String,
+    ): Boolean =
+        httpStatus == HTTP_BAD_REQUEST ||
+            httpStatus == HTTP_PAYLOAD_TOO_LARGE ||
+            QUOTA_REJECTION_MARKERS.any { lowerBody.contains(it) }
 
     private fun isClientMismatchPayload(
         httpStatus: Int,
         lowerBody: String,
     ): Boolean =
         CLIENT_MISMATCH_MARKERS.any { lowerBody.contains(it) } ||
-            (httpStatus == 403 && lowerBody.contains("android_client"))
+            (httpStatus == HTTP_FORBIDDEN && lowerBody.contains("android_client"))
 
     private fun isInsufficientScopePayload(
         httpStatus: Int,
         lowerBody: String,
     ): Boolean =
         INSUFFICIENT_SCOPE_MARKERS.any { lowerBody.contains(it) } ||
-            (httpStatus == 403 && HTTP_403_SCOPE_MARKERS.any { lowerBody.contains(it) })
+            (httpStatus == HTTP_FORBIDDEN && HTTP_403_SCOPE_MARKERS.any { lowerBody.contains(it) })
+
+    private const val HTTP_BAD_REQUEST = 400
+    private const val HTTP_UNAUTHORIZED = 401
+    private const val HTTP_FORBIDDEN = 403
+    private const val HTTP_REQUEST_TIMEOUT = 408
+    private const val HTTP_PAYLOAD_TOO_LARGE = 413
+    private const val HTTP_TOO_MANY_REQUESTS = 429
+    private const val HTTP_CLIENT_ERROR_MIN = 400
+    private const val HTTP_CLIENT_ERROR_MAX = 499
+
+    private val QUOTA_REJECTION_MARKERS =
+        listOf(
+            "storagequotaexceeded",
+            "quotaexceeded",
+            "userratelimitexceeded",
+            "ratelimitexceeded",
+            "dailylimitexceeded",
+            "upload_too_large",
+            "payload too large",
+        )
 
     private val CLIENT_MISMATCH_MARKERS =
         listOf(

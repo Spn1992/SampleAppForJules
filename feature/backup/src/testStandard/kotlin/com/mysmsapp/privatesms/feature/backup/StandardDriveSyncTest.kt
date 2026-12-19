@@ -116,7 +116,12 @@ class StandardDriveSyncTest {
                     .setResponseCode(200)
                     .setBody("""{"id": "visible_folder_123", "name": "${DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME}"}"""),
             )
-            // 3. Multipart file upload response
+            // 3. Resumable upload session initiation + single-chunk PUT response
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Location", server.url("/upload/session/archive-1").toString()),
+            )
             server.enqueue(
                 MockResponse()
                     .setResponseCode(200)
@@ -169,10 +174,14 @@ class StandardDriveSyncTest {
             val createFolderReq = server.takeRequest()
             assertTrue(createFolderReq.body.readUtf8().contains(DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME))
 
+            val initUploadReq = server.takeRequest()
+            assertTrue(initUploadReq.path!!.contains("uploadType=resumable"))
+            assertTrue(initUploadReq.body.readUtf8().contains("sms-backup-20261205.psmsbak"))
+
             val uploadReq = server.takeRequest()
-            val rawMultipartBytes = uploadReq.body.readByteArray()
-            val rawIso = String(rawMultipartBytes, Charsets.ISO_8859_1)
-            assertTrue("Multipart upload must contain PSMSBK01 magic header", rawIso.contains("PSMSBK01"))
+            val rawUploadedBytes = uploadReq.body.readByteArray()
+            val rawIso = String(rawUploadedBytes, Charsets.ISO_8859_1)
+            assertTrue("Resumable upload must contain PSMSBK01 magic header", rawIso.contains("PSMSBK01"))
             assertTrue("Plaintext SMS must never appear in upload body", !rawIso.contains("PNR 8241937461"))
 
             // Simulate user downloading the uploaded .psmsbak bytes in a web browser and decrypting locally
@@ -212,10 +221,16 @@ class StandardDriveSyncTest {
                     httpClient = OkHttpClient(),
                 )
 
-            // Upload blob: 1. root folder found, 2. blobs subfolder not found, 3. create blobs subfolder, 4. upload blob
+            // Upload blob: 1. root folder found, 2. blobs subfolder not found, 3. create blobs subfolder,
+            // 4. initiate resumable session, 5. PUT blob bytes
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": [{"id": "root_1", "name": "PrivateSMS Backups"}]}"""))
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"files": []}"""))
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "blobs_1", "name": "blobs"}"""))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Location", server.url("/upload/session/blob-1").toString()),
+            )
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"id": "blob_file_1", "name": "$sha256.psmsblob"}"""))
 
             val uploadOutcome =
@@ -229,10 +244,12 @@ class StandardDriveSyncTest {
             assertTrue(uploadOutcome is DriveUploadOutcome.Success)
             assertEquals("blob_file_1", (uploadOutcome as DriveUploadOutcome.Success).fileId)
 
-            // Drain 4 upload requests and verify plaintext media never appears in upload body
+            // Drain 5 upload requests and verify plaintext media never appears in upload body
             server.takeRequest()
             server.takeRequest()
             server.takeRequest()
+            val initBlobReq = server.takeRequest()
+            assertTrue(initBlobReq.path!!.contains("uploadType=resumable"))
             val blobUploadReq = server.takeRequest()
             val uploadedBody = String(blobUploadReq.body.readByteArray(), Charsets.ISO_8859_1)
             assertTrue(!uploadedBody.contains("secret-mms-photo-bytes"))

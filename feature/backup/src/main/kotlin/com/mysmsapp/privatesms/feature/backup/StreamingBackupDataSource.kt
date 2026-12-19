@@ -125,6 +125,8 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun reminders(): Sequence<ReminderRecord> = emptySequence()
 
+    fun reminderSourceMessageId(reminderId: String): Long? = null
+
     fun financeTransactions(): Sequence<FinanceTransactionRecord> = emptySequence()
 
     fun passbookTransactionOverrides(): Sequence<PassbookTransactionOverrideBackupRecord> = emptySequence()

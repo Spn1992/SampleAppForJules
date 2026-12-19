@@ -135,6 +135,8 @@ data class PassbookTransactionOverrideBackupRecord(
     val overriddenState: String? = null,
     val overriddenMerchantName: String? = null,
     val updatedAtEpochMillis: Long,
+    val sourceMessageFingerprint: String? = null,
+    val protocol: String? = null,
 )
 
 @Serializable
@@ -142,6 +144,8 @@ data class PassbookCategoryOverrideBackupRecord(
     val transactionId: String,
     val categoryName: String,
     val updatedAtEpochMillis: Long,
+    val sourceMessageFingerprint: String? = null,
+    val protocol: String? = null,
 )
 
 @Serializable
@@ -182,6 +186,8 @@ data class SavedOfferBookmarkBackupRecord(
     val category: String = "OTHER",
     val isSaved: Boolean = true,
     val savedAtEpochMillis: Long? = null,
+    val sourceMessageFingerprint: String? = null,
+    val protocol: String? = null,
 )
 
 @Serializable
@@ -277,6 +283,7 @@ internal object CanonicalMessageIdCodec {
 
     private const val PREFIX_SMS: String = "sms:"
     private const val PREFIX_MMS: String = "mms:"
+    private const val PREFIX_TXN: String = "txn_"
 
     fun parse(messageId: String): ParsedCanonicalMessageId? {
         val trimmed = messageId.trim()
@@ -322,6 +329,30 @@ internal object CanonicalMessageIdCodec {
             PROTOCOL_MMS -> "$PREFIX_MMS$newProviderId"
             PROTOCOL_SMS -> "$PREFIX_SMS$newProviderId"
             else -> newProviderId.toString()
+        }
+    }
+
+    fun parseTransactionId(transactionId: String): ParsedCanonicalMessageId? {
+        val trimmed = transactionId.trim()
+        if (!trimmed.startsWith(PREFIX_TXN, ignoreCase = true)) return null
+        val txnPrefix = trimmed.substring(0, PREFIX_TXN.length)
+        val inner = parse(trimmed.substring(PREFIX_TXN.length)) ?: return null
+        return inner.copy(prefix = "$txnPrefix${inner.prefix}")
+    }
+
+    fun formatTransactionIdForProtocol(
+        originalTransactionId: String,
+        protocol: String?,
+        newProviderId: Long,
+    ): String {
+        val parsed = parseTransactionId(originalTransactionId)
+        if (parsed != null) {
+            return parsed.formatWithProviderId(newProviderId)
+        }
+        return when (protocol?.uppercase()) {
+            PROTOCOL_MMS -> "$PREFIX_TXN$PREFIX_MMS$newProviderId"
+            PROTOCOL_SMS -> "$PREFIX_TXN$PREFIX_SMS$newProviderId"
+            else -> "$PREFIX_TXN$newProviderId"
         }
     }
 }
