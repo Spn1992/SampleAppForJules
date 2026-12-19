@@ -45,7 +45,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
-import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
@@ -269,7 +268,7 @@ private fun BankAccountCarouselCard(
     legacyTestTag: String?,
     onClick: () -> Unit,
 ) {
-    val dateDisclosure = SmsDateFormatter.formatAsPerLastSms(account.lastSmsTimestampMillis)
+    val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(account.lastSmsTimestampMillis)
     val balanceText =
         account.reportedBalancePaise?.let { paise ->
             InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
@@ -362,7 +361,7 @@ private fun RuPayCardCarouselCard(
     legacyTestTag: String?,
     onClick: () -> Unit,
 ) {
-    val dateDisclosure = SmsDateFormatter.formatAsPerLastSms(account.lastSmsTimestampMillis)
+    val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(account.lastSmsTimestampMillis)
     val upiSpendText =
         InrCurrencyFormatter.formatMaskedOrValue(
             account.cycleUpiSpendPaise,
@@ -476,7 +475,7 @@ private fun WalletAccountStrip(
     hideBalances: Boolean,
     onClick: () -> Unit,
 ) {
-    val dateDisclosure = SmsDateFormatter.formatAsPerLastSms(wallet.lastSmsTimestampMillis)
+    val dateDisclosure = PassbookDateFormatters.formatAsPerLastSms(wallet.lastSmsTimestampMillis)
     val balanceText =
         wallet.reportedBalancePaise?.let { paise ->
             InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
