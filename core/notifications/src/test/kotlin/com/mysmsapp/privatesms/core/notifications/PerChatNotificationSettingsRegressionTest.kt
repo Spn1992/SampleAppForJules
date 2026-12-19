@@ -8,7 +8,6 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
@@ -309,8 +308,6 @@ class PerChatNotificationSettingsRegressionTest {
                     it.channelId == expectedPriorityChannelId && (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0
                 }
             assertNotNull("PRIORITY SMS must route to isolated per-thread channel", prioritySmsNotif)
-            @Suppress("DEPRECATION")
-            assertEquals(NotificationCompat.PRIORITY_HIGH, prioritySmsNotif?.priority)
             val priorityChannel = notificationManager.getNotificationChannel(expectedPriorityChannelId)
             assertNotNull(priorityChannel)
             assertEquals(NotificationManager.IMPORTANCE_HIGH, priorityChannel.importance)
@@ -331,8 +328,10 @@ class PerChatNotificationSettingsRegressionTest {
                     it.channelId == expectedPriorityChannelId && (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0
                 }
             assertNotNull("PRIORITY MMS must route to isolated per-thread channel", priorityMmsNotif)
-            @Suppress("DEPRECATION")
-            assertEquals(NotificationCompat.PRIORITY_HIGH, priorityMmsNotif?.priority)
+            assertEquals(
+                NotificationManager.IMPORTANCE_HIGH,
+                notificationManager.getNotificationChannel(expectedPriorityChannelId)?.importance,
+            )
 
             // 3. SILENT SMS
             notificationManager.cancelAll()
@@ -349,8 +348,6 @@ class PerChatNotificationSettingsRegressionTest {
                     it.channelId == expectedSilentChannelId && (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0
                 }
             assertNotNull("SILENT SMS must route to isolated per-thread channel", silentSmsNotif)
-            @Suppress("DEPRECATION")
-            assertEquals(NotificationCompat.PRIORITY_LOW, silentSmsNotif?.priority)
             val silentChannel = notificationManager.getNotificationChannel(expectedSilentChannelId)
             assertNotNull(silentChannel)
             assertEquals(NotificationManager.IMPORTANCE_LOW, silentChannel.importance)
@@ -372,8 +369,10 @@ class PerChatNotificationSettingsRegressionTest {
                     it.channelId == expectedSilentChannelId && (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0
                 }
             assertNotNull("SILENT MMS must route to isolated per-thread channel", silentMmsNotif)
-            @Suppress("DEPRECATION")
-            assertEquals(NotificationCompat.PRIORITY_LOW, silentMmsNotif?.priority)
+            assertEquals(
+                NotificationManager.IMPORTANCE_LOW,
+                notificationManager.getNotificationChannel(expectedSilentChannelId)?.importance,
+            )
         }
 
     @Test
@@ -434,8 +433,9 @@ class PerChatNotificationSettingsRegressionTest {
                     it.channelId == priorityChannelId && (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0
                 }
             assertNotNull(priorityMms)
-            @Suppress("DEPRECATION")
-            assertEquals(NotificationCompat.PRIORITY_HIGH, priorityMms?.priority)
+            val priorityChannel = notificationManager.getNotificationChannel(priorityChannelId)
+            assertNotNull(priorityChannel)
+            assertEquals(NotificationManager.IMPORTANCE_HIGH, priorityChannel.importance)
 
             notificationManager.cancelAll()
             dispatcher.notifyIncomingMmsSuspend(
@@ -452,8 +452,11 @@ class PerChatNotificationSettingsRegressionTest {
                     it.channelId == silentChannelId && (it.flags and Notification.FLAG_GROUP_SUMMARY) == 0
                 }
             assertNotNull(silentMms)
-            @Suppress("DEPRECATION")
-            assertEquals(NotificationCompat.PRIORITY_LOW, silentMms?.priority)
+            val silentChannel = notificationManager.getNotificationChannel(silentChannelId)
+            assertNotNull(silentChannel)
+            assertEquals(NotificationManager.IMPORTANCE_LOW, silentChannel.importance)
+            assertNull(silentChannel.sound)
+            assertFalse(silentChannel.shouldVibrate())
         }
 
     @Test

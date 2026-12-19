@@ -668,7 +668,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                 sender = sender,
             )
         val silentOverride = resolvedAlertLevel == ConversationAlertLevel.SILENT
-        val highPriorityOverride = resolvedAlertLevel == ConversationAlertLevel.HIGH_PRIORITY
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
@@ -680,7 +679,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                     channelId = channelId,
                     redactedText = redactedNewMessage,
                     silentOverride = silentOverride,
-                    highPriorityOverride = highPriorityOverride,
                 )
             postGroupSummaryNotification(channelId = channelId)
             postSafely(notificationId, notification)
@@ -750,7 +748,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                 otpCode = otpCode,
                 messageUri = messageUri,
                 silentOverride = silentOverride,
-                highPriorityOverride = highPriorityOverride,
                 otpMetadata = otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
                 allowGeneratedReplies = isPersonalReplyEligible,
@@ -939,7 +936,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                 sender = normalizedSender,
             )
         val silentOverride = resolvedAlertLevel == ConversationAlertLevel.SILENT
-        val highPriorityOverride = resolvedAlertLevel == ConversationAlertLevel.HIGH_PRIORITY
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
         val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
@@ -951,7 +947,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                     channelId = channelId,
                     redactedText = redactedNewMms,
                     silentOverride = silentOverride,
-                    highPriorityOverride = highPriorityOverride,
                 )
             postGroupSummaryNotification(channelId = channelId)
             postSafely(notificationId, notification)
@@ -1004,7 +999,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                 otpCode = otpCode,
                 messageUri = mmsUri,
                 silentOverride = silentOverride,
-                highPriorityOverride = highPriorityOverride,
                 otpMetadata = otpMetadata,
                 receivedAtEpochMs = nowEpochMs,
                 allowGeneratedReplies = false,
@@ -1235,7 +1229,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         channelId: String,
         redactedText: String,
         silentOverride: Boolean,
-        highPriorityOverride: Boolean = false,
     ): Notification {
         val publicRedacted =
             buildRedactedPublicNotification(
@@ -1255,11 +1248,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setPublicVersion(publicRedacted)
                 .setAutoCancel(true)
                 .setSilent(silentOverride)
-
-        when {
-            silentOverride -> builder.setPriority(NotificationCompat.PRIORITY_LOW)
-            highPriorityOverride -> builder.setPriority(NotificationCompat.PRIORITY_HIGH)
-        }
 
         buildLaunchPendingIntent(requestCode = notificationId)?.let { builder.setContentIntent(it) }
         return builder.build()
@@ -1344,7 +1332,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         otpCode: String?,
         messageUri: Uri? = null,
         silentOverride: Boolean,
-        highPriorityOverride: Boolean = false,
         otpMetadata: OtpNotificationMetadata = OtpNotificationMetadata(),
         receivedAtEpochMs: Long = System.currentTimeMillis(),
         allowGeneratedReplies: Boolean = false,
@@ -1403,11 +1390,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setAutoCancel(true)
                 .setSilent(silentOverride)
                 .setAllowSystemGeneratedContextualActions(allowSystemGeneratedContextualActions)
-
-        when {
-            silentOverride -> builder.setPriority(NotificationCompat.PRIORITY_LOW)
-            highPriorityOverride -> builder.setPriority(NotificationCompat.PRIORITY_HIGH)
-        }
 
         buildLaunchPendingIntent(
             requestCode = notificationId,
