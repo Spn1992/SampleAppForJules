@@ -343,6 +343,7 @@ class WaveK5SpamStatsAndRulePreviewTest {
             repository = repository,
             report1909Dispatcher = { Report1909DispatchResult.Queued },
             ioDispatcher = dispatcher,
+            previewDebounceMillis = 0L,
         )
     }
 

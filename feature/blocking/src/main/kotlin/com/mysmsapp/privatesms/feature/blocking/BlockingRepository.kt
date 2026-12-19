@@ -121,6 +121,9 @@ class BlockingRepository internal constructor(
 ) {
     private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
     private val restoredOverrideVersion = MutableStateFlow(0L)
+
+    @Volatile
+    private var latestPreviewSnapshot: DraftRulePreviewSnapshot? = null
     private val trustedSenderStore =
         when {
             appMetadataDao != null && trustedSenderDao != null ->
@@ -216,12 +219,22 @@ class BlockingRepository internal constructor(
     suspend fun addTrustedSender(
         rawSender: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): Boolean = trustedSenderStore.addTrustedSender(rawSender, nowEpochMillis)
+    ): Boolean =
+        trustedSenderStore.addTrustedSender(rawSender, nowEpochMillis).also { added ->
+            if (added) {
+                latestPreviewSnapshot = null
+            }
+        }
 
     suspend fun removeTrustedSender(
         rawSender: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): Boolean = trustedSenderStore.removeTrustedSender(rawSender, nowEpochMillis)
+    ): Boolean =
+        trustedSenderStore.removeTrustedSender(rawSender, nowEpochMillis).also { removed ->
+            if (removed) {
+                latestPreviewSnapshot = null
+            }
+        }
 
     fun observeQuarantineUnknownSenders(): Flow<Boolean> =
         appMetadataDao
@@ -261,38 +274,47 @@ class BlockingRepository internal constructor(
                 )
             var cachedTrustedSendersSource: List<String>? = null
             var compiledTrustedSenders = CompiledTrustedSenders.EMPTY
-            emitAll(
-                combine(
-                    messageDao
-                        .observeRecentQuarantineCandidates(scanConfig.maxMessagesToScan)
-                        .conflate(),
-                    blockRuleDao.observeAllRules().conflate(),
-                    observeQuarantineUnknownSenders().conflate(),
-                    observeTrustedSenders().conflate(),
-                    restoredOverrideVersion,
-                ) { messages, rules, quarantineUnknownSenders, trustedSenders, _ ->
-                    if (trustedSenders != cachedTrustedSendersSource) {
-                        cachedTrustedSendersSource = trustedSenders.toList()
-                        compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
-                    }
-                    val restoredIds = loadRestoredOverrideMessageIds()
-                    val isUnknownSender =
-                        buildUnknownSenderPredicate(
-                            quarantineUnknownSenders = quarantineUnknownSenders,
-                            messages = messages,
-                        )
-                    matchCache
-                        .evaluateCandidates(
-                            messages = messages,
-                            rules = rules,
-                            matcher = blockRuleMatcher,
-                            isUnknownSender = isUnknownSender,
-                        ).filterNot { item ->
-                            item.smsId in restoredIds ||
-                                compiledTrustedSenders.isTrusted(item.senderAddress)
+            try {
+                emitAll(
+                    combine(
+                        messageDao
+                            .observeRecentQuarantineCandidates(scanConfig.maxMessagesToScan)
+                            .conflate(),
+                        blockRuleDao.observeAllRules().conflate(),
+                        observeQuarantineUnknownSenders().conflate(),
+                        observeTrustedSenders().conflate(),
+                        restoredOverrideVersion,
+                    ) { messages, rules, quarantineUnknownSenders, trustedSenders, _ ->
+                        if (trustedSenders != cachedTrustedSendersSource) {
+                            cachedTrustedSendersSource = trustedSenders.toList()
+                            compiledTrustedSenders = TrustedSenderMatcher.compile(trustedSenders)
                         }
-                },
-            )
+                        latestPreviewSnapshot =
+                            DraftRulePreviewSnapshot(
+                                candidates = messages,
+                                compiledTrustedSenders = compiledTrustedSenders,
+                            )
+                        val restoredIds = loadRestoredOverrideMessageIds()
+                        val isUnknownSender =
+                            buildUnknownSenderPredicate(
+                                quarantineUnknownSenders = quarantineUnknownSenders,
+                                messages = messages,
+                            )
+                        matchCache
+                            .evaluateCandidates(
+                                messages = messages,
+                                rules = rules,
+                                matcher = blockRuleMatcher,
+                                isUnknownSender = isUnknownSender,
+                            ).filterNot { item ->
+                                item.smsId in restoredIds ||
+                                    compiledTrustedSenders.isTrusted(item.senderAddress)
+                            }
+                    },
+                )
+            } finally {
+                latestPreviewSnapshot = null
+            }
         }.flowOn(scanConfig.computeDispatcher)
     }
 
@@ -470,9 +492,39 @@ class BlockingRepository internal constructor(
         blockRuleDao.deleteRuleById(ruleId)
     }
 
+    internal suspend fun loadDraftRulePreviewSnapshot(): DraftRulePreviewSnapshot {
+        latestPreviewSnapshot?.let { return it }
+        val messageDao =
+            passbookDao
+                ?: return DraftRulePreviewSnapshot(
+                    candidates = emptyList(),
+                    compiledTrustedSenders = CompiledTrustedSenders.EMPTY,
+                )
+        val candidates =
+            messageDao
+                .observeRecentQuarantineCandidates(scanConfig.maxMessagesToScan)
+                .first()
+        val compiledTrustedSenders = TrustedSenderMatcher.compile(getTrustedSenders())
+        return DraftRulePreviewSnapshot(
+            candidates = candidates,
+            compiledTrustedSenders = compiledTrustedSenders,
+        )
+    }
+
     suspend fun previewDraftRuleMatches(
         kind: BlockingRuleKind,
         rawPattern: String,
+    ): DraftRulePreviewState =
+        previewDraftRuleMatches(
+            kind = kind,
+            rawPattern = rawPattern,
+            snapshot = null,
+        )
+
+    internal suspend fun previewDraftRuleMatches(
+        kind: BlockingRuleKind,
+        rawPattern: String,
+        snapshot: DraftRulePreviewSnapshot?,
     ): DraftRulePreviewState {
         when (val validation = DraftRulePreviewEvaluator.validateDraft(kind, rawPattern)) {
             DraftPreviewValidation.Idle -> return DraftRulePreviewState.Idle
@@ -484,24 +536,13 @@ class BlockingRepository internal constructor(
 
             is DraftPreviewValidation.Ready -> Unit
         }
-        val messageDao =
-            passbookDao
-                ?: return DraftRulePreviewState.Matches(
-                    totalMatchCount = 0,
-                    sampleMessages = emptyList(),
-                    scannedMessageCount = 0,
-                )
-        val candidates =
-            messageDao
-                .observeRecentQuarantineCandidates(scanConfig.maxMessagesToScan)
-                .first()
-        val trustedSenders = getTrustedSenders()
+        val resolvedSnapshot = snapshot ?: loadDraftRulePreviewSnapshot()
         return DraftRulePreviewEvaluator.evaluate(
             kind = kind,
             rawPattern = rawPattern,
-            messages = candidates,
+            messages = resolvedSnapshot.candidates,
             matcher = blockRuleMatcher,
-            trustedSenders = trustedSenders,
+            compiledTrustedSenders = resolvedSnapshot.compiledTrustedSenders,
         )
     }
 
