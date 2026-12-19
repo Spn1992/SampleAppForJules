@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -201,7 +200,7 @@ private fun HiddenAccountsBanner(
 ) {
     val bannerText = stringResource(R.string.passbook_accounts_hidden_banner, hiddenCount)
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.secondaryContainer,
         modifier =
             Modifier
@@ -292,7 +291,7 @@ private fun BankAccountCarouselCard(
         modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             color =
                 if (isSelected) {
                     MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
@@ -391,7 +390,7 @@ private fun RuPayCardCarouselCard(
         modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
     ) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = MaterialTheme.shapes.medium,
             color =
                 if (isSelected) {
                     MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
@@ -496,7 +495,7 @@ private fun WalletAccountStrip(
         )
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         color =
             if (isSelected) {
                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)

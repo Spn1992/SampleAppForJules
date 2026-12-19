@@ -114,7 +114,6 @@
     <string name="passbook_csv_scope_active_filtered">Active filtered view</string>
     <string name="passbook_csv_scope_full_settled">All settled transactions</string>
     <string name="passbook_csv_export_open_error">Could not open CSV export file</string>
-    <string name="passbook_csv_export_success">Exported %1$d settled transaction(s) to unencrypted CSV (%2$s).</string>
     <plurals name="passbook_csv_export_success_plural">
         <item quantity="one">Exported %1$d settled transaction to unencrypted CSV (%2$s).</item>
         <item quantity="other">Exported %1$d settled transactions to unencrypted CSV (%2$s).</item>

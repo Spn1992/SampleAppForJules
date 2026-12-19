@@ -20,11 +20,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -394,6 +396,87 @@ class WaveAt3FinanceA11yAndCleanupTest {
         } finally {
             Locale.setDefault(originalLocale)
         }
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w320dp-h640dp-xxhdpi")
+    fun transactionDetailOverlay_manualCashHeader_reflowsAtFontScale200And320dpWidth() {
+        val cashExpense =
+            ManualCashExpense(
+                id = "cash_reflow_1",
+                merchantName = "Local Kirana",
+                amountPaise = 25_000L,
+                category = PassbookExpenseCategory.FOOD_AND_DINING,
+                occurredAtEpochMillis = 1_764_400_000_000L,
+            )
+        val cashTxn = cashExpense.toFinancialTransaction()
+        val summary = sampleSummary().copy(settledActivity = listOf(cashTxn), allTransactions = listOf(cashTxn))
+        var deleteClicked = false
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(baseDensity.density, fontScale = 2.0f),
+            ) {
+                MySmsTheme {
+                    PassbookScreen(
+                        state =
+                            PassbookUiState(
+                                messages = emptyList(),
+                                summary = summary,
+                                manualCashExpenses = listOf(cashExpense),
+                                selectedTransactionId = cashTxn.id,
+                            ),
+                        onToggleHideBalances = {},
+                        onHeaderLockClick = {},
+                        onUnlockWithBiometrics = {},
+                        onUnlockWithPin = {},
+                        onSelectTransaction = {},
+                        onApplyOverride = { _, _, _ -> },
+                        onOpenSourceSms = {},
+                        onSaveManualCashExpense = {},
+                        onDeleteManualCashExpense = { deleteClicked = true },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertManualCashHeaderReflowBounds()
+        composeRule.onNodeWithTag("detail_edit_cash_button").performClick()
+        composeRule.waitForIdle()
+        assertTrue(!deleteClicked)
+    }
+
+    private fun assertManualCashHeaderReflowBounds() {
+        val sheetBounds = composeRule.onNodeWithTag("transaction_detail_sheet").getUnclippedBoundsInRoot()
+        val labelNode = composeRule.onNodeWithText("Manual Cash Expense").assertIsDisplayed()
+        val editNode = composeRule.onNodeWithTag("detail_edit_cash_button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val deleteNode = composeRule.onNodeWithTag("detail_delete_cash_button").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+
+        val labelBounds = labelNode.getUnclippedBoundsInRoot()
+        val editBounds = editNode.getUnclippedBoundsInRoot()
+        val deleteBounds = deleteNode.getUnclippedBoundsInRoot()
+
+        assertTrue(
+            "Expected manual cash label within sheet bounds: label=$labelBounds sheet=$sheetBounds",
+            labelBounds.left >= sheetBounds.left && labelBounds.right <= sheetBounds.right,
+        )
+        assertTrue(
+            "Expected Edit cash entry button within sheet bounds: edit=$editBounds sheet=$sheetBounds",
+            editBounds.left >= sheetBounds.left && editBounds.right <= sheetBounds.right,
+        )
+        assertTrue(
+            "Expected Delete button within sheet bounds: delete=$deleteBounds sheet=$sheetBounds",
+            deleteBounds.left >= sheetBounds.left && deleteBounds.right <= sheetBounds.right,
+        )
+        assertTrue(
+            "Expected Edit button to sit below or cleanly beside label without overlap: label=$labelBounds edit=$editBounds",
+            editBounds.top >= labelBounds.bottom || editBounds.left >= labelBounds.right,
+        )
+        assertTrue(
+            "Expected Delete button not to overlap Edit button: edit=$editBounds delete=$deleteBounds",
+            deleteBounds.top >= editBounds.bottom || deleteBounds.left >= editBounds.right,
+        )
     }
 
     private fun sampleSummary(): MonthlyPassbookSummary {
