@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
@@ -235,6 +236,17 @@ class WaveJm0InboxA11yContrastUxParityTest {
                 ConversationMoveRuleScreen(state = state)
             }
         }
+        composeRule.waitForIdle()
+
+        // Thread opens anchored at the newest message at the bottom.
+        composeRule
+            .onNodeWithText("Long conversation message number 25 with enough text to fill multiple lines cleanly.")
+            .assertIsDisplayed()
+
+        // Scroll away from the bottom toward older messages so jump-to-latest appears.
+        composeRule
+            .onNodeWithTag("conversation_message_list")
+            .performScrollToIndex(20)
         composeRule.waitForIdle()
 
         composeRule

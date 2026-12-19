@@ -1,0 +1,5 @@
+<resources>
+    <string name="inbox_conversation_loading_cd">Loading conversation messages</string>
+    <string name="inbox_conversation_empty_title">No messages yet</string>
+    <string name="inbox_conversation_empty_body">Send a message below to start the conversation.</string>
+</resources>
