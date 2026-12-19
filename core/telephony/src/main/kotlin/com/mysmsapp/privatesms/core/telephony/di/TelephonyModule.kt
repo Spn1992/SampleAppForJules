@@ -159,7 +159,12 @@ abstract class TelephonyModule {
         @Singleton
         fun provideTelephonyProviderGateway(
             @ApplicationContext context: Context,
-        ): TelephonyProviderGateway = AndroidTelephonyProviderGateway(context)
+            activeSimProvider: ActiveSimProvider,
+        ): TelephonyProviderGateway =
+            AndroidTelephonyProviderGateway(
+                context = context,
+                activeSimProvider = activeSimProvider,
+            )
 
         @Provides
         @Singleton

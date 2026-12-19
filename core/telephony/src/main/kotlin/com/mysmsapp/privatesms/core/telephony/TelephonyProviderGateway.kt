@@ -193,6 +193,7 @@ interface TelephonyProviderGateway {
  */
 class AndroidTelephonyProviderGateway(
     private val context: Context,
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
 ) : TelephonyProviderGateway {
     private val resolver: ContentResolver
         get() = context.contentResolver
@@ -499,11 +500,7 @@ class AndroidTelephonyProviderGateway(
         envelope: MmsEnvelope,
         writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
     ): InsertedProviderMessage {
-        val participantAddresses =
-            envelope.addresses
-                .map { it.address }
-                .filter { it.isNotBlank() && !it.equals("insert-address-token", ignoreCase = true) }
-                .toSet()
+        val participantAddresses = resolveMmsThreadParticipants(envelope.addresses)
         val resolvedThreadId =
             resolveThreadIdOrFallback(
                 recipients = participantAddresses,
@@ -613,6 +610,29 @@ class AndroidTelephonyProviderGateway(
             threadId = resolvedThreadId,
             providerUri = insertedPduUri.toString(),
         )
+    }
+
+    private fun resolveMmsThreadParticipants(addresses: List<MmsAddressEntry>): Set<String> {
+        val rawParticipants =
+            addresses
+                .sortedBy { it.seqOrder }
+                .mapNotNull { entry ->
+                    entry.address
+                        .trim()
+                        .takeIf {
+                            it.isNotEmpty() && !it.equals(INSERT_ADDRESS_TOKEN_SENTINEL, ignoreCase = true)
+                        }
+                }
+        val selfNumbers =
+            if (activeSimProvider.hasReadPhoneStatePermission()) {
+                activeSimProvider.getActiveSimPhoneNumbers()
+            } else {
+                emptySet()
+            }
+        return ActiveSimProvider
+            .filterOutSelfNumbers(rawParticipants, selfNumbers)
+            .ifEmpty { rawParticipants.distinct() }
+            .toSet()
     }
 
     private fun resolveThreadIdOrFallback(
@@ -803,6 +823,7 @@ class AndroidTelephonyProviderGateway(
     }
 
     companion object {
+        private const val INSERT_ADDRESS_TOKEN_SENTINEL = "insert-address-token"
         const val MAX_IN_CLAUSE_CHUNK_SIZE = 500
         const val MMS_STREAM_PREFETCH_BATCH_SIZE = 100
 
