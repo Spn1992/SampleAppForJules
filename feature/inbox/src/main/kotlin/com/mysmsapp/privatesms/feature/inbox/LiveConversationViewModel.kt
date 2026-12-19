@@ -1345,7 +1345,6 @@ class LiveConversationViewModel(
             messages = messages,
             nowEpochMs = System.currentTimeMillis(),
             outboundMessageIds = outboundMessageIds,
-            pruneHiddenSuppressed = false,
         )
     }
 
