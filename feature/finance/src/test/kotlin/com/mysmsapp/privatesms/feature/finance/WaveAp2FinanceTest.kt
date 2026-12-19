@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.app.Application
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
@@ -40,6 +41,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -105,7 +107,7 @@ class WaveAp2FinanceTest {
             assertEquals(PassbookExpenseCategory.TRAVEL, store.getCategoryOverride("txn-legacy-1"))
             assertNull(store.getCategoryOverride("txn-legacy-corrupt"))
             assertTrue(context.getSharedPreferences(legacyPrefsName, Context.MODE_PRIVATE).all.isEmpty())
-            assertFalse(RoomPassbookCategoryOverrideStore.resolveSharedPrefsFile(context, legacyPrefsName).exists())
+            assertFalse(LegacyPassbookPrefsCleaner.resolveSharedPrefsFile(context, legacyPrefsName).exists())
 
             // New writes persist to Room and never write to SharedPreferences
             store.setCategoryOverride("txn-room-2", PassbookExpenseCategory.FOOD_AND_DINING)
@@ -132,6 +134,58 @@ class WaveAp2FinanceTest {
             assertTrue(store.overrides.value.isEmpty())
             assertTrue(reloaded.overrides.value.isEmpty())
         }
+
+    @Test
+    fun `RoomPassbookCategoryOverrideStore cleans up orphaned xml bak file during migration`() =
+        runBlocking {
+            val legacyPrefsName = "test_orphaned_bak_cat_overrides_${System.nanoTime()}"
+            val xmlFile = LegacyPassbookPrefsCleaner.resolveSharedPrefsFile(context, legacyPrefsName)
+            xmlFile.parentFile?.mkdirs()
+            if (xmlFile.exists()) xmlFile.delete()
+            val bakFile = File("${xmlFile.absolutePath}.bak")
+            bakFile.writeText("<map><string name=\"txn-1\">TRAVEL</string></map>")
+            assertFalse(xmlFile.exists())
+            assertTrue(bakFile.exists())
+            assertTrue(LegacyPassbookPrefsCleaner.shouldInspectLegacySharedPreferences(context, legacyPrefsName))
+
+            val store =
+                RoomPassbookCategoryOverrideStore(
+                    context = context,
+                    dao = database.passbookCategoryOverrideDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    legacyPrefsName = legacyPrefsName,
+                )
+            store.migrateLegacySharedPreferencesIfNeeded()
+
+            assertFalse("Orphaned .xml.bak file must be deleted", bakFile.exists())
+            assertFalse(xmlFile.exists())
+        }
+
+    @Test
+    fun `PassbookStoreRegistry keys by applicationContext and clears fallback store on data erasure`() {
+        var erasedCount = 0
+        val registry =
+            object : PassbookStoreRegistry<InMemoryPassbookCategoryOverrideStore>(
+                createFallback = { InMemoryPassbookCategoryOverrideStore() },
+                onEraseFallback = { store ->
+                    erasedCount++
+                    store.clearAllInMemory()
+                },
+            ) {}
+
+        val wrapperA = ContextWrapper(context)
+        val wrapperB = ContextWrapper(context)
+        val fallbackA = registry.getOrCreate(wrapperA)
+        val fallbackB = registry.getOrCreate(wrapperB)
+        assertTrue("Wrappers around the same applicationContext must share one store instance", fallbackA === fallbackB)
+
+        fallbackA.setCategoryOverride("txn-erasure-1", PassbookExpenseCategory.SHOPPING)
+        assertEquals(PassbookExpenseCategory.SHOPPING, fallbackA.getCategoryOverride("txn-erasure-1"))
+
+        DatabaseDataErasureNotifier.notifyAllAppDataErased()
+        assertTrue("Erasure listener must be invoked", erasedCount >= 1)
+        assertTrue("Fallback store must be cleared on erasure", fallbackA.overrides.value.isEmpty())
+    }
 
     @Test
     fun `PassbookBudgetCalculator validates rupee inputs, computes alert thresholds, and resolves month overrides`() {

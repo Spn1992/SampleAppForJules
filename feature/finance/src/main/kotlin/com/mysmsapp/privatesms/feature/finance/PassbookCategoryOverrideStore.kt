@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
-import android.os.Build
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideDao
 import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideEntity
@@ -20,8 +19,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Singleton
 
@@ -145,9 +142,9 @@ class RoomPassbookCategoryOverrideStore(
     suspend fun migrateLegacySharedPreferencesIfNeeded() {
         if (!migrationCompleted.compareAndSet(false, true)) return
         withContext(ioDispatcher) {
-            val prefsFile = resolveSharedPrefsFile(appContext, legacyPrefsName)
-            val shouldInspect = prefsFile.exists() || isRobolectricRuntime()
-            if (!shouldInspect) return@withContext
+            if (!LegacyPassbookPrefsCleaner.shouldInspectLegacySharedPreferences(appContext, legacyPrefsName)) {
+                return@withContext
+            }
 
             val legacyPrefs = appContext.getSharedPreferences(legacyPrefsName, Context.MODE_PRIVATE)
             val entries = legacyPrefs.all
@@ -170,80 +167,20 @@ class RoomPassbookCategoryOverrideStore(
                     dao.upsertAll(toInsert)
                 }
             }
-            deleteLegacySharedPreferencesFile(appContext, legacyPrefsName)
+            LegacyPassbookPrefsCleaner.deleteLegacySharedPreferencesFile(appContext, legacyPrefsName)
         }
     }
 
     companion object {
         const val LEGACY_PREFS_NAME: String = "passbook_category_overrides"
-
-        private fun isRobolectricRuntime(): Boolean = Build.FINGERPRINT.equals("robolectric", ignoreCase = true)
-
-        internal fun resolveSharedPrefsFile(
-            context: Context,
-            prefsName: String,
-        ): File {
-            val dataDir = context.applicationInfo?.dataDir
-            return if (!dataDir.isNullOrBlank()) {
-                File(File(dataDir, "shared_prefs"), "$prefsName.xml")
-            } else {
-                File(File(context.filesDir.parentFile, "shared_prefs"), "$prefsName.xml")
-            }
-        }
-
-        internal fun deleteLegacySharedPreferencesFile(
-            context: Context,
-            prefsName: String,
-        ) {
-            runCatching {
-                context
-                    .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-                    .edit()
-                    .clear()
-                    .commit()
-            }
-            runCatching {
-                context.deleteSharedPreferences(prefsName)
-            }
-            val xmlFile = resolveSharedPrefsFile(context, prefsName)
-            if (xmlFile.exists()) {
-                runCatching { xmlFile.delete() }
-            }
-            val backupFile = File("${xmlFile.absolutePath}.bak")
-            if (backupFile.exists()) {
-                runCatching { backupFile.delete() }
-            }
-        }
     }
 }
 
-internal object PassbookCategoryOverrideStoreRegistry {
-    private val lock = Any()
-    private val storesByAppContext = WeakHashMap<Context, PassbookCategoryOverrideStore>()
-
-    fun register(
-        context: Context,
-        store: PassbookCategoryOverrideStore,
-    ) {
-        val appContext = context.applicationContext
-        synchronized(lock) {
-            storesByAppContext[appContext] = store
-        }
-    }
-
-    fun getOrCreate(context: Context): PassbookCategoryOverrideStore {
-        val appContext = context.applicationContext
-        return synchronized(lock) {
-            storesByAppContext.getOrPut(appContext) {
-                InMemoryPassbookCategoryOverrideStore().also { fallback ->
-                    DatabaseDataErasureNotifier.registerListener {
-                        fallback.clearAllInMemory()
-                    }
-                }
-            }
-        }
-    }
-}
+internal object PassbookCategoryOverrideStoreRegistry :
+    PassbookStoreRegistry<PassbookCategoryOverrideStore>(
+        createFallback = { InMemoryPassbookCategoryOverrideStore() },
+        onEraseFallback = { store -> (store as? InMemoryPassbookCategoryOverrideStore)?.clearAllInMemory() },
+    )
 
 @Module
 @InstallIn(SingletonComponent::class)

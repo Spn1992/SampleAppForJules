@@ -57,6 +57,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 
 @Suppress("LongParameterList")
 internal fun LazyListScope.settledActivityItems(
@@ -535,18 +536,24 @@ internal fun formatActivityTransactionSubtitle(
             )
         }
         FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> {
-            "$shortInst ··${txn.last4}"
+            if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) shortInst else "$shortInst ··${txn.last4}"
         }
         else -> {
+            val instLabel =
+                if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) shortInst else "$shortInst ··${txn.last4}"
             if (txn.rrn != null && !txn.isAutoPayMatched) {
-                stringResource(
-                    R.string.passbook_subtitle_upi_ref,
-                    shortInst,
-                    txn.last4,
-                    txn.rrn!!,
-                )
+                if (txn.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                    "$instLabel · UPI Ref ${txn.rrn}"
+                } else {
+                    stringResource(
+                        R.string.passbook_subtitle_upi_ref,
+                        shortInst,
+                        txn.last4,
+                        txn.rrn!!,
+                    )
+                }
             } else {
-                "$shortInst ··${txn.last4}"
+                instLabel
             }
         }
     }

@@ -59,7 +59,7 @@ internal object PassbookLocalMetadataCodec {
                 nowMillis = nowMillis,
             )
         }
-        RoomPassbookLocalMetadataStore.deleteLegacySharedPreferencesFile(appContext, legacyPrefsName)
+        LegacyPassbookPrefsCleaner.deleteLegacySharedPreferencesFile(appContext, legacyPrefsName)
     }
 
     suspend fun readSnapshot(appMetadataDao: AppMetadataDao): PersistedPassbookLocalMetadata =

@@ -214,7 +214,7 @@ class PassbookMultiStateLedgerTest {
                 javaClass.classLoader?.getResourceAsStream("sms_samples/indian_sms_golden_suite.json"),
             ) { "Missing indian_sms_golden_suite.json" }
         val jsonArray = JSONArray(stream.bufferedReader().readText())
-        assertEquals(40, jsonArray.length())
+        assertEquals(52, jsonArray.length())
 
         var truePositives = 0
         var falsePositives = 0
@@ -223,12 +223,13 @@ class PassbookMultiStateLedgerTest {
 
         for (i in 0 until jsonArray.length()) {
             val item: JSONObject = jsonArray.getJSONObject(i)
+            val id = item.getString("id")
             val sms =
                 PassbookSmsRecord(
-                    smsId = item.getString("id"),
+                    smsId = id,
                     senderAddress = item.getString("sender"),
                     body = item.getString("body"),
-                    timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 1, 10, i),
+                    timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 1, 10, i % 60),
                 )
             val expectedCountedDebit = item.getBoolean("expectedCountedDebit")
             val expectedState = item.getString("expectedState")
@@ -241,6 +242,8 @@ class PassbookMultiStateLedgerTest {
             if (actualCountedDebit && expectedCountedDebit) truePositives++
             if (actualCountedDebit && !expectedCountedDebit) falsePositives++
             if (!actualCountedDebit && expectedCountedDebit) falseNegatives++
+
+            assertGoldenCaseAttribution(item, id, extracted)
         }
 
         val precision = truePositives.toDouble() / (truePositives + falsePositives).coerceAtLeast(1)
@@ -250,6 +253,37 @@ class PassbookMultiStateLedgerTest {
         assertTrue("Expected >= 95% debit precision, got $precision", precision >= 0.95)
         assertTrue("Expected >= 95% debit recall, got $recall", recall >= 0.95)
         assertTrue("Expected >= 95% state accuracy, got $stateAccuracy", stateAccuracy >= 0.95)
+    }
+
+    private fun assertGoldenCaseAttribution(
+        item: JSONObject,
+        id: String,
+        extracted: com.mysmsapp.privatesms.core.model.FinancialTransaction?,
+    ) {
+        if (item.has("expectedInstitution")) {
+            assertEquals("Institution mismatch for $id", item.getString("expectedInstitution"), extracted?.institution)
+        }
+        if (item.has("expectedCounterpartyAccountId")) {
+            assertEquals(
+                "Counterparty account mismatch for $id",
+                item.getString("expectedCounterpartyAccountId"),
+                extracted?.counterpartyAccountId,
+            )
+        }
+        if (item.has("expectedMerchantDisplayName")) {
+            assertEquals(
+                "Merchant display name mismatch for $id",
+                item.getString("expectedMerchantDisplayName"),
+                extracted?.merchantDisplayName,
+            )
+        }
+        if (item.has("expectedPaymentRail")) {
+            assertEquals(
+                "Payment rail mismatch for $id",
+                item.getString("expectedPaymentRail"),
+                extracted?.paymentRail?.name,
+            )
+        }
     }
 
     @Test
