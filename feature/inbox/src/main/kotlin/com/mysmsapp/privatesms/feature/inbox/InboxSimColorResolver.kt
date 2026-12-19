@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.telephony.SubscriptionManager
@@ -36,6 +37,7 @@ internal object InboxSimColorResolver {
             Color(0xFFFFB74D), // SIM 4: Soft Amber
         )
 
+    @SuppressLint("MissingPermission")
     fun readSubscriptionTintMap(context: Context): Map<Int, Int> {
         val hasPermission =
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
