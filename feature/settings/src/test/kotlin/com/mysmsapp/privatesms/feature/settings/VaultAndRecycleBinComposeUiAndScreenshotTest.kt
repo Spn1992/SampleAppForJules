@@ -561,7 +561,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
             composeRule.onNodeWithTag("vault_pin_key_$digit").performScrollTo().performClick()
         }
         composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { authSession.isUnlocked.value }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            authSession.isUnlocked.value &&
+                composeRule.onAllNodesWithText("+919855544433").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("+919855544433").assertIsDisplayed()
 
@@ -616,7 +619,10 @@ class VaultAndRecycleBinComposeUiAndScreenshotTest {
                 .isNotEmpty()
         }
         composeRule.onNodeWithTag("vault_pin_submit_btn").performScrollTo().performClick()
-        composeRule.waitUntil(timeoutMillis = 5_000) { authSession.isUnlocked.value }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            authSession.isUnlocked.value &&
+                composeRule.onAllNodesWithText("+919855544433").fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("+919855544433").assertIsDisplayed()
 
