@@ -56,6 +56,8 @@ data class InboxThreadSummaryEntity(
     val updatedAtEpochMs: Long,
     @ColumnInfo(name = "custom_folder_name")
     val customFolderName: String? = null,
+    @ColumnInfo(name = "latest_message_is_outbound")
+    val latestMessageIsOutbound: Boolean? = null,
 )
 
 @Dao

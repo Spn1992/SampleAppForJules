@@ -211,6 +211,31 @@ object UnansweredNudgeEvaluator {
     }
 
     /**
+     * Evaluates an unanswered nudge directly from [InboxThreadSummary]'s persisted latest message
+     * identity and direction, returning `null` when either is missing (for example, legacy rows
+     * migrated before direction persistence).
+     */
+    fun evaluateForThreadSummary(
+        summary: InboxThreadSummary,
+        nowMillis: Long,
+        nudgesEnabled: Boolean = true,
+        suppression: UnansweredNudgeSuppression? = null,
+        resources: Resources? = null,
+    ): UnansweredNudgeResult? {
+        val latestMessageId = summary.latestMessageId?.takeIf { it.isNotBlank() } ?: return null
+        val isLatestMessageOutbound = summary.isLatestMessageOutbound ?: return null
+        return evaluateForThreadSummary(
+            summary = summary,
+            latestMessageId = latestMessageId,
+            isLatestMessageOutbound = isLatestMessageOutbound,
+            nowMillis = nowMillis,
+            nudgesEnabled = nudgesEnabled,
+            suppression = suppression,
+            resources = resources,
+        )
+    }
+
+    /**
      * Convenience helper for companion `:app` inbox list wiring.
      */
     @Suppress("LongParameterList")

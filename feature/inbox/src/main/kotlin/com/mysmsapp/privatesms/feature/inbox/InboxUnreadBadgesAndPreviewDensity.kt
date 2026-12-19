@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -96,6 +97,15 @@ suspend fun readInboxPreviewDensity(appMetadataDao: AppMetadataDao?): InboxPrevi
 }
 
 /**
+ * Combined unread conversation counts across all [InboxFilterTab]s and non-archived custom folders
+ * computed in a single pass.
+ */
+data class InboxUnreadBadgeCounts(
+    val byTab: Map<InboxFilterTab, Int>,
+    val byCustomFolder: Map<String, Int>,
+)
+
+/**
  * Pure unread badge calculation, `99+` overflow formatting, and plural TalkBack helpers
  * shared across `feature/inbox` and companion `:app` inbox tabs.
  */
@@ -104,14 +114,101 @@ object InboxUnreadBadgeCalculator {
     const val BADGE_OVERFLOW_LABEL = "99+"
 
     /**
-     * Computes unread conversation counts per [InboxFilterTab].
+     * Computes unread conversation counts per [InboxFilterTab] in a single pass.
      */
     fun computeUnreadCountsByTab(threads: List<InboxThreadSummary>): Map<InboxFilterTab, Int> {
-        val counts = LinkedHashMap<InboxFilterTab, Int>(InboxFilterTab.entries.size)
-        for (tab in InboxFilterTab.entries) {
-            counts[tab] = threads.count { thread -> thread.matchesFilter(tab, unreadOnly = true) }
+        var allMessages = 0
+        var personal = 0
+        var transactions = 0
+        var promotions = 0
+        var starred = 0
+        var archived = 0
+        for (thread in threads) {
+            if (!thread.isUnread) continue
+            allMessages += 1
+            if (thread.isArchived) {
+                archived += 1
+                continue
+            }
+            when (thread.category) {
+                SmsCategory.PERSONAL,
+                SmsCategory.GENERAL,
+                -> personal += 1
+                SmsCategory.TRANSACTIONS -> transactions += 1
+                SmsCategory.PROMOTIONS -> promotions += 1
+                else -> Unit
+            }
+            if (thread.isStarred) {
+                starred += 1
+            }
         }
-        return counts
+        return LinkedHashMap<InboxFilterTab, Int>(InboxFilterTab.entries.size).apply {
+            put(InboxFilterTab.ALL_MESSAGES, allMessages)
+            put(InboxFilterTab.PERSONAL, personal)
+            put(InboxFilterTab.TRANSACTIONS, transactions)
+            put(InboxFilterTab.PROMOTIONS, promotions)
+            put(InboxFilterTab.STARRED, starred)
+            put(InboxFilterTab.ARCHIVED, archived)
+        }
+    }
+
+    /**
+     * Computes unread conversation counts across all [InboxFilterTab]s and non-archived custom
+     * folders in a single zero-copy pass, honoring a custom [isThreadStarred] predicate and optional
+     * [normalizeFolderKey] transform.
+     */
+    @Suppress("CyclomaticComplexMethod")
+    fun computeUnreadCountsSinglePass(
+        threads: List<InboxThreadSummary>,
+        isThreadStarred: (InboxThreadSummary) -> Boolean = { it.isStarred },
+        normalizeFolderKey: (String) -> String = { it },
+    ): InboxUnreadBadgeCounts {
+        var allMessages = 0
+        var personal = 0
+        var transactions = 0
+        var promotions = 0
+        var starred = 0
+        var archived = 0
+        val byCustomFolder = LinkedHashMap<String, Int>()
+        for (thread in threads) {
+            if (!thread.isUnread) continue
+            allMessages += 1
+            if (thread.isArchived) {
+                archived += 1
+                continue
+            }
+            when (thread.category) {
+                SmsCategory.PERSONAL,
+                SmsCategory.GENERAL,
+                -> personal += 1
+                SmsCategory.TRANSACTIONS -> transactions += 1
+                SmsCategory.PROMOTIONS -> promotions += 1
+                else -> Unit
+            }
+            if (isThreadStarred(thread)) {
+                starred += 1
+            }
+            val rawFolder = thread.customFolderName?.trim().orEmpty()
+            if (rawFolder.isNotEmpty()) {
+                val key = normalizeFolderKey(rawFolder)
+                if (key.isNotEmpty()) {
+                    byCustomFolder[key] = (byCustomFolder[key] ?: 0) + 1
+                }
+            }
+        }
+        val byTab =
+            LinkedHashMap<InboxFilterTab, Int>(InboxFilterTab.entries.size).apply {
+                put(InboxFilterTab.ALL_MESSAGES, allMessages)
+                put(InboxFilterTab.PERSONAL, personal)
+                put(InboxFilterTab.TRANSACTIONS, transactions)
+                put(InboxFilterTab.PROMOTIONS, promotions)
+                put(InboxFilterTab.STARRED, starred)
+                put(InboxFilterTab.ARCHIVED, archived)
+            }
+        return InboxUnreadBadgeCounts(
+            byTab = byTab,
+            byCustomFolder = byCustomFolder,
+        )
     }
 
     /**

@@ -7,9 +7,11 @@ import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -136,6 +138,159 @@ class InboxThreadSummaryMigrationTest {
             } finally {
                 reopenedDb.close()
                 context.deleteDatabase(v7DbName)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_18_19 adds nullable latest_message_is_outbound and observeByKeyPrefix emits suppressions`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v18DbName = "migration_v18_to_v19_test.db"
+            context.deleteDatabase(v18DbName)
+            val dbFile = context.getDatabasePath(v18DbName)
+            dbFile.parentFile?.mkdirs()
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v18DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(18) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.MIGRATION_1_2.migrate(db)
+                                    DatabaseMigrations.MIGRATION_2_3.migrate(db)
+                                    DatabaseMigrations.MIGRATION_3_4.migrate(db)
+                                    DatabaseMigrations.MIGRATION_4_5.migrate(db)
+                                    DatabaseMigrations.MIGRATION_5_6.migrate(db)
+                                    DatabaseMigrations.MIGRATION_6_7.migrate(db)
+                                    DatabaseMigrations.MIGRATION_7_8.migrate(db)
+                                    DatabaseMigrations.MIGRATION_8_9.migrate(db)
+                                    DatabaseMigrations.MIGRATION_9_10.migrate(db)
+                                    DatabaseMigrations.MIGRATION_10_11.migrate(db)
+                                    DatabaseMigrations.MIGRATION_11_12.migrate(db)
+                                    DatabaseMigrations.MIGRATION_12_13.migrate(db)
+                                    DatabaseMigrations.MIGRATION_13_14.migrate(db)
+                                    DatabaseMigrations.MIGRATION_14_15.migrate(db)
+                                    DatabaseMigrations.MIGRATION_15_16.migrate(db)
+                                    DatabaseMigrations.MIGRATION_16_17.migrate(db)
+                                    DatabaseMigrations.MIGRATION_17_18.migrate(db)
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `inbox_thread_summaries` (
+                                            `thread_key`, `thread_id`, `latest_message_row_id`, `latest_message_is_mms`,
+                                            `sender_address`, `snippet`, `timestamp_epoch_ms`, `latest_message_is_read`,
+                                            `sub_id`, `mms_download_state`, `unread_count`, `is_otp`,
+                                            `has_autopay_notice`, `category`, `updated_at_epoch_ms`, `custom_folder_name`
+                                        ) VALUES (
+                                            'thread:legacy', 18, 500, 0,
+                                            '+919820144120', 'Legacy row before v19', 1765200000000, 1,
+                                            1, 'NOT_APPLICABLE', 0, 0,
+                                            0, 'PERSONAL', 1765200001000, NULL
+                                        )
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.close()
+            helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v18DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val legacyRows = migratedDb.inboxThreadSummaryDao().getAll()
+                assertEquals(1, legacyRows.size)
+                assertEquals("thread:legacy", legacyRows.single().threadKey)
+                assertNull(
+                    "Legacy v18 rows must default latestMessageIsOutbound to null",
+                    legacyRows.single().latestMessageIsOutbound,
+                )
+
+                migratedDb.inboxThreadSummaryDao().upsertAll(
+                    listOf(
+                        InboxThreadSummaryEntity(
+                            threadKey = "thread:outbound",
+                            threadId = 19L,
+                            latestMessageRowId = 601L,
+                            latestMessageIsMms = false,
+                            senderAddress = "+919820144121",
+                            snippet = "Sent from me",
+                            timestampEpochMs = 1_765_300_000_000L,
+                            latestMessageIsRead = true,
+                            subId = 1,
+                            mmsDownloadState = "NOT_APPLICABLE",
+                            unreadCount = 0,
+                            isOtp = false,
+                            hasAutoPayNotice = false,
+                            category = SmsCategory.PERSONAL.name,
+                            updatedAtEpochMs = 1_765_300_001_000L,
+                            latestMessageIsOutbound = true,
+                        ),
+                        InboxThreadSummaryEntity(
+                            threadKey = "thread:inbound",
+                            threadId = 20L,
+                            latestMessageRowId = 602L,
+                            latestMessageIsMms = true,
+                            senderAddress = "+919820144122",
+                            snippet = "Photo from friend",
+                            timestampEpochMs = 1_765_400_000_000L,
+                            latestMessageIsRead = false,
+                            subId = 1,
+                            mmsDownloadState = "DOWNLOADED",
+                            unreadCount = 1,
+                            isOtp = false,
+                            hasAutoPayNotice = false,
+                            category = SmsCategory.PERSONAL.name,
+                            updatedAtEpochMs = 1_765_400_001_000L,
+                            latestMessageIsOutbound = false,
+                        ),
+                    ),
+                )
+
+                val metadataDao = migratedDb.appMetadataDao()
+                assertTrue(metadataDao.observeByKeyPrefix("unanswered_nudge_state:%").first().isEmpty())
+                metadataDao.upsertValue("other_key", "ignored", 1_000L)
+                metadataDao.upsertValue("unanswered_nudge_state:thread:20", "DISMISSED|mms:602", 1_000L)
+                val matched = metadataDao.observeByKeyPrefix("unanswered_nudge_state:%").first()
+                assertEquals(1, matched.size)
+                assertEquals("unanswered_nudge_state:thread:20", matched.single().metadataKey)
+                assertEquals("DISMISSED|mms:602", matched.single().metadataValue)
+            } finally {
+                migratedDb.close()
+            }
+
+            val reopenedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v18DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val byKey = reopenedDb.inboxThreadSummaryDao().getAll().associateBy { it.threadKey }
+                assertNull(byKey["thread:legacy"]?.latestMessageIsOutbound)
+                assertEquals(true, byKey["thread:outbound"]?.latestMessageIsOutbound)
+                assertEquals(false, byKey["thread:inbound"]?.latestMessageIsOutbound)
+            } finally {
+                reopenedDb.close()
+                context.deleteDatabase(v18DbName)
             }
         }
 }

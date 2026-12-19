@@ -110,6 +110,8 @@ data class InboxThreadSummary(
     val customFolderName: String? = null,
     val draftPreview: String? = null,
     val hasDraft: Boolean = !draftPreview.isNullOrBlank(),
+    val latestMessageId: String? = null,
+    val isLatestMessageOutbound: Boolean? = null,
 ) {
     val isUnread: Boolean
         get() = unreadCount > 0

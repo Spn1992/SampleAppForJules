@@ -185,8 +185,11 @@ class WaveO3InboxPerfOrgContrastTest {
                 .onNodeWithTag(InboxTestTags.muteIndicator("aarav"), useUnmergedTree = true)
                 .assertIsDisplayed()
 
-            // Blocking quick shortcut is exposed and triggers navigation callback.
-            composeRule.onNodeWithTag(InboxTestTags.OPEN_BLOCKING_BUTTON).assertIsDisplayed().performClick()
+            // Blocking action is exposed in the top-bar overflow menu and triggers navigation callback.
+            composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BUTTON).assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(InboxTestTags.MORE_MENU_BLOCKED).assertIsDisplayed().performClick()
+            composeRule.waitForIdle()
             assertTrue(blockingClicked)
 
             // Custom folder chip filters threads assigned to that folder.
