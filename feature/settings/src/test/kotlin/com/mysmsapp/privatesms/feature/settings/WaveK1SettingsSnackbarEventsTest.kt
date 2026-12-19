@@ -349,6 +349,7 @@ class WaveK1SettingsSnackbarEventsTest {
                 override fun detectOemSkin(): OemSkin = OemSkin.PIXEL
             }
         return SettingsViewModel(
+            context = ApplicationProvider.getApplicationContext(),
             installSourceDetector = detector,
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,

@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -69,6 +70,21 @@ class OtpClipboardAutoClearPreferencesStore
                     seconds < 60 -> "${seconds}s"
                     seconds % 60 == 0 -> "${seconds / 60} min"
                     else -> "${seconds}s"
+                }
+
+            fun formatDelayLabel(
+                context: Context,
+                seconds: Int,
+            ): String =
+                when {
+                    seconds <= 0 -> context.getString(R.string.settings_otp_clipboard_delay_off)
+                    seconds < 60 -> context.getString(R.string.settings_otp_clipboard_delay_seconds_format, seconds)
+                    seconds % 60 == 0 ->
+                        context.getString(
+                            R.string.settings_otp_clipboard_delay_minutes_format,
+                            seconds / 60,
+                        )
+                    else -> context.getString(R.string.settings_otp_clipboard_delay_seconds_format, seconds)
                 }
         }
     }

@@ -122,6 +122,7 @@ class WaveAj1SettingsWiringTest {
                 )
             val controller =
                 SettingsDatabaseEncryptionController(
+                    context = ApplicationProvider.getApplicationContext(),
                     keyProvider = keyProvider,
                     rekeyCoordinator = rekeyCoordinator,
                     recoveryController = recoveryController,
@@ -409,6 +410,7 @@ class WaveAj1SettingsWiringTest {
                 override fun detectOemSkin(): OemSkin = OemSkin.PIXEL
             }
         return SettingsViewModel(
+            context = ApplicationProvider.getApplicationContext(),
             installSourceDetector = detector,
             smsRoleController = roleController,
             backgroundInboxSorter = sorter,

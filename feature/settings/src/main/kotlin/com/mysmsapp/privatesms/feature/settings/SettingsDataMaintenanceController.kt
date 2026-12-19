@@ -133,27 +133,31 @@ class SettingsDataMaintenanceController internal constructor(
                     results.size == 1 && results.first().equals("ok", ignoreCase = true) ->
                         DbMaintenanceResult(
                             status = DbMaintenanceStatus.PASS,
-                            message = "Encrypted database integrity check passed.",
+                            message = context.getString(R.string.settings_db_integrity_passed),
                         )
 
                     results.isEmpty() ->
                         DbMaintenanceResult(
                             status = DbMaintenanceStatus.WARNING,
-                            message = "Integrity check could not verify the database.",
+                            message = context.getString(R.string.settings_db_integrity_unverified),
                         )
 
                     else -> {
-                        val issueWord = if (results.size == 1) "issue" else "issues"
                         DbMaintenanceResult(
                             status = DbMaintenanceStatus.WARNING,
-                            message = "Integrity check reported ${results.size} $issueWord. Consider creating an encrypted backup.",
+                            message =
+                                context.resources.getQuantityString(
+                                    R.plurals.settings_db_integrity_issues_reported,
+                                    results.size,
+                                    results.size,
+                                ),
                         )
                     }
                 }
             }.getOrElse {
                 DbMaintenanceResult(
                     status = DbMaintenanceStatus.ERROR,
-                    message = "Integrity check failed to run on encrypted database.",
+                    message = context.getString(R.string.settings_db_integrity_failed),
                 )
             }
         }
@@ -169,15 +173,18 @@ class SettingsDataMaintenanceController internal constructor(
                     status = DbMaintenanceStatus.PASS,
                     message =
                         if (reclaimed > 0L) {
-                            "Database compacted. Reclaimed ${formatStorageSize(reclaimed)}."
+                            context.getString(
+                                R.string.settings_db_compact_reclaimed_format,
+                                formatStorageSize(reclaimed),
+                            )
                         } else {
-                            "Database compacted. Storage is already optimal."
+                            context.getString(R.string.settings_db_compact_optimal)
                         },
                 )
             }.getOrElse {
                 DbMaintenanceResult(
                     status = DbMaintenanceStatus.ERROR,
-                    message = "Database compaction failed.",
+                    message = context.getString(R.string.settings_db_compact_failed),
                 )
             }
         }
@@ -189,35 +196,41 @@ class SettingsDataMaintenanceController internal constructor(
             val deletedTempAttachments =
                 clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
             val totalFreed = deletedCacheBytes + deletedTempAttachments
-            "Cleared contact, image, and temporary attachment caches (${formatStorageSize(totalFreed)} freed)."
+            context.getString(
+                R.string.settings_clear_caches_result_format,
+                formatStorageSize(totalFreed),
+            )
         }
 
     override suspend fun clearSelectiveData(targets: Set<SelectiveClearTarget>): String =
         withContext(Dispatchers.IO) {
             if (targets.isEmpty()) {
-                return@withContext "No data categories selected."
+                return@withContext context.getString(R.string.settings_selective_clear_none_selected)
             }
             val clearedLabels = mutableListOf<String>()
             if (SelectiveClearTarget.CACHES in targets) {
                 contactsResolver.clearCache()
                 clearDirectoryContents(context.cacheDir)
                 clearDirectoryContents(File(context.filesDir, ATTACHMENT_TEMP_DIR))
-                clearedLabels += "caches"
+                clearedLabels += context.getString(R.string.settings_selective_clear_label_caches)
             }
             if (SelectiveClearTarget.SAVED_MOVE_RULES in targets) {
                 scopedMoveRuleDao.getAllRules().forEach { rule ->
                     scopedMoveRuleDao.deleteRuleById(rule.ruleId)
                 }
                 database.keywordSortingRuleDao().clearAll()
-                clearedLabels += "saved move rules"
+                clearedLabels += context.getString(R.string.settings_selective_clear_label_move_rules)
             }
             if (SelectiveClearTarget.CUSTOM_FOLDERS in targets) {
                 customFolderDao.getAllFolders().forEach { folder ->
                     customFolderDao.deleteFolderById(folder.folderId)
                 }
-                clearedLabels += "custom folders"
+                clearedLabels += context.getString(R.string.settings_selective_clear_label_custom_folders)
             }
-            "Cleared ${clearedLabels.joinToString(", ")}. Android system SMS/MMS messages remain intact."
+            context.getString(
+                R.string.settings_selective_clear_result_format,
+                clearedLabels.joinToString(", "),
+            )
         }
 
     override suspend fun eraseAllAppManagedData(): String =
@@ -270,7 +283,7 @@ class SettingsDataMaintenanceController internal constructor(
                     ).clear()
                 }
             }
-            "Erased all app-managed data, vault attachments, and caches. Android system SMS/MMS messages remain intact."
+            context.getString(R.string.settings_erase_all_result)
         }
 
     private fun deletePersistedSharedPreferences() {

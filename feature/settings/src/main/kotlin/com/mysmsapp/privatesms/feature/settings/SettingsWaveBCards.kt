@@ -732,7 +732,12 @@ internal fun SettingsSmartSortingCard(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${rule.sender} -> ${rule.destinationLabel}",
+                                    text =
+                                        stringResource(
+                                            R.string.settings_rule_mapping_format,
+                                            rule.sender,
+                                            rule.destinationLabel,
+                                        ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 3,
@@ -824,7 +829,11 @@ internal fun SettingsSmartSortingCard(
                             if (kwRule.isEnabled) {
                                 matchLabel
                             } else {
-                                "$matchLabel · ${stringResource(R.string.settings_keyword_rule_paused_badge)}"
+                                stringResource(
+                                    R.string.settings_selector_header_format,
+                                    matchLabel,
+                                    stringResource(R.string.settings_keyword_rule_paused_badge),
+                                )
                             }
                         Row(
                             modifier =
@@ -836,7 +845,12 @@ internal fun SettingsSmartSortingCard(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "\"${kwRule.keyword}\" -> ${kwRule.destinationLabel}",
+                                    text =
+                                        stringResource(
+                                            R.string.settings_keyword_rule_mapping_format,
+                                            kwRule.keyword,
+                                            kwRule.destinationLabel,
+                                        ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color =
                                         if (kwRule.isEnabled) {
@@ -1201,7 +1215,7 @@ private fun <T> RetentionSelectorRow(
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
-            text = "$title · $selectedLabel",
+            text = stringResource(R.string.settings_selector_header_format, title, selectedLabel),
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             color = MaterialTheme.colorScheme.onSurface,
         )

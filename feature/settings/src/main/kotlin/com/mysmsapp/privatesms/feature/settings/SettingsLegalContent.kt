@@ -17,26 +17,16 @@ object SettingsLegalContent {
             "artifacts.json",
         )
 
-    fun privacyPolicySections(): List<Pair<String, String>> =
+    fun privacyPolicySections(context: Context): List<Pair<String, String>> =
         listOf(
-            "100% Offline-First Operation" to
-                "MySMSApp works 100% offline in both the offline and standard distribution flavors. " +
-                "All message classification, smart sorting, spam filtering, OTP extraction, reminders, " +
-                "and financial passbook summaries run strictly on-device with zero analytics, zero ads, " +
-                "and zero telemetry servers.",
-            "Android System SMS Provider Notice" to
-                "MySMSApp does NOT encrypt the Android system SMS/MMS provider (TelephonyProvider). " +
-                "Standard SMS and MMS messages stored in Android's system provider remain managed by Android " +
-                "so carrier delivery and switching default SMS apps continue to work. App-managed data " +
-                "(classifications, rules, Private Vault entries, Recycle Bin copies, and Passbook records) " +
-                "is encrypted locally in SQLCipher.",
-            "Optional Cloud Backup (Standard Flavor Only)" to
-                "The offline flavor has no INTERNET permission and cannot make any network requests. " +
-                "In the standard flavor, network access is used solely if you explicitly sign in to " +
-                "Google Drive to upload or restore end-to-end encrypted (.psmsbak) backup archives.",
-            "Diagnostics & Redacted Logs" to
-                "When you copy or export diagnostics, all message bodies, OTPs, phone numbers, sender " +
-                "headers, currency amounts, and recovery keys are automatically scrubbed before export.",
+            context.getString(R.string.settings_privacy_policy_offline_title) to
+                context.getString(R.string.settings_privacy_policy_offline_body),
+            context.getString(R.string.settings_privacy_policy_provider_title) to
+                context.getString(R.string.settings_privacy_policy_provider_body),
+            context.getString(R.string.settings_privacy_policy_cloud_title) to
+                context.getString(R.string.settings_privacy_policy_cloud_body),
+            context.getString(R.string.settings_privacy_policy_diagnostics_title) to
+                context.getString(R.string.settings_privacy_policy_diagnostics_body),
         )
 
     fun loadOpenSourceLicenses(
