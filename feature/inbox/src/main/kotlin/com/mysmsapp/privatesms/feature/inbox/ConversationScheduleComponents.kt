@@ -632,6 +632,7 @@ private fun InboxScheduleExactAlarmNotice(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag(testTag),
     ) {
         Row(

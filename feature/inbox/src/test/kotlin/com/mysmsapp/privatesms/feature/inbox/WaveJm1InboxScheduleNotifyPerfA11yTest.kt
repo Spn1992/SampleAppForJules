@@ -221,7 +221,7 @@ class WaveJm1InboxScheduleNotifyPerfA11yTest {
         composeRule.onNodeWithTag("conversation_menu_notification_settings").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("chat_notif_mute_switch").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("chat_notif_mute_row").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("chat_notif_mode_PRIORITY").performClick()
         composeRule.waitForIdle()
 

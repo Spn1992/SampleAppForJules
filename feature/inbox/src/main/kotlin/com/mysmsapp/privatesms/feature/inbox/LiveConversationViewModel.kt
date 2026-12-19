@@ -219,6 +219,9 @@ class LiveConversationViewModel(
     private var rawThreadParticipantAddresses: List<String> = emptyList()
     private var allowMarkAsReadForBind: Boolean = true
     private var initialBindCompleted: Boolean = false
+    private var hasCapturedInitialUnread: Boolean = false
+    private var initialFirstUnreadMessageId: String? = null
+    private var initialUnreadMessageCount: Int = 0
     private var deepLinkHighlightedMessageId: String? = null
     private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
     private var hasUserToggledSignature: Boolean = false
@@ -473,6 +476,9 @@ class LiveConversationViewModel(
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
         lastThreadSignature = null
+        hasCapturedInitialUnread = false
+        initialFirstUnreadMessageId = null
+        initialUnreadMessageCount = 0
         deepLinkHighlightedMessageId = normalizedHighlight
         _replyDraftState.value = ConversationReplyDraftState()
 
@@ -515,6 +521,8 @@ class LiveConversationViewModel(
                 pendingScheduledMessages = emptyList(),
                 isChatMuted = false,
                 chatNotificationMode = ChatNotificationMode.DEFAULT,
+                firstUnreadMessageId = null,
+                unreadMessageCount = 0,
             )
         }
     }
@@ -1049,6 +1057,14 @@ class LiveConversationViewModel(
         )
     }
 
+    private fun captureInitialUnreadBoundaryIfNeeded(threadRecords: List<ThreadSmsRecord>) {
+        if (hasCapturedInitialUnread || threadRecords.isEmpty()) return
+        hasCapturedInitialUnread = true
+        val unreadInbound = threadRecords.filter { !it.isOutbound && !it.isRead }
+        initialFirstUnreadMessageId = unreadInbound.firstOrNull()?.stableMessageId
+        initialUnreadMessageCount = unreadInbound.size
+    }
+
     @Suppress("LongParameterList")
     private fun updateUiStateWithLoadedThread(
         threadRecords: List<ThreadSmsRecord>,
@@ -1060,6 +1076,7 @@ class LiveConversationViewModel(
         hasMoreOlder: Boolean,
         isLoadingOlder: Boolean,
     ) {
+        captureInitialUnreadBoundaryIfNeeded(threadRecords)
         _uiState.update { current ->
             val outboundMeta = buildOutboundMetaMap(threadRecords, current.availableSims)
             val mmsMeta = buildMmsMetaMap(threadRecords, current.availableSims)
@@ -1108,6 +1125,8 @@ class LiveConversationViewModel(
                 mmsStatusMessage = nextStatusMessage,
                 threadSearchMatchIds = nextSearchMatches,
                 activeThreadSearchMatchIndex = nextActiveSearchIndex,
+                firstUnreadMessageId = initialFirstUnreadMessageId,
+                unreadMessageCount = initialUnreadMessageCount,
             )
         }
     }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -146,8 +147,11 @@ internal fun ChatNotificationSettingsSheet(
                         .fillMaxWidth()
                         .heightIn(min = 56.dp)
                         .semantics { stateDescription = muteStateLabel }
-                        .clickable(role = Role.Switch, onClick = { onToggleMute(!isMuted) })
-                        .testTag("chat_notif_mute_row"),
+                        .toggleable(
+                            value = isMuted,
+                            role = Role.Switch,
+                            onValueChange = onToggleMute,
+                        ).testTag("chat_notif_mute_row"),
             ) {
                 Row(
                     modifier =
@@ -180,7 +184,7 @@ internal fun ChatNotificationSettingsSheet(
                     }
                     Switch(
                         checked = isMuted,
-                        onCheckedChange = onToggleMute,
+                        onCheckedChange = null,
                         modifier = Modifier.testTag("chat_notif_mute_switch"),
                     )
                 }
@@ -190,7 +194,10 @@ internal fun ChatNotificationSettingsSheet(
                 text = stringResource(R.string.inbox_notif_alert_style_heading),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
+                modifier =
+                    Modifier
+                        .padding(top = 4.dp)
+                        .semantics { heading() },
             )
 
             Column(

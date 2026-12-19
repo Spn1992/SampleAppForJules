@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -277,6 +278,20 @@ private fun AllMessagesListCard(
             AccountMaskValidator.redactAccountRuns(sms.body)
         }
     val isActive = isHighlighted || isSelected
+    val interactionModifier =
+        if (isSelectionMode) {
+            Modifier.toggleable(
+                value = isSelected,
+                role = Role.Checkbox,
+                onValueChange = onToggleSelection,
+            )
+        } else {
+            Modifier.clickable(
+                role = Role.Button,
+                onClickLabel = stringResource(R.string.all_messages_open_conversation_action, displayTitle),
+                onClick = onClick,
+            )
+        }
     Surface(
         shape = RoundedCornerShape(12.dp),
         color =
@@ -299,17 +314,8 @@ private fun AllMessagesListCard(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = stringResource(R.string.all_messages_open_conversation_action, displayTitle),
-                    onClick = {
-                        if (isSelectionMode) {
-                            onToggleSelection(!isSelected)
-                        } else {
-                            onClick()
-                        }
-                    },
-                ).testTag("all_messages_card_${sms.smsId}"),
+                .then(interactionModifier)
+                .testTag("all_messages_card_${sms.smsId}"),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -328,7 +334,7 @@ private fun AllMessagesListCard(
                     if (isSelectionMode) {
                         Checkbox(
                             checked = isSelected,
-                            onCheckedChange = onToggleSelection,
+                            onCheckedChange = null,
                             modifier = Modifier.testTag("all_messages_checkbox_${sms.smsId}"),
                         )
                     }

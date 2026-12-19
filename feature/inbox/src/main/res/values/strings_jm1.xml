@@ -66,4 +66,13 @@
     <string name="inbox_custom_folder_error_blank">Enter a folder name</string>
     <string name="inbox_custom_folder_error_too_long">Folder name must be 40 characters or fewer</string>
     <string name="inbox_custom_folder_error_reserved">Choose a name different from built-in folders</string>
+    <string name="inbox_jump_to_latest_cd">Jump to latest messages</string>
+    <string name="inbox_unread_divider_fallback">Unread messages</string>
+    <plurals name="inbox_unread_divider_count">
+        <item quantity="one">1 unread message</item>
+        <item quantity="other">%1$d unread messages</item>
+    </plurals>
+    <string name="inbox_multiselect_copy_cd">Copy selected messages</string>
+    <string name="inbox_multiselect_forward_cd">Forward selected messages</string>
+    <string name="inbox_menu_export_chat">Export chat</string>
 </resources>
