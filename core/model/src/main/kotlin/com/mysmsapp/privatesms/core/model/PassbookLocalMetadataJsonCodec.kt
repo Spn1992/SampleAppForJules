@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
@@ -34,6 +35,8 @@ data class PassbookTransactionAnnotationWireRecord(
     val note: String = "",
     val tags: List<String> = emptyList(),
     val updatedAtEpochMillis: Long = 0L,
+    val excludedFromSpend: Boolean = false,
+    val personalSharePaise: Long? = null,
 )
 
 /**
@@ -106,7 +109,14 @@ object PassbookLocalMetadataJsonCodec {
         val array =
             buildJsonArray {
                 annotations.forEach { item ->
-                    if (item.note.isBlank() && item.tags.isEmpty()) return@forEach
+                    val normalizedPersonalShare =
+                        if (item.excludedFromSpend) null else item.personalSharePaise?.takeIf { it > 0L }
+                    val hasContent =
+                        item.note.isNotBlank() ||
+                            item.tags.isNotEmpty() ||
+                            item.excludedFromSpend ||
+                            normalizedPersonalShare != null
+                    if (!hasContent) return@forEach
                     add(
                         buildJsonObject {
                             put("transactionId", item.transactionId)
@@ -118,6 +128,12 @@ object PassbookLocalMetadataJsonCodec {
                                 },
                             )
                             put("updatedAtEpochMillis", item.updatedAtEpochMillis)
+                            if (item.excludedFromSpend) {
+                                put("excludedFromSpend", true)
+                            }
+                            if (normalizedPersonalShare != null) {
+                                put("personalSharePaise", normalizedPersonalShare)
+                            }
                         },
                     )
                 }
@@ -265,12 +281,22 @@ object PassbookLocalMetadataJsonCodec {
         if (txnId.isEmpty()) return null
         val note = obj.optTrimmedString("note")
         val tags = decodeTagArray(obj["tags"])
-        if (note.isEmpty() && tags.isEmpty()) return null
+        val excludedFromSpend = obj.optBoolean("excludedFromSpend", fallback = false)
+        val rawPersonalShare = obj.optPositiveLongOrNull("personalSharePaise")
+        val personalSharePaise = if (excludedFromSpend) null else rawPersonalShare
+        val hasContent =
+            note.isNotEmpty() ||
+                tags.isNotEmpty() ||
+                excludedFromSpend ||
+                personalSharePaise != null
+        if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txnId,
             note = note,
             tags = tags,
             updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", 0L),
+            excludedFromSpend = excludedFromSpend,
+            personalSharePaise = personalSharePaise,
         )
     }
 
@@ -305,4 +331,23 @@ private fun JsonObject.optLong(
     return primitive.longOrNull
         ?: primitive.doubleOrNull?.takeIf { it.isFinite() }?.toLong()
         ?: fallback
+}
+
+private fun JsonObject.optPositiveLongOrNull(key: String): Long? {
+    val primitive = this[key] as? JsonPrimitive ?: return null
+    if (primitive is JsonNull) return null
+    val parsed =
+        primitive.longOrNull
+            ?: primitive.doubleOrNull?.takeIf { it.isFinite() }?.toLong()
+            ?: return null
+    return parsed.takeIf { it > 0L }
+}
+
+private fun JsonObject.optBoolean(
+    key: String,
+    fallback: Boolean,
+): Boolean {
+    val primitive = this[key] as? JsonPrimitive ?: return fallback
+    if (primitive is JsonNull) return fallback
+    return primitive.booleanOrNull ?: fallback
 }

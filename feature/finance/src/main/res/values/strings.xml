@@ -302,4 +302,42 @@
     <string name="passbook_custom_category_delete_confirm_title">Delete \"%1$s\" category?</string>
     <string name="passbook_custom_category_delete_confirm_body">Deleting \"%1$s\" will also clear its associated transaction category overrides, merchant rules, and monthly budgets.</string>
     <string name="passbook_custom_category_delete_confirm_action">Delete</string>
+
+    <!-- Passbook income and cashflow summary & trend -->
+    <string name="passbook_cashflow_income_label">Income</string>
+    <string name="passbook_cashflow_spend_label">Spend</string>
+    <string name="passbook_cashflow_net_label">Net cashflow</string>
+    <string name="passbook_cashflow_hero_cd">Cashflow summary: Income %1$s, Spend %2$s, Net cashflow %3$s</string>
+    <string name="passbook_cashflow_net_positive_cd">plus %1$s</string>
+    <string name="passbook_cashflow_net_negative_cd">minus %1$s</string>
+    <string name="passbook_insights_cashflow_title">Cashflow trend</string>
+    <string name="passbook_insights_cashflow_empty">No income or spend data yet for this period.</string>
+    <string name="passbook_insights_cashflow_in_short">In %1$s</string>
+    <string name="passbook_insights_cashflow_out_short">Out %1$s</string>
+    <string name="passbook_insights_cashflow_row_cd">%1$s: Income %2$s, Spend %3$s, Net cashflow %4$s</string>
+
+    <!-- Spend exclusion and split expense controls -->
+    <string name="passbook_detail_exclude_from_spend_label">Exclude from spend</string>
+    <string name="passbook_detail_exclude_from_spend_desc">Keep in history without counting toward totals or budgets</string>
+    <string name="passbook_detail_personal_share_label">Your share (₹)</string>
+    <string name="passbook_detail_personal_share_placeholder">Full amount (%1$s)</string>
+    <string name="passbook_detail_personal_share_error_invalid">Enter a valid amount greater than ₹0.</string>
+    <string name="passbook_detail_personal_share_error_exceeds">Your share cannot exceed %1$s.</string>
+    <string name="passbook_badge_excluded_from_spend">Excluded</string>
+    <string name="passbook_badge_split_share">Your share %1$s</string>
+
+    <!-- Credit card bill due summary on card tiles -->
+    <string name="passbook_card_bill_total_due">Total due: %1$s</string>
+    <string name="passbook_card_bill_min_due">Min due: %1$s</string>
+    <string name="passbook_card_bill_due_today">Due today</string>
+    <plurals name="passbook_card_bill_due_in_days">
+        <item quantity="one">Due in %1$d day</item>
+        <item quantity="other">Due in %1$d days</item>
+    </plurals>
+    <plurals name="passbook_card_bill_overdue_days">
+        <item quantity="one">Overdue by %1$d day</item>
+        <item quantity="other">Overdue by %1$d days</item>
+    </plurals>
+    <string name="passbook_card_bill_view_action">View bill</string>
+    <string name="passbook_card_bill_view_cd">View bill reminder for %1$s</string>
 </resources>

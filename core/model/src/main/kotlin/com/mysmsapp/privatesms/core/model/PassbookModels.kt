@@ -114,6 +114,27 @@ data class FinancialTransaction(
 
     val countsTowardMonthlySpend: Boolean
         get() = state.countsTowardNetSpend && direction == TransactionDirection.DEBIT
+
+    /**
+     * True for settled credit inflows (salary, transfers received, interest, dividends)
+     * excluding internal transfers, mandates, and merchant refund/reversal credits.
+     */
+    val countsTowardMonthlyIncome: Boolean
+        get() =
+            state.countsTowardNetSpend &&
+                direction == TransactionDirection.CREDIT &&
+                amountPaise > 0L &&
+                !isRefundOrReversalCredit()
+
+    private fun isRefundOrReversalCredit(): Boolean {
+        val haystack = "$merchantRaw $merchantDisplayName $merchantNormalized"
+        return REFUND_OR_REVERSAL_REGEX.containsMatchIn(haystack)
+    }
+
+    companion object {
+        private val REFUND_OR_REVERSAL_REGEX =
+            Regex("refund|reversal|reversed|chargeback|\\brev\\b", RegexOption.IGNORE_CASE)
+    }
 }
 
 data class UserTransactionOverride(
@@ -171,4 +192,7 @@ data class MonthlyPassbookSummary(
     val allTransactions: List<FinancialTransaction>,
     val syncedReminders: List<SmartReminderItem>,
     val spendChartBuckets: List<SpendBreakdownBucket>,
+    val totalIncomePaise: Long = 0L,
+    val settledIncomeCount: Int = 0,
+    val netCashflowPaise: Long = totalIncomePaise - netSpendPaise,
 )
