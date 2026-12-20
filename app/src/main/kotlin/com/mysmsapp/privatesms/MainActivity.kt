@@ -118,11 +118,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -134,10 +132,7 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.navigation.NavController
@@ -206,7 +201,6 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
-import com.mysmsapp.privatesms.core.security.awaitAutoLockDeadline
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
@@ -227,7 +221,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordina
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
-import com.mysmsapp.privatesms.feature.applock.AppLockGateOverlay
 import com.mysmsapp.privatesms.feature.applock.AppLockRoute
 import com.mysmsapp.privatesms.feature.applock.ApplockDestination
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsRoute
@@ -654,15 +647,8 @@ class MainActivity : FragmentActivity() {
                 val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
                 val notificationDestination by pendingNotificationDestination.collectAsStateWithLifecycle()
                 val authSessionManager = remember { vaultAuthSessionManager.get() }
-                val isAuthStateHydrated by authSessionManager.isAuthStateHydrated.collectAsStateWithLifecycle()
-                val isAppLockEnabled by authSessionManager.isAppLockEnabled.collectAsStateWithLifecycle()
-                val hasPinStorageReadError by authSessionManager.hasPinStorageReadError.collectAsStateWithLifecycle()
-                val isAppUnlocked by authSessionManager.isAppUnlocked.collectAsStateWithLifecycle()
                 val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
-                val vaultInactivityTimeoutMillis by authSessionManager.inactivityTimeoutMillis.collectAsStateWithLifecycle()
-                val isAppLockRequired = isAppLockEnabled || hasPinStorageReadError
                 val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
-                val wholeAppFlagSecureEnabled by securityPreferencesStore.wholeAppFlagSecureEnabled.collectAsStateWithLifecycle()
                 val otpClipboardAutoClearSeconds by securityPreferencesStore.otpClipboardAutoClearSeconds.collectAsStateWithLifecycle()
                 val databaseRecoveryState by databaseRecoveryController.recoveryState.collectAsStateWithLifecycle()
                 var dismissedKeyRecoveryForSession by rememberSaveable { mutableStateOf(false) }
@@ -677,22 +663,6 @@ class MainActivity : FragmentActivity() {
                     }
                 var isDeviceIntegrityWarningDismissed by rememberSaveable { mutableStateOf(false) }
                 var isRootWarningDismissalHydrated by remember { mutableStateOf(false) }
-                val activityLifecycleOwner = LocalLifecycleOwner.current
-
-                // Check whole-app, Vault, and Finance inactivity timeouts on ON_RESUME.
-                DisposableEffect(activityLifecycleOwner, authSessionManager) {
-                    val observer =
-                        LifecycleEventObserver { _, event ->
-                            if (event == Lifecycle.Event.ON_RESUME) {
-                                authSessionManager.checkAutoLockOnTimeout()
-                                financeAuthSessionManager.get().checkAutoLockOnTimeout()
-                            }
-                        }
-                    activityLifecycleOwner.lifecycle.addObserver(observer)
-                    onDispose {
-                        activityLifecycleOwner.lifecycle.removeObserver(observer)
-                    }
-                }
 
                 // Clear app-layer caches, preferences, and unlocked session state when "Erase all app data" runs.
                 DisposableEffect(securityPreferencesStore, otpExpiryStore, authSessionManager) {
@@ -713,377 +683,359 @@ class MainActivity : FragmentActivity() {
                     }
                 }
 
-                // Foreground inactivity deadline timer hoisted above NavHost while app lock or Vault is unlocked.
-                LaunchedEffect(
-                    isAppLockRequired,
-                    isAppUnlocked,
-                    isVaultUnlocked,
-                    vaultInactivityTimeoutMillis,
-                    authSessionManager,
-                ) {
-                    if (!((isAppLockRequired && isAppUnlocked) || isVaultUnlocked)) return@LaunchedEffect
-                    awaitAutoLockDeadline(
-                        nextDelayMillis = authSessionManager::nextAutoLockDelayMillis,
-                        checkAutoLockOnTimeout = authSessionManager::checkAutoLockOnTimeout,
-                    )
-                }
-
-                // Keep FLAG_SECURE active during hydration, whenever whole-app lock is enabled, on PIN storage
-                // read error, or when optional whole-app screen capture protection is enabled. Uses separate
-                // reference-counted FlagSecureScreenEffect tokens so toggling whole-app protection off never
-                // clears FLAG_SECURE on screens that require it.
-                FlagSecureScreenEffect(enabled = !isAuthStateHydrated || isAppLockRequired)
-                FlagSecureScreenEffect(enabled = wholeAppFlagSecureEnabled)
-
-                // Reconcile explicit SQLCipher-persisted security settings into AppSecurityPreferencesStore
-                // once cold-start onboarding/auth hydration completes so Settings and MainActivity stay unified.
-                // SettingsRoute updates AppSecurityPreferencesStore directly on user changes, so a single
-                // sequential one-shot read avoids concurrent DB initialization and extra Room Flow observers
-                // during cold start.
-                LaunchedEffect(onboardingState, isAuthStateHydrated, securityPreferencesStore) {
-                    if (onboardingState == OnboardingCompletionState.Completed && isAuthStateHydrated) {
-                        withContext(Dispatchers.IO) {
-                            runCatching {
-                                wholeAppFlagSecurePreferencesStore
-                                    .get()
-                                    .getExplicitWholeAppFlagSecureEnabled()
-                                    ?.let(securityPreferencesStore::setWholeAppFlagSecureEnabled)
-                            }
-                            runCatchingNonCancellation {
-                                otpClipboardAutoClearPreferencesStore
-                                    .get()
-                                    .getExplicitDelaySeconds()
-                                    ?.let(securityPreferencesStore::setOtpClipboardAutoClearSeconds)
-                            }
-                        }
-                    }
-                }
-
-                // Hydrate and observe persisted root/tamper warning dismissal from WholeAppFlagSecurePreferencesStore
-                // once onboarding and auth hydration complete so Inbox and Settings stay in sync across cold restarts.
-                LaunchedEffect(onboardingState, isAuthStateHydrated) {
-                    if (onboardingState == OnboardingCompletionState.Completed && isAuthStateHydrated) {
-                        val dismissedFlow =
-                            withContext(Dispatchers.IO) {
-                                runCatchingNonCancellation {
-                                    wholeAppFlagSecurePreferencesStore.get().observeRootWarningDismissed()
-                                }.getOrNull()
-                            }
-                        if (dismissedFlow != null) {
-                            dismissedFlow.collect { dismissed ->
-                                if (dismissed) {
-                                    isDeviceIntegrityWarningDismissed = true
-                                }
-                                isRootWarningDismissalHydrated = true
-                            }
-                        } else {
-                            isRootWarningDismissalHydrated = true
-                        }
-                    }
-                }
-
                 // Surface explicit user-confirmed SQLCipher key-unwrap recovery before normal workspace UI.
                 val shouldShowDatabaseRecovery =
                     databaseRecoveryState is DatabaseKeyRecoveryState.ResetCompleted ||
                         (databaseRecoveryState is DatabaseKeyRecoveryState.KeyUnwrapFailed && !dismissedKeyRecoveryForSession)
-                if (shouldShowDatabaseRecovery) {
-                    DatabaseRecoveryOverlay(
-                        recoveryState = databaseRecoveryState,
-                        onConfirmReset = { databaseRecoveryController.resetCorruptedAppDatabase() },
-                        onContinueTemporarySession = { dismissedKeyRecoveryForSession = true },
-                        onRestartApp = {
-                            restartApplicationProcess(this@MainActivity)
-                        },
-                    )
-                } else if (onboardingState == OnboardingCompletionState.Loading || !isAuthStateHydrated) {
-                    AccessibleStatePlaceholder(
-                        kind = AccessibleStatePlaceholderKind.Loading,
-                        message = stringResource(R.string.app_loading_state_message),
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .testTag(InboxTestTags.LOADING_GATE),
-                    )
-                } else {
-                    val navController = rememberNavController()
-                    val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
-                    val preLockScope = rememberCoroutineScope()
-                    val inboxSnackbarHostState = remember { SnackbarHostState() }
-                    var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
-                    var roleRefreshGeneration by remember { mutableIntStateOf(0) }
-                    val defaultSmsRoleLauncher =
-                        androidx.activity.compose.rememberLauncherForActivityResult(
-                            contract = ActivityResultContracts.StartActivityForResult(),
-                        ) {
-                            val previouslyHeld = isRoleHeld
-                            val currentlyHeld = smsRoleController.isSmsRoleHeld()
-                            isRoleHeld = currentlyHeld
-                            roleRefreshGeneration += 1
-                            backgroundInboxSorter.syncAuthorizationState()
-                            if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
-                                backgroundInboxSorter.refreshInboxIfAuthorized()
-                                if (!previouslyHeld) {
-                                    preLockScope.launch(Dispatchers.IO) {
-                                        resumeSyncCoordinator.reconcileOnResumeIfNeeded(
-                                            roleRestored = true,
-                                            readFingerprint = {
-                                                readTelephonyProviderFingerprint(this@MainActivity.contentResolver)
-                                            },
-                                            reconcileFull = {
-                                                telephonySyncReconciler.get().reconcileWithProvider()
-                                            },
-                                        )
-                                    }
+
+                AppLockSecurityGateHost(
+                    authSessionManager = authSessionManager,
+                    securityPreferencesStore = securityPreferencesStore,
+                    biometricAuthenticator = vaultBiometricAuthenticator,
+                    appName = bootstrapMetadata.appName,
+                    presentation = AppLockGatePresentation.OVERLAY,
+                    extraTimerActive = isVaultUnlocked,
+                    onResumeTimeoutCheck = { financeAuthSessionManager.get().checkAutoLockOnTimeout() },
+                    bypassGate = shouldShowDatabaseRecovery,
+                    isAdditionalLoadingActive = onboardingState == OnboardingCompletionState.Loading,
+                    loadingContent = {
+                        AccessibleStatePlaceholder(
+                            kind = AccessibleStatePlaceholderKind.Loading,
+                            message = stringResource(R.string.app_loading_state_message),
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .testTag(InboxTestTags.LOADING_GATE),
+                        )
+                    },
+                ) { securityState ->
+                    val isAuthStateHydrated = securityState.isAuthStateHydrated
+                    val isAppLockRequired = securityState.isAppLockRequired
+                    val isAppLocked = securityState.isAppLocked
+
+                    // Reconcile explicit SQLCipher-persisted security settings into AppSecurityPreferencesStore
+                    // once cold-start onboarding/auth hydration completes so Settings and MainActivity stay unified.
+                    // SettingsRoute updates AppSecurityPreferencesStore directly on user changes, so a single
+                    // sequential one-shot read avoids concurrent DB initialization and extra Room Flow observers
+                    // during cold start.
+                    LaunchedEffect(onboardingState, isAuthStateHydrated, securityPreferencesStore) {
+                        if (onboardingState == OnboardingCompletionState.Completed && isAuthStateHydrated) {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    wholeAppFlagSecurePreferencesStore
+                                        .get()
+                                        .getExplicitWholeAppFlagSecureEnabled()
+                                        ?.let(securityPreferencesStore::setWholeAppFlagSecureEnabled)
+                                }
+                                runCatchingNonCancellation {
+                                    otpClipboardAutoClearPreferencesStore
+                                        .get()
+                                        .getExplicitDelaySeconds()
+                                        ?.let(securityPreferencesStore::setOtpClipboardAutoClearSeconds)
                                 }
                             }
                         }
+                    }
 
-                    fun requestDefaultSmsRoleInline() {
-                        launchInlineDefaultSmsRolePicker(
-                            smsRoleController = smsRoleController,
-                            roleLauncher = defaultSmsRoleLauncher,
-                            createFallbackPickerIntent = {
-                                defaultSmsRoleController.get().createSwitchDefaultSmsAppSettingsIntent()
-                            },
-                            onFallbackOpenSettings = {
-                                navController.navigate(AppRoutes.SETTINGS) {
-                                    launchSingleTop = true
+                    // Hydrate and observe persisted root/tamper warning dismissal from WholeAppFlagSecurePreferencesStore
+                    // once onboarding and auth hydration complete so Inbox and Settings stay in sync across cold restarts.
+                    LaunchedEffect(onboardingState, isAuthStateHydrated) {
+                        if (onboardingState == OnboardingCompletionState.Completed && isAuthStateHydrated) {
+                            val dismissedFlow =
+                                withContext(Dispatchers.IO) {
+                                    runCatchingNonCancellation {
+                                        wholeAppFlagSecurePreferencesStore.get().observeRootWarningDismissed()
+                                    }.getOrNull()
                                 }
+                            if (dismissedFlow != null) {
+                                dismissedFlow.collect { dismissed ->
+                                    if (dismissed) {
+                                        isDeviceIntegrityWarningDismissed = true
+                                    }
+                                    isRootWarningDismissalHydrated = true
+                                }
+                            } else {
+                                isRootWarningDismissalHydrated = true
+                            }
+                        }
+                    }
+
+                    if (shouldShowDatabaseRecovery) {
+                        DatabaseRecoveryOverlay(
+                            recoveryState = databaseRecoveryState,
+                            onConfirmReset = { databaseRecoveryController.resetCorruptedAppDatabase() },
+                            onContinueTemporarySession = { dismissedKeyRecoveryForSession = true },
+                            onRestartApp = {
+                                restartApplicationProcess(this@MainActivity)
                             },
                         )
-                    }
-                    var highlightedSmsId by remember { mutableStateOf<String?>(null) }
-                    var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
-                    var preLockPinError by remember { mutableStateOf<String?>(null) }
-                    var isConfiguringPreLockPin by remember { mutableStateOf(false) }
-                    var activeSection by rememberSaveable { mutableStateOf(PrimarySectionTab.MESSAGES) }
-                    var launchedBackupFromOnboarding by rememberSaveable { mutableStateOf(false) }
-                    var completedBackupRestoreDuringOnboarding by rememberSaveable { mutableStateOf(false) }
-                    val launchRemindersFinanceUnlock =
-                        rememberFinanceUnlockLauncher(
-                            activity = this@MainActivity,
-                            financeAuthSessionManager = financeAuthSessionManager.get(),
-                            vaultBiometricAuthenticator = vaultBiometricAuthenticator,
-                        )
-                    val isAppLocked = isAppLockRequired && !isAppUnlocked
-
-                    fun selectHubSection(nextSection: PrimarySectionTab) {
-                        val leavingFinance =
-                            activeSection == PrimarySectionTab.FINANCE && nextSection != PrimarySectionTab.FINANCE
-                        val leavingRemindersToNonFinance =
-                            activeSection == PrimarySectionTab.REMINDERS &&
-                                nextSection != PrimarySectionTab.REMINDERS &&
-                                nextSection != PrimarySectionTab.FINANCE
-                        if (leavingFinance || leavingRemindersToNonFinance) {
-                            financeAuthSessionManager.get().lockSession()
-                        }
-                        activeSection = nextSection
-                    }
-
-                    fun navigateToHub(section: PrimarySectionTab) {
-                        selectHubSection(section)
-                        navController.navigateToInboxHub()
-                    }
-
-                    fun showTrashUndoSnackbar(movedIds: List<Long>) {
-                        preLockScope.launch {
-                            inboxSnackbarHostState.currentSnackbarData?.dismiss()
-                            val result =
-                                inboxSnackbarHostState.showSnackbar(
-                                    message = getString(R.string.inbox_feedback_moved_to_recycle_bin),
-                                    actionLabel = if (movedIds.isNotEmpty()) getString(R.string.action_undo) else null,
-                                    duration = SnackbarDuration.Long,
-                                )
-                            if (result == SnackbarResult.ActionPerformed && movedIds.isNotEmpty()) {
-                                val restored =
-                                    withContext(Dispatchers.IO) {
-                                        val restoreResult =
-                                            runCatching {
-                                                vaultTrashStateMachine.get().restoreFromTrash(movedIds)
-                                            }
-                                        backgroundInboxSorter.refreshInboxIfAuthorized()
-                                        restoreResult.isSuccess
+                    } else {
+                        val navController = rememberNavController()
+                        val capabilities = IntelligenceCapabilityFlags.ReleaseDefault
+                        val preLockScope = rememberCoroutineScope()
+                        val inboxSnackbarHostState = remember { SnackbarHostState() }
+                        var isRoleHeld by remember { mutableStateOf(smsRoleController.isSmsRoleHeld()) }
+                        var roleRefreshGeneration by remember { mutableIntStateOf(0) }
+                        val defaultSmsRoleLauncher =
+                            androidx.activity.compose.rememberLauncherForActivityResult(
+                                contract = ActivityResultContracts.StartActivityForResult(),
+                            ) {
+                                val previouslyHeld = isRoleHeld
+                                val currentlyHeld = smsRoleController.isSmsRoleHeld()
+                                isRoleHeld = currentlyHeld
+                                roleRefreshGeneration += 1
+                                backgroundInboxSorter.syncAuthorizationState()
+                                if (onboardingState == OnboardingCompletionState.Completed && currentlyHeld) {
+                                    backgroundInboxSorter.refreshInboxIfAuthorized()
+                                    if (!previouslyHeld) {
+                                        preLockScope.launch(Dispatchers.IO) {
+                                            resumeSyncCoordinator.reconcileOnResumeIfNeeded(
+                                                roleRestored = true,
+                                                readFingerprint = {
+                                                    readTelephonyProviderFingerprint(this@MainActivity.contentResolver)
+                                                },
+                                                reconcileFull = {
+                                                    telephonySyncReconciler.get().reconcileWithProvider()
+                                                },
+                                            )
+                                        }
                                     }
-                                if (!restored) {
-                                    val retryResult =
-                                        inboxSnackbarHostState.showSnackbar(
-                                            message = getString(R.string.inbox_feedback_restore_failed),
-                                            actionLabel = getString(R.string.action_retry),
-                                            duration = SnackbarDuration.Long,
-                                        )
-                                    if (retryResult == SnackbarResult.ActionPerformed) {
+                                }
+                            }
+
+                        fun requestDefaultSmsRoleInline() {
+                            launchInlineDefaultSmsRolePicker(
+                                smsRoleController = smsRoleController,
+                                roleLauncher = defaultSmsRoleLauncher,
+                                createFallbackPickerIntent = {
+                                    defaultSmsRoleController.get().createSwitchDefaultSmsAppSettingsIntent()
+                                },
+                                onFallbackOpenSettings = {
+                                    navController.navigate(AppRoutes.SETTINGS) {
+                                        launchSingleTop = true
+                                    }
+                                },
+                            )
+                        }
+                        var highlightedSmsId by remember { mutableStateOf<String?>(null) }
+                        var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
+                        var preLockPinError by remember { mutableStateOf<String?>(null) }
+                        var isConfiguringPreLockPin by remember { mutableStateOf(false) }
+                        var activeSection by rememberSaveable { mutableStateOf(PrimarySectionTab.MESSAGES) }
+                        var launchedBackupFromOnboarding by rememberSaveable { mutableStateOf(false) }
+                        var completedBackupRestoreDuringOnboarding by rememberSaveable { mutableStateOf(false) }
+                        val launchRemindersFinanceUnlock =
+                            rememberFinanceUnlockLauncher(
+                                activity = this@MainActivity,
+                                financeAuthSessionManager = financeAuthSessionManager.get(),
+                                vaultBiometricAuthenticator = vaultBiometricAuthenticator,
+                            )
+
+                        fun selectHubSection(nextSection: PrimarySectionTab) {
+                            val leavingFinance =
+                                activeSection == PrimarySectionTab.FINANCE && nextSection != PrimarySectionTab.FINANCE
+                            val leavingRemindersToNonFinance =
+                                activeSection == PrimarySectionTab.REMINDERS &&
+                                    nextSection != PrimarySectionTab.REMINDERS &&
+                                    nextSection != PrimarySectionTab.FINANCE
+                            if (leavingFinance || leavingRemindersToNonFinance) {
+                                financeAuthSessionManager.get().lockSession()
+                            }
+                            activeSection = nextSection
+                        }
+
+                        fun navigateToHub(section: PrimarySectionTab) {
+                            selectHubSection(section)
+                            navController.navigateToInboxHub()
+                        }
+
+                        fun showTrashUndoSnackbar(movedIds: List<Long>) {
+                            preLockScope.launch {
+                                inboxSnackbarHostState.currentSnackbarData?.dismiss()
+                                val result =
+                                    inboxSnackbarHostState.showSnackbar(
+                                        message = getString(R.string.inbox_feedback_moved_to_recycle_bin),
+                                        actionLabel = if (movedIds.isNotEmpty()) getString(R.string.action_undo) else null,
+                                        duration = SnackbarDuration.Long,
+                                    )
+                                if (result == SnackbarResult.ActionPerformed && movedIds.isNotEmpty()) {
+                                    val restored =
                                         withContext(Dispatchers.IO) {
-                                            runCatching {
-                                                vaultTrashStateMachine.get().restoreFromTrash(movedIds)
-                                            }
+                                            val restoreResult =
+                                                runCatching {
+                                                    vaultTrashStateMachine.get().restoreFromTrash(movedIds)
+                                                }
                                             backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            restoreResult.isSuccess
+                                        }
+                                    if (!restored) {
+                                        val retryResult =
+                                            inboxSnackbarHostState.showSnackbar(
+                                                message = getString(R.string.inbox_feedback_restore_failed),
+                                                actionLabel = getString(R.string.action_retry),
+                                                duration = SnackbarDuration.Long,
+                                            )
+                                        if (retryResult == SnackbarResult.ActionPerformed) {
+                                            withContext(Dispatchers.IO) {
+                                                runCatching {
+                                                    vaultTrashStateMachine.get().restoreFromTrash(movedIds)
+                                                }
+                                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    val startDestination =
-                        remember {
-                            if (onboardingState == OnboardingCompletionState.Completed) {
-                                AppRoutes.INBOX
-                            } else {
-                                AppRoutes.ONBOARDING
-                            }
-                        }
-
-                    LaunchedEffect(composeDraft, onboardingState, isAppLocked) {
-                        if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
-                            return@LaunchedEffect
-                        }
-                        val draft = composeDraft ?: return@LaunchedEffect
-                        pendingComposeDraft.value = null
-                        clearComposeExtras(intent)
-                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                            navController.navigate(AppRoutes.INBOX) {
-                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
-                            }
-                        }
-                        navController.navigate(
-                            AppRoutes.composeRouteWithAttachments(
-                                recipients = draft.recipients,
-                                body = draft.body,
-                                attachmentUris = draft.attachmentUris,
-                            ),
-                        ) {
-                            launchSingleTop = true
-                        }
-                    }
-
-                    LaunchedEffect(conversationDeepLink, onboardingState, isAppLocked) {
-                        if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
-                            return@LaunchedEffect
-                        }
-                        val target = conversationDeepLink ?: return@LaunchedEffect
-                        pendingConversationDeepLink.value = null
-                        clearConversationDeepLinkExtras(intent)
-                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                            navController.navigate(AppRoutes.INBOX) {
-                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
-                            }
-                        }
-                        navController.navigate(
-                            AppRoutes.conversationRoute(
-                                senderAddress = target.senderAddress,
-                                threadId = target.threadId,
-                            ),
-                        ) {
-                            launchSingleTop = true
-                        }
-                    }
-
-                    LaunchedEffect(notificationDestination, onboardingState, isAppLocked) {
-                        if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
-                            return@LaunchedEffect
-                        }
-                        val destination = notificationDestination ?: return@LaunchedEffect
-                        pendingNotificationDestination.value = null
-                        clearNotificationDestinationExtras(intent)
-                        if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
-                            navController.navigate(AppRoutes.INBOX) {
-                                popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
-                            }
-                        }
-                        when (destination) {
-                            NotificationActionContract.DESTINATION_REMINDERS -> {
-                                navigateToHub(PrimarySectionTab.REMINDERS)
-                            }
-                            NotificationActionContract.DESTINATION_SCHEDULER -> {
-                                navController.navigate(AppRoutes.SCHEDULER) {
-                                    launchSingleTop = true
+                        val startDestination =
+                            remember {
+                                if (onboardingState == OnboardingCompletionState.Completed) {
+                                    AppRoutes.INBOX
+                                } else {
+                                    AppRoutes.ONBOARDING
                                 }
                             }
-                        }
-                    }
 
-                    var lastReadContactsPerm by remember {
-                        mutableStateOf(contactsResolver.hasReadContactsPermission())
-                    }
-                    var lastContactsCacheGen by remember {
-                        mutableStateOf((contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: 0L)
-                    }
-                    LifecycleResumeEffect(contactsResolver, onboardingState) {
-                        val currentPerm = contactsResolver.hasReadContactsPermission()
-                        val currentGen = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: 0L
-                        val permChanged = currentPerm != lastReadContactsPerm
-                        val cacheChanged = currentGen != lastContactsCacheGen
-                        if (permChanged || cacheChanged) {
-                            lastReadContactsPerm = currentPerm
-                            lastContactsCacheGen = currentGen
-                            if (permChanged) {
-                                contactsResolver.clearCache()
+                        LaunchedEffect(composeDraft, onboardingState, isAppLocked) {
+                            if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                                return@LaunchedEffect
                             }
-                            InboxAvatarBitmapCache.clear()
-                            if (onboardingState == OnboardingCompletionState.Completed) {
-                                preLockScope.launch(Dispatchers.IO) {
-                                    backgroundInboxSorter.refreshInboxIfAuthorized()
-                                    runCatching {
-                                        telephonySyncReconciler
-                                            .get()
-                                            .refreshContactDisplayTitlesIfNeeded(force = permChanged)
+                            val draft = composeDraft ?: return@LaunchedEffect
+                            pendingComposeDraft.value = null
+                            clearComposeExtras(intent)
+                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                navController.navigate(AppRoutes.INBOX) {
+                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                }
+                            }
+                            navController.navigate(
+                                AppRoutes.composeRouteWithAttachments(
+                                    recipients = draft.recipients,
+                                    body = draft.body,
+                                    attachmentUris = draft.attachmentUris,
+                                ),
+                            ) {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        LaunchedEffect(conversationDeepLink, onboardingState, isAppLocked) {
+                            if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                                return@LaunchedEffect
+                            }
+                            val target = conversationDeepLink ?: return@LaunchedEffect
+                            pendingConversationDeepLink.value = null
+                            clearConversationDeepLinkExtras(intent)
+                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                navController.navigate(AppRoutes.INBOX) {
+                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                }
+                            }
+                            navController.navigate(
+                                AppRoutes.conversationRoute(
+                                    senderAddress = target.senderAddress,
+                                    threadId = target.threadId,
+                                ),
+                            ) {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        LaunchedEffect(notificationDestination, onboardingState, isAppLocked) {
+                            if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                                return@LaunchedEffect
+                            }
+                            val destination = notificationDestination ?: return@LaunchedEffect
+                            pendingNotificationDestination.value = null
+                            clearNotificationDestinationExtras(intent)
+                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                navController.navigate(AppRoutes.INBOX) {
+                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                }
+                            }
+                            when (destination) {
+                                NotificationActionContract.DESTINATION_REMINDERS -> {
+                                    navigateToHub(PrimarySectionTab.REMINDERS)
+                                }
+                                NotificationActionContract.DESTINATION_SCHEDULER -> {
+                                    navController.navigate(AppRoutes.SCHEDULER) {
+                                        launchSingleTop = true
                                     }
                                 }
                             }
                         }
-                        onPauseOrDispose { }
-                    }
 
-                    var availableSims by remember { mutableStateOf<List<ActiveSimSlot>>(emptyList()) }
-                    var selectedSimSubscriptionId by rememberSaveable { mutableStateOf<Int?>(null) }
-                    LifecycleResumeEffect(activeSimProvider) {
-                        preLockScope.launch(Dispatchers.IO) {
-                            val sims =
-                                runCatchingNonCancellation {
-                                    activeSimProvider.get().getActiveSims()
-                                }.getOrDefault(emptyList())
-                            withContext(Dispatchers.Main) {
-                                availableSims = sims
-                                if (selectedSimSubscriptionId != null &&
-                                    sims.none { it.subscriptionId == selectedSimSubscriptionId }
-                                ) {
-                                    selectedSimSubscriptionId = null
+                        var lastReadContactsPerm by remember {
+                            mutableStateOf(contactsResolver.hasReadContactsPermission())
+                        }
+                        var lastContactsCacheGen by remember {
+                            mutableStateOf((contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: 0L)
+                        }
+                        LifecycleResumeEffect(contactsResolver, onboardingState) {
+                            val currentPerm = contactsResolver.hasReadContactsPermission()
+                            val currentGen = (contactsResolver as? AndroidContactsResolver)?.cacheGeneration ?: 0L
+                            val permChanged = currentPerm != lastReadContactsPerm
+                            val cacheChanged = currentGen != lastContactsCacheGen
+                            if (permChanged || cacheChanged) {
+                                lastReadContactsPerm = currentPerm
+                                lastContactsCacheGen = currentGen
+                                if (permChanged) {
+                                    contactsResolver.clearCache()
+                                }
+                                InboxAvatarBitmapCache.clear()
+                                if (onboardingState == OnboardingCompletionState.Completed) {
+                                    preLockScope.launch(Dispatchers.IO) {
+                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                        runCatching {
+                                            telephonySyncReconciler
+                                                .get()
+                                                .refreshContactDisplayTitlesIfNeeded(force = permChanged)
+                                        }
+                                    }
                                 }
                             }
+                            onPauseOrDispose { }
                         }
-                        onPauseOrDispose { }
-                    }
 
-                    LifecycleResumeEffect(directBootScheduleCoordinator) {
-                        val nowMs = System.currentTimeMillis()
-                        val previousMs = lastScheduleReconcileEpochMs.get()
-                        val shouldReconcileSchedule =
-                            previousMs == 0L || nowMs - previousMs >= RESUME_RECONCILE_MIN_INTERVAL_MS
-                        if (shouldReconcileSchedule && lastScheduleReconcileEpochMs.compareAndSet(previousMs, nowMs)) {
+                        var availableSims by remember { mutableStateOf<List<ActiveSimSlot>>(emptyList()) }
+                        var selectedSimSubscriptionId by rememberSaveable { mutableStateOf<Int?>(null) }
+                        LifecycleResumeEffect(activeSimProvider) {
                             preLockScope.launch(Dispatchers.IO) {
-                                runCatching {
-                                    directBootScheduleCoordinator.reconcileAll(
-                                        ReconcileReason.FOREGROUND_RESUME,
-                                    )
+                                val sims =
+                                    runCatchingNonCancellation {
+                                        activeSimProvider.get().getActiveSims()
+                                    }.getOrDefault(emptyList())
+                                withContext(Dispatchers.Main) {
+                                    availableSims = sims
+                                    if (selectedSimSubscriptionId != null &&
+                                        sims.none { it.subscriptionId == selectedSimSubscriptionId }
+                                    ) {
+                                        selectedSimSubscriptionId = null
+                                    }
                                 }
                             }
+                            onPauseOrDispose { }
                         }
-                        onPauseOrDispose { }
-                    }
 
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .fillMaxSize()
-                                    .then(
-                                        if (isAppLocked) {
-                                            Modifier.clearAndSetSemantics { hideFromAccessibility() }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
-                        ) {
+                        LifecycleResumeEffect(directBootScheduleCoordinator) {
+                            val nowMs = System.currentTimeMillis()
+                            val previousMs = lastScheduleReconcileEpochMs.get()
+                            val shouldReconcileSchedule =
+                                previousMs == 0L || nowMs - previousMs >= RESUME_RECONCILE_MIN_INTERVAL_MS
+                            if (shouldReconcileSchedule && lastScheduleReconcileEpochMs.compareAndSet(previousMs, nowMs)) {
+                                preLockScope.launch(Dispatchers.IO) {
+                                    runCatching {
+                                        directBootScheduleCoordinator.reconcileAll(
+                                            ReconcileReason.FOREGROUND_RESUME,
+                                        )
+                                    }
+                                }
+                            }
+                            onPauseOrDispose { }
+                        }
+
+                        Box(modifier = Modifier.fillMaxSize()) {
                             NavHost(
                                 navController = navController,
                                 startDestination = startDestination,
@@ -1748,25 +1700,29 @@ class MainActivity : FragmentActivity() {
                                             }
                                         },
                                         onDeleteRecentOtp = { otpItem ->
-                                            preLockScope.launch(Dispatchers.IO) {
-                                                val result =
-                                                    runCatchingNonCancellation {
-                                                        transitionSenderInVaultTrash(
-                                                            senderAddress = otpItem.senderAddress,
-                                                            threadId = otpItem.threadId,
-                                                            moveToTrash = true,
-                                                        )
-                                                    }
-                                                withContext(Dispatchers.Main) {
-                                                    val movedIds = result.getOrNull()
-                                                    if (movedIds == null) {
-                                                        showInboxStatus(
-                                                            message = getString(R.string.inbox_feedback_move_trash_failed),
-                                                            isError = true,
-                                                        )
-                                                    } else {
-                                                        clearInboxStatus()
-                                                        showTrashUndoSnackbar(movedIds)
+                                            val targetMessageId = otpItem.messageId?.takeIf { it.isNotBlank() }
+                                            if (targetMessageId == null) {
+                                                showInboxStatus(
+                                                    message = getString(R.string.inbox_feedback_move_trash_failed),
+                                                    isError = true,
+                                                )
+                                            } else {
+                                                preLockScope.launch(Dispatchers.IO) {
+                                                    val result =
+                                                        runCatchingNonCancellation {
+                                                            moveSingleMessageToTrash(targetMessageId)
+                                                        }
+                                                    withContext(Dispatchers.Main) {
+                                                        val movedIds = result.getOrNull()
+                                                        if (movedIds.isNullOrEmpty()) {
+                                                            showInboxStatus(
+                                                                message = getString(R.string.inbox_feedback_move_trash_failed),
+                                                                isError = true,
+                                                            )
+                                                        } else {
+                                                            clearInboxStatus()
+                                                            showTrashUndoSnackbar(movedIds)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2368,31 +2324,15 @@ class MainActivity : FragmentActivity() {
                                             }
                                         }
 
-                                    LaunchedEffect(senderAddress, threadId, highlightSmsId) {
-                                        conversationViewModel.bindConversation(
-                                            senderAddress = senderAddress,
-                                            threadId = threadId,
-                                            highlightedMessageId = highlightSmsId,
-                                            allowMarkAsRead = !isAppLocked,
-                                        )
-                                    }
-
-                                    var wasAppLocked by remember { mutableStateOf(isAppLocked) }
-                                    LaunchedEffect(isAppLocked, senderAddress, threadId) {
-                                        if (wasAppLocked && !isAppLocked) {
-                                            conversationViewModel.markBoundThreadAsRead()
-                                        }
-                                        wasAppLocked = isAppLocked
-                                    }
-
-                                    val hasOtpInConversation =
-                                        remember(conversationState.messages) {
-                                            conversationState.messages.any { item ->
-                                                MessageLabel.OTP in item.decision.labels ||
-                                                    OtpCodeExtractor.isOtpMessage(item.sms.body)
-                                            }
-                                        }
-                                    FlagSecureScreenEffect(enabled = hasOtpInConversation)
+                                    ConversationSecurityBindingEffect(
+                                        senderAddress = senderAddress,
+                                        threadId = threadId,
+                                        isAppLocked = isAppLocked,
+                                        messages = conversationState.messages,
+                                        onBindConversation = conversationViewModel::bindConversation,
+                                        onMarkBoundThreadAsRead = conversationViewModel::markBoundThreadAsRead,
+                                        highlightedMessageId = highlightSmsId,
+                                    )
 
                                     val showConversationLostRoleBanner =
                                         !isRoleHeld || !conversationState.isSmsRoleHeld
@@ -3173,14 +3113,6 @@ class MainActivity : FragmentActivity() {
                                     },
                                 )
                             }
-                        }
-
-                        if (isAppLocked) {
-                            AppLockGateOverlay(
-                                authSessionManager = authSessionManager,
-                                biometricAuthenticator = vaultBiometricAuthenticator,
-                                appName = bootstrapMetadata.appName,
-                            )
                         }
                     }
                 }
@@ -4819,15 +4751,7 @@ fun InboxHomeScreen(
                                     }
                                 }
                             },
-                            onDeleteOtp = { otpItem ->
-                                if (onDeleteRecentOtp != null) {
-                                    onDeleteRecentOtp(otpItem)
-                                } else {
-                                    threads.firstOrNull { it.threadKey == otpItem.threadKey }?.let { match ->
-                                        onMoveThreadsToTrash(listOf(match))
-                                    }
-                                }
-                            },
+                            onDeleteOtp = onDeleteRecentOtp,
                             onOpenOtpThread = { otpItem ->
                                 if (onOpenRecentOtpThread != null) {
                                     onOpenRecentOtpThread(otpItem)
