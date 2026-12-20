@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.RestoreSummary
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
 import com.mysmsapp.privatesms.core.model.SafProviderType
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingReport
 import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 import com.mysmsapp.privatesms.feature.backup.drive.DriveBannerAlert
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
@@ -151,6 +152,7 @@ data class BackupSettingsUiState(
     val pendingRestorePreview: PendingRestorePreview? = null,
     val lastRestoreSummary: RestoreSummary? = null,
     val lastRestoreOrganizationCounts: RestoredOrganizationCounts? = null,
+    val lastRestoreSimRemappingReport: RestoreSimRemappingReport? = null,
     val statusMessage: String? = null,
     val statusKind: BackupStatusKind = BackupStatusKind.INFO,
     val failedOperation: BackupRetryOperation? = null,

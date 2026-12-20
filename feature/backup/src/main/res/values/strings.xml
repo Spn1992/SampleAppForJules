@@ -409,4 +409,46 @@
     <string name="backup_saf_error_attachment_not_found">A required media attachment could not be found in the backup folder.</string>
     <string name="backup_saf_error_unable_to_read_attachment">Could not read a media attachment from the backup folder.</string>
     <string name="backup_saf_error_unable_to_verify_backup_file">Backup file could not be verified in the selected folder.</string>
+
+    <!-- Restore preview conflict subtitles, SIM remapping feedback, and summary card dismissal -->
+    <string name="backup_restore_preview_conflict_keep_subtitle">Keep messages already stored on this device</string>
+    <string name="backup_restore_preview_conflict_overwrite_subtitle">Replace matching messages on this device with the backup</string>
+    <string name="backup_restore_summary_dismiss_cd">Dismiss restore summary</string>
+
+    <string name="backup_restore_sim_permission_title">SIM card matching paused</string>
+    <string name="backup_restore_sim_permission_body">Allow phone access to match backed-up SIM cards to the SIMs in this device. Without it, restore still works and keeps the original SIM assignments.</string>
+    <string name="backup_restore_sim_permission_action">Allow phone access</string>
+    <string name="backup_restore_sim_preview_title">SIM card matching</string>
+    <plurals name="backup_restore_sim_preview_remapped_summary">
+        <item quantity="one">%1$d backed-up SIM will be matched to this device\'s active SIM.</item>
+        <item quantity="other">%1$d backed-up SIMs will be matched to this device\'s active SIMs.</item>
+    </plurals>
+    <plurals name="backup_restore_sim_preview_matched_summary">
+        <item quantity="one">%1$d backed-up SIM already matches this device\'s active SIM.</item>
+        <item quantity="other">%1$d backed-up SIMs already match this device\'s active SIMs.</item>
+    </plurals>
+    <plurals name="backup_restore_sim_preview_unmatched_note">
+        <item quantity="one">%1$d SIM could not be matched and will keep its original assignment.</item>
+        <item quantity="other">%1$d SIMs could not be matched and will keep their original assignments.</item>
+    </plurals>
+    <string name="backup_restore_sim_preview_no_active_sims">No active SIM cards were detected on this device. Restored messages will keep their original SIM assignments.</string>
+    <string name="backup_restore_sim_preview_fallback_unmatched">Backed-up SIM cards could not be matched to this device. Restored messages will keep their original SIM assignments.</string>
+    <string name="backup_restore_sim_mapping_arrow">%1$s → %2$s</string>
+    <string name="backup_restore_sim_mapping_kept_original">%1$s → Keep original</string>
+
+    <plurals name="backup_restore_summary_sim_remapped">
+        <item quantity="one">Matched %1$d SIM card to this device</item>
+        <item quantity="other">Matched %1$d SIM cards to this device</item>
+    </plurals>
+    <plurals name="backup_restore_summary_sim_remapped_partial">
+        <item quantity="one">Matched %1$d of %2$d SIM cards to this device (remaining kept original assignment)</item>
+        <item quantity="other">Matched %1$d of %2$d SIM cards to this device (remaining kept original assignment)</item>
+    </plurals>
+    <plurals name="backup_restore_summary_sim_already_matched">
+        <item quantity="one">Verified %1$d SIM card matches this device</item>
+        <item quantity="other">Verified %1$d SIM cards match this device</item>
+    </plurals>
+    <string name="backup_restore_summary_sim_skipped_permission">SIM card matching was skipped because phone access wasn\'t granted. Messages kept their original SIM assignments.</string>
+    <string name="backup_restore_summary_sim_fallback_no_active">No active SIM cards were found during restore. Messages kept their original SIM assignments.</string>
+    <string name="backup_restore_summary_sim_fallback_unmatched">Backed-up SIM cards didn\'t match this device\'s active SIMs. Messages kept their original SIM assignments.</string>
 </resources>

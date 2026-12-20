@@ -212,6 +212,16 @@ class BackupSettingsViewModel
             _uiState.update { it.copy(statusMessage = null, statusKind = BackupStatusKind.INFO, failedOperation = null) }
         }
 
+        fun onDismissRestoreSummary() {
+            _uiState.update {
+                it.copy(
+                    lastRestoreSummary = null,
+                    lastRestoreOrganizationCounts = null,
+                    lastRestoreSimRemappingReport = null,
+                )
+            }
+        }
+
         fun refreshState() {
             viewModelScope.launch { refreshStateSuspend() }
         }
@@ -1606,6 +1616,28 @@ class BackupSettingsViewModel
             _uiState.update { state ->
                 val current = state.pendingRestorePreview ?: return@update state
                 state.copy(pendingRestorePreview = current.copy(overwriteExistingConflicts = overwriteExisting))
+            }
+        }
+
+        fun onRefreshRestorePreviewSimRemapping() {
+            val current = _uiState.value.pendingRestorePreview ?: return
+            val sourceSims = current.preview.simSubscriptions
+            if (sourceSims.isEmpty()) return
+            viewModelScope.launch {
+                val refreshedReport =
+                    withContext(effectiveIoDispatcher) {
+                        restoreManager.evaluateSimRemappingPreview(sourceSims)
+                    }
+                _uiState.update { state ->
+                    val latest = state.pendingRestorePreview ?: return@update state
+                    if (latest.verifiedPayloadSha256 != current.verifiedPayloadSha256) return@update state
+                    state.copy(
+                        pendingRestorePreview =
+                            latest.copy(
+                                preview = latest.preview.copy(simRemappingReport = refreshedReport),
+                            ),
+                    )
+                }
             }
         }
 
