@@ -48,6 +48,8 @@ data class ReminderEntity(
     val createdAtEpochMillis: Long,
     @ColumnInfo(name = "updated_at_epoch_millis")
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(name = "user_modified_at_epoch_millis")
+    val userModifiedAtEpochMillis: Long? = null,
 )
 
 @Entity(
@@ -258,6 +260,29 @@ interface ReminderScheduleDao {
         }
     }
 
+    @Query("SELECT * FROM reminder_schedules WHERE reminder_id IN (:reminderIds)")
+    suspend fun getSchedulesByReminderIds(reminderIds: List<String>): List<ReminderScheduleEntity>
+
+    @Query("DELETE FROM reminder_schedules WHERE schedule_id IN (:scheduleIds)")
+    suspend fun deleteSchedulesByIds(scheduleIds: List<String>)
+
+    @Transaction
+    suspend fun upsertRemindersAndReplaceStaleSchedulesBatch(
+        reminders: List<ReminderEntity>,
+        schedules: List<ReminderScheduleEntity>,
+        staleScheduleIds: List<String>,
+    ) {
+        for (chunk in staleScheduleIds.chunked(SQLITE_BIND_CHUNK_SIZE)) {
+            deleteSchedulesByIds(chunk)
+        }
+        if (reminders.isNotEmpty()) {
+            upsertReminders(reminders)
+        }
+        if (schedules.isNotEmpty()) {
+            upsertSchedules(schedules)
+        }
+    }
+
     @Query("DELETE FROM reminder_schedules WHERE reminder_id = :reminderId")
     suspend fun deleteSchedulesForReminder(reminderId: String)
 
@@ -267,7 +292,8 @@ interface ReminderScheduleDao {
         SET title = :title,
             reminder_type = :reminderType,
             event_epoch_millis = :eventEpochMillis,
-            updated_at_epoch_millis = :updatedAtEpochMillis
+            updated_at_epoch_millis = :updatedAtEpochMillis,
+            user_modified_at_epoch_millis = :updatedAtEpochMillis
         WHERE reminder_id = :reminderId
         """,
     )
@@ -481,6 +507,40 @@ interface ReminderScheduleDao {
         status: String,
         updatedAtEpochMillis: Long,
     )
+
+    @Transaction
+    @Query("SELECT * FROM reminders WHERE status = 'COMPLETED'")
+    suspend fun getCompletedRemindersWithSchedules(): List<ReminderWithSchedules>
+
+    @Query(
+        """
+        DELETE FROM reminder_schedules
+        WHERE reminder_id IN (
+            SELECT reminder_id FROM reminders WHERE status = 'COMPLETED'
+        )
+        """,
+    )
+    suspend fun deleteSchedulesForCompletedReminders()
+
+    @Query(
+        """
+        UPDATE reminders
+        SET status = 'DISMISSED',
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE status = 'COMPLETED'
+        """,
+    )
+    suspend fun markCompletedRemindersDismissed(updatedAtEpochMillis: Long): Int
+
+    @Transaction
+    suspend fun dismissCompletedReminders(updatedAtEpochMillis: Long): Int {
+        deleteSchedulesForCompletedReminders()
+        return markCompletedRemindersDismissed(updatedAtEpochMillis)
+    }
+
+    companion object {
+        private const val SQLITE_BIND_CHUNK_SIZE = 500
+    }
 }
 
 @Dao

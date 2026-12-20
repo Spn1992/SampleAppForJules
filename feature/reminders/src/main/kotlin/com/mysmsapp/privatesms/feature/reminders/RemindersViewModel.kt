@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
@@ -19,6 +20,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduledMessagePartS
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ContactDisplayNameCache
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
@@ -55,7 +57,7 @@ import javax.inject.Inject
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
-@Suppress("LongParameterList", "TooManyFunctions")
+@Suppress("LongParameterList", "TooManyFunctions", "LargeClass")
 class RemindersViewModel
     @Inject
     constructor(
@@ -107,6 +109,8 @@ class RemindersViewModel
             val canScheduleExactAlarms: Boolean,
             val armedDirectBootCount: Int,
             val isFinanceLocked: Boolean,
+            val searchQuery: String,
+            val isClearingCompleted: Boolean,
         )
 
         private val errorFlow = MutableStateFlow<RemindersErrorState?>(null)
@@ -117,6 +121,8 @@ class RemindersViewModel
         private val pendingCompletionIdsFlow = MutableStateFlow<Set<String>>(emptySet())
         private val pendingSnoozeFlow = MutableStateFlow<Map<String, StagedSnooze>>(emptyMap())
         private val contactsRefreshTrigger = MutableStateFlow(0)
+        private val searchQueryFlow = MutableStateFlow("")
+        private val isClearingCompletedFlow = MutableStateFlow(false)
 
         private val errorAndLoadStateFlow: Flow<ErrorAndLoadState> =
             combine(errorFlow, failedLoadStreamsFlow) { error, failedStreams ->
@@ -142,11 +148,15 @@ class RemindersViewModel
                 coordinator.canScheduleExactAlarms,
                 coordinator.armedDirectBootCount,
                 isFinanceLockedFlow,
-            ) { canExact, armedCount, isFinanceLocked ->
+                searchQueryFlow,
+                isClearingCompletedFlow,
+            ) { canExact, armedCount, isFinanceLocked, searchQuery, isClearingCompleted ->
                 RemindersHeaderState(
                     canScheduleExactAlarms = canExact,
                     armedDirectBootCount = armedCount,
                     isFinanceLocked = isFinanceLocked,
+                    searchQuery = searchQuery,
+                    isClearingCompleted = isClearingCompleted,
                 )
             }.distinctUntilChanged()
 
@@ -258,7 +268,11 @@ class RemindersViewModel
                 autoPayNoticesFlow,
                 isFinanceLockedFlow,
             ) { autoPayEntities, isFinanceLocked ->
-                if (isFinanceLocked) emptyList() else autoPayEntities.map { it.toDomain() }
+                if (isFinanceLocked) {
+                    emptyList()
+                } else {
+                    autoPayEntities.map { it.toDomain() }
+                }
             }.distinctUntilChanged()
                 .flowOn(dispatcherProvider.io)
 
@@ -272,15 +286,23 @@ class RemindersViewModel
             ) { sections, attentionSms, autoPayNotices, headerState, errorAndLoad ->
                 syncContactsPermissionIfChanged()
                 val errorState = errorAndLoad.error
+                val query = headerState.searchQuery
                 RemindersUiState(
                     isLoading = false,
                     canScheduleExactAlarms = headerState.canScheduleExactAlarms,
                     isDirectBootReady = true,
                     armedDirectBootCount = headerState.armedDirectBootCount,
-                    autoPayNotices = if (headerState.isFinanceLocked) emptyList() else autoPayNotices,
-                    suggestedReminders = sections.suggestedReminders,
-                    activeReminders = sections.activeReminders,
-                    completedReminders = sections.completedReminders,
+                    searchQuery = query,
+                    isClearingCompleted = headerState.isClearingCompleted,
+                    autoPayNotices =
+                        if (headerState.isFinanceLocked) {
+                            emptyList()
+                        } else {
+                            autoPayNotices.filter { it.matchesSearchQuery(query) }
+                        },
+                    suggestedReminders = sections.suggestedReminders.filter { it.matchesSearchQuery(query) },
+                    activeReminders = sections.activeReminders.filter { it.matchesSearchQuery(query) },
+                    completedReminders = sections.completedReminders.filter { it.matchesSearchQuery(query) },
                     needsAttentionMessages = attentionSms,
                     isFinanceLocked = headerState.isFinanceLocked,
                     errorMessage = null,
@@ -528,12 +550,27 @@ class RemindersViewModel
             }
         }
 
+        fun onSearchQueryChange(query: String) {
+            searchQueryFlow.value = query
+        }
+
         fun onDeleteReminder(reminderId: String) {
             pendingSnoozeFlow.update { it - reminderId }
             runMutation(R.string.reminders_error_delete) {
                 coordinator.dismissReminder(reminderId)
                 withContext(dispatcherProvider.io) {
                     reminderDao.deleteSchedulesForReminder(reminderId)
+                }
+            }
+        }
+
+        fun onClearCompletedReminders() {
+            if (!isClearingCompletedFlow.compareAndSet(false, true)) return
+            runMutation(R.string.reminders_error_clear_completed) {
+                try {
+                    coordinator.dismissCompletedReminders()
+                } finally {
+                    isClearingCompletedFlow.value = false
                 }
             }
         }
@@ -922,4 +959,48 @@ private fun buildReminderSubtitleWithDisplay(
     } else {
         parts.joinToString(" · ") to null
     }
+}
+
+private fun ReminderCardUiModel.matchesSearchQuery(rawQuery: String): Boolean {
+    val normalizedQuery = rawQuery.trim()
+    if (normalizedQuery.isEmpty()) return true
+    return matchesSearchFields(
+        query = normalizedQuery,
+        title = title,
+        provider = providerName,
+        referenceCode = referenceCode,
+        amountPaise = amountPaise,
+    )
+}
+
+private fun SmartReminderItem.matchesSearchQuery(rawQuery: String): Boolean {
+    val normalizedQuery = rawQuery.trim()
+    if (normalizedQuery.isEmpty()) return true
+    return matchesSearchFields(
+        query = normalizedQuery,
+        title = title,
+        provider = provider,
+        referenceCode = umnOrMandateRef,
+        amountPaise = amountPaise,
+    )
+}
+
+@Suppress("ReturnCount")
+private fun matchesSearchFields(
+    query: String,
+    title: String,
+    provider: String?,
+    referenceCode: String?,
+    amountPaise: Long?,
+): Boolean {
+    if (title.contains(query, ignoreCase = true)) return true
+    if (provider?.contains(query, ignoreCase = true) == true) return true
+    if (referenceCode?.contains(query, ignoreCase = true) == true) return true
+    if (amountPaise != null) {
+        val formattedAmount = InrCurrencyFormatter.formatRupeesFromPaise(amountPaise)
+        if (formattedAmount.contains(query, ignoreCase = true)) return true
+        val ungroupedAmount = formattedAmount.replace(",", "")
+        if (ungroupedAmount.contains(query, ignoreCase = true)) return true
+    }
+    return false
 }

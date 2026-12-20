@@ -216,6 +216,14 @@ interface PassbookDao {
         """
         SELECT smsId, senderAddress, previewBody, timestampEpochMillis, category
         FROM sms_message_meta
+        WHERE smsId NOT IN (
+            SELECT CASE protocol
+                WHEN 'SMS' THEN 'sms:' || suppressed_provider_id
+                WHEN 'MMS' THEN 'mms:' || suppressed_provider_id
+            END
+            FROM suppression_tombstone
+            WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+        )
         ORDER BY timestampEpochMillis DESC
         LIMIT :limit
         """,

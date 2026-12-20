@@ -693,24 +693,7 @@ class DirectBootScheduleCoordinator(
         if (!userUnlockedChecker.isUserUnlocked()) return@withContext
 
         val reminderDao = reminderDaoProvider.get()
-        val sourceMessageIds =
-            requests
-                .mapNotNull { it.sourceMessageId?.takeIf { id -> id > 0L } }
-                .distinct()
-        val suppressedSourceIds =
-            if (sourceMessageIds.isEmpty()) {
-                emptySet()
-            } else {
-                sourceMessageIds
-                    .chunked(SUPPRESSION_QUERY_CHUNK_SIZE)
-                    .flatMapTo(HashSet()) { chunk -> reminderDao.getSuppressedSourceMessageIds(chunk) }
-            }
-        val unsuppressedRequests =
-            if (suppressedSourceIds.isEmpty()) {
-                requests
-            } else {
-                requests.filterNot { it.sourceMessageId != null && it.sourceMessageId in suppressedSourceIds }
-            }
+        val unsuppressedRequests = filterUnsuppressedExtractedRequests(reminderDao, requests)
         if (unsuppressedRequests.isEmpty()) return@withContext
 
         val canonicalizedRequests =
@@ -723,8 +706,12 @@ class DirectBootScheduleCoordinator(
         if (acceptedById.isEmpty()) return@withContext
 
         val exactAllowed = refreshExactAlarmCapabilityState()
+        val existingIdsToUpdate = acceptedById.keys.filter { it in existingById }
+        val existingSchedulesByReminderId = loadExistingSchedulesByReminderId(reminderDao, existingIdsToUpdate)
         val remindersToUpsert = ArrayList<ReminderEntity>(acceptedById.size)
         val schedulesToUpsert = mutableListOf<ReminderScheduleEntity>()
+        val staleScheduleIdsToDelete = mutableListOf<String>()
+        val staleSchedulesToCancel = mutableListOf<Pair<String, List<ReminderScheduleEntity>>>()
         val entriesToArm = mutableListOf<DirectBootTriggerEntry>()
 
         for ((canonicalReminderId, request) in acceptedById) {
@@ -734,36 +721,40 @@ class DirectBootScheduleCoordinator(
                     .distinct()
                     .sorted()
                     .ifEmpty { listOf(request.eventEpochMillis) }
-            remindersToUpsert +=
-                ReminderEntity(
-                    reminderId = canonicalReminderId,
-                    sourceMessageId = request.sourceMessageId,
-                    reminderType = request.reminderType.name,
-                    title = request.title,
-                    providerName = request.providerName,
-                    eventEpochMillis = request.eventEpochMillis,
-                    amountPaise = request.amountPaise,
-                    referenceCode = request.referenceCode,
-                    status = request.status.name,
-                    createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
-                    updatedAtEpochMillis = nowEpochMillis,
+            remindersToUpsert += buildExtractedReminderEntity(canonicalReminderId, request, existing, nowEpochMillis)
+            val existingSchedules = existingSchedulesByReminderId[canonicalReminderId].orEmpty()
+            val schedules =
+                buildExtractedReminderSchedules(
+                    canonicalReminderId = canonicalReminderId,
+                    triggers = triggers,
+                    existingSchedules = existingSchedules,
+                    exactAllowed = exactAllowed,
+                    nowEpochMillis = nowEpochMillis,
                 )
-            val schedules = buildReminderSchedules(canonicalReminderId, triggers, exactAllowed, nowEpochMillis)
             schedulesToUpsert += schedules
+            val retainedScheduleIds = schedules.mapTo(HashSet(schedules.size)) { it.scheduleId.lowercase() }
+            val staleSchedules = existingSchedules.filterNot { it.scheduleId.lowercase() in retainedScheduleIds }
+            if (staleSchedules.isNotEmpty()) {
+                staleSchedules.mapTo(staleScheduleIdsToDelete) { it.scheduleId }
+                staleSchedulesToCancel += (existing?.reminderType ?: request.reminderType.name) to staleSchedules
+            }
             if (request.status == ReminderStatus.ACTIVE) {
                 val itemType = request.reminderType.toDirectBootItemType()
-                schedules.mapTo(entriesToArm) { schedule ->
-                    DirectBootTriggerEntry(
-                        scheduleUuid = schedule.scheduleId,
-                        triggerEpochMillis = schedule.triggerEpochMillis,
-                        itemType = itemType,
-                    )
-                }
+                schedules
+                    .filter { it.firedAtEpochMillis == null }
+                    .mapTo(entriesToArm) { schedule ->
+                        DirectBootTriggerEntry(
+                            scheduleUuid = schedule.scheduleId,
+                            triggerEpochMillis = schedule.snoozedUntilMillis ?: schedule.triggerEpochMillis,
+                            itemType = itemType,
+                        )
+                    }
             }
         }
 
         // Persist all reminders and schedules in one atomic SQLite transaction before any AlarmManager IPC.
-        reminderDao.upsertRemindersWithSchedulesBatch(remindersToUpsert, schedulesToUpsert)
+        persistExtractedRemindersAtomically(reminderDao, remindersToUpsert, schedulesToUpsert, staleScheduleIdsToDelete)
+        cancelStaleExtractedSchedules(staleSchedulesToCancel, hasEntriesToArm = entriesToArm.isNotEmpty(), nowEpochMillis)
 
         if (entriesToArm.isNotEmpty()) {
             armReminderTriggerEntriesBatch(
@@ -771,6 +762,80 @@ class DirectBootScheduleCoordinator(
                 exactAllowed = exactAllowed,
                 nowEpochMillis = nowEpochMillis,
             )
+        }
+    }
+
+    private suspend fun filterUnsuppressedExtractedRequests(
+        reminderDao: ReminderScheduleDao,
+        requests: List<ExtractedReminderRequest>,
+    ): List<ExtractedReminderRequest> {
+        val sourceMessageIds =
+            requests
+                .mapNotNull { it.sourceMessageId?.takeIf { id -> id > 0L } }
+                .distinct()
+        if (sourceMessageIds.isEmpty()) return requests
+        val suppressedSourceIds =
+            sourceMessageIds
+                .chunked(SUPPRESSION_QUERY_CHUNK_SIZE)
+                .flatMapTo(HashSet()) { chunk -> reminderDao.getSuppressedSourceMessageIds(chunk) }
+        if (suppressedSourceIds.isEmpty()) return requests
+        return requests.filterNot { it.sourceMessageId != null && it.sourceMessageId in suppressedSourceIds }
+    }
+
+    private fun buildExtractedReminderEntity(
+        canonicalReminderId: String,
+        request: ExtractedReminderRequest,
+        existing: ReminderEntity?,
+        nowEpochMillis: Long,
+    ): ReminderEntity =
+        ReminderEntity(
+            reminderId = canonicalReminderId,
+            sourceMessageId = request.sourceMessageId,
+            reminderType = request.reminderType.name,
+            title = request.title,
+            providerName = request.providerName,
+            eventEpochMillis = request.eventEpochMillis,
+            amountPaise = request.amountPaise,
+            referenceCode = request.referenceCode,
+            status = request.status.name,
+            recurrenceRule = existing?.recurrenceRule,
+            createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
+            updatedAtEpochMillis = nowEpochMillis,
+            userModifiedAtEpochMillis = existing?.userModifiedAtEpochMillis,
+        )
+
+    private suspend fun persistExtractedRemindersAtomically(
+        reminderDao: ReminderScheduleDao,
+        remindersToUpsert: List<ReminderEntity>,
+        schedulesToUpsert: List<ReminderScheduleEntity>,
+        staleScheduleIdsToDelete: List<String>,
+    ) {
+        if (staleScheduleIdsToDelete.isEmpty()) {
+            reminderDao.upsertRemindersWithSchedulesBatch(remindersToUpsert, schedulesToUpsert)
+        } else {
+            reminderDao.upsertRemindersAndReplaceStaleSchedulesBatch(
+                reminders = remindersToUpsert,
+                schedules = schedulesToUpsert,
+                staleScheduleIds = staleScheduleIdsToDelete,
+            )
+        }
+    }
+
+    private suspend fun cancelStaleExtractedSchedules(
+        staleSchedulesToCancel: List<Pair<String, List<ReminderScheduleEntity>>>,
+        hasEntriesToArm: Boolean,
+        nowEpochMillis: Long,
+    ) {
+        if (staleSchedulesToCancel.isEmpty()) return
+        for ((reminderTypeName, staleSchedules) in staleSchedulesToCancel) {
+            cancelReminderScheduleAlarms(reminderTypeName, staleSchedules)
+            removeReminderDirectBootEntries(reminderTypeName, staleSchedules, nowEpochMillis)
+        }
+        if (!hasEntriesToArm) {
+            val remaining = runCatching { directBootIndexStore.readEntries().size }.getOrNull()
+            if (remaining != null) {
+                _armedDirectBootCount.value = remaining
+            }
         }
     }
 
@@ -788,6 +853,20 @@ class DirectBootScheduleCoordinator(
         return existingById
     }
 
+    private suspend fun loadExistingSchedulesByReminderId(
+        reminderDao: ReminderScheduleDao,
+        reminderIds: List<String>,
+    ): Map<String, List<ReminderScheduleEntity>> {
+        if (reminderIds.isEmpty()) return emptyMap()
+        val grouped = HashMap<String, MutableList<ReminderScheduleEntity>>(reminderIds.size)
+        for (chunk in reminderIds.chunked(SUPPRESSION_QUERY_CHUNK_SIZE)) {
+            for (schedule in reminderDao.getSchedulesByReminderIds(chunk)) {
+                grouped.getOrPut(schedule.reminderId.lowercase()) { mutableListOf() }.add(schedule)
+            }
+        }
+        return grouped
+    }
+
     private fun filterAndDeduplicateExtractedReminders(
         canonicalizedRequests: List<ExtractedReminderRequest>,
         existingById: Map<String, ReminderEntity>,
@@ -795,11 +874,25 @@ class DirectBootScheduleCoordinator(
         val acceptedById = LinkedHashMap<String, ExtractedReminderRequest>(canonicalizedRequests.size)
         for (request in canonicalizedRequests) {
             val canonicalId = request.reminderId
-            if (shouldSkipExtractedReminder(existingById[canonicalId]?.status, request.status)) {
+            val existing = existingById[canonicalId]
+            if (
+                shouldSkipExtractedReminder(
+                    existingStatus = existing?.status,
+                    existingUserModifiedAtEpochMillis = existing?.userModifiedAtEpochMillis,
+                    incomingStatus = request.status,
+                )
+            ) {
                 continue
             }
             val previousInBatch = acceptedById[canonicalId]
-            if (previousInBatch != null && shouldSkipExtractedReminder(previousInBatch.status.name, request.status)) {
+            if (
+                previousInBatch != null &&
+                shouldSkipExtractedReminder(
+                    existingStatus = previousInBatch.status.name,
+                    existingUserModifiedAtEpochMillis = null,
+                    incomingStatus = request.status,
+                )
+            ) {
                 continue
             }
             acceptedById[canonicalId] = request
@@ -809,36 +902,47 @@ class DirectBootScheduleCoordinator(
 
     private fun shouldSkipExtractedReminder(
         existingStatus: String?,
+        existingUserModifiedAtEpochMillis: Long?,
         incomingStatus: ReminderStatus,
     ): Boolean {
         if (existingStatus == null) return false
+        if (existingUserModifiedAtEpochMillis != null) return true
         if (existingStatus == ReminderStatus.COMPLETED.name || existingStatus == ReminderStatus.DISMISSED.name) {
             return true
         }
         return existingStatus != ReminderStatus.SUGGESTED.name && incomingStatus == ReminderStatus.SUGGESTED
     }
 
-    private fun buildReminderSchedules(
+    private fun buildExtractedReminderSchedules(
         canonicalReminderId: String,
         triggers: List<Long>,
+        existingSchedules: List<ReminderScheduleEntity>,
         exactAllowed: Boolean,
         nowEpochMillis: Long,
-    ): List<ReminderScheduleEntity> =
-        triggers.mapIndexed { index, triggerMillis ->
-            val deterministicScheduleId =
-                UUID
-                    .nameUUIDFromBytes("privatesms:rem-sched:$canonicalReminderId:$index".toByteArray())
-                    .toString()
-                    .lowercase()
+    ): List<ReminderScheduleEntity> {
+        val existingByScheduleId = existingSchedules.associateBy { it.scheduleId.lowercase() }
+        val existingByTrigger = existingSchedules.groupBy { it.triggerEpochMillis }
+        return triggers.map { triggerMillis ->
+            val deterministicScheduleId = deterministicReminderScheduleId(canonicalReminderId, triggerMillis)
+            val preserved =
+                existingByScheduleId[deterministicScheduleId]
+                    ?: existingByTrigger[triggerMillis]?.firstOrNull {
+                        it.snoozedUntilMillis != null || it.firedAtEpochMillis != null
+                    }
+                    ?: existingByTrigger[triggerMillis]?.firstOrNull()
             ReminderScheduleEntity(
                 scheduleId = deterministicScheduleId,
                 reminderId = canonicalReminderId,
                 triggerEpochMillis = triggerMillis,
                 exactAlarmGranted = exactAllowed,
-                createdAtEpochMillis = nowEpochMillis,
+                firedAtEpochMillis = preserved?.firedAtEpochMillis,
+                firedInDirectBoot = preserved?.firedInDirectBoot ?: false,
+                snoozedUntilMillis = preserved?.snoozedUntilMillis,
+                createdAtEpochMillis = preserved?.createdAtEpochMillis ?: nowEpochMillis,
                 updatedAtEpochMillis = nowEpochMillis,
             )
         }
+    }
 
     private fun armReminderTriggerEntriesBatch(
         entries: List<DirectBootTriggerEntry>,
@@ -846,7 +950,9 @@ class DirectBootScheduleCoordinator(
         nowEpochMillis: Long,
     ) {
         val existingEntries = runCatching { directBootIndexStore.readEntries() }.getOrElse { emptyList() }
-        val armedCount = directBootIndexStore.replaceEntries(existingEntries + entries, nowEpochMillis)
+        val incomingUuids = entries.mapTo(HashSet(entries.size)) { it.scheduleUuid.lowercase() }
+        val preservedEntries = existingEntries.filterNot { it.scheduleUuid.lowercase() in incomingUuids }
+        val armedCount = directBootIndexStore.replaceEntries(preservedEntries + entries, nowEpochMillis)
         for (entry in entries) {
             armSingleTrigger(
                 entry = entry,
@@ -879,11 +985,14 @@ class DirectBootScheduleCoordinator(
             )
             if (bundle.schedules.isEmpty()) {
                 val exactAllowed = refreshExactAlarmCapabilityState()
+                val canonicalReminderId =
+                    runCatching { UUID.fromString(reminderId).toString().lowercase() }
+                        .getOrElse { reminderId.lowercase() }
                 val scheduleId =
-                    UUID
-                        .nameUUIDFromBytes("privatesms:rem-sched:${reminderId.lowercase()}:0".toByteArray())
-                        .toString()
-                        .lowercase()
+                    deterministicReminderScheduleId(
+                        canonicalReminderId = canonicalReminderId,
+                        triggerEpochMillis = bundle.reminder.eventEpochMillis,
+                    )
                 reminderDao.upsertSchedule(
                     ReminderScheduleEntity(
                         scheduleId = scheduleId,
@@ -920,6 +1029,29 @@ class DirectBootScheduleCoordinator(
             bundle?.let { cancelReminderScheduleAlarms(it.reminder.reminderType, it.schedules) }
         }
         reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+    }
+
+    /**
+     * Marks all [ReminderStatus.COMPLETED] reminders as [ReminderStatus.DISMISSED], deletes their
+     * schedule rows in Room, cancels any remaining OS alarms / Direct Boot entries, and reconciles
+     * schedules. Source SMS messages in `TelephonyProvider` are never modified.
+     */
+    suspend fun dismissCompletedReminders(nowEpochMillis: Long = System.currentTimeMillis()): Int {
+        val dismissedCount =
+            withContext(ioDispatcher) {
+                check(userUnlockedChecker.isUserUnlocked()) {
+                    "Cannot dismiss completed reminders before user unlock."
+                }
+                val reminderDao = reminderDaoProvider.get()
+                val completedBundles = reminderDao.getCompletedRemindersWithSchedules()
+                for (bundle in completedBundles) {
+                    cancelReminderScheduleAlarms(bundle.reminder.reminderType, bundle.schedules)
+                    removeReminderDirectBootEntries(bundle.reminder.reminderType, bundle.schedules, nowEpochMillis)
+                }
+                reminderDao.dismissCompletedReminders(updatedAtEpochMillis = nowEpochMillis)
+            }
+        reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+        return dismissedCount
     }
 
     /**
@@ -1207,6 +1339,7 @@ class DirectBootScheduleCoordinator(
                     eventEpochMillis = eventEpochMillis,
                     recurrenceRule = effectiveRecurrenceRule,
                     updatedAtEpochMillis = nowEpochMillis,
+                    userModifiedAtEpochMillis = nowEpochMillis,
                 ),
             )
         } else {

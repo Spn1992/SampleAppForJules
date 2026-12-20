@@ -8,6 +8,7 @@ import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.IncomingNotificationRoutingOptions
@@ -18,6 +19,7 @@ import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.SyncReconciliationReport
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
@@ -120,6 +122,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
     private val keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)?,
     private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
+    private val vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
     private val isUserUnlocked: () -> Boolean,
 ) {
     @Inject
@@ -138,6 +141,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
         singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         trustedSenderDao: Lazy<TrustedSenderDao>,
+        vaultTrashDao: Lazy<VaultTrashDao>,
     ) : this(
         context = context,
         notificationDispatcher = notificationDispatcher,
@@ -155,6 +159,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         keywordSortingRuleDaoProvider = { keywordSortingRuleDao.get() },
         singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
         trustedSenderDaoProvider = { trustedSenderDao.get() },
+        vaultTrashDaoProvider = { vaultTrashDao.get() },
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )
 
@@ -175,6 +180,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
         trustedSenderDao: TrustedSenderDao? = null,
         singleMessageOverrideDao: SingleMessageOverrideDao? = null,
+        vaultTrashDao: VaultTrashDao? = null,
         isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
     ) : this(
         context = context,
@@ -193,6 +199,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         keywordSortingRuleDaoProvider = keywordSortingRuleDao?.let { dao -> { dao } },
         singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         trustedSenderDaoProvider = trustedSenderDao?.let { dao -> { dao } },
+        vaultTrashDaoProvider = vaultTrashDao?.let { dao -> { dao } },
         isUserUnlocked = isUserUnlocked,
     )
 
@@ -205,23 +212,28 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
     }
 
     suspend fun process(request: InboundPostPersistenceRequest) {
-        reconcileVaultSafelySuspend(request.messageUri)
-        val isQuarantined = quarantineUnknownSenderIfNeededSuspend(request)
-        val allowNotification =
-            !isQuarantined &&
-                shouldPostInboundNotificationSuspend(
-                    threadId = request.threadId,
-                    senderAddress = request.senderAddress,
-                    messageUri = request.messageUri,
-                    messageBody = request.previewText,
-                )
-        if (allowNotification) {
-            dispatchInboundNotificationSuspend(request)
+        val reconciliationReport = reconcileVaultSafelySuspend(request.messageUri)
+        val suppressedByVault =
+            reconciliationReport != null &&
+                (reconciliationReport.autoVaultedIncomingMessages > 0 || reconciliationReport.suppressedTombstoneMatches > 0)
+        if (!suppressedByVault) {
+            val isQuarantined = quarantineUnknownSenderIfNeededSuspend(request)
+            val allowNotification =
+                !isQuarantined &&
+                    shouldPostInboundNotificationSuspend(
+                        threadId = request.threadId,
+                        senderAddress = request.senderAddress,
+                        messageUri = request.messageUri,
+                        messageBody = request.previewText,
+                    )
+            if (allowNotification) {
+                dispatchInboundNotificationSuspend(request)
+            }
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
     }
 
-    private suspend fun reconcileVaultSafelySuspend(messageUri: Uri) {
+    private suspend fun reconcileVaultSafelySuspend(messageUri: Uri): SyncReconciliationReport? =
         telephonySyncReconcilerProvider?.let { provider ->
             runCatchingNonCancellation {
                 provider.invoke()?.let { reconciler ->
@@ -230,9 +242,8 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                         includeHiddenCounts = false,
                     )
                 }
-            }
+            }.getOrNull()
         }
-    }
 
     private suspend fun quarantineUnknownSenderIfNeededSuspend(request: InboundPostPersistenceRequest): Boolean {
         val isQuarantined =
@@ -242,6 +253,9 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                 contactsResolver = contactsResolver,
                 senderAddress = request.senderAddress,
                 trustedSenderDaoProvider = trustedSenderDaoProvider,
+                vaultTrashDaoProvider = vaultTrashDaoProvider,
+                threadId = request.threadId,
+                messageUri = request.messageUri,
                 isUserUnlocked = isUserUnlocked,
             )
         if (!isQuarantined) return false

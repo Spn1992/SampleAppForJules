@@ -24,11 +24,14 @@ import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -1975,19 +1978,32 @@ private fun resolveContactDisplayNameSafely(
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )?.displayName?.trim()?.takeIf { it.isNotEmpty() }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "ReturnCount")
 internal suspend fun shouldQuarantineUnknownSenderSuspend(
     context: Context?,
     preferenceReader: TelephonyMetadataPreferenceReader,
     contactsResolver: ContactsResolver,
     senderAddress: String?,
     trustedSenderDaoProvider: (() -> TrustedSenderDao?)? = null,
+    vaultTrashDaoProvider: (() -> VaultTrashDao?)? = null,
+    threadId: Long? = null,
+    messageUri: Uri? = null,
     isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
 ): Boolean {
     if (!preferenceReader.isQuarantineUnknownSendersEnabledSuspend()) return false
     if (!runCatchingNonCancellation { isUserUnlocked() }.getOrDefault(false)) return false
     if (!runCatchingNonCancellation { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)) return false
     val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
+    if (
+        isVaultedOrSuppressedForQuarantineSuspend(
+            vaultTrashDaoProvider = vaultTrashDaoProvider,
+            threadId = threadId,
+            normalizedSender = normalizedSender,
+            messageUri = messageUri,
+        )
+    ) {
+        return false
+    }
     if (normalizedSender.isNotEmpty() && trustedSenderDaoProvider != null) {
         val isTrusted =
             runCatchingNonCancellation {
@@ -2001,4 +2017,56 @@ internal suspend fun shouldQuarantineUnknownSenderSuspend(
             contactsResolver.isSavedContact(senderAddress.orEmpty())
         }.getOrDefault(true)
     return !isSaved
+}
+
+@Suppress("ReturnCount")
+private suspend fun isVaultedOrSuppressedForQuarantineSuspend(
+    vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
+    threadId: Long?,
+    normalizedSender: String,
+    messageUri: Uri?,
+): Boolean {
+    if (vaultTrashDaoProvider == null) return false
+    return runCatchingNonCancellation {
+        val vaultDao = vaultTrashDaoProvider.invoke() ?: return@runCatchingNonCancellation false
+        if (threadId != null && threadId > 0L && vaultDao.getVaultedThread(threadId) != null) {
+            return@runCatchingNonCancellation true
+        }
+        if (normalizedSender.isNotEmpty() && isSenderAddressVaultedSuspend(vaultDao, normalizedSender)) {
+            return@runCatchingNonCancellation true
+        }
+        isMessageUriSuppressedOrNonProviderSuspend(vaultDao, messageUri)
+    }.getOrDefault(true)
+}
+
+private suspend fun isSenderAddressVaultedSuspend(
+    vaultDao: VaultTrashDao,
+    normalizedSender: String,
+): Boolean =
+    vaultDao.getAllVaultedThreads().any {
+        val normalizedVaulted = SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey)
+        normalizedVaulted.isNotEmpty() && normalizedVaulted == normalizedSender
+    }
+
+@Suppress("ReturnCount")
+private suspend fun isMessageUriSuppressedOrNonProviderSuspend(
+    vaultDao: VaultTrashDao,
+    messageUri: Uri?,
+): Boolean {
+    val uriString = messageUri?.toString()
+    if (uriString.isNullOrBlank()) return false
+    if (vaultDao.findTombstoneByUri(uriString) != null) return true
+    val parsedId =
+        runCatching { ContentUris.parseId(messageUri) }
+            .getOrNull()
+            ?.takeIf { it > 0L }
+            ?: return false
+    val protocol =
+        if (uriString.contains("/mms", ignoreCase = true)) {
+            MessageProtocol.MMS
+        } else {
+            MessageProtocol.SMS
+        }
+    val existingMeta = vaultDao.findByProviderMessage(protocol, parsedId)
+    return existingMeta != null && existingMeta.storageState != MessageStorageState.PROVIDER_BACKED
 }

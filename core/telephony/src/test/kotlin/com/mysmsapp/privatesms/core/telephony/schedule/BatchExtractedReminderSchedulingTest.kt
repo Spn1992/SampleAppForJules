@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ReminderScheduleEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.model.ReminderStatus
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -42,6 +43,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Provider
 
+@Suppress("LargeClass")
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -288,6 +290,272 @@ class BatchExtractedReminderSchedulingTest {
         }
 
     @Test
+    @Suppress("LongMethod")
+    fun `scheduleExtractedReminders preserves user-edited active reminder fields and schedules without duplicates`() =
+        runTest {
+            val coordinator = createDefaultUnlockedCoordinator(testScheduler)
+            val createdAt = 1_766_400_000_000L
+            val editedAt = createdAt + 60_000L
+            val resyncAt = createdAt + 120_000L
+            val reminderId = deterministicUuid("edited-active-bill")
+            val originalEvent = createdAt + 86_400_000L
+            val editedEvent = createdAt + 172_800_000L
+            val editedTrigger = editedEvent - 3_600_000L
+
+            coordinator.scheduleExtractedReminders(
+                requests =
+                    listOf(
+                        buildRequest(
+                            reminderId = reminderId,
+                            title = "BESCOM Auto Bill",
+                            now = createdAt,
+                            status = ReminderStatus.ACTIVE,
+                            reminderType = ReminderType.BILL,
+                            triggers = listOf(originalEvent - 3_600_000L, originalEvent),
+                        ),
+                    ),
+                nowEpochMillis = createdAt,
+            )
+
+            coordinator.updateReminder(
+                reminderId = reminderId,
+                title = "Monthly Electricity Bill (Edited)",
+                reminderType = ReminderType.CUSTOM,
+                eventEpochMillis = editedEvent,
+                triggerEpochMillisList = listOf(editedTrigger, editedEvent),
+                recurrenceRule = "FREQ=MONTHLY",
+                nowEpochMillis = editedAt,
+            )
+
+            val afterEdit = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!
+            assertEquals(editedAt, afterEdit.reminder.userModifiedAtEpochMillis)
+            assertEquals("FREQ=MONTHLY;INTERVAL=1", afterEdit.reminder.recurrenceRule)
+            assertEquals(2, afterEdit.schedules.size)
+
+            // Inbox resync re-extracts original SMS metadata
+            coordinator.scheduleExtractedReminders(
+                requests =
+                    listOf(
+                        buildRequest(
+                            reminderId = reminderId,
+                            title = "BESCOM Auto Bill",
+                            now = resyncAt,
+                            status = ReminderStatus.ACTIVE,
+                            reminderType = ReminderType.BILL,
+                            triggers = listOf(originalEvent - 3_600_000L, originalEvent),
+                        ),
+                    ),
+                nowEpochMillis = resyncAt,
+            )
+
+            val afterResync = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!
+            assertEquals("Monthly Electricity Bill (Edited)", afterResync.reminder.title)
+            assertEquals(ReminderType.CUSTOM.name, afterResync.reminder.reminderType)
+            assertEquals(editedEvent, afterResync.reminder.eventEpochMillis)
+            assertEquals("FREQ=MONTHLY;INTERVAL=1", afterResync.reminder.recurrenceRule)
+            assertEquals(editedAt, afterResync.reminder.userModifiedAtEpochMillis)
+            assertEquals(
+                listOf(editedTrigger, editedEvent),
+                afterResync.schedules.map { it.triggerEpochMillis }.sorted(),
+            )
+            assertEquals(2, afterResync.schedules.size)
+            assertEquals(2, directBootIndexStore.readEntries().size)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `scheduleExtractedReminders preserves snoozedUntilMillis and does not re-arm already-fired schedules on unedited reminder`() =
+        runTest {
+            val coordinator = createDefaultUnlockedCoordinator(testScheduler)
+            val createdAt = 1_766_500_000_000L
+            val snoozeAt = createdAt + 10_000L
+            val resyncAt = createdAt + 20_000L
+            val reminderId = deterministicUuid("snoozed-and-fired")
+            val trigger1 = createdAt + 1_800_000L
+            val trigger2 = createdAt + 3_600_000L
+
+            coordinator.scheduleExtractedReminders(
+                requests =
+                    listOf(
+                        buildRequest(
+                            reminderId = reminderId,
+                            title = "IRCTC Train",
+                            now = createdAt,
+                            status = ReminderStatus.ACTIVE,
+                            reminderType = ReminderType.TRAVEL,
+                            triggers = listOf(trigger1, trigger2),
+                        ),
+                    ),
+                nowEpochMillis = createdAt,
+            )
+
+            val initialSchedules =
+                database
+                    .reminderScheduleDao()
+                    .getReminderWithSchedules(
+                        reminderId,
+                    )!!
+                    .schedules
+                    .sortedBy { it.triggerEpochMillis }
+            val firedSchedule = initialSchedules[0]
+            val snoozedSchedule = initialSchedules[1]
+
+            // Mark first trigger as already fired in Direct Boot and snooze the second trigger
+            database.reminderScheduleDao().markScheduleFired(
+                scheduleId = firedSchedule.scheduleId,
+                firedAtEpochMillis = createdAt + 5_000L,
+                firedInDirectBoot = true,
+                updatedAtEpochMillis = createdAt + 5_000L,
+            )
+            coordinator.snoozeReminder(
+                reminderId = reminderId,
+                snoozeDurationMillis = 1_800_000L,
+                scheduleId = snoozedSchedule.scheduleId,
+                nowEpochMillis = snoozeAt,
+            )
+            val expectedSnoozedUntil = snoozeAt + 1_800_000L
+
+            // Resync updates unedited reminder title with same trigger timestamps
+            coordinator.scheduleExtractedReminders(
+                requests =
+                    listOf(
+                        buildRequest(
+                            reminderId = reminderId,
+                            title = "IRCTC Train (Cleaner Title)",
+                            now = resyncAt,
+                            status = ReminderStatus.ACTIVE,
+                            reminderType = ReminderType.TRAVEL,
+                            triggers = listOf(trigger1, trigger2),
+                        ),
+                    ),
+                nowEpochMillis = resyncAt,
+            )
+
+            val updated = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!
+            assertEquals("IRCTC Train (Cleaner Title)", updated.reminder.title)
+            val updatedByTrigger = updated.schedules.associateBy { it.triggerEpochMillis }
+            assertEquals(createdAt + 5_000L, updatedByTrigger[trigger1]!!.firedAtEpochMillis)
+            assertTrue(updatedByTrigger[trigger1]!!.firedInDirectBoot)
+            assertEquals(expectedSnoozedUntil, updatedByTrigger[trigger2]!!.snoozedUntilMillis)
+
+            val armedEntries = directBootIndexStore.readEntries()
+            assertEquals(
+                "Only the unfired snoozed schedule should be armed in Direct Boot",
+                listOf(snoozedSchedule.scheduleId),
+                armedEntries.map { it.scheduleUuid },
+            )
+            assertEquals(expectedSnoozedUntil, armedEntries.single().triggerEpochMillis)
+        }
+
+    @Test
+    fun `scheduleExtractedReminders atomically cleans up legacy index-based schedules and cancels stale alarms and fallbacks`() =
+        runTest {
+            val fallbackScheduler = RecordingBatchFallbackWorkScheduler()
+            val coordinator =
+                createCoordinator(
+                    testScheduler = testScheduler,
+                    exactAlarmCapability = CountingExactAlarmCapability(allowed = true, count = AtomicInteger(0)),
+                    userUnlockedChecker = CountingUserUnlockedChecker(unlocked = true, count = AtomicInteger(0)),
+                    fallbackWorkScheduler = fallbackScheduler,
+                )
+            val now = 1_766_600_000_000L
+            val reminderId = deterministicUuid("legacy-index-cleanup")
+            val trigger1 = now + 3_600_000L
+            val trigger2 = now + 7_200_000L
+            val legacyScheduleId =
+                UUID
+                    .nameUUIDFromBytes("privatesms:rem-sched:$reminderId:0".toByteArray())
+                    .toString()
+                    .lowercase()
+
+            // Seed unedited reminder with a legacy index-based schedule row
+            database.reminderScheduleDao().upsertReminderWithSchedule(
+                reminder = seedReminderEntity(reminderId, "Legacy Bill", ReminderStatus.ACTIVE, now - 10_000L),
+                schedule =
+                    ReminderScheduleEntity(
+                        scheduleId = legacyScheduleId,
+                        reminderId = reminderId,
+                        triggerEpochMillis = trigger1,
+                        exactAlarmGranted = true,
+                        createdAtEpochMillis = now - 10_000L,
+                        updatedAtEpochMillis = now - 10_000L,
+                    ),
+            )
+            coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = now - 5_000L)
+            assertEquals(listOf(legacyScheduleId), directBootIndexStore.readEntries().map { it.scheduleUuid })
+
+            // Resync with updated trigger2 replaces legacy index-based schedule with timestamp-based ID
+            coordinator.scheduleExtractedReminders(
+                requests =
+                    listOf(
+                        buildRequest(
+                            reminderId = reminderId,
+                            title = "Updated Bill",
+                            now = now,
+                            status = ReminderStatus.ACTIVE,
+                            reminderType = ReminderType.BILL,
+                            triggers = listOf(trigger2),
+                        ),
+                    ),
+                nowEpochMillis = now,
+            )
+
+            val expectedTimestampScheduleId =
+                UUID
+                    .nameUUIDFromBytes("privatesms:rem-sched:$reminderId:$trigger2".toByteArray())
+                    .toString()
+                    .lowercase()
+            val persisted = database.reminderScheduleDao().getReminderWithSchedules(reminderId)!!
+            assertEquals(listOf(expectedTimestampScheduleId), persisted.schedules.map { it.scheduleId })
+            assertEquals(listOf(expectedTimestampScheduleId), directBootIndexStore.readEntries().map { it.scheduleUuid })
+            assertTrue(
+                "Expected stale legacy schedule fallback work cancellation",
+                fallbackScheduler.cancelledKeys.any { it.endsWith(":$legacyScheduleId") },
+            )
+        }
+
+    @Test
+    fun `confirmSuggestedReminder uses timestamp-based deterministic schedule ID and dismissCompletedReminders clears completed alarms`() =
+        runTest {
+            val coordinator = createDefaultUnlockedCoordinator(testScheduler)
+            val now = 1_766_700_000_000L
+            val suggestedId = deterministicUuid("suggested-confirm-id")
+            val completedId = deterministicUuid("completed-clear-id")
+            val eventTime = now + 7_200_000L
+
+            database.reminderScheduleDao().upsertReminders(
+                listOf(
+                    seedReminderEntity(suggestedId, "Suggested Flight", ReminderStatus.SUGGESTED, now)
+                        .copy(eventEpochMillis = eventTime),
+                    seedReminderEntity(completedId, "Paid Bill", ReminderStatus.COMPLETED, now),
+                ),
+            )
+
+            coordinator.confirmSuggestedReminder(suggestedId, nowEpochMillis = now)
+            val confirmed = database.reminderScheduleDao().getReminderWithSchedules(suggestedId)!!
+            val expectedScheduleId =
+                UUID
+                    .nameUUIDFromBytes("privatesms:rem-sched:$suggestedId:$eventTime".toByteArray())
+                    .toString()
+                    .lowercase()
+            assertEquals(ReminderStatus.ACTIVE.name, confirmed.reminder.status)
+            assertEquals(listOf(expectedScheduleId), confirmed.schedules.map { it.scheduleId })
+
+            val dismissedCount = coordinator.dismissCompletedReminders(nowEpochMillis = now + 1_000L)
+            assertEquals(1, dismissedCount)
+            val cleared = database.reminderScheduleDao().getReminderWithSchedules(completedId)!!
+            assertEquals(ReminderStatus.DISMISSED.name, cleared.reminder.status)
+            assertTrue(cleared.schedules.isEmpty())
+            assertEquals(
+                ReminderStatus.ACTIVE.name,
+                database
+                    .reminderScheduleDao()
+                    .getReminderWithSchedules(suggestedId)!!
+                    .reminder.status,
+            )
+        }
+
+    @Test
     fun `empty batch and locked state perform zero DAO reads, writes, or alarm arming`() =
         runTest {
             val unlockChecks = AtomicInteger(0)
@@ -523,6 +791,7 @@ class BatchExtractedReminderSchedulingTest {
 
     private class RecordingBatchFallbackWorkScheduler : FallbackWorkScheduler {
         val scheduledKeys = CopyOnWriteArrayList<String>()
+        val cancelledKeys = CopyOnWriteArrayList<String>()
 
         override fun scheduleInexactFallbackWork(
             uniqueKey: String,
@@ -531,6 +800,8 @@ class BatchExtractedReminderSchedulingTest {
             scheduledKeys.add(uniqueKey)
         }
 
-        override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+        override fun cancelInexactFallbackWork(uniqueKey: String) {
+            cancelledKeys.add(uniqueKey)
+        }
     }
 }

@@ -1456,6 +1456,18 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration from v20 to v21: adds nullable `user_modified_at_epoch_millis` to
+     * `reminders` so SMS inbox resyncs preserve user-edited reminders while unedited reminders
+     * remain updatable. Existing rows default to `NULL`.
+     */
+    val MIGRATION_20_21: Migration =
+        object : Migration(20, 21) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `reminders` ADD COLUMN `user_modified_at_epoch_millis` INTEGER")
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1477,6 +1489,7 @@ object DatabaseMigrations {
             MIGRATION_17_18,
             MIGRATION_18_19,
             MIGRATION_19_20,
+            MIGRATION_20_21,
         )
 }
 
@@ -1516,7 +1529,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
