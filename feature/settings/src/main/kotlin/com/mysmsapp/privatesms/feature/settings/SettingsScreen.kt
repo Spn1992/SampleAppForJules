@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -25,14 +26,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,7 +73,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -152,6 +157,19 @@ object SettingsTestTags {
     const val SETTINGS_SECTION_ADVANCED = "settings_section_advanced"
     const val SETTINGS_ADVANCED_SECTION_TOGGLE = "settings_advanced_section_toggle"
     const val SETTINGS_SECTION_ABOUT_SUPPORT = "settings_section_about_support"
+    const val SETTINGS_HUB_LIST = "settings_hub_list"
+    const val SETTINGS_HUB_CARD_MESSAGING = "settings_hub_card_messaging"
+    const val SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY = "settings_hub_card_notifications_privacy"
+    const val SETTINGS_HUB_CARD_BACKUP_STORAGE = "settings_hub_card_backup_storage"
+    const val SETTINGS_HUB_CARD_ADVANCED = "settings_hub_card_advanced"
+    const val SETTINGS_HUB_CARD_ABOUT_SUPPORT = "settings_hub_card_about_support"
+    const val SETTINGS_DRILLDOWN_SMS_SIGNATURES = "settings_drilldown_sms_signatures"
+    const val SETTINGS_DRILLDOWN_QUICK_REPLIES = "settings_drilldown_quick_replies"
+    const val SETTINGS_DRILLDOWN_AUTO_DELETE = "settings_drilldown_auto_delete"
+    const val SETTINGS_DRILLDOWN_SMART_SORTING = "settings_drilldown_smart_sorting"
+    const val SETTINGS_SUBSCREEN_BACK_BUTTON = "settings_subscreen_back_button"
+
+    fun searchResultItem(key: String): String = "settings_search_result_$key"
 
     fun leftSwipeOption(action: InboxSwipeAction): String = "settings_left_swipe_${action.name.lowercase()}"
 
@@ -761,6 +779,28 @@ fun SettingsScreen(
         }
     }
 
+    var currentSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.HUB) }
+    var parentSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.HUB) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+
+    fun navigateToSubScreen(
+        target: SettingsSubScreen,
+        from: SettingsSubScreen = currentSubScreen,
+    ) {
+        parentSubScreen = from
+        currentSubScreen = target
+    }
+
+    fun navigateBackSubScreen() {
+        val target = parentSubScreen
+        currentSubScreen = target
+        parentSubScreen = target.defaultParent()
+    }
+
+    BackHandler(enabled = currentSubScreen != SettingsSubScreen.HUB) {
+        navigateBackSubScreen()
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -787,10 +827,26 @@ fun SettingsScreen(
                     modifier = Modifier.align(Alignment.CenterVertically),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (onBackClick != null) {
+                    val isSubScreen = currentSubScreen != SettingsSubScreen.HUB
+                    if (isSubScreen || onBackClick != null) {
                         IconButton(
-                            onClick = onBackClick,
-                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                            onClick = {
+                                if (isSubScreen) {
+                                    navigateBackSubScreen()
+                                } else {
+                                    onBackClick?.invoke()
+                                }
+                            },
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .then(
+                                        if (isSubScreen) {
+                                            Modifier.testTag(SettingsTestTags.SETTINGS_SUBSCREEN_BACK_BUTTON)
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -800,7 +856,7 @@ fun SettingsScreen(
                         }
                     }
                     Text(
-                        text = stringResource(R.string.settings_screen_title),
+                        text = currentSubScreen.titleText(),
                         modifier = Modifier.semantics { heading() },
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -813,9 +869,8 @@ fun SettingsScreen(
         },
     ) { innerPadding ->
         val snackbarClearance = if (snackbarHostState.currentSnackbarData != null) 88.dp else 0.dp
-        var searchQuery by rememberSaveable { mutableStateOf("") }
-        var isAdvancedExpanded by rememberSaveable { mutableStateOf(false) }
         val isSearching = searchQuery.isNotBlank()
+        val summaries = SettingsHubSummaries(uiState = uiState)
 
         val visibility =
             evaluateSettingsSearchVisibility(
@@ -826,486 +881,269 @@ fun SettingsScreen(
                 hasSpamAndBlockedCallback = onOpenSpamAndBlockedClick != null,
                 hasBackupCallback = onOpenBackupClick != null,
             )
+        val searchResults =
+            if (isSearching && visibility.hasAnyMatch) {
+                buildSettingsSearchResults(
+                    visibility = visibility,
+                    onOpenAppLockClick = onOpenAppLockClick,
+                    onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+                    onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
+                    onOpenBackupClick = onOpenBackupClick,
+                )
+            } else {
+                emptyList()
+            }
 
-        Column(
+        LazyColumn(
             modifier =
                 Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .padding(bottom = snackbarClearance)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .testTag(SettingsTestTags.SETTINGS_HUB_LIST),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            SettingsSearchBar(
-                query = searchQuery,
-                onQueryChange = { searchQuery = it },
-            )
+            when (currentSubScreen) {
+                SettingsSubScreen.HUB -> {
+                    item(key = "settings_search_bar") {
+                        SettingsSearchBar(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                        )
+                    }
 
-            if (!visibility.hasAnyMatch) {
-                SettingsSearchEmptyState(query = searchQuery.trim())
-            }
-
-            if (visibility.showMessagingSection) {
-                SettingsCategoryHeading(
-                    title = stringResource(R.string.settings_section_messaging),
-                    testTag = SettingsTestTags.SETTINGS_SECTION_MESSAGING,
-                )
-
-                // Default SMS Role Status Card
-                if (visibility.showDefaultSms) {
-                    SettingsDefaultSmsRoleCard(
-                        uiState = uiState,
-                        onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
-                    )
-
-                    // Reused RestrictedSettingsUnlockChecklistContent when ROLE_SMS is lost and guarded (Requirement 7)
-                    if (!uiState.isSmsRoleHeld && uiState.showRestrictedUnlockGuide) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = MaterialTheme.shapes.large,
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                            ) {
-                                RestrictedSettingsUnlockChecklistContent(
-                                    appName = uiState.appName,
-                                    phase = uiState.unlockPhase,
-                                    selectedOemSkin = uiState.selectedOemSkin,
-                                    isOemGuideExpanded = uiState.isOemGuideExpanded,
-                                    statusAnnouncement = uiState.restrictedUnlockStatusMessage,
-                                    onToggleOemGuide = onToggleOemGuide,
-                                    onSelectOemSkin = onSelectOemSkin,
+                    if (isSearching) {
+                        if (!visibility.hasAnyMatch) {
+                            item(key = "settings_search_empty") {
+                                SettingsSearchEmptyState(query = searchQuery.trim())
+                            }
+                        } else {
+                            items(
+                                items = searchResults,
+                                key = { "search_result_${it.key}" },
+                            ) { result ->
+                                SettingsSubScreenDrillDownCard(
+                                    title = result.title,
+                                    summary = result.categoryTitle,
+                                    testTag = SettingsTestTags.searchResultItem(result.key),
+                                    onClick = {
+                                        searchQuery = ""
+                                        val direct = result.directAction
+                                        if (direct != null) {
+                                            direct()
+                                        } else {
+                                            navigateToSubScreen(
+                                                target = result.targetSubScreen,
+                                                from = SettingsSubScreen.HUB,
+                                            )
+                                        }
+                                    },
                                 )
-
-                                Button(
-                                    onClick = onOpenAppInfoClick,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag(SettingsTestTags.SETTINGS_OPEN_APP_INFO_BUTTON),
-                                    shape = CircleShape,
-                                    colors =
-                                        ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        ),
-                                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_restricted_open_app_info_cta),
-                                        style = MaterialTheme.typography.labelLarge,
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-
-                                TextButton(
-                                    onClick = onRetryRolePromptClick,
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag(SettingsTestTags.SETTINGS_RETRY_ROLE_BUTTON),
-                                    shape = CircleShape,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.settings_restricted_retry_cta),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
+                            }
+                        }
+                    } else {
+                        // Conditional urgent status banners only when action is required
+                        if (!uiState.isSmsRoleHeld) {
+                            item(key = "hub_urgent_default_sms") {
+                                SettingsDefaultSmsRoleCard(
+                                    uiState = uiState,
+                                    onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+                                )
+                            }
+                            if (uiState.showRestrictedUnlockGuide) {
+                                item(key = "hub_urgent_restricted_unlock") {
+                                    SettingsRestrictedUnlockChecklistCard(
+                                        uiState = uiState,
+                                        onToggleOemGuide = onToggleOemGuide,
+                                        onSelectOemSkin = onSelectOemSkin,
+                                        onOpenAppInfoClick = onOpenAppInfoClick,
+                                        onRetryRolePromptClick = onRetryRolePromptClick,
                                     )
                                 }
                             }
                         }
+
+                        if (uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed) {
+                            item(key = "hub_urgent_root_warning") {
+                                SettingsRootTamperWarningBanner(
+                                    indicators = uiState.rootTamperStatus.indicators,
+                                    onDismiss = onDismissRootWarning,
+                                )
+                            }
+                        }
+
+                        if (!uiState.isContactsGranted) {
+                            item(key = "hub_urgent_contacts") {
+                                SettingsContactsCard(
+                                    hasRequestedContactsPermission = uiState.hasRequestedContactsPermission,
+                                    onRequestContactsPermissionClick = onRequestContactsPermissionClick,
+                                    onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+                                )
+                            }
+                        }
+
+                        item(key = "hub_card_messaging") {
+                            SettingsHubCategoryCard(
+                                title = stringResource(R.string.settings_section_messaging),
+                                summary = summaries.messaging,
+                                icon = Icons.Filled.ChatBubbleOutline,
+                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING,
+                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_MESSAGING,
+                                onClick = {
+                                    navigateToSubScreen(
+                                        target = SettingsSubScreen.MESSAGING_APPEARANCE,
+                                        from = SettingsSubScreen.HUB,
+                                    )
+                                },
+                            )
+                        }
+
+                        item(key = "hub_card_notifications_privacy") {
+                            SettingsHubCategoryCard(
+                                title = stringResource(R.string.settings_section_notifications_privacy),
+                                summary = summaries.notificationsPrivacy,
+                                icon = Icons.Filled.NotificationsNone,
+                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY,
+                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS_PRIVACY,
+                                onClick = {
+                                    navigateToSubScreen(
+                                        target = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                                        from = SettingsSubScreen.HUB,
+                                    )
+                                },
+                            )
+                        }
+
+                        item(key = "hub_card_backup_storage") {
+                            SettingsHubCategoryCard(
+                                title = stringResource(R.string.settings_section_backup_storage),
+                                summary = summaries.backupStorage,
+                                icon = Icons.Filled.Storage,
+                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE,
+                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE,
+                                onClick = {
+                                    navigateToSubScreen(
+                                        target = SettingsSubScreen.BACKUP_STORAGE,
+                                        from = SettingsSubScreen.HUB,
+                                    )
+                                },
+                            )
+                        }
+
+                        item(key = "hub_card_advanced") {
+                            SettingsHubCategoryCard(
+                                title = stringResource(R.string.settings_section_advanced),
+                                summary = summaries.advanced,
+                                icon = Icons.Filled.Build,
+                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED,
+                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_ADVANCED,
+                                onClick = {
+                                    navigateToSubScreen(
+                                        target = SettingsSubScreen.ADVANCED_MAINTENANCE,
+                                        from = SettingsSubScreen.HUB,
+                                    )
+                                },
+                            )
+                        }
+
+                        item(key = "hub_card_about_support") {
+                            SettingsHubCategoryCard(
+                                title = stringResource(R.string.settings_section_about_support),
+                                summary = summaries.aboutSupport,
+                                icon = Icons.Filled.Info,
+                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT,
+                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT,
+                                onClick = {
+                                    navigateToSubScreen(
+                                        target = SettingsSubScreen.ABOUT_SUPPORT,
+                                        from = SettingsSubScreen.HUB,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
 
-                // Appearance Card (System / Light / Dark / AMOLED + Chat text size + Android 12+ Dynamic colour)
-                if (visibility.showAppearance) {
-                    SettingsAppearanceCard(
-                        selectedPreference = uiState.themePreference,
-                        selectedChatFontSize = uiState.chatFontSize,
-                        dynamicColor = uiState.dynamicColor,
+                SettingsSubScreen.MESSAGING_APPEARANCE -> {
+                    messagingAppearanceSubScreenItems(
+                        uiState = uiState,
+                        summaries = summaries,
                         showDynamicColorToggle = showDynamicColorToggle,
+                        onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+                        onToggleOemGuide = onToggleOemGuide,
+                        onSelectOemSkin = onSelectOemSkin,
+                        onOpenAppInfoClick = onOpenAppInfoClick,
+                        onRetryRolePromptClick = onRetryRolePromptClick,
                         onSelectThemePreference = onSelectThemePreference,
                         onSelectChatFontSize = onSelectChatFontSize,
                         onToggleDynamicColor = onToggleDynamicColor,
-                    )
-                }
-
-                // Inbox Swipe Gestures Card
-                if (visibility.showSwipeGestures) {
-                    Surface(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_swipe_gestures_title),
-                                modifier = Modifier.semantics { heading() },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_swipe_gestures_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-
-                            SwipeActionSelectorRow(
-                                title = stringResource(R.string.settings_swipe_left_title),
-                                selectedOption = uiState.leftSwipeOption,
-                                onSelectOption = onSelectLeftSwipeOption,
-                                tagForOption = SettingsTestTags::leftSwipeUiOption,
-                            )
-
-                            SwipeActionSelectorRow(
-                                title = stringResource(R.string.settings_swipe_right_title),
-                                selectedOption = uiState.rightSwipeOption,
-                                onSelectOption = onSelectRightSwipeOption,
-                                tagForOption = SettingsTestTags::rightSwipeUiOption,
-                            )
-                        }
-                    }
-                }
-
-                // Default Inbox Tab Card
-                if (visibility.showDefaultTab) {
-                    SettingsDefaultInboxTabCard(
-                        selectedTab = uiState.defaultInboxTab,
-                        onSelectDefaultTab = onSelectDefaultInboxTab,
-                    )
-                }
-
-                // Inbox & Conversations Card (Preview density, iPhone tapback reactions, unanswered nudges)
-                if (visibility.showInboxExperience) {
-                    SettingsInboxExperienceCard(
-                        selectedPreviewDensity = uiState.inboxPreviewLineDensity,
-                        showIphoneReactionsAsEmoji = uiState.showIphoneReactionsAsEmoji,
-                        unansweredNudgesEnabled = uiState.unansweredNudgesEnabled,
-                        onSelectPreviewDensity = onSelectInboxPreviewLineDensity,
+                        onSelectLeftSwipeOption = onSelectLeftSwipeOption,
+                        onSelectRightSwipeOption = onSelectRightSwipeOption,
+                        onSelectDefaultInboxTab = onSelectDefaultInboxTab,
+                        onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
                         onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
                         onToggleUnansweredNudges = onToggleUnansweredNudges,
-                    )
-                }
-
-                // SMS Delivery Reports Toggle Card
-                if (visibility.showDeliveryReports) {
-                    SettingsSmsDeliveryReportsCard(
-                        enabled = uiState.smsDeliveryReportsEnabled,
-                        onToggleEnabled = onToggleSmsDeliveryReports,
-                    )
-                }
-
-                // Simple Characters (GSM-7 Transliteration) Toggle Card
-                if (visibility.showSimpleCharacters) {
-                    SettingsSimpleCharactersCard(
-                        enabled = uiState.simpleCharactersEnabled,
-                        onToggleEnabled = onToggleSimpleCharacters,
-                    )
-                }
-
-                // MMS Auto-Download & Roaming Card
-                if (visibility.showMmsAutoDownload) {
-                    SettingsMmsAutoDownloadCard(
-                        autoDownloadMms = uiState.autoDownloadMmsEnabled,
-                        autoDownloadMmsWhenRoaming = uiState.autoDownloadMmsWhenRoamingEnabled,
+                        onToggleSmsDeliveryReports = onToggleSmsDeliveryReports,
+                        onToggleSimpleCharacters = onToggleSimpleCharacters,
                         onToggleAutoDownloadMms = onToggleAutoDownloadMms,
                         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
-                        groupMmsDefaultEnabled = uiState.groupMmsDefaultEnabled,
                         onToggleGroupMmsDefault = onToggleGroupMmsDefault,
+                        onOpenSmsSignatures = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.SMS_SIGNATURES,
+                                from = SettingsSubScreen.MESSAGING_APPEARANCE,
+                            )
+                        },
+                        onOpenQuickReplies = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.QUICK_REPLIES,
+                                from = SettingsSubScreen.MESSAGING_APPEARANCE,
+                            )
+                        },
                     )
                 }
 
-                // Global & Per-SIM SMS Signatures Card
-                if (visibility.showSmsSignature) {
-                    SettingsSmsSignatureCard(
-                        isSignatureEnabled = uiState.isSmsSignatureEnabled,
-                        globalSignature = uiState.globalSmsSignature,
-                        activeSims = uiState.activeSims,
-                        perSimSignatures = uiState.perSimSignatures,
-                        onToggleSignatureEnabled = onToggleSmsSignatureEnabled,
-                        onSaveGlobalSignature = onSaveGlobalSmsSignature,
-                        onSavePerSimSignature = onSavePerSimSmsSignature,
-                    )
-                }
-
-                // Custom Quick Replies Card
-                if (visibility.showQuickReplies) {
-                    SettingsCustomQuickRepliesCard(
-                        templates = uiState.quickReplyTemplates,
-                        onAddQuickReply = onAddQuickReply,
-                        onEditQuickReply = onEditQuickReply,
-                        onDeleteQuickReply = onDeleteQuickReply,
-                        onResetQuickRepliesToDefaults = onResetQuickRepliesToDefaults,
-                    )
-                }
-            }
-
-            if (visibility.showNotificationsPrivacySection) {
-                SettingsCategoryHeading(
-                    title = stringResource(R.string.settings_section_notifications_privacy),
-                    testTag = SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS_PRIVACY,
-                )
-
-                // Notifications Card
-                if (visibility.showNotifications) {
-                    SettingsNotificationsCard(
-                        isNotificationsGranted = uiState.isNotificationsGranted,
-                        channels = uiState.notificationChannels,
+                SettingsSubScreen.NOTIFICATIONS_PRIVACY -> {
+                    notificationsPrivacySubScreenItems(
+                        uiState = uiState,
                         onOpenAppNotificationSettings = onOpenAppNotificationSettings,
                         onOpenChannelSettings = onOpenChannelSettings,
-                        hideNotificationPreviews = uiState.hideNotificationPreviews,
                         onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
-                    )
-                }
-
-                // Battery Optimization & Background Reliability Guide Card
-                if (visibility.showBatteryExemption) {
-                    SettingsBatteryExemptionCard(
-                        status = uiState.batteryOptimizationStatus,
-                        selectedOemSkin = uiState.selectedOemSkin,
                         onSelectOemSkin = onSelectOemSkin,
                         onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
-                    )
-                }
-
-                // Contacts Permission Recovery Card (shown when READ_CONTACTS was skipped or revoked)
-                if (visibility.showContacts) {
-                    SettingsContactsCard(
-                        hasRequestedContactsPermission = uiState.hasRequestedContactsPermission,
                         onRequestContactsPermissionClick = onRequestContactsPermissionClick,
                         onOpenContactsAppInfoClick = onOpenContactsAppInfoClick,
+                        onDismissRootWarning = onDismissRootWarning,
+                        onToggleWholeAppFlagSecure = onToggleWholeAppFlagSecure,
+                        onSelectOtpClipboardAutoClearSeconds = onSelectOtpClipboardAutoClearSeconds,
+                        onOpenAppLockClick = onOpenAppLockClick,
+                        onOpenVaultAndRecycleBinClick = onOpenVaultAndRecycleBinClick,
+                        onOpenSpamAndBlockedClick = onOpenSpamAndBlockedClick,
                     )
                 }
 
-                if (visibility.showRootWarning) {
-                    SettingsRootTamperWarningBanner(
-                        indicators = uiState.rootTamperStatus.indicators,
-                        onDismiss = onDismissRootWarning,
-                    )
-                }
-
-                if (visibility.showFlagSecure) {
-                    SettingsWholeAppFlagSecureCard(
-                        enabled = uiState.wholeAppFlagSecureEnabled,
-                        onToggle = onToggleWholeAppFlagSecure,
-                    )
-                }
-
-                // Opt-in OTP Clipboard Auto-Clear Delay Card
-                if (visibility.showOtpClipboard) {
-                    SettingsOtpClipboardAutoClearCard(
-                        selectedDelaySeconds = uiState.otpClipboardAutoClearSeconds,
-                        onSelectDelaySeconds = onSelectOtpClipboardAutoClearSeconds,
-                    )
-                }
-
-                if (visibility.showAppLock) {
-                    val openAppLock = requireNotNull(onOpenAppLockClick)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_app_lock_title),
-                                modifier = Modifier.semantics { heading() },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
+                SettingsSubScreen.BACKUP_STORAGE -> {
+                    backupStorageSubScreenItems(
+                        summaries = summaries,
+                        onOpenBackupClick = onOpenBackupClick,
+                        onOpenAutoDelete = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.AUTO_DELETE_CLEANUP,
+                                from = SettingsSubScreen.BACKUP_STORAGE,
                             )
-                            Text(
-                                text = stringResource(R.string.settings_app_lock_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        },
+                        onOpenSmartSorting = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.SMART_SORTING_RULES,
+                                from = SettingsSubScreen.BACKUP_STORAGE,
                             )
-                            Button(
-                                onClick = openAppLock,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON),
-                                shape = CircleShape,
-                                colors =
-                                    ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    ),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_app_lock_cta),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if (visibility.showVaultAndBin) {
-                    val openVaultAndBin = requireNotNull(onOpenVaultAndRecycleBinClick)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_vault_bin_card_title),
-                                modifier = Modifier.semantics { heading() },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_vault_bin_card_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Button(
-                                onClick = openVaultAndBin,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("settings_open_vault_recycle_bin_button"),
-                                shape = CircleShape,
-                                colors =
-                                    ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    ),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_vault_bin_card_cta),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Spam & Blocked Entry Card (only rendered when navigation callback is wired)
-                if (visibility.showSpamAndBlocked) {
-                    SettingsSpamAndBlockedCard(
-                        onOpenSpamAndBlockedClick = requireNotNull(onOpenSpamAndBlockedClick),
-                    )
-                }
-            }
-
-            if (visibility.showBackupStorageSection) {
-                SettingsCategoryHeading(
-                    title = stringResource(R.string.settings_section_backup_storage),
-                    testTag = SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE,
-                )
-
-                // Encrypted Backup & Restore Card
-                if (visibility.showBackup) {
-                    val openBackup = requireNotNull(onOpenBackupClick)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_backup_card_title),
-                                modifier = Modifier.semantics { heading() },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_backup_card_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Button(
-                                onClick = openBackup,
-                                modifier =
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag(SettingsTestTags.SETTINGS_OPEN_BACKUP_BUTTON),
-                                shape = CircleShape,
-                                colors =
-                                    ButtonDefaults.buttonColors(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    ),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_backup_card_cta),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Auto-Delete & Cleanup Card
-                if (visibility.showAutoDelete) {
-                    SettingsAutoDeleteCard(
-                        preferences = uiState.retentionPreferences,
-                        onSelectOtpRetention = onSelectOtpRetention,
-                        onSelectPromotionsRetention = onSelectPromotionsRetention,
-                        onSelectBlockedRetention = onSelectBlockedRetention,
-                        onSelectSpamRetention = onSelectSpamRetention,
-                        onRunCleanupNow = onRunRetentionCleanupNow,
+                        },
                     )
                 }
 
-                // Smart Sorting & Rules Card
-                if (visibility.showSmartSorting) {
-                    SettingsSmartSortingCard(
-                        savedMoveRules = uiState.savedMoveRules,
-                        customFolders = uiState.customFolders,
-                        onDeleteMoveRule = onDeleteMoveRule,
-                        onDeleteCustomFolder = onDeleteCustomFolder,
-                        onRenameCustomFolder = onRenameCustomFolder,
-                        onResortAllMessages = onResortAllMessages,
-                        onCreateCustomFolder = onCreateCustomFolder,
-                        savedKeywordRules = uiState.savedKeywordRules,
-                        onUpdateMoveRule = onUpdateMoveRule,
-                        onSaveKeywordRule = onSaveKeywordRule,
-                        onToggleKeywordRuleEnabled = onToggleKeywordRuleEnabled,
-                        onDeleteKeywordRule = onDeleteKeywordRule,
-                    )
-                }
-            }
-
-            if (visibility.showAdvancedSection) {
-                val advancedVisible = isAdvancedExpanded || isSearching
-                SettingsCollapsibleAdvancedHeader(
-                    expanded = advancedVisible,
-                    onToggle = { isAdvancedExpanded = !isAdvancedExpanded },
-                )
-
-                if (advancedVisible) {
-                    // Database Encryption & Key Rotation Card
-                    if (visibility.showDbEncryption) {
+                SettingsSubScreen.ADVANCED_MAINTENANCE -> {
+                    item(key = "advanced_db_encryption") {
                         SettingsDatabaseEncryptionCard(
                             encryptionState = uiState.databaseEncryptionState,
                             onRefreshStatus = onRefreshDatabaseEncryptionStatus,
@@ -1313,9 +1151,7 @@ fun SettingsScreen(
                             onRekeyDatabaseClick = onRekeySqlCipherDatabaseClick,
                         )
                     }
-
-                    // Data Management & Maintenance Card
-                    if (visibility.showDataManagement) {
+                    item(key = "advanced_data_management") {
                         SettingsDataManagementCard(
                             storageBreakdown = uiState.storageBreakdown,
                             maintenanceResult = uiState.dbMaintenanceResult,
@@ -1328,146 +1164,83 @@ fun SettingsScreen(
                         )
                     }
                 }
-            }
 
-            if (visibility.showAboutSupportSection) {
-                SettingsCategoryHeading(
-                    title = stringResource(R.string.settings_section_about_support),
-                    testTag = SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT,
-                )
-
-                // About & Legal Card (Offline Privacy Policy & Open-Source Licenses)
-                if (visibility.showAboutLegal) {
-                    SettingsAboutAndLegalCard()
-                }
-
-                // Install Source & Privacy Diagnostics Card
-                if (visibility.showInstallSummary) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.settings_summary_title),
-                                modifier = Modifier.semantics { heading() },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            val versionDisplay =
-                                uiState.appVersionLabel.ifBlank {
-                                    stringResource(R.string.settings_summary_version_unknown)
-                                }
-                            Text(
-                                text = stringResource(R.string.settings_summary_version_format, versionDisplay),
-                                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_APP_VERSION_SUMMARY),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_summary_package_format, uiState.packageName),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            val installSourceLabel =
-                                when (uiState.installSource.sourceKind) {
-                                    PackageSourceKind.STORE -> stringResource(R.string.settings_install_source_store)
-                                    PackageSourceKind.DOWNLOADED_FILE -> stringResource(R.string.settings_install_source_downloaded)
-                                    PackageSourceKind.LOCAL_FILE -> stringResource(R.string.settings_install_source_local)
-                                    PackageSourceKind.LEGACY_PRE_API_33 -> stringResource(R.string.settings_install_source_legacy)
-                                    PackageSourceKind.OTHER -> stringResource(R.string.settings_install_source_other)
-                                    PackageSourceKind.UNSPECIFIED -> stringResource(R.string.settings_install_source_unspecified)
-                                    PackageSourceKind.UNKNOWN -> stringResource(R.string.settings_install_source_unknown)
-                                }
-                            Text(
-                                text =
-                                    stringResource(
-                                        R.string.settings_summary_install_source_format,
-                                        installSourceLabel,
-                                        uiState.installSource.sdkInt,
-                                    ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            val notificationsStatusLabel =
-                                if (uiState.isNotificationsGranted) {
-                                    stringResource(R.string.settings_notifications_permission_granted)
-                                } else {
-                                    stringResource(R.string.settings_notifications_permission_not_granted)
-                                }
-                            Text(
-                                text = stringResource(R.string.settings_summary_notifications_format, notificationsStatusLabel),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            val contactsStatusLabel =
-                                if (uiState.isContactsGranted) {
-                                    stringResource(R.string.settings_notifications_permission_granted)
-                                } else {
-                                    stringResource(R.string.settings_notifications_permission_not_granted)
-                                }
-                            Text(
-                                text = stringResource(R.string.settings_summary_contacts_format, contactsStatusLabel),
-                                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_CONTACTS_PERMISSION_SUMMARY),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            val networkAccessSummary =
-                                when (uiState.distributionFlavor) {
-                                    DistributionFlavor.OFFLINE ->
-                                        stringResource(R.string.settings_summary_network_access_offline)
-                                    DistributionFlavor.STANDARD ->
-                                        stringResource(R.string.settings_summary_network_access_standard)
-                                }
-                            Text(
-                                text = networkAccessSummary,
-                                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_NETWORK_ACCESS_SUMMARY),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(
-                                onClick = onCopyDiagnosticsClick,
-                                modifier =
-                                    Modifier
-                                        .padding(top = 6.dp)
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag(SettingsTestTags.SETTINGS_COPY_DIAGNOSTICS_BUTTON),
-                                shape = CircleShape,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_summary_copy_diagnostics_cta),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = onExportDiagnosticsFileClick,
-                                modifier =
-                                    Modifier
-                                        .padding(top = 4.dp)
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag(SettingsWaveU2TestTags.EXPORT_DIAGNOSTICS_FILE_BUTTON),
-                                shape = CircleShape,
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.settings_export_diagnostics_file_cta),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
+                SettingsSubScreen.ABOUT_SUPPORT -> {
+                    item(key = "about_legal") {
+                        SettingsAboutAndLegalCard()
+                    }
+                    item(key = "about_diagnostics") {
+                        SettingsUnifiedDiagnosticsCard(
+                            uiState = uiState,
+                            onCopyDiagnosticsClick = onCopyDiagnosticsClick,
+                            onExportDiagnosticsFileClick = onExportDiagnosticsFileClick,
+                            onShareDiagnosticsClick = onShareDiagnosticsClick,
+                        )
+                    }
+                    item(key = "about_help_support") {
+                        SettingsHelpAndSupportCard(
+                            onShareDiagnosticsClick = onShareDiagnosticsClick,
+                            showShareDiagnosticsButton = false,
+                        )
                     }
                 }
 
-                // Help & Support Card (offline-safe FAQ + privacy-safe diagnostics share)
-                if (visibility.showHelpSupport) {
-                    SettingsHelpAndSupportCard(
-                        onShareDiagnosticsClick = onShareDiagnosticsClick,
-                    )
+                SettingsSubScreen.SMS_SIGNATURES -> {
+                    item(key = "subscreen_sms_signatures") {
+                        SettingsSmsSignatureCard(
+                            isSignatureEnabled = uiState.isSmsSignatureEnabled,
+                            globalSignature = uiState.globalSmsSignature,
+                            activeSims = uiState.activeSims,
+                            perSimSignatures = uiState.perSimSignatures,
+                            onToggleSignatureEnabled = onToggleSmsSignatureEnabled,
+                            onSaveGlobalSignature = onSaveGlobalSmsSignature,
+                            onSavePerSimSignature = onSavePerSimSmsSignature,
+                        )
+                    }
+                }
+
+                SettingsSubScreen.QUICK_REPLIES -> {
+                    item(key = "subscreen_quick_replies") {
+                        SettingsCustomQuickRepliesCard(
+                            templates = uiState.quickReplyTemplates,
+                            onAddQuickReply = onAddQuickReply,
+                            onEditQuickReply = onEditQuickReply,
+                            onDeleteQuickReply = onDeleteQuickReply,
+                            onResetQuickRepliesToDefaults = onResetQuickRepliesToDefaults,
+                        )
+                    }
+                }
+
+                SettingsSubScreen.AUTO_DELETE_CLEANUP -> {
+                    item(key = "subscreen_auto_delete") {
+                        SettingsAutoDeleteCard(
+                            preferences = uiState.retentionPreferences,
+                            onSelectOtpRetention = onSelectOtpRetention,
+                            onSelectPromotionsRetention = onSelectPromotionsRetention,
+                            onSelectBlockedRetention = onSelectBlockedRetention,
+                            onSelectSpamRetention = onSelectSpamRetention,
+                            onRunCleanupNow = onRunRetentionCleanupNow,
+                        )
+                    }
+                }
+
+                SettingsSubScreen.SMART_SORTING_RULES -> {
+                    item(key = "subscreen_smart_sorting") {
+                        SettingsSmartSortingCard(
+                            savedMoveRules = uiState.savedMoveRules,
+                            customFolders = uiState.customFolders,
+                            onDeleteMoveRule = onDeleteMoveRule,
+                            onDeleteCustomFolder = onDeleteCustomFolder,
+                            onRenameCustomFolder = onRenameCustomFolder,
+                            onResortAllMessages = onResortAllMessages,
+                            onCreateCustomFolder = onCreateCustomFolder,
+                            savedKeywordRules = uiState.savedKeywordRules,
+                            onUpdateMoveRule = onUpdateMoveRule,
+                            onSaveKeywordRule = onSaveKeywordRule,
+                            onToggleKeywordRuleEnabled = onToggleKeywordRuleEnabled,
+                            onDeleteKeywordRule = onDeleteKeywordRule,
+                        )
+                    }
                 }
             }
         }
@@ -1475,34 +1248,72 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SwipeActionSelectorRow(
-    title: String,
-    selectedOption: SwipeActionUiOption,
-    onSelectOption: (SwipeActionUiOption) -> Unit,
-    tagForOption: (SwipeActionUiOption) -> String,
+internal fun SettingsRestrictedUnlockChecklistCard(
+    uiState: SettingsUiState,
+    onToggleOemGuide: () -> Unit,
+    onSelectOemSkin: (OemSkin) -> Unit,
+    onOpenAppInfoClick: () -> Unit,
+    onRetryRolePromptClick: () -> Unit,
 ) {
-    val selectedLabel = swipeActionUiLabel(selectedOption)
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = stringResource(R.string.settings_selector_header_format, title, selectedLabel),
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        FlowRow(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            SwipeActionUiOption.entries.forEach { option ->
-                val isSelected = option == selectedOption
-                SettingsSelectablePill(
-                    label = swipeActionUiLabel(option),
-                    selected = isSelected,
-                    onClick = { onSelectOption(option) },
-                    testTag = tagForOption(option),
+            RestrictedSettingsUnlockChecklistContent(
+                appName = uiState.appName,
+                phase = uiState.unlockPhase,
+                selectedOemSkin = uiState.selectedOemSkin,
+                isOemGuideExpanded = uiState.isOemGuideExpanded,
+                statusAnnouncement = uiState.restrictedUnlockStatusMessage,
+                onToggleOemGuide = onToggleOemGuide,
+                onSelectOemSkin = onSelectOemSkin,
+            )
+
+            Button(
+                onClick = onOpenAppInfoClick,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_OPEN_APP_INFO_BUTTON),
+                shape = CircleShape,
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_restricted_open_app_info_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            TextButton(
+                onClick = onRetryRolePromptClick,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_RETRY_ROLE_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_restricted_retry_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -1510,15 +1321,149 @@ private fun SwipeActionSelectorRow(
 }
 
 @Composable
-private fun swipeActionUiLabel(option: SwipeActionUiOption): String =
-    when (option) {
-        SwipeActionUiOption.OFF -> stringResource(R.string.settings_swipe_action_off)
-        SwipeActionUiOption.PIN -> stringResource(R.string.settings_swipe_action_pin)
-        else -> option.label
+private fun SettingsUnifiedDiagnosticsCard(
+    uiState: SettingsUiState,
+    onCopyDiagnosticsClick: () -> Unit,
+    onExportDiagnosticsFileClick: () -> Unit,
+    onShareDiagnosticsClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_summary_title),
+                modifier = Modifier.semantics { heading() },
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            val versionDisplay =
+                uiState.appVersionLabel.ifBlank {
+                    stringResource(R.string.settings_summary_version_unknown)
+                }
+            Text(
+                text = stringResource(R.string.settings_summary_version_format, versionDisplay),
+                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_APP_VERSION_SUMMARY),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = stringResource(R.string.settings_summary_package_format, uiState.packageName),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val installSourceLabel =
+                when (uiState.installSource.sourceKind) {
+                    PackageSourceKind.STORE -> stringResource(R.string.settings_install_source_store)
+                    PackageSourceKind.DOWNLOADED_FILE -> stringResource(R.string.settings_install_source_downloaded)
+                    PackageSourceKind.LOCAL_FILE -> stringResource(R.string.settings_install_source_local)
+                    PackageSourceKind.LEGACY_PRE_API_33 -> stringResource(R.string.settings_install_source_legacy)
+                    PackageSourceKind.OTHER -> stringResource(R.string.settings_install_source_other)
+                    PackageSourceKind.UNSPECIFIED -> stringResource(R.string.settings_install_source_unspecified)
+                    PackageSourceKind.UNKNOWN -> stringResource(R.string.settings_install_source_unknown)
+                }
+            Text(
+                text =
+                    stringResource(
+                        R.string.settings_summary_install_source_format,
+                        installSourceLabel,
+                        uiState.installSource.sdkInt,
+                    ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val notificationsStatusLabel =
+                if (uiState.isNotificationsGranted) {
+                    stringResource(R.string.settings_notifications_permission_granted)
+                } else {
+                    stringResource(R.string.settings_notifications_permission_not_granted)
+                }
+            Text(
+                text = stringResource(R.string.settings_summary_notifications_format, notificationsStatusLabel),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val contactsStatusLabel =
+                if (uiState.isContactsGranted) {
+                    stringResource(R.string.settings_notifications_permission_granted)
+                } else {
+                    stringResource(R.string.settings_notifications_permission_not_granted)
+                }
+            Text(
+                text = stringResource(R.string.settings_summary_contacts_format, contactsStatusLabel),
+                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_CONTACTS_PERMISSION_SUMMARY),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val networkAccessSummary =
+                when (uiState.distributionFlavor) {
+                    DistributionFlavor.OFFLINE ->
+                        stringResource(R.string.settings_summary_network_access_offline)
+                    DistributionFlavor.STANDARD ->
+                        stringResource(R.string.settings_summary_network_access_standard)
+                }
+            Text(
+                text = networkAccessSummary,
+                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_NETWORK_ACCESS_SUMMARY),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            OutlinedButton(
+                onClick = onCopyDiagnosticsClick,
+                modifier =
+                    Modifier
+                        .padding(top = 6.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_COPY_DIAGNOSTICS_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_summary_copy_diagnostics_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+            OutlinedButton(
+                onClick = onExportDiagnosticsFileClick,
+                modifier =
+                    Modifier
+                        .padding(top = 4.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsWaveU2TestTags.EXPORT_DIAGNOSTICS_FILE_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_export_diagnostics_file_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+            OutlinedButton(
+                onClick = onShareDiagnosticsClick,
+                modifier =
+                    Modifier
+                        .padding(top = 4.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag(SettingsTestTags.SETTINGS_HELP_SHARE_DIAGNOSTICS_BUTTON),
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_help_share_diagnostics_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
     }
+}
 
 @Composable
-private fun SettingsAppearanceCard(
+internal fun SettingsAppearanceCard(
     selectedPreference: ThemePreference,
     selectedChatFontSize: ChatFontSizeOption,
     dynamicColor: Boolean,
@@ -1640,7 +1585,7 @@ private fun SettingsAppearanceCard(
 }
 
 @Composable
-private fun SettingsDefaultSmsRoleCard(
+internal fun SettingsDefaultSmsRoleCard(
     uiState: SettingsUiState,
     onRestoreDefaultSmsClick: () -> Unit,
 ) {

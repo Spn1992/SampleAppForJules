@@ -5,9 +5,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -123,14 +121,13 @@ class SwipeGestureSettingsTest {
                     }
                 }
                 composeRule.waitForIdle()
+                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
 
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.leftSwipeOption(InboxSwipeAction.ARCHIVE))
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.leftSwipeOption(InboxSwipeAction.ARCHIVE))
                     .performClick()
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.rightSwipeOption(InboxSwipeAction.STAR))
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.rightSwipeOption(InboxSwipeAction.STAR))
                     .performClick()
                 composeRule.waitForIdle()
 

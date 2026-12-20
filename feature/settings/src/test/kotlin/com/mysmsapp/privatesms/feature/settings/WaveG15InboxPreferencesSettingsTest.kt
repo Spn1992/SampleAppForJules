@@ -9,7 +9,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -203,38 +202,34 @@ class WaveG15InboxPreferencesSettingsTest {
             }
         }
 
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+
         composeRule
-            .onNodeWithTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD)
             .assertIsDisplayed()
 
         composeRule
-            .onNodeWithTag(SettingsWaveG15TestTags.inboxPreviewDensityOption(InboxPreviewLineDensityOption.BALANCED))
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsWaveG15TestTags.inboxPreviewDensityOption(InboxPreviewLineDensityOption.BALANCED))
             .assertIsSelected()
 
         composeRule
-            .onNodeWithTag(SettingsWaveG15TestTags.inboxPreviewDensityOption(InboxPreviewLineDensityOption.COMFORTABLE))
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsWaveG15TestTags.inboxPreviewDensityOption(InboxPreviewLineDensityOption.COMFORTABLE))
             .performClick()
         assertEquals(InboxPreviewLineDensityOption.COMFORTABLE, selectedDensity)
 
         composeRule
-            .onNodeWithTag(SettingsWaveG15TestTags.inboxPreviewDensityOption(InboxPreviewLineDensityOption.COMPACT))
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsWaveG15TestTags.inboxPreviewDensityOption(InboxPreviewLineDensityOption.COMPACT))
             .performClick()
         assertEquals(InboxPreviewLineDensityOption.COMPACT, selectedDensity)
 
         composeRule
-            .onNodeWithTag(SettingsWaveG15TestTags.SHOW_IPHONE_REACTIONS_SWITCH)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsWaveG15TestTags.SHOW_IPHONE_REACTIONS_SWITCH)
             .assertIsOn()
             .performClick()
         assertEquals(false, reactionsToggled)
 
         composeRule
-            .onNodeWithTag(SettingsWaveG15TestTags.UNANSWERED_NUDGES_SWITCH)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsWaveG15TestTags.UNANSWERED_NUDGES_SWITCH)
             .assertIsOn()
             .performClick()
         assertEquals(false, nudgesToggled)
@@ -261,33 +256,31 @@ class WaveG15InboxPreferencesSettingsTest {
         }
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT)
             .performTextInput("iphone reactions")
         composeRule
-            .onNodeWithTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.searchResultItem("inbox_experience"))
             .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD)
-            .assertDoesNotExist()
+            .scrollToSettingsTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD)
+            .assertIsDisplayed()
 
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_CLEAR_BUTTON).performClick()
+        composeRule.navigateBackSettingsSubScreen()
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT)
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT)
             .performTextInput("unanswered nudges")
         composeRule
-            .onNodeWithTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.searchResultItem("inbox_experience"))
             .assertIsDisplayed()
 
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_CLEAR_BUTTON).performClick()
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT)
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT)
             .performTextInput("preview lines")
         composeRule
-            .onNodeWithTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.searchResultItem("inbox_experience"))
             .assertIsDisplayed()
     }
 

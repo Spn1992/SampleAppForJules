@@ -8,8 +8,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
@@ -128,10 +126,10 @@ class SettingsNetworkSummaryTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT)
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_NETWORK_ACCESS_SUMMARY)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_NETWORK_ACCESS_SUMMARY)
             .assertIsDisplayed()
             .assertTextEquals("Network access: Disabled (offline-only build)")
     }
@@ -160,10 +158,10 @@ class SettingsNetworkSummaryTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT)
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_NETWORK_ACCESS_SUMMARY)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_NETWORK_ACCESS_SUMMARY)
             .assertIsDisplayed()
             .assertTextEquals("Network access: Backup only (optional encrypted Google Drive sync)")
     }

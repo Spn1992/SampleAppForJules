@@ -268,16 +268,17 @@ class WaveO1SettingsContactsHelpDiagnosticsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_CONTACTS_CARD).assertDoesNotExist()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT)
         assertSummaryNodeContains(SettingsTestTags.SETTINGS_APP_VERSION_SUMMARY, "1.5.0 (15)")
         assertSummaryNodeContains(SettingsTestTags.SETTINGS_CONTACTS_PERMISSION_SUMMARY, "Granted")
 
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_COPY_DIAGNOSTICS_BUTTON).performScrollTo().performClick()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_COPY_DIAGNOSTICS_BUTTON).performClick()
         assertTrue(copyDiagnosticsClicked)
 
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_HELP_SHARE_DIAGNOSTICS_BUTTON).performScrollTo().performClick()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HELP_SHARE_DIAGNOSTICS_BUTTON).performClick()
         assertTrue(shareDiagnosticsClicked)
 
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_HELP_TROUBLESHOOTING_BUTTON).performScrollTo().performClick()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HELP_TROUBLESHOOTING_BUTTON).performClick()
         composeRule.waitForIdle()
         assertOfflineTroubleshootingDialogTopicsDisplayed()
     }
@@ -287,8 +288,7 @@ class WaveO1SettingsContactsHelpDiagnosticsTest {
         expectedSubstring: String,
     ) {
         composeRule
-            .onNodeWithTag(tag)
-            .performScrollTo()
+            .scrollToSettingsTag(tag)
             .assertIsDisplayed()
             .assertTextContains(expectedSubstring, substring = true)
     }

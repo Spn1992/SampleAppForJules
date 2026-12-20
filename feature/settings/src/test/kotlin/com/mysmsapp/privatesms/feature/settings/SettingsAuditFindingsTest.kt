@@ -120,9 +120,8 @@ class SettingsAuditFindingsTest {
             advanceUntilIdle()
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_ADVANCED_SECTION_TOGGLE).performScrollTo().performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag(SettingsWaveU2TestTags.ERASE_ALL_DATA_BUTTON).performScrollTo().performClick()
+            composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED)
+            composeRule.scrollToSettingsTag(SettingsWaveU2TestTags.ERASE_ALL_DATA_BUTTON).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_BUTTON).performClick()
             advanceUntilIdle()
@@ -161,9 +160,8 @@ class SettingsAuditFindingsTest {
             advanceUntilIdle()
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_ADVANCED_SECTION_TOGGLE).performScrollTo().performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag(SettingsWaveU2TestTags.ERASE_ALL_DATA_BUTTON).performScrollTo().performClick()
+            composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED)
+            composeRule.scrollToSettingsTag(SettingsWaveU2TestTags.ERASE_ALL_DATA_BUTTON).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag(SettingsWaveU2TestTags.ERASE_ALL_CONFIRM_BUTTON).performClick()
             advanceUntilIdle()

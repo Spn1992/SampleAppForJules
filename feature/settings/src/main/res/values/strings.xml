@@ -714,4 +714,103 @@
     <string name="settings_privacy_policy_cloud_body">The offline flavor has no internet permission and cannot make any network requests. In the standard flavor, network access is used solely if you explicitly sign in to Google Drive to upload or restore end-to-end encrypted (.psmsbak) backup archives.</string>
     <string name="settings_privacy_policy_diagnostics_title">Diagnostics &amp; Redacted Logs</string>
     <string name="settings_privacy_policy_diagnostics_body">When you copy or export diagnostics, all message bodies, OTPs, phone numbers, sender headers, currency amounts, and recovery keys are automatically scrubbed before export.</string>
+
+    <!-- Wave R1: Recycle Bin Search, Filters & Bulk Actions -->
+    <string name="recycle_bin_search_label">Search Recycle Bin</string>
+    <string name="recycle_bin_search_placeholder">Filter by sender or message preview</string>
+    <string name="recycle_bin_search_clear_cd">Clear Recycle Bin search</string>
+    <string name="recycle_bin_filter_all">All</string>
+    <string name="recycle_bin_filter_sms">SMS</string>
+    <string name="recycle_bin_filter_mms">MMS</string>
+    <string name="recycle_bin_filter_vault_origin">Vault Origin</string>
+    <string name="recycle_bin_select_cta">Select</string>
+    <string name="recycle_bin_restore_all_cta">Restore All</string>
+    <string name="recycle_bin_select_all_cta">Select All</string>
+    <string name="recycle_bin_clear_selection_cta">Clear</string>
+    <string name="recycle_bin_delete_forever_cta">Delete Forever</string>
+    <string name="recycle_bin_reset_filters_cta">Reset Filters</string>
+    <string name="recycle_bin_no_results_title">No matching trashed messages</string>
+    <string name="recycle_bin_no_results_body">Try another keyword or reset the active filters.</string>
+    <string name="recycle_bin_delete_forever_dialog_title">Delete forever?</string>
+    <string name="recycle_bin_delete_forever_confirm_cta">Delete Forever</string>
+    <string name="recycle_bin_restore_all_dialog_title">Restore all visible messages?</string>
+    <string name="recycle_bin_restore_all_confirm_cta">Restore All</string>
+    <string name="recycle_bin_cleartext_restore_title">Move Private Vault items to Inbox?</string>
+    <string name="recycle_bin_cleartext_restore_confirm_cta">Move to Inbox</string>
+    <plurals name="recycle_bin_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <plurals name="recycle_bin_delete_forever_dialog_body">
+        <item quantity="one">Permanently delete %1$d selected message? This cannot be undone and does not touch your Inbox.</item>
+        <item quantity="other">Permanently delete %1$d selected messages? This cannot be undone and does not touch your Inbox.</item>
+    </plurals>
+    <plurals name="recycle_bin_restore_all_dialog_body">
+        <item quantity="one">Restore %1$d visible trashed message back to its original folder?</item>
+        <item quantity="other">Restore %1$d visible trashed messages back to their original folders?</item>
+    </plurals>
+    <plurals name="recycle_bin_cleartext_restore_body">
+        <item quantity="one">%1$d selected item originated in Private Vault. Moving it to Inbox writes cleartext to Android\'s system SMS provider.</item>
+        <item quantity="other">%1$d selected items originated in Private Vault. Moving them to Inbox writes cleartext to Android\'s system SMS provider.</item>
+    </plurals>
+    <plurals name="recycle_bin_restored_inbox_batch_status">
+        <item quantity="one">Restored %1$d message to Inbox.</item>
+        <item quantity="other">Restored %1$d messages to Inbox.</item>
+    </plurals>
+    <plurals name="recycle_bin_restored_vault_batch_status">
+        <item quantity="one">Restored %1$d message to Private Vault.</item>
+        <item quantity="other">Restored %1$d messages to Private Vault.</item>
+    </plurals>
+    <plurals name="recycle_bin_restored_all_batch_status">
+        <item quantity="one">Restored %1$d trashed message.</item>
+        <item quantity="other">Restored %1$d trashed messages.</item>
+    </plurals>
+
+    <!-- Wave R1: Private Vault In-Place Reader, Search & Bulk Actions -->
+    <string name="private_vault_search_label">Search Private Vault</string>
+    <string name="private_vault_search_placeholder">Search sender or full message text</string>
+    <string name="private_vault_search_clear_cd">Clear Private Vault search</string>
+    <string name="private_vault_no_results_title">No matching vaulted messages</string>
+    <string name="private_vault_no_results_body">No locked messages matched your search. Clear the query to view all vaulted messages.</string>
+    <string name="private_vault_clear_search_cta">Clear Search</string>
+    <string name="private_vault_select_cta">Select</string>
+    <string name="private_vault_select_all_cta">Select All</string>
+    <string name="private_vault_clear_selection_cta">Clear</string>
+    <string name="private_vault_reader_title">Private Message</string>
+    <string name="private_vault_reader_close_cd">Close private message reader</string>
+    <string name="private_vault_reader_loading">Loading encrypted message…</string>
+    <string name="private_vault_reader_subject_format">Subject: %1$s</string>
+    <string name="private_vault_reader_no_text">No text content in this message.</string>
+    <string name="private_vault_reader_attachments_header">Attachments (Encrypted)</string>
+    <string name="private_vault_reader_attachment_item_format">%1$s • %2$s • %3$s</string>
+    <string name="private_vault_reader_attachment_unnamed">Attachment</string>
+    <string name="private_vault_reader_attachment_size_unknown">Size unavailable</string>
+    <string name="private_vault_reader_secure_notice">Read-only encrypted view. Screenshots are blocked and nothing is written to Android\'s SMS provider.</string>
+    <plurals name="private_vault_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <plurals name="private_vault_unvaulted_batch_status">
+        <item quantity="one">Restored %1$d message to Inbox.</item>
+        <item quantity="other">Restored %1$d messages to Inbox.</item>
+    </plurals>
+    <plurals name="private_vault_trashed_batch_status">
+        <item quantity="one">Moved %1$d message to Recycle Bin.</item>
+        <item quantity="other">Moved %1$d messages to Recycle Bin.</item>
+    </plurals>
+
+    <!-- Wave R1: Categorized Settings Hub & Sub-Screens -->
+    <string name="settings_hub_messaging_summary_format">%1$s • %2$s • Default tab: %3$s</string>
+    <string name="settings_hub_notifications_summary_format">Notifications %1$s • Screen block %2$s</string>
+    <string name="settings_hub_backup_summary_format">OTP cleanup: %1$s • %2$d rules</string>
+    <string name="settings_hub_advanced_summary">SQLCipher encryption, key rotation, and storage maintenance</string>
+    <string name="settings_hub_about_summary_format">Version %1$s • Privacy policy, FAQ &amp; diagnostics</string>
+    <string name="settings_hub_status_on">On</string>
+    <string name="settings_hub_status_off">Off</string>
+    <string name="settings_hub_open_chevron_cd">Open %1$s</string>
+    <string name="settings_subscreen_sms_signatures_summary_on">Enabled • Customize global &amp; per-SIM signatures</string>
+    <string name="settings_subscreen_sms_signatures_summary_off">Off • Tap to configure global &amp; per-SIM signatures</string>
+    <string name="settings_subscreen_auto_delete_summary_format">OTP: %1$s • Promotions: %2$s</string>
+    <string name="settings_subscreen_smart_sorting_summary_format">%1$d rules • %2$d custom folders</string>
+    <string name="settings_search_result_category_format">In %1$s</string>
 </resources>

@@ -7,9 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -169,45 +167,44 @@ class WaveBSettingsUiAndViewModelTest {
                 composeRule.waitForIdle()
 
                 // 1. Default Inbox Tab selection & persistence
+                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.defaultInboxTabOption(InboxFilterTab.TRANSACTIONS))
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.defaultInboxTabOption(InboxFilterTab.TRANSACTIONS))
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
                 composeRule.waitForIdle()
                 assertEquals(InboxFilterTab.TRANSACTIONS, defaultTabStore.getDefaultTab())
 
                 // 2. Notifications card rendered with 4 category channels and >=48dp touch targets
+                composeRule.navigateBackSettingsSubScreen()
+                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD)
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD)
                     .assertIsDisplayed()
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.notificationChannelRow(NotificationChannelStatusReader.CHANNEL_OTP))
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.notificationChannelRow(NotificationChannelStatusReader.CHANNEL_OTP))
                     .assertHeightIsAtLeast(48.dp)
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON)
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_ALL_CHANNELS_BUTTON)
                     .assertHeightIsAtLeast(48.dp)
 
                 // 3. Auto-Delete & Cleanup retention persistence + Run cleanup now trigger
+                composeRule.navigateBackSettingsSubScreen()
+                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE)
+                composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_DELETE).performClick()
+                composeRule.waitForIdle()
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.SETTINGS_AUTO_DELETE_CARD)
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_AUTO_DELETE_CARD)
                     .assertIsDisplayed()
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.otpRetentionOption(OtpRetentionWindow.DAYS_7))
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.otpRetentionOption(OtpRetentionWindow.DAYS_7))
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.folderRetentionOption("promotions", FolderRetentionWindow.DAYS_30))
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.folderRetentionOption("promotions", FolderRetentionWindow.DAYS_30))
                     .performClick()
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.SETTINGS_AUTO_DELETE_RUN_NOW_BUTTON)
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_AUTO_DELETE_RUN_NOW_BUTTON)
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
                 composeRule.waitForIdle()
@@ -217,25 +214,25 @@ class WaveBSettingsUiAndViewModelTest {
                 assertEquals(FolderRetentionWindow.DAYS_30, persistedRetention.promotions)
                 assertEquals(1, cleanupTriggers.get())
 
-                // 4. Smart Sorting & Rules card expands and deletes saved rule + custom folder
+                // 4. Smart Sorting & Rules sub-screen expands and deletes saved rule + custom folder
+                composeRule.navigateBackSettingsSubScreen()
+                composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_SMART_SORTING).performClick()
+                composeRule.waitForIdle()
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.SETTINGS_SMART_SORTING_MANAGE_BUTTON)
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_SMART_SORTING_MANAGE_BUTTON)
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
                 composeRule.waitForIdle()
 
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.deleteMoveRuleButton(rule.ruleId))
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.deleteMoveRuleButton(rule.ruleId))
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
                 composeRule.waitForIdle()
                 assertTrue(db.scopedMoveRuleDao().getAllRules().isEmpty())
 
                 composeRule
-                    .onNodeWithTag(SettingsTestTags.deleteFolderButton(folder.folderId))
-                    .performScrollTo()
+                    .scrollToSettingsTag(SettingsTestTags.deleteFolderButton(folder.folderId))
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
                 composeRule.waitUntil(timeoutMillis = 5_000L) {

@@ -10,9 +10,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
@@ -72,25 +70,27 @@ class WaveRSettingsRegressionTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT)
         composeRule
             .onNodeWithText("RoleManager.ROLE_SMS", substring = true)
             .assertDoesNotExist()
         composeRule
             .onNodeWithText("STORE_MANAGED", substring = true)
             .assertDoesNotExist()
+        composeRule.scrollToSettingsText("App store", substring = true)
         composeRule
             .onNodeWithText("App store", substring = true)
-            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+
+        composeRule
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD)
             .assertIsDisplayed()
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD)
-            .performScrollTo()
-            .assertIsDisplayed()
-
-        composeRule
-            .onNodeWithTag(SettingsTestTags.leftSwipeOption(InboxSwipeAction.ARCHIVE))
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.leftSwipeOption(InboxSwipeAction.ARCHIVE))
             .assertIsDisplayed()
             .assertIsSelected()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))

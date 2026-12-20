@@ -20,7 +20,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -160,37 +159,46 @@ class SettingsPrivacyUxCopyA11yTest {
             }
         }
 
-        // Section headers expose heading semantics
+        // Section headers expose heading semantics on the Hub (merged inside clickable hub cards)
         val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_MESSAGING).performScrollTo().assert(isHeading)
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS_PRIVACY).performScrollTo().assert(isHeading)
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE).performScrollTo().assert(isHeading)
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT).performScrollTo().assert(isHeading)
-
-        // Default SMS role card exposes polite live region
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_MESSAGING, useUnmergedTree = true).assert(isHeading)
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD)
-            .performScrollTo()
+            .onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_NOTIFICATIONS_PRIVACY, useUnmergedTree = true)
+            .assert(isHeading)
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_BACKUP_STORAGE)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_BACKUP_STORAGE, useUnmergedTree = true).assert(isHeading)
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_ADVANCED, useUnmergedTree = true).assert(isHeading)
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_ABOUT_SUPPORT)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_ABOUT_SUPPORT, useUnmergedTree = true).assert(isHeading)
+
+        // Default SMS role card exposes polite live region on the Hub when inactive
+        composeRule
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
-        // Advanced section is collapsed by default
+        // Advanced cards are not rendered on the Hub until opened
         composeRule.onNodeWithTag(SettingsWaveU2TestTags.DATA_MANAGEMENT_CARD).assertDoesNotExist()
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_ADVANCED_SECTION_TOGGLE).performScrollTo().performClick()
-        composeRule.onNodeWithTag(SettingsWaveU2TestTags.DATA_MANAGEMENT_CARD).performScrollTo().assertIsDisplayed()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_ADVANCED)
+        composeRule.scrollToSettingsTag(SettingsWaveU2TestTags.DATA_MANAGEMENT_CARD).assertIsDisplayed()
 
-        // Collapse again and verify search auto-reveals matching Advanced cards
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_ADVANCED_SECTION_TOGGLE).performScrollTo().performClick()
+        // Return to Hub and verify search finds and navigates to Advanced encryption card
+        composeRule.navigateBackSettingsSubScreen()
         composeRule.onNodeWithTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_CARD).assertDoesNotExist()
 
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performScrollTo().performTextInput("encryption")
-        composeRule.onNodeWithTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_CARD).performScrollTo().assertIsDisplayed()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("encryption")
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("db_encryption")).performClick()
+        composeRule.waitForIdle()
+        composeRule.scrollToSettingsTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_CARD).assertIsDisplayed()
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD).assertDoesNotExist()
 
-        // Clear search and verify empty state for non-matching query
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_CLEAR_BUTTON).performClick()
-        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("zzzz_no_match")
+        // Return to Hub and verify empty state for non-matching query
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("zzzz_no_match")
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_EMPTY_STATE)
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_EMPTY_STATE)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
     }

@@ -9,7 +9,6 @@ import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -94,14 +93,13 @@ class WaveQ4SettingsControlsAndInputsTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_DELIVERY_REPORTS_CARD)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_DELIVERY_REPORTS_CARD)
             .assertIsDisplayed()
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_DELIVERY_REPORTS_SWITCH)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_DELIVERY_REPORTS_SWITCH)
             .assertIsOff()
             .performClick()
         composeRule.waitForIdle()
@@ -132,10 +130,10 @@ class WaveQ4SettingsControlsAndInputsTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_DELIVERY_REPORTS_SWITCH)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_DELIVERY_REPORTS_SWITCH)
             .assertIsOn()
     }
 
@@ -163,14 +161,13 @@ class WaveQ4SettingsControlsAndInputsTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
 
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD)
             .assertIsDisplayed()
         composeRule
-            .onNodeWithTag(SettingsTestTags.SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON)
-            .performScrollTo()
+            .scrollToSettingsTag(SettingsTestTags.SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON)
             .assertIsDisplayed()
             .performClick()
         composeRule.waitForIdle()

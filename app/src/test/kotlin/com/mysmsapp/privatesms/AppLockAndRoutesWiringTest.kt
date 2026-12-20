@@ -15,11 +15,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -105,8 +106,19 @@ class AppLockAndRoutesWiringTest {
         composeRule.waitForIdle()
 
         composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_HUB_LIST)
+            .performScrollToNode(hasTestTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY))
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_HUB_LIST)
+            .performScrollToNode(hasTestTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON))
+        composeRule
             .onNodeWithTag(SettingsTestTags.SETTINGS_OPEN_APP_LOCK_BUTTON)
-            .performScrollTo()
             .assertIsDisplayed()
             .performClick()
 
