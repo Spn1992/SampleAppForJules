@@ -8,6 +8,10 @@ import android.provider.Telephony
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,7 +27,6 @@ import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
-import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
@@ -133,9 +136,17 @@ class WaveL2InboxConversationPerfAndLoadingTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("conversation_empty_state").assertIsDisplayed()
-        composeRule.onNodeWithText(context.getString(R.string.inbox_conversation_empty_title)).assertIsDisplayed()
-        composeRule.onNodeWithText(context.getString(R.string.inbox_conversation_empty_body)).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("conversation_empty_state")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_conversation_empty_title), useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText(context.getString(R.string.inbox_conversation_empty_body), useUnmergedTree = true)
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_date_separator").assertDoesNotExist()
         composeRule.onNodeWithTag("conversation_loading_skeleton").assertDoesNotExist()
     }
@@ -307,13 +318,13 @@ class WaveL2InboxConversationPerfAndLoadingTest {
         }
 
     @Test
-    fun `observePendingScheduledMessages deduplicates unrelated emissions and matches recipient fallback when conversationId is unset`() =
+    fun `observePendingScheduledMessages uses parts-free conversation query for resolved thread and deduplicates emissions`() =
         runBlocking {
             val now = 1_710_000_000_000L
             val matchingFallback =
-                sampleScheduledWithParts("sched-match-1", -1L, "+91 98201-44120", "See you tomorrow!", now + 3_600_000L)
+                sampleScheduledEntity("sched-match-1", -1L, "+91 98201-44120", "See you tomorrow!", now + 3_600_000L)
             val unrelatedOtherThread =
-                sampleScheduledWithParts(
+                sampleScheduledEntity(
                     "sched-other-1",
                     999L,
                     "+919999999999",
@@ -321,10 +332,7 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                     now + 7_200_000L,
                 )
             val flow = MutableStateFlow(listOf(matchingFallback))
-            val scheduledDao =
-                object : ScheduledMessageLedgerDao by db.scheduledMessageLedgerDao() {
-                    override fun observeWithPartsByStates(states: List<String>): Flow<List<ScheduledMessageWithParts>> = flow
-                }
+            val spy = createSpyScheduledDao(flow = flow, expectedConversationId = 42L)
             val vm =
                 LiveConversationViewModel(
                     scopedInboxRepository = scopedRepository,
@@ -332,7 +340,7 @@ class WaveL2InboxConversationPerfAndLoadingTest {
                     outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
                     ioDispatcher = Dispatchers.Default,
                     draftSaveDebounceMs = 0L,
-                    scheduledMessageLedgerDao = scheduledDao,
+                    scheduledMessageLedgerDao = spy.dao,
                 )
 
             val pendingEmissions = CopyOnWriteArrayList<List<InlineScheduledMessageUiModel>>()
@@ -349,6 +357,9 @@ class WaveL2InboxConversationPerfAndLoadingTest {
 
             vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
             waitUntil { vm.uiState.value.pendingScheduledMessages.size == 1 }
+            assertEquals(0, spy.withPartsCalls.get())
+            assertEquals(1, spy.conversationQueryCalls.get())
+            assertEquals(0, spy.stateQueryCalls.get())
             assertEquals(
                 "sched-match-1",
                 vm.uiState.value.pendingScheduledMessages
@@ -357,8 +368,7 @@ class WaveL2InboxConversationPerfAndLoadingTest {
             )
 
             val emissionsBeforeUnrelated = pendingEmissions.size
-            val updatedPart = sampleScheduledPart("sched-match-1", now)
-            flow.value = listOf(matchingFallback.copy(parts = listOf(updatedPart)), unrelatedOtherThread)
+            flow.value = listOf(matchingFallback.copy(updatedAtEpochMillis = now + 500L), unrelatedOtherThread)
             delay(80L)
             assertEquals(
                 "Unrelated scheduled table writes should not trigger redundant pendingScheduledMessages emissions",
@@ -368,31 +378,116 @@ class WaveL2InboxConversationPerfAndLoadingTest {
             collectorJob.cancel()
         }
 
-    private fun sampleScheduledWithParts(
+    @Test
+    fun `observePendingScheduledMessages uses parts-free state query for unresolved thread with recipient fallback`() =
+        runBlocking {
+            val now = 1_710_000_000_000L
+            val matchingFallback =
+                sampleScheduledEntity("sched-unresolved-1", -1L, "+91 98201-44120", "Draft for new chat", now + 3_600_000L)
+            val otherRecipient =
+                sampleScheduledEntity("sched-other-2", -1L, "+919999999999", "Someone else", now + 7_200_000L)
+            val flow = MutableStateFlow(listOf(matchingFallback, otherRecipient))
+            val spy = createSpyScheduledDao(flow = flow)
+            val unresolvedRepo =
+                object : TelephonyThreadRepository {
+                    override suspend fun loadMessagesForThread(
+                        threadId: Long,
+                        fallbackAddress: String?,
+                    ): List<ThreadSmsRecord> = emptyList()
+
+                    override suspend fun resolveThreadId(address: String): Long = -1L
+
+                    override suspend fun markThreadAsRead(
+                        threadId: Long,
+                        fallbackAddress: String?,
+                    ): Int = 0
+
+                    override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
+                }
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    telephonyThreadRepository = unresolvedRepo,
+                    outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
+                    ioDispatcher = Dispatchers.Default,
+                    draftSaveDebounceMs = 0L,
+                    scheduledMessageLedgerDao = spy.dao,
+                )
+
+            vm.bindConversation(senderAddress = "+919820144120", threadId = -1L)
+            waitUntil { vm.uiState.value.pendingScheduledMessages.size == 1 }
+            assertEquals(0, spy.withPartsCalls.get())
+            assertEquals(0, spy.conversationQueryCalls.get())
+            assertEquals(1, spy.stateQueryCalls.get())
+            assertEquals(
+                "sched-unresolved-1",
+                vm.uiState.value.pendingScheduledMessages
+                    .single()
+                    .scheduleUuid,
+            )
+        }
+
+    private data class SpyScheduledDao(
+        val dao: ScheduledMessageLedgerDao,
+        val withPartsCalls: AtomicInteger,
+        val conversationQueryCalls: AtomicInteger,
+        val stateQueryCalls: AtomicInteger,
+    )
+
+    private fun createSpyScheduledDao(
+        flow: Flow<List<ScheduledMessageEntity>>,
+        expectedConversationId: Long? = null,
+    ): SpyScheduledDao {
+        val withPartsCalls = AtomicInteger(0)
+        val conversationQueryCalls = AtomicInteger(0)
+        val stateQueryCalls = AtomicInteger(0)
+        val dao =
+            object : ScheduledMessageLedgerDao by db.scheduledMessageLedgerDao() {
+                override fun observeWithPartsByStates(states: List<String>): Flow<List<ScheduledMessageWithParts>> {
+                    withPartsCalls.incrementAndGet()
+                    error("observeWithPartsByStates must not be called by LiveConversationViewModel")
+                }
+
+                override fun observeScheduledMessagesForConversation(
+                    state: String,
+                    conversationId: Long,
+                ): Flow<List<ScheduledMessageEntity>> {
+                    conversationQueryCalls.incrementAndGet()
+                    assertEquals(ScheduledMessageState.SCHEDULED.name, state)
+                    expectedConversationId?.let { assertEquals(it, conversationId) }
+                    return flow
+                }
+
+                override fun observeScheduledMessagesByState(state: String): Flow<List<ScheduledMessageEntity>> {
+                    stateQueryCalls.incrementAndGet()
+                    assertEquals(ScheduledMessageState.SCHEDULED.name, state)
+                    return flow
+                }
+            }
+        return SpyScheduledDao(dao, withPartsCalls, conversationQueryCalls, stateQueryCalls)
+    }
+
+    private fun sampleScheduledEntity(
         scheduleUuid: String,
         conversationId: Long,
         recipientAddress: String,
         bodyText: String,
         scheduledForEpochMillis: Long,
-    ): ScheduledMessageWithParts =
-        ScheduledMessageWithParts(
-            message =
-                ScheduledMessageEntity(
-                    scheduleUuid = scheduleUuid,
-                    conversationId = conversationId,
-                    recipientAddress = recipientAddress,
-                    recipientDisplayName = "Contact",
-                    bodyText = bodyText,
-                    subId = 1,
-                    simLabel = "SIM 1",
-                    scheduledForEpochMillis = scheduledForEpochMillis,
-                    state = ScheduledMessageState.SCHEDULED.name,
-                    exactAlarmGranted = true,
-                    attemptCount = 0,
-                    createdAtEpochMillis = scheduledForEpochMillis - 3_600_000L,
-                    updatedAtEpochMillis = scheduledForEpochMillis - 3_600_000L,
-                ),
-            parts = emptyList(),
+    ): ScheduledMessageEntity =
+        ScheduledMessageEntity(
+            scheduleUuid = scheduleUuid,
+            conversationId = conversationId,
+            recipientAddress = recipientAddress,
+            recipientDisplayName = "Contact",
+            bodyText = bodyText,
+            subId = 1,
+            simLabel = "SIM 1",
+            scheduledForEpochMillis = scheduledForEpochMillis,
+            state = ScheduledMessageState.SCHEDULED.name,
+            exactAlarmGranted = true,
+            attemptCount = 0,
+            createdAtEpochMillis = scheduledForEpochMillis - 3_600_000L,
+            updatedAtEpochMillis = scheduledForEpochMillis - 3_600_000L,
         )
 
     private fun sampleInboxSmsRecord(
@@ -411,23 +506,6 @@ class WaveL2InboxConversationPerfAndLoadingTest {
             smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
             isRead = true,
             subId = 1,
-        )
-
-    private fun sampleScheduledPart(
-        scheduleUuid: String,
-        now: Long,
-    ): ScheduledMessagePartEntity =
-        ScheduledMessagePartEntity(
-            scheduleUuid = scheduleUuid,
-            partIndex = 0,
-            totalParts = 1,
-            charStartOffset = 0,
-            charEndOffset = 17,
-            state = "QUEUED",
-            requestCode = 1001,
-            attemptCount = 0,
-            createdAtEpochMillis = now,
-            updatedAtEpochMillis = now + 100L,
         )
 
     @Test

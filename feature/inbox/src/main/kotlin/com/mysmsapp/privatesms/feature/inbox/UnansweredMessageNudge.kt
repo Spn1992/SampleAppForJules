@@ -335,14 +335,6 @@ suspend fun persistUnansweredNudgeSnooze(
     )
 }
 
-suspend fun clearUnansweredNudgeSuppression(
-    appMetadataDao: AppMetadataDao?,
-    threadKey: String,
-) {
-    if (appMetadataDao == null || threadKey.isBlank()) return
-    appMetadataDao.deleteByKey(buildUnansweredNudgeMetadataKey(threadKey))
-}
-
 /**
  * Compact badge chip exposed for companion `:app` inbox list rows.
  */

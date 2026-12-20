@@ -12,7 +12,6 @@ import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
-import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
@@ -740,14 +739,22 @@ class LiveConversationViewModel(
         val dao = scheduledMessageLedgerDao ?: return
         val normalizedTarget = SenderAddressNormalizer.DEFAULT.normalize(normalizedSender)
         scheduledObserveJob?.cancel()
+        val scheduledState = ScheduledMessageState.SCHEDULED.name
+        val sourceFlow =
+            if (resolvedThreadId > 0L) {
+                dao.observeScheduledMessagesForConversation(
+                    state = scheduledState,
+                    conversationId = resolvedThreadId,
+                )
+            } else {
+                dao.observeScheduledMessagesByState(state = scheduledState)
+            }
         scheduledObserveJob =
             viewModelScope.launch {
-                dao
-                    .observeWithPartsByStates(listOf(ScheduledMessageState.SCHEDULED.name))
+                sourceFlow
                     .map { rows ->
                         rows
                             .asSequence()
-                            .map { it.message }
                             .filter { msg ->
                                 val matchesThread = resolvedThreadId > 0L && msg.conversationId == resolvedThreadId
                                 val matchesSender =
@@ -4018,36 +4025,6 @@ class LiveConversationViewModel(
         viewModelScope.launch(ioDispatcher) {
             dao.deleteByTypeAndPattern(BLOCK_RULE_TYPE_SENDER, normalized)
             dao.deleteByTypeAndPattern(BLOCK_RULE_TYPE_NUMBER, normalized)
-        }
-    }
-
-    fun blockCurrentSender() {
-        val sender =
-            boundSenderAddress?.trim().orEmpty().ifEmpty {
-                _uiState.value.threadHeader.rawSender
-                    .trim()
-            }
-        if (sender.isEmpty()) return
-        val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
-        val now = System.currentTimeMillis()
-        _uiState.update {
-            it.copy(
-                actionFeedbackMessage =
-                    resolveText(R.string.inbox_feedback_sender_blocked, "Sender blocked"),
-            )
-        }
-        val dao = blockRuleDao ?: return
-        viewModelScope.launch(ioDispatcher) {
-            dao.upsertRule(
-                BlockRuleEntity(
-                    ruleId = "block_${UUID.randomUUID().toString().take(8)}",
-                    ruleType = BLOCK_RULE_TYPE_SENDER,
-                    pattern = sender,
-                    normalizedPattern = normalized,
-                    createdAtEpochMillis = now,
-                    updatedAtEpochMillis = now,
-                ),
-            )
         }
     }
 

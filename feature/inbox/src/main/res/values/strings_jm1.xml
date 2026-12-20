@@ -19,7 +19,6 @@
     <string name="inbox_multiselect_block_action">Block</string>
     <string name="inbox_multiselect_not_spam_action">Not spam</string>
     <string name="inbox_feedback_marked_not_spam">Marked as not spam</string>
-    <string name="inbox_feedback_sender_blocked">Sender blocked</string>
     <string name="inbox_menu_snooze_chat">Snooze notifications</string>
     <string name="inbox_menu_snooze_chat_active">Snooze settings (Active)</string>
     <string name="inbox_snooze_sheet_title">Snooze notifications</string>

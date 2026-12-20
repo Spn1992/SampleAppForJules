@@ -68,22 +68,22 @@ class WaveG4bInboxCleanupTest {
     }
 
     @Test
-    fun `InboxSchedulePickerMath matches DateTimePickerMath outputs`() {
+    fun `DateTimePickerMath preserves time and UTC date round trip`() {
         val zone = ZoneId.of("UTC")
         val baseMillis = Instant.parse("2026-12-20T14:30:00Z").toEpochMilli()
         val utcDateMillis = Instant.parse("2026-12-25T00:00:00Z").toEpochMilli()
 
         assertEquals(
+            Instant.parse("2026-12-20T00:00:00Z").toEpochMilli(),
             DateTimePickerMath.toUtcDatePickerInitialMillis(baseMillis, zone),
-            InboxSchedulePickerMath.toUtcDatePickerInitialMillis(baseMillis, zone),
         )
         assertEquals(
+            Instant.parse("2026-12-25T14:30:00Z").toEpochMilli(),
             DateTimePickerMath.combinePickedDateUtcMillisWithTime(utcDateMillis, baseMillis, zone),
-            InboxSchedulePickerMath.combinePickedDateUtcMillisWithTime(utcDateMillis, baseMillis, zone),
         )
         assertEquals(
+            Instant.parse("2026-12-20T09:45:00Z").toEpochMilli(),
             DateTimePickerMath.combineDateWithPickedTime(baseMillis, 9, 45, zone),
-            InboxSchedulePickerMath.combineDateWithPickedTime(baseMillis, 9, 45, zone),
         )
     }
 
