@@ -134,8 +134,17 @@ jobs:
           ./scripts/ci/verify_action_pins.sh --self-test
 
   verify-unit-tests:
+    name: Verify Unit Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - app-and-core
+          - backup-and-security
+          - settings-and-features
+          - telephony-and-messaging
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,16 +152,17 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
-      - name: Run build-logic, unit, Robolectric, and Compose UI tests
+      - name: Run build-logic, unit, Robolectric, and Compose UI tests (${{ matrix.shard }})
         env:
           SKIP_ROBORAZZI: "true"
+          UNIT_TEST_SHARD: ${{ matrix.shard }}
         run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 
-      - name: Upload unit test reports
+      - name: Upload unit test reports (${{ matrix.shard }})
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unit-test-reports
+          name: unit-test-reports-${{ matrix.shard }}
           path: |
             **/build/test-results/**
             **/build/reports/tests/**

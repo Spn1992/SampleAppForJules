@@ -9,7 +9,7 @@ set -euo pipefail
 # gradle/verification-metadata.xml.
 #
 # Usage:
-#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--pr|--full] [--skip-roborazzi] [GRADLE_ARGS...]
+#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 #
 # Examples:
 #   ./scripts/ci/verify_gradle_gates.sh
@@ -18,6 +18,7 @@ set -euo pipefail
 #   ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --pr --skip-roborazzi --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage test --shard app-and-core --pr --skip-roborazzi --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage static --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --dry-run
@@ -26,18 +27,19 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 STAGE="all"
-# .github/workflows/ci.yml relies on GITHUB_EVENT_NAME=pull_request auto-detection and SKIP_ROBORAZZI=true
+# .github/workflows/ci.yml relies on GITHUB_EVENT_NAME=pull_request auto-detection, SKIP_ROBORAZZI=true, and UNIT_TEST_SHARD
 # so the exact `./scripts/ci/verify_gradle_gates.sh --stage {build,test,static} --max-workers=2` invocations asserted by ReleaseGatesAndFlavorScopingVerificationTest remain intact.
 PR_MODE="false"
 if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
   PR_MODE="true"
 fi
 SKIP_ROBORAZZI="${SKIP_ROBORAZZI:-false}"
+UNIT_TEST_SHARD="${UNIT_TEST_SHARD:-}"
 GRADLE_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--pr|--full] [--skip-roborazzi] [GRADLE_ARGS...]
+Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 
 Stages:
   build          Run architecture, dependency, bytecode, manifest, and network isolation
@@ -51,8 +53,10 @@ Stages:
   test           Run `:build-logic:convention:check`, unit tests across all 25 active Gradle
                  modules (debug-only across both `standard` and `offline` flavors in --pr
                  mode, full root `test` otherwise), and verify committed Roborazzi golden
-                 screenshots (unless --skip-roborazzi is passed).
-  roborazzi      Verify committed Roborazzi golden screenshots only.
+                 screenshots (unless --skip-roborazzi is passed). When --shard / UNIT_TEST_SHARD
+                 is set, runs only that shard's module test tasks (and `:build-logic:convention:check`
+                 only on `app-and-core`).
+  roborazzi      Verify committed Roborazzi golden screenshots only (scoped with -ProborazziOnly=true).
   static         Run release Android Lint (lintRelease and lintStandardRelease in --pr mode;
                  all 3 lint tasks otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM
                  generation.
@@ -64,6 +68,9 @@ Options:
   --full            Force full verification even if GITHUB_EVENT_NAME=pull_request.
   --skip-roborazzi  Skip Roborazzi verification during --stage test (for parallel CI jobs;
                     can also be enabled via SKIP_ROBORAZZI=true).
+  --shard NAME      Run only the named unit-test shard during --stage test (can also be set
+                    via UNIT_TEST_SHARD). Valid shards: app-and-core, backup-and-security,
+                    settings-and-features, telephony-and-messaging.
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
 to every ./gradlew invocation.
@@ -94,6 +101,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-roborazzi)
       SKIP_ROBORAZZI="true"
+      shift
+      ;;
+    --shard)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --shard (expected app-and-core, backup-and-security, settings-and-features, or telephony-and-messaging)" >&2
+        exit 2
+      fi
+      UNIT_TEST_SHARD="$2"
+      shift 2
+      ;;
+    --shard=*)
+      UNIT_TEST_SHARD="${1#*=}"
       shift
       ;;
     -h|--help)
@@ -181,6 +200,53 @@ PR_UNIT_TEST_TASKS=(
   :domain:test
 )
 
+# Balanced deterministic unit-test shards partitioning all 25 active modules from settings.gradle.kts.
+# Heavy modules (:app, :feature:backup with forkEvery=1L, :feature:settings, :core:telephony) are
+# isolated on distinct runners; :build-logic:convention:check runs only on app-and-core.
+UNIT_TEST_SHARD_NAMES=(
+  app-and-core
+  backup-and-security
+  settings-and-features
+  telephony-and-messaging
+)
+
+UNIT_TEST_SHARD_APP_AND_CORE_MODULES=(
+  :app
+  :core:designsystem
+  :core:common
+  :core:logging
+  :core:model
+  :domain
+)
+
+UNIT_TEST_SHARD_BACKUP_AND_SECURITY_MODULES=(
+  :feature:backup
+  :core:security
+  :intelligence:extractors
+  :intelligence:rules
+  :intelligence:scam
+)
+
+UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES=(
+  :feature:settings
+  :feature:inbox
+  :feature:finance
+  :feature:reminders
+  :feature:offers
+  :feature:onboarding
+  :feature:applock
+)
+
+UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES=(
+  :core:telephony
+  :core:database
+  :feature:compose
+  :core:notifications
+  :feature:blocking
+  :feature:search
+  :feature:scheduler
+)
+
 ROBORAZZI_VERIFY_TASKS=(
   :feature:inbox:verifyRoborazziDebug
   :feature:finance:verifyRoborazziDebug
@@ -191,10 +257,79 @@ run_roborazzi_stage() {
   # Run Roborazzi screenshot verification in a separate Gradle invocation to keep
   # peak JVM heap within the 2560m limit on 7 GB CI runners.
   run_gradle \
+    -ProborazziOnly=true \
     "${ROBORAZZI_VERIFY_TASKS[@]}"
 }
 
+resolve_shard_unit_test_tasks() {
+  local shard="$1"
+  local -a modules=()
+
+  case "$shard" in
+    app-and-core)
+      modules=("${UNIT_TEST_SHARD_APP_AND_CORE_MODULES[@]}")
+      ;;
+    backup-and-security)
+      modules=("${UNIT_TEST_SHARD_BACKUP_AND_SECURITY_MODULES[@]}")
+      ;;
+    settings-and-features)
+      modules=("${UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES[@]}")
+      ;;
+    telephony-and-messaging)
+      modules=("${UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES[@]}")
+      ;;
+    *)
+      echo "Invalid --shard / UNIT_TEST_SHARD '$shard' (expected one of: ${UNIT_TEST_SHARD_NAMES[*]})" >&2
+      exit 2
+      ;;
+  esac
+
+  SHARD_UNIT_TEST_TASKS=()
+  local module
+  for module in "${modules[@]}"; do
+    if [[ "$PR_MODE" == "true" ]]; then
+      case "$module" in
+        :core:model|:domain)
+          SHARD_UNIT_TEST_TASKS+=("${module}:test")
+          ;;
+        :app|:feature:backup|:feature:settings)
+          SHARD_UNIT_TEST_TASKS+=(
+            "${module}:testStandardDebugUnitTest"
+            "${module}:testOfflineDebugUnitTest"
+          )
+          ;;
+        *)
+          SHARD_UNIT_TEST_TASKS+=("${module}:testDebugUnitTest")
+          ;;
+      esac
+    else
+      SHARD_UNIT_TEST_TASKS+=("${module}:test")
+    fi
+  done
+}
+
+run_sharded_test_stage() {
+  local shard="$1"
+  resolve_shard_unit_test_tasks "$shard"
+
+  if [[ "$shard" == "app-and-core" ]]; then
+    run_gradle \
+      :build-logic:convention:check
+  fi
+
+  run_gradle \
+    "${SHARD_UNIT_TEST_TASKS[@]}"
+}
+
 run_test_stage() {
+  if [[ -n "$UNIT_TEST_SHARD" ]]; then
+    run_sharded_test_stage "$UNIT_TEST_SHARD"
+    if [[ "$SKIP_ROBORAZZI" != "true" ]]; then
+      run_roborazzi_stage
+    fi
+    return
+  fi
+
   run_gradle \
     :build-logic:convention:check
 

@@ -59,11 +59,12 @@ All changes in this repository must follow these rules:
   ./gradlew spotlessApply
   ./gradlew --dependency-verification=strict spotlessCheck
   ```
-- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 27 modules, Roborazzi golden screenshot verification, release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation):
+- Run all strict CI Gradle gates (architecture boundaries, dependency verification, bytecode/manifest/network isolation, debug/AndroidTest/release assembly, 16 KB native alignment, unit/Robolectric/Compose tests across all 25 active modules, Roborazzi golden screenshot verification, release Android Lint, Detekt, Spotless, Licensee, and CycloneDX SBOM generation):
   ```bash
   ./scripts/ci/verify_gradle_gates.sh
   ```
-  - Use `--stage build|release-build|test|roborazzi|static` to run an individual stage (`--stage test` runs both root `test` and Roborazzi golden screenshot verification unless `SKIP_ROBORAZZI=true`; `--stage roborazzi` runs Roborazzi golden screenshot verification independently; `--stage release-build` runs isolation checks, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs, matching `.github/workflows/release.yml`); any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
+  - Use `--stage build|release-build|test|roborazzi|static` to run an individual stage (`--stage test` runs `:build-logic:convention:check`, root `test` across all 25 active modules, and Roborazzi golden screenshot verification unless `SKIP_ROBORAZZI=true`; `--stage roborazzi` runs Roborazzi golden screenshot verification independently with `-ProborazziOnly=true`; `--stage release-build` runs isolation checks, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs, matching `.github/workflows/release.yml`); any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
+  - Use `--shard <name>` (or `UNIT_TEST_SHARD=<name>`) with `--stage test` to run a single balanced module shard (`app-and-core`, `backup-and-security`, `settings-and-features`, or `telephony-and-messaging`), matching the parallel CI/release matrix (`:build-logic:convention:check` runs on `app-and-core` only). Setting `SKIP_ROBORAZZI=true` (or `-PskipRoborazzi=true`, when `ROBORAZZI_ONLY` / `-ProborazziOnly=true` is not enabled) both skips `run_roborazzi_stage` and excludes the 9 configured screenshot test classes from the exact debug tasks already verified by `roborazzi-tests` (`:feature:inbox:testDebugUnitTest`, `:feature:finance:testDebugUnitTest`, `:feature:settings:testStandardDebugUnitTest`), while keeping them enabled on release/offline variants and unflagged local runs.
   - Additional CI/release security and signing tools (`gitleaks`, `apksigner`, and `osv-scanner`) run in `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
 - Run Detekt static analysis across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
   ```bash
@@ -71,11 +72,11 @@ All changes in this repository must follow these rules:
   ```
 - Verify and update committed Roborazzi golden screenshots (`feature/{inbox,finance,settings}/src/test/screenshots/`):
   ```bash
-  # Verify committed golden baselines (included in ./scripts/ci/verify_gradle_gates.sh --stage test)
-  ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
+  # Verify committed golden baselines (scoped via -ProborazziOnly=true; also included in --stage test)
+  ./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2
 
-  # Re-record golden baselines after an intentional Compose UI change
-  ./gradlew --dependency-verification=strict :feature:inbox:recordRoborazziDebug :feature:finance:recordRoborazziDebug :feature:settings:recordRoborazziStandardDebug --max-workers=2
+  # Re-record golden baselines after an intentional Compose UI change (pass -ProborazziOnly=true or ROBORAZZI_ONLY=true to scope to screenshot test classes)
+  ./gradlew --dependency-verification=strict -ProborazziOnly=true :feature:inbox:recordRoborazziDebug :feature:finance:recordRoborazziDebug :feature:settings:recordRoborazziStandardDebug --max-workers=2
   ```
 - Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, and GitHub Actions commit-SHA pin verification):
   ```bash
