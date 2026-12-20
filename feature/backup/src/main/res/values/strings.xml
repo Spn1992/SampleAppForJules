@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="backup_top_bar_title">Backup &amp; restore</string>
     <string name="backup_top_bar_back_cd">Back</string>
     <string name="backup_top_bar_encrypted_subtitle">End-to-end encrypted</string>
@@ -258,8 +258,8 @@
     </plurals>
     <string name="backup_restore_status_summary_base">Restored %1$s (%2$s)</string>
     <string name="backup_restore_status_mms_count">%1$d MMS</string>
-    <string name="backup_restore_status_vault_count">%1$d Vault</string>
-    <string name="backup_restore_status_trash_count">%1$d Trash</string>
+    <string name="backup_restore_status_vault_count" tools:ignore="PluralsCandidate">%1$d Vault</string>
+    <string name="backup_restore_status_trash_count" tools:ignore="PluralsCandidate">%1$d Trash</string>
     <plurals name="backup_restore_org_folders">
         <item quantity="one">%1$d folder</item>
         <item quantity="other">%1$d folders</item>
@@ -268,7 +268,7 @@
         <item quantity="one">%1$d block rule</item>
         <item quantity="other">%1$d block rules</item>
     </plurals>
-    <string name="backup_restore_org_starred">%1$d starred</string>
+    <string name="backup_restore_org_starred" tools:ignore="PluralsCandidate">%1$d starred</string>
     <plurals name="backup_restore_org_overrides">
         <item quantity="one">%1$d override</item>
         <item quantity="other">%1$d overrides</item>
