@@ -94,6 +94,7 @@ data class RecentOtpItem(
     val isUnread: Boolean = false,
     val threadId: Long = -1L,
     val senderAddress: String = "",
+    val messageId: String? = null,
 )
 
 /**
@@ -141,6 +142,7 @@ fun deriveRecentOtpItems(
                         isUnread = thread.unreadCount > 0,
                         threadId = thread.threadId,
                         senderAddress = thread.senderAddress,
+                        messageId = thread.latestMessageId,
                     )
                 } else {
                     null

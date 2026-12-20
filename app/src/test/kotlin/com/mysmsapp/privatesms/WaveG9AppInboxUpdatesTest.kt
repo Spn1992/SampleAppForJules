@@ -65,7 +65,7 @@ class WaveG9AppInboxUpdatesTest {
     val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun `deriveRecentOtpItems propagates unread state threadId and senderAddress`() {
+    fun `deriveRecentOtpItems propagates unread state threadId senderAddress and latestMessageId`() {
         val nowMs = 1_770_000_000_000L
         val threads =
             listOf(
@@ -74,12 +74,14 @@ class WaveG9AppInboxUpdatesTest {
                     timestampEpochMs = nowMs - 60_000L,
                     unreadCount = 1,
                     isOtp = true,
+                    latestMessageId = "sms:4201",
                 ),
                 sampleThread("otp_read", 43L, "VM-ICICIB", "ICICI Bank").copy(
                     snippet = "Your verification code is 991204.",
                     timestampEpochMs = nowMs - 120_000L,
                     unreadCount = 0,
                     isOtp = true,
+                    latestMessageId = null,
                 ),
             )
 
@@ -87,9 +89,11 @@ class WaveG9AppInboxUpdatesTest {
         assertEquals(2, items.size)
         assertEquals(42L, items[0].threadId)
         assertEquals("AX-HDFCBK", items[0].senderAddress)
+        assertEquals("sms:4201", items[0].messageId)
         assertTrue(items[0].isUnread)
         assertEquals(43L, items[1].threadId)
         assertEquals("VM-ICICIB", items[1].senderAddress)
+        assertNull(items[1].messageId)
         assertFalse(items[1].isUnread)
     }
 
@@ -139,7 +143,7 @@ class WaveG9AppInboxUpdatesTest {
     }
 
     @Test
-    fun `InboxHomeScreen routes RecentOtpsStrip actions to read trash and open thread handlers`() {
+    fun `InboxHomeScreen routes RecentOtpsStrip actions to single-message delete read and open thread handlers`() {
         val nowMs = 1_770_000_000_000L
         val otpThread =
             sampleThread("otp_thread_1", 55L, "AX-HDFCBK", "HDFC Bank").copy(
@@ -147,10 +151,12 @@ class WaveG9AppInboxUpdatesTest {
                 timestampEpochMs = nowMs - 30_000L,
                 unreadCount = 1,
                 isOtp = true,
+                latestMessageId = "sms:5501",
             )
 
         val readRequests = mutableListOf<Pair<List<String>, Boolean>>()
-        val trashedKeys = mutableListOf<String>()
+        val deletedOtps = mutableListOf<RecentOtpItem>()
+        val trashedThreadKeys = mutableListOf<String>()
         val openedKeys = mutableListOf<String>()
 
         composeRule.setContent {
@@ -165,7 +171,10 @@ class WaveG9AppInboxUpdatesTest {
                         readRequests += targets.map { it.threadKey } to markRead
                     },
                     onMoveThreadsToTrash = { targets ->
-                        trashedKeys += targets.map { it.threadKey }
+                        trashedThreadKeys += targets.map { it.threadKey }
+                    },
+                    onDeleteRecentOtp = { otpItem ->
+                        deletedOtps += otpItem
                     },
                     onOpenThreadClick = { thread -> openedKeys += thread.threadKey },
                     nowEpochMsProvider = { nowMs },
@@ -181,9 +190,12 @@ class WaveG9AppInboxUpdatesTest {
         composeRule.onNodeWithTag(RecentOtpsTestTags.markReadButton("otp_thread_1")).performClick()
         assertEquals(2, readRequests.size)
 
-        // Delete button moves source thread to trash.
+        // Delete button routes to single-OTP handler with latestMessageId and never calls onMoveThreadsToTrash.
         composeRule.onNodeWithTag(RecentOtpsTestTags.deleteButton("otp_thread_1")).performClick()
-        assertEquals(listOf("otp_thread_1"), trashedKeys)
+        assertEquals(1, deletedOtps.size)
+        assertEquals("otp_thread_1", deletedOtps.single().threadKey)
+        assertEquals("sms:5501", deletedOtps.single().messageId)
+        assertTrue(trashedThreadKeys.isEmpty())
 
         // Tapping the OTP card opens the conversation thread.
         composeRule
@@ -191,6 +203,112 @@ class WaveG9AppInboxUpdatesTest {
             .performClick()
         assertEquals(listOf("otp_thread_1"), openedKeys)
     }
+
+    @Test
+    fun `InboxHomeScreen hides Recent OTP delete button when onDeleteRecentOtp is null and never trashes thread`() {
+        val nowMs = 1_770_000_000_000L
+        val otpThread =
+            sampleThread("otp_thread_no_delete", 56L, "AX-HDFCBK", "HDFC Bank").copy(
+                snippet = "Your OTP is 662288 for login.",
+                timestampEpochMs = nowMs - 30_000L,
+                unreadCount = 0,
+                isOtp = true,
+                latestMessageId = "sms:5601",
+            )
+        val trashedThreadKeys = mutableListOf<String>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                InboxHomeScreen(
+                    appName = "PrivateSMS",
+                    isSmsRoleHeld = true,
+                    sortingState = InboxSortingState.UpToDate(categorizedMessages = 1),
+                    onOpenSettingsClick = {},
+                    threads = listOf(otpThread),
+                    onMoveThreadsToTrash = { targets ->
+                        trashedThreadKeys += targets.map { it.threadKey }
+                    },
+                    onDeleteRecentOtp = null,
+                    nowEpochMsProvider = { nowMs },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag(RecentOtpsTestTags.deleteButton("otp_thread_no_delete")).assertDoesNotExist()
+        assertTrue(trashedThreadKeys.isEmpty())
+    }
+
+    @Test
+    fun `single-message OTP trash resolution scopes to target OTP and fails safely on missing or unresolvable messageId`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .build()
+            try {
+                val dao = db.vaultTrashDao()
+                val nonOtpMetaId =
+                    dao.insertMessageMeta(
+                        sampleProviderMessageMeta(
+                            providerMessageId = 5500L,
+                            timestampMillis = 1_000L,
+                            isRead = true,
+                            previewSummary = "Rs 1,250 debited from account XX1234",
+                        ),
+                    )
+                val otpMetaId =
+                    dao.insertMessageMeta(
+                        sampleProviderMessageMeta(
+                            providerMessageId = 5501L,
+                            timestampMillis = 2_000L,
+                            isRead = false,
+                            previewSummary = "Your OTP is 551199 for payment.",
+                        ),
+                    )
+
+                val resolvedOtp =
+                    resolveBatchMessageMetaIdsForTrash(
+                        messageIds = listOf("sms:5501"),
+                        vaultTrashDao = dao,
+                        reconcileSingleUri = {},
+                    )
+                assertEquals(mapOf("sms:5501" to otpMetaId), resolvedOtp)
+                assertFalse(resolvedOtp.values.contains(nonOtpMetaId))
+
+                // Blank, malformed, or nonexistent message IDs must resolve to empty rather than touching other messages.
+                val resolvedInvalid =
+                    resolveBatchMessageMetaIdsForTrash(
+                        messageIds = listOf("", "   ", "invalid-id", "sms:999999"),
+                        vaultTrashDao = dao,
+                        reconcileSingleUri = {},
+                    )
+                assertTrue(resolvedInvalid.isEmpty())
+            } finally {
+                db.close()
+            }
+        }
+
+    private fun sampleProviderMessageMeta(
+        providerMessageId: Long,
+        timestampMillis: Long,
+        isRead: Boolean,
+        previewSummary: String,
+    ): MessageMetaEntity =
+        MessageMetaEntity(
+            threadId = 55L,
+            address = "AX-HDFCBK",
+            protocol = MessageProtocol.SMS,
+            providerMessageId = providerMessageId,
+            storageState = MessageStorageState.PROVIDER_BACKED,
+            timestampMillis = timestampMillis,
+            isRead = isRead,
+            displayTitle = "HDFC Bank",
+            previewSummary = previewSummary,
+            createdAtMillis = timestampMillis,
+            updatedAtMillis = timestampMillis,
+        )
 
     @Test
     fun `InboxMoveToBottomSheet displays custom folders and confirms move with customFolderName`() {

@@ -243,9 +243,18 @@ class WaveU1AppSecurityHardeningTest {
             "Vault & Recycle Bin route wrapper in MainActivity must acquire FlagSecureScreenEffect(enabled = true)",
             vaultRouteBlock.contains("FlagSecureScreenEffect(enabled = true)"),
         )
+        val appSecurityHostsSource =
+            File(
+                repoRoot,
+                "app/src/main/kotlin/com/mysmsapp/privatesms/AppSecurityHosts.kt",
+            ).readText()
         assertTrue(
-            "MainActivity must wire wholeAppFlagSecureEnabled into FlagSecureScreenEffect",
-            mainActivitySource.contains("FlagSecureScreenEffect(enabled = wholeAppFlagSecureEnabled)"),
+            "MainActivity must delegate whole-app lock and FLAG_SECURE wiring to AppLockSecurityGateHost",
+            mainActivitySource.contains("AppLockSecurityGateHost("),
+        )
+        assertTrue(
+            "AppLockSecurityGateHost must wire wholeAppFlagSecureEnabled into FlagSecureScreenEffect",
+            appSecurityHostsSource.contains("FlagSecureScreenEffect(enabled = securityState.wholeAppFlagSecureEnabled)"),
         )
     }
 
