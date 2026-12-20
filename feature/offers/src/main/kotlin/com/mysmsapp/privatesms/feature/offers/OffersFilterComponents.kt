@@ -56,6 +56,7 @@ internal fun OffersEventEffect(
 ) {
     val dismissedSnackbarMessage = stringResource(R.string.offers_dismissed_snackbar)
     val markedUsedSnackbarMessage = stringResource(R.string.offers_marked_used_snackbar)
+    val restoredActiveSnackbarMessage = stringResource(R.string.offers_restored_active_snackbar)
     val undoLabel = stringResource(R.string.offers_dismissed_undo)
     val latestUndoStatusChange by rememberUpdatedState(onUndoStatusChange)
     val latestReplaceJob by rememberUpdatedState(onReplaceSnackbarJob)
@@ -67,6 +68,7 @@ internal fun OffersEventEffect(
                     val message =
                         when (event.action) {
                             UndoableOfferAction.MARKED_USED -> markedUsedSnackbarMessage
+                            UndoableOfferAction.RESTORED_ACTIVE -> restoredActiveSnackbarMessage
                             UndoableOfferAction.DISMISSED -> dismissedSnackbarMessage
                         }
                     snackbarHostState.currentSnackbarData?.dismiss()

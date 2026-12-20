@@ -427,6 +427,7 @@ internal object OffersUiStateMapper : OffersStateMapper {
                     persistedDealUrl = dealUrl,
                     sourceBodyPreview = sourceBodyPreview,
                 ),
+            isExpired = expiry != null && expiry <= nowMillis,
         )
     }
 
