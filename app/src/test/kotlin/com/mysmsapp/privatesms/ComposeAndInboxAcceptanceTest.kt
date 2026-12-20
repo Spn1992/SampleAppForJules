@@ -686,7 +686,7 @@ class ComposeAndInboxAcceptanceTest {
                                 var query by remember { mutableStateOf("") }
                                 var results by remember { mutableStateOf<List<MessageMetaRecord>>(emptyList()) }
                                 LaunchedEffect(query) {
-                                    results = searchRepository.searchInboxMessages(query)
+                                    results = searchRepository.searchFilteredInboxMessagesWithMetadata(query).records
                                 }
                                 MySmsTheme(darkTheme = false) {
                                     OfflineSearchTab(

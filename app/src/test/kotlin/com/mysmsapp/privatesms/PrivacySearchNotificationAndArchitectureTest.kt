@@ -73,7 +73,7 @@ class PrivacySearchNotificationAndArchitectureTest {
             val notificationFilter = MessageNotificationPrivacyFilter(dao)
 
             reconciler.reconcileWithProvider()
-            assertEquals(3, searchRepo.searchInboxMessages("emerald").size)
+            assertEquals(3, searchRepo.searchFilteredInboxMessagesWithMetadata("emerald").records.size)
             assertEquals(3, inboxRepo.getVisibleInboxMessages().size)
 
             val meta1 = dao.findByProviderMessage(MessageProtocol.SMS, s1)!!
@@ -85,11 +85,11 @@ class PrivacySearchNotificationAndArchitectureTest {
             stateMachine.moveToTrash(listOf(meta3.messageMetaId))
 
             // Search for shared keyword "emerald" or unique keywords must NEVER return VAULT_OWNED or TRASH_OWNED!
-            val emeraldResults = searchRepo.searchInboxMessages("emerald")
+            val emeraldResults = searchRepo.searchFilteredInboxMessagesWithMetadata("emerald").records
             assertEquals(1, emeraldResults.size)
             assertEquals(meta1.messageMetaId, emeraldResults.single().messageMetaId)
-            assertTrue(searchRepo.searchInboxMessages("acquisition").isEmpty())
-            assertTrue(searchRepo.searchInboxMessages("obsolete").isEmpty())
+            assertTrue(searchRepo.searchFilteredInboxMessagesWithMetadata("acquisition").records.isEmpty())
+            assertTrue(searchRepo.searchFilteredInboxMessagesWithMetadata("obsolete").records.isEmpty())
 
             // Inbox visible list contains only PROVIDER_BACKED
             val visibleInbox = inboxRepo.getVisibleInboxMessages()
@@ -128,8 +128,8 @@ class PrivacySearchNotificationAndArchitectureTest {
             // Restoring s2 and s3 back to PROVIDER_BACKED re-indexes them in FTS search and allows notifications again
             stateMachine.unvaultToInbox(listOf(meta2.messageMetaId))
             stateMachine.restoreFromTrash(listOf(meta3.messageMetaId), MessageStorageState.PROVIDER_BACKED)
-            assertEquals(3, searchRepo.searchInboxMessages("emerald").size)
-            assertEquals(1, searchRepo.searchInboxMessages("acquisition").size)
+            assertEquals(3, searchRepo.searchFilteredInboxMessagesWithMetadata("emerald").records.size)
+            assertEquals(1, searchRepo.searchFilteredInboxMessagesWithMetadata("acquisition").records.size)
 
             val restoredMeta2 = dao.getMessageMetaById(meta2.messageMetaId)!!.toDomainModel()
             val restoredMeta3 = dao.getMessageMetaById(meta3.messageMetaId)!!.toDomainModel()
