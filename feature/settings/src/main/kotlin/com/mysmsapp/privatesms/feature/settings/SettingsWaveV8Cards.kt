@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -41,13 +40,8 @@ internal fun SettingsLongSmsToMmsCard(
     val modeGroupCd = stringResource(R.string.settings_long_sms_to_mms_mode_group_cd)
     val thresholdGroupCd = stringResource(R.string.settings_long_sms_to_mms_threshold_group_cd)
 
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveV8TestTags.LONG_SMS_TO_MMS_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveV8TestTags.LONG_SMS_TO_MMS_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

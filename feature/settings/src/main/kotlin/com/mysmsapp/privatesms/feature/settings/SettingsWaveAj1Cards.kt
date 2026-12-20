@@ -20,11 +20,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -41,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 object SettingsWaveAj1TestTags {
@@ -48,7 +51,13 @@ object SettingsWaveAj1TestTags {
     const val DB_ENCRYPTION_STATUS = "settings_db_encryption_status"
     const val DB_ENCRYPTION_REFRESH_BUTTON = "settings_db_encryption_refresh_button"
     const val ROTATE_WRAPPING_KEY_BUTTON = "settings_rotate_wrapping_key_button"
+    const val ROTATE_WRAPPING_KEY_CONFIRM_DIALOG = "settings_rotate_wrapping_key_confirm_dialog"
+    const val ROTATE_WRAPPING_KEY_CONFIRM_BUTTON = "settings_rotate_wrapping_key_confirm_button"
+    const val ROTATE_WRAPPING_KEY_DISMISS_BUTTON = "settings_rotate_wrapping_key_dismiss_button"
     const val REKEY_SQLCIPHER_BUTTON = "settings_rekey_sqlcipher_button"
+    const val REKEY_SQLCIPHER_CONFIRM_DIALOG = "settings_rekey_sqlcipher_confirm_dialog"
+    const val REKEY_SQLCIPHER_CONFIRM_BUTTON = "settings_rekey_sqlcipher_confirm_button"
+    const val REKEY_SQLCIPHER_DISMISS_BUTTON = "settings_rekey_sqlcipher_dismiss_button"
     const val DB_ENCRYPTION_OPERATION_FEEDBACK = "settings_db_encryption_operation_feedback"
 
     const val OTP_CLIPBOARD_AUTO_CLEAR_CARD = "settings_otp_clipboard_auto_clear_card"
@@ -57,6 +66,9 @@ object SettingsWaveAj1TestTags {
     const val SMS_SIGNATURE_ENABLED_SWITCH = "settings_sms_signature_enabled_switch"
     const val SMS_GLOBAL_SIGNATURE_INPUT = "settings_sms_global_signature_input"
     const val SMS_GLOBAL_SIGNATURE_SAVE_BUTTON = "settings_sms_global_signature_save_button"
+    const val SMS_SIGNATURE_DISCARD_DIALOG = "settings_sms_signature_discard_dialog"
+    const val SMS_SIGNATURE_DISCARD_CONFIRM_BUTTON = "settings_sms_signature_discard_confirm_button"
+    const val SMS_SIGNATURE_DISCARD_KEEP_BUTTON = "settings_sms_signature_discard_keep_button"
 
     fun otpClipboardAutoClearOption(seconds: Int): String = "settings_otp_clipboard_auto_clear_$seconds"
 
@@ -73,13 +85,11 @@ internal fun SettingsDatabaseEncryptionCard(
     onRekeyDatabaseClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    var showRotateKeyConfirm by remember { mutableStateOf(false) }
+    var showRekeyDatabaseConfirm by remember { mutableStateOf(false) }
+
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveAj1TestTags.DB_ENCRYPTION_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -171,7 +181,7 @@ internal fun SettingsDatabaseEncryptionCard(
             )
 
             OutlinedButton(
-                onClick = onRotateWrappingKeyClick,
+                onClick = { showRotateKeyConfirm = true },
                 enabled = encryptionState.canRotateOrRekey,
                 modifier =
                     Modifier
@@ -191,7 +201,7 @@ internal fun SettingsDatabaseEncryptionCard(
             }
 
             OutlinedButton(
-                onClick = onRekeyDatabaseClick,
+                onClick = { showRekeyDatabaseConfirm = true },
                 enabled = encryptionState.canRotateOrRekey,
                 modifier =
                     Modifier
@@ -229,6 +239,106 @@ internal fun SettingsDatabaseEncryptionCard(
             }
         }
     }
+
+    DatabaseEncryptionConfirmDialogs(
+        showRotateKeyConfirm = showRotateKeyConfirm,
+        showRekeyDatabaseConfirm = showRekeyDatabaseConfirm,
+        onDismissRotate = { showRotateKeyConfirm = false },
+        onConfirmRotate = {
+            showRotateKeyConfirm = false
+            onRotateWrappingKeyClick()
+        },
+        onDismissRekey = { showRekeyDatabaseConfirm = false },
+        onConfirmRekey = {
+            showRekeyDatabaseConfirm = false
+            onRekeyDatabaseClick()
+        },
+    )
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun DatabaseEncryptionConfirmDialogs(
+    showRotateKeyConfirm: Boolean,
+    showRekeyDatabaseConfirm: Boolean,
+    onDismissRotate: () -> Unit,
+    onConfirmRotate: () -> Unit,
+    onDismissRekey: () -> Unit,
+    onConfirmRekey: () -> Unit,
+) {
+    if (showRotateKeyConfirm) {
+        PrivateSmsAlertDialog(
+            modifier = Modifier.testTag(SettingsWaveAj1TestTags.ROTATE_WRAPPING_KEY_CONFIRM_DIALOG),
+            onDismissRequest = onDismissRotate,
+            title = stringResource(R.string.settings_db_encryption_rotate_confirm_title),
+            text = {
+                Text(
+                    text = stringResource(R.string.settings_db_encryption_rotate_confirm_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmRotate,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveAj1TestTags.ROTATE_WRAPPING_KEY_CONFIRM_BUTTON),
+                ) {
+                    Text(stringResource(R.string.settings_db_encryption_rotate_confirm_cta))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissRotate,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveAj1TestTags.ROTATE_WRAPPING_KEY_DISMISS_BUTTON),
+                ) {
+                    Text(stringResource(R.string.settings_dialog_cancel))
+                }
+            },
+        )
+    }
+
+    if (showRekeyDatabaseConfirm) {
+        PrivateSmsAlertDialog(
+            modifier = Modifier.testTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_CONFIRM_DIALOG),
+            onDismissRequest = onDismissRekey,
+            title = stringResource(R.string.settings_db_encryption_rekey_confirm_title),
+            text = {
+                Text(
+                    text = stringResource(R.string.settings_db_encryption_rekey_confirm_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = onConfirmRekey,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_CONFIRM_BUTTON),
+                ) {
+                    Text(stringResource(R.string.settings_db_encryption_rekey_confirm_cta))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismissRekey,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_DISMISS_BUTTON),
+                ) {
+                    Text(stringResource(R.string.settings_dialog_cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -237,13 +347,8 @@ internal fun SettingsOtpClipboardAutoClearCard(
     onSelectDelaySeconds: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveAj1TestTags.OTP_CLIPBOARD_AUTO_CLEAR_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveAj1TestTags.OTP_CLIPBOARD_AUTO_CLEAR_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -294,6 +399,7 @@ internal fun SettingsOtpClipboardAutoClearCard(
 }
 
 @Composable
+@Suppress("LongParameterList")
 internal fun SettingsSmsSignatureCard(
     isSignatureEnabled: Boolean,
     globalSignature: String,
@@ -303,31 +409,30 @@ internal fun SettingsSmsSignatureCard(
     onSaveGlobalSignature: (String) -> Unit,
     onSavePerSimSignature: (subscriptionId: Int, signature: String) -> Unit,
     modifier: Modifier = Modifier,
+    onUnsavedChangesChanged: (Boolean) -> Unit = {},
 ) {
     var globalDraft by remember(globalSignature) { mutableStateOf(globalSignature) }
+    val dirtySimIds = remember { mutableStateMapOf<Int, Boolean>() }
+    val isGlobalDirty = globalDraft != globalSignature
+    val hasUnsavedChanges = isSignatureEnabled && (isGlobalDirty || dirtySimIds.values.any { it })
 
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    LaunchedEffect(hasUnsavedChanges) {
+        onUnsavedChangesChanged(hasUnsavedChanges)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onUnsavedChangesChanged(false) }
+    }
+
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = stringResource(R.string.settings_sms_signature_title),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
             val sigSwitchCd = stringResource(R.string.settings_sms_signature_switch_cd)
             SettingsToggleRow(
-                title = stringResource(R.string.settings_sms_signature_title),
+                title = stringResource(R.string.settings_sms_signature_enable_label),
                 subtitle = stringResource(R.string.settings_sms_signature_subtitle),
                 checked = isSignatureEnabled,
                 onCheckedChange = onToggleSignatureEnabled,
@@ -352,6 +457,7 @@ internal fun SettingsSmsSignatureCard(
 
                 Button(
                     onClick = { onSaveGlobalSignature(globalDraft) },
+                    enabled = isGlobalDirty,
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -379,6 +485,13 @@ internal fun SettingsSmsSignatureCard(
                         PerSimSignatureEditorRow(
                             sim = sim,
                             persistedSignature = persistedSimSig,
+                            onDirtyChanged = { isDirty ->
+                                if (isDirty) {
+                                    dirtySimIds[sim.subscriptionId] = true
+                                } else {
+                                    dirtySimIds.remove(sim.subscriptionId)
+                                }
+                            },
                             onSave = { updated -> onSavePerSimSignature(sim.subscriptionId, updated) },
                         )
                     }
@@ -398,9 +511,17 @@ internal fun SettingsSmsSignatureCard(
 private fun PerSimSignatureEditorRow(
     sim: ActiveSimSlot,
     persistedSignature: String,
+    onDirtyChanged: (Boolean) -> Unit,
     onSave: (String) -> Unit,
 ) {
     var draft by remember(sim.subscriptionId, persistedSignature) { mutableStateOf(persistedSignature) }
+    val isDirty = draft != persistedSignature
+    LaunchedEffect(isDirty) {
+        onDirtyChanged(isDirty)
+    }
+    DisposableEffect(sim.subscriptionId) {
+        onDispose { onDirtyChanged(false) }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
             value = draft,
@@ -415,6 +536,7 @@ private fun PerSimSignatureEditorRow(
         )
         OutlinedButton(
             onClick = { onSave(draft) },
+            enabled = isDirty,
             modifier =
                 Modifier
                     .fillMaxWidth()

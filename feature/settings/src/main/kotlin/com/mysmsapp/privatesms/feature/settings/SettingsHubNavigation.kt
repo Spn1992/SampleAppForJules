@@ -155,6 +155,7 @@ internal fun SettingsSubScreenDrillDownCard(
 ) {
     val openCd = stringResource(R.string.settings_hub_open_chevron_cd, title)
     val cardCd = stringResource(R.string.settings_subscreen_drilldown_cd_format, title, summary)
+    val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         modifier =
             modifier
@@ -168,6 +169,7 @@ internal fun SettingsSubScreenDrillDownCard(
                 ),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, extended.cardBorder),
     ) {
         Row(
             modifier =

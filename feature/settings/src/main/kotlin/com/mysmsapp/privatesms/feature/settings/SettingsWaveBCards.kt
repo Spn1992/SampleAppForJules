@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -30,7 +29,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -55,10 +53,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
@@ -82,13 +78,11 @@ internal fun SettingsDefaultInboxTabCard(
     modifier: Modifier = Modifier,
 ) {
     val groupCd = stringResource(R.string.settings_default_tab_group_cd)
-    Surface(
+    SettingsCardSurface(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_DEFAULT_TAB_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -138,13 +132,11 @@ internal fun SettingsContactsCard(
     onOpenContactsAppInfoClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    SettingsCardSurface(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_CONTACTS_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -230,13 +222,11 @@ internal fun SettingsHelpAndSupportCard(
 ) {
     var showTroubleshootingDialog by remember { mutableStateOf(false) }
 
-    Surface(
+    SettingsCardSurface(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_HELP_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -359,13 +349,11 @@ internal fun SettingsNotificationsCard(
     hideNotificationPreviews: Boolean = false,
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
 ) {
-    Surface(
+    SettingsCardSurface(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -537,28 +525,29 @@ internal fun SettingsAutoDeleteCard(
     onSelectSpamRetention: (FolderRetentionWindow) -> Unit,
     onRunCleanupNow: () -> Unit,
     modifier: Modifier = Modifier,
+    showTitle: Boolean = true,
 ) {
     var showRunCleanupConfirm by remember { mutableStateOf(false) }
 
-    Surface(
+    SettingsCardSurface(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_AUTO_DELETE_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_auto_delete_title),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                if (showTitle) {
+                    Text(
+                        text = stringResource(R.string.settings_auto_delete_title),
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 Text(
                     text = stringResource(R.string.settings_auto_delete_subtitle),
                     style = MaterialTheme.typography.bodySmall,
@@ -668,12 +657,13 @@ internal fun SettingsSmartSortingCard(
     ) -> Unit = { _, _, _, _, _ -> },
     onToggleKeywordRuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteKeywordRule: (String) -> Unit = {},
+    initialExpanded: Boolean = false,
+    showCollapseToggle: Boolean = !initialExpanded,
+    showTitle: Boolean = true,
 ) {
-    var isManagerExpanded by remember { mutableStateOf(false) }
+    var isManagerExpanded by remember(initialExpanded) { mutableStateOf(initialExpanded) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
-    var createFolderInput by remember { mutableStateOf("") }
     var renamingFolder by remember { mutableStateOf<CustomFolderSummary?>(null) }
-    var renameInput by remember { mutableStateOf("") }
     var editingMoveRule by remember { mutableStateOf<SavedMoveRuleSummary?>(null) }
     var showKeywordRuleEditor by remember { mutableStateOf(false) }
     var editingKeywordRule by remember { mutableStateOf<SavedKeywordRuleSummary?>(null) }
@@ -681,25 +671,25 @@ internal fun SettingsSmartSortingCard(
     var pendingDeleteKeywordRule by remember { mutableStateOf<SavedKeywordRuleSummary?>(null) }
     var pendingDeleteFolder by remember { mutableStateOf<CustomFolderSummary?>(null) }
 
-    Surface(
+    SettingsCardSurface(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_smart_sorting_title),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                if (showTitle) {
+                    Text(
+                        text = stringResource(R.string.settings_smart_sorting_title),
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 Text(
                     text = stringResource(R.string.settings_smart_sorting_subtitle),
                     style = MaterialTheme.typography.bodySmall,
@@ -731,24 +721,26 @@ internal fun SettingsSmartSortingCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            OutlinedButton(
-                onClick = { isManagerExpanded = !isManagerExpanded },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_MANAGE_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text =
-                        if (isManagerExpanded) {
-                            stringResource(R.string.settings_smart_sorting_hide_cta)
-                        } else {
-                            stringResource(R.string.settings_smart_sorting_manage_cta)
-                        },
-                    style = MaterialTheme.typography.labelLarge,
-                )
+            if (showCollapseToggle) {
+                OutlinedButton(
+                    onClick = { isManagerExpanded = !isManagerExpanded },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsTestTags.SETTINGS_SMART_SORTING_MANAGE_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text =
+                            if (isManagerExpanded) {
+                                stringResource(R.string.settings_smart_sorting_hide_cta)
+                            } else {
+                                stringResource(R.string.settings_smart_sorting_manage_cta)
+                            },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
 
             if (isManagerExpanded) {
@@ -1014,10 +1006,7 @@ internal fun SettingsSmartSortingCard(
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 IconButton(
-                                    onClick = {
-                                        renamingFolder = folder
-                                        renameInput = folder.displayName
-                                    },
+                                    onClick = { renamingFolder = folder },
                                     modifier =
                                         Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -1056,10 +1045,7 @@ internal fun SettingsSmartSortingCard(
                 }
 
                 OutlinedButton(
-                    onClick = {
-                        createFolderInput = ""
-                        showCreateFolderDialog = true
-                    },
+                    onClick = { showCreateFolderDialog = true },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -1097,119 +1083,25 @@ internal fun SettingsSmartSortingCard(
     }
 
     if (showCreateFolderDialog) {
-        var createValidationError by remember { mutableStateOf<String?>(null) }
-        val emptyError = stringResource(R.string.settings_smart_sorting_create_folder_empty_error)
-        val duplicateError = stringResource(R.string.settings_smart_sorting_create_folder_duplicate_error)
-        PrivateSmsAlertDialog(
-            onDismissRequest = { showCreateFolderDialog = false },
-            title = stringResource(R.string.settings_smart_sorting_create_folder_dialog_title),
-            modifier = Modifier.padding(horizontal = 24.dp),
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-            text = {
-                Column(modifier = Modifier.imePadding()) {
-                    PrivateSmsLabeledTextField(
-                        value = createFolderInput,
-                        onValueChange = {
-                            createFolderInput = it
-                            createValidationError = null
-                        },
-                        label = stringResource(R.string.settings_smart_sorting_create_folder_input_label),
-                        placeholder = stringResource(R.string.settings_smart_sorting_create_folder_input_placeholder),
-                        errorMessage = createValidationError,
-                        singleLine = true,
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(SettingsTestTags.SETTINGS_CREATE_FOLDER_INPUT),
-                    )
-                }
+        CreateCustomFolderDialog(
+            customFolders = customFolders,
+            onCreate = { trimmed ->
+                onCreateCustomFolder(trimmed)
+                showCreateFolderDialog = false
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val trimmed = createFolderInput.trim()
-                        when {
-                            trimmed.isEmpty() -> createValidationError = emptyError
-                            customFolders.any { it.displayName.trim().equals(trimmed, ignoreCase = true) } ->
-                                createValidationError = duplicateError
-                            else -> {
-                                onCreateCustomFolder(trimmed)
-                                showCreateFolderDialog = false
-                            }
-                        }
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsTestTags.SETTINGS_CREATE_FOLDER_CONFIRM_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.settings_smart_sorting_create_folder_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showCreateFolderDialog = false },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsTestTags.SETTINGS_CREATE_FOLDER_CANCEL_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
-                }
-            },
+            onDismiss = { showCreateFolderDialog = false },
         )
     }
 
     val folderToRename = renamingFolder
     if (folderToRename != null) {
-        var renameValidationError by remember(folderToRename.folderId) { mutableStateOf<String?>(null) }
-        val renameEmptyError = stringResource(R.string.settings_smart_sorting_rename_empty_error)
-        PrivateSmsAlertDialog(
-            onDismissRequest = { renamingFolder = null },
-            title = stringResource(R.string.settings_smart_sorting_rename_dialog_title),
-            text = {
-                Column(
-                    modifier = Modifier.imePadding(),
-                ) {
-                    PrivateSmsLabeledTextField(
-                        value = renameInput,
-                        onValueChange = {
-                            renameInput = it
-                            renameValidationError = null
-                        },
-                        label = stringResource(R.string.settings_smart_sorting_rename_dialog_title),
-                        errorMessage = renameValidationError,
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+        RenameCustomFolderDialog(
+            folder = folderToRename,
+            onRename = { oldName, newName ->
+                onRenameCustomFolder(oldName, newName)
+                renamingFolder = null
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val trimmed = renameInput.trim()
-                        if (trimmed.isEmpty()) {
-                            renameValidationError = renameEmptyError
-                            return@TextButton
-                        }
-                        if (!trimmed.equals(folderToRename.displayName, ignoreCase = true)) {
-                            onRenameCustomFolder(folderToRename.displayName, trimmed)
-                        }
-                        renamingFolder = null
-                    },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(text = stringResource(R.string.settings_smart_sorting_rename_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { renamingFolder = null },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
-                }
-            },
+            onDismiss = { renamingFolder = null },
         )
     }
 

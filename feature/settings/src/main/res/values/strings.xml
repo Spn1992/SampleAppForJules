@@ -905,4 +905,16 @@
         <item quantity="one">Send delay set to %1$d second.</item>
         <item quantity="other">Send delay set to %1$d seconds.</item>
     </plurals>
+
+    <!-- Wave N1: Settings UX polish & safety guards -->
+    <string name="settings_sms_signature_enable_label">Enable SMS signatures</string>
+    <string name="settings_db_encryption_rotate_confirm_title">Rotate protection key?</string>
+    <string name="settings_db_encryption_rotate_confirm_body">This generates a new device hardware protection key and re-wraps your local database key. Keep the app open until this completes. Your messages and settings are not deleted.</string>
+    <string name="settings_db_encryption_rotate_confirm_cta">Rotate key</string>
+    <string name="settings_db_encryption_rekey_confirm_title">Refresh encryption key?</string>
+    <string name="settings_db_encryption_rekey_confirm_body">This re-encrypts your entire local database with a newly generated encryption key. Keep the app open until this finishes; interrupting it may require recovery. Consider saving an encrypted backup first.</string>
+    <string name="settings_db_encryption_rekey_confirm_cta">Refresh key</string>
+    <string name="settings_open_source_licenses_loading">Loading open-source licenses…</string>
+    <string name="settings_open_source_licenses_empty">No open-source license notices are available in this build.</string>
+    <string name="settings_open_source_licenses_error">Could not load open-source license notices. Close and try again.</string>
 </resources>

@@ -22,7 +22,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -120,13 +119,8 @@ internal fun SettingsMmsAutoDownloadCard(
     val autoDownloadSwitchCd = stringResource(R.string.settings_mms_auto_download_switch_cd)
     val roamingSwitchCd = stringResource(R.string.settings_mms_auto_download_roaming_switch_cd)
     val groupMmsSwitchCd = stringResource(R.string.settings_group_mms_default_switch_cd)
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
