@@ -517,15 +517,7 @@ interface VaultTrashDao {
     suspend fun getFtsSearchableBodiesByIds(messageMetaIds: List<Long>): List<FtsSearchableBodyProjection> =
         chunkedIdQuery(messageMetaIds) { getFtsSearchableBodiesByIdsChunk(it) }
 
-    @Query(
-        """
-        SELECT m.* FROM message_meta AS m
-        INNER JOIN message_search_fts AS fts ON m.message_meta_id = fts.rowid
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND message_search_fts MATCH :ftsQuery
-        ORDER BY m.timestamp_millis DESC
-        """,
-    )
+    @Query(SEARCH_PROVIDER_BACKED_MESSAGES_SQL)
     suspend fun searchProviderBackedMessages(ftsQuery: String): List<MessageMetaEntity>
 
     // --- Atomic SQLCipher State Machine Transactions ---
@@ -902,6 +894,15 @@ data class RestoredVaultTrashMmsBatchItem(
     val addrs: List<ArchivedMmsAddrEntity>,
     val parts: List<ArchivedMmsPartEntity>,
 )
+
+internal const val SEARCH_PROVIDER_BACKED_MESSAGES_SQL =
+    """
+    SELECT m.* FROM message_search_fts AS fts
+    CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
+    WHERE message_search_fts MATCH :ftsQuery
+      AND m.storage_state = 'PROVIDER_BACKED'
+    ORDER BY m.timestamp_millis DESC
+    """
 
 private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500
 
