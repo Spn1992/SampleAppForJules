@@ -112,6 +112,9 @@ data class SettingsUiState(
     val hideNotificationPreviews: Boolean = false,
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
     val simpleCharactersEnabled: Boolean = false,
+    val longSmsToMmsMode: LongSmsToMmsModeOption = LongSmsToMmsModeOption.CARRIER_DEFAULT,
+    val longSmsToMmsCustomThreshold: Int =
+        SettingsExperiencePreferencesStore.DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
     val leftSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(leftSwipeAction),
     val rightSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(rightSwipeAction),
     val batteryOptimizationStatus: BatteryOptimizationStatus = BatteryOptimizationStatus.UNKNOWN,
@@ -642,6 +645,8 @@ class SettingsViewModel private constructor(
                             hideNotificationPreviews = prefs.hideNotificationPreviews,
                             chatFontSize = prefs.chatFontSize,
                             simpleCharactersEnabled = prefs.simpleCharactersEnabled,
+                            longSmsToMmsMode = prefs.longSmsToMmsMode,
+                            longSmsToMmsCustomThreshold = prefs.longSmsToMmsCustomThreshold,
                             leftSwipeOption =
                                 prefs.leftSwipeOverride
                                     ?: SwipeActionUiOption.fromCoreAction(current.leftSwipeAction),
@@ -1600,6 +1605,55 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             settingsExperiencePreferencesStore?.setSimpleCharactersEnabled(enabled)
+        }
+    }
+
+    fun onSelectLongSmsToMmsMode(mode: LongSmsToMmsModeOption) {
+        val currentThreshold = _uiState.value.longSmsToMmsCustomThreshold
+        val statusMessage =
+            when (mode) {
+                LongSmsToMmsModeOption.CARRIER_DEFAULT ->
+                    context.getString(R.string.settings_status_long_sms_to_mms_carrier_default)
+
+                LongSmsToMmsModeOption.CUSTOM_THRESHOLD ->
+                    context.resources.getQuantityString(
+                        R.plurals.settings_status_long_sms_to_mms_custom_threshold,
+                        currentThreshold,
+                        currentThreshold,
+                    )
+
+                LongSmsToMmsModeOption.ALWAYS_SMS ->
+                    context.getString(R.string.settings_status_long_sms_to_mms_always_sms)
+            }
+        _uiState.update {
+            it.copy(
+                longSmsToMmsMode = mode,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setLongSmsToMmsMode(mode)
+        }
+    }
+
+    fun onSelectLongSmsToMmsCustomThreshold(threshold: Int) {
+        val normalized = SettingsExperiencePreferencesStore.normalizeCustomThreshold(threshold)
+        val statusMessage =
+            context.resources.getQuantityString(
+                R.plurals.settings_status_long_sms_to_mms_custom_threshold,
+                normalized,
+                normalized,
+            )
+        _uiState.update {
+            it.copy(
+                longSmsToMmsMode = LongSmsToMmsModeOption.CUSTOM_THRESHOLD,
+                longSmsToMmsCustomThreshold = normalized,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setLongSmsToMmsMode(LongSmsToMmsModeOption.CUSTOM_THRESHOLD)
+            settingsExperiencePreferencesStore?.setLongSmsToMmsCustomThreshold(normalized)
         }
     }
 

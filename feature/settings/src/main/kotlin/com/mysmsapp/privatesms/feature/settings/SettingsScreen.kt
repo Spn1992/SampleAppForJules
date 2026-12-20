@@ -632,6 +632,8 @@ fun SettingsRoute(
             onToggleHideNotificationPreviews = viewModel::onToggleHideNotificationPreviews,
             onSelectChatFontSize = viewModel::onSelectChatFontSize,
             onToggleSimpleCharacters = viewModel::onToggleSimpleCharacters,
+            onSelectLongSmsToMmsMode = viewModel::onSelectLongSmsToMmsMode,
+            onSelectLongSmsToMmsCustomThreshold = viewModel::onSelectLongSmsToMmsCustomThreshold,
             onSelectLeftSwipeOption = viewModel::onSelectLeftSwipeOption,
             onSelectRightSwipeOption = viewModel::onSelectRightSwipeOption,
             onCreateCustomFolder = viewModel::onCreateCustomFolder,
@@ -758,6 +760,8 @@ fun SettingsScreen(
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
     onSelectChatFontSize: (ChatFontSizeOption) -> Unit = {},
     onToggleSimpleCharacters: (Boolean) -> Unit = {},
+    onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit = {},
+    onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit = {},
     onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit = { option ->
         option.coreAction?.let(onSelectLeftSwipeAction)
     },
@@ -1098,6 +1102,8 @@ fun SettingsScreen(
                         onToggleUnansweredNudges = onToggleUnansweredNudges,
                         onToggleSmsDeliveryReports = onToggleSmsDeliveryReports,
                         onToggleSimpleCharacters = onToggleSimpleCharacters,
+                        onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
+                        onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
                         onToggleAutoDownloadMms = onToggleAutoDownloadMms,
                         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
                         onToggleGroupMmsDefault = onToggleGroupMmsDefault,

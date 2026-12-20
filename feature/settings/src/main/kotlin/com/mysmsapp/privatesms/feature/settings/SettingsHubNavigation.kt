@@ -296,6 +296,16 @@ internal fun buildSettingsSearchResults(
                 ),
             )
         }
+        if (visibility.showLongSmsToMms) {
+            add(
+                SettingsSearchResultItem(
+                    key = "long_sms_to_mms",
+                    title = stringResource(R.string.settings_long_sms_to_mms_title),
+                    categoryTitle = messagingCat,
+                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                ),
+            )
+        }
         if (visibility.showMmsAutoDownload) {
             add(
                 SettingsSearchResultItem(

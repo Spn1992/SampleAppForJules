@@ -47,6 +47,8 @@ internal fun LazyListScope.messagingAppearanceSubScreenItems(
     onToggleUnansweredNudges: (Boolean) -> Unit,
     onToggleSmsDeliveryReports: (Boolean) -> Unit,
     onToggleSimpleCharacters: (Boolean) -> Unit,
+    onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit,
+    onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit,
     onToggleAutoDownloadMms: (Boolean) -> Unit,
     onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit,
     onToggleGroupMmsDefault: (Boolean) -> Unit,
@@ -98,6 +100,8 @@ internal fun LazyListScope.messagingAppearanceSubScreenItems(
         onToggleUnansweredNudges = onToggleUnansweredNudges,
         onToggleSmsDeliveryReports = onToggleSmsDeliveryReports,
         onToggleSimpleCharacters = onToggleSimpleCharacters,
+        onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
+        onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
         onToggleAutoDownloadMms = onToggleAutoDownloadMms,
         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
         onToggleGroupMmsDefault = onToggleGroupMmsDefault,
@@ -116,6 +120,8 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
     onToggleUnansweredNudges: (Boolean) -> Unit,
     onToggleSmsDeliveryReports: (Boolean) -> Unit,
     onToggleSimpleCharacters: (Boolean) -> Unit,
+    onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit,
+    onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit,
     onToggleAutoDownloadMms: (Boolean) -> Unit,
     onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit,
     onToggleGroupMmsDefault: (Boolean) -> Unit,
@@ -150,6 +156,14 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
             onToggleEnabled = onToggleSimpleCharacters,
         )
     }
+    item(key = "msg_long_sms_to_mms") {
+        SettingsLongSmsToMmsCard(
+            selectedMode = uiState.longSmsToMmsMode,
+            customThreshold = uiState.longSmsToMmsCustomThreshold,
+            onSelectMode = onSelectLongSmsToMmsMode,
+            onSelectCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
+        )
+    }
     item(key = "msg_mms_auto_download") {
         SettingsMmsAutoDownloadCard(
             autoDownloadMms = uiState.autoDownloadMmsEnabled,
@@ -160,6 +174,18 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
             onToggleGroupMmsDefault = onToggleGroupMmsDefault,
         )
     }
+    messagingDrilldownShortcutItems(
+        summaries = summaries,
+        onOpenSmsSignatures = onOpenSmsSignatures,
+        onOpenQuickReplies = onOpenQuickReplies,
+    )
+}
+
+private fun LazyListScope.messagingDrilldownShortcutItems(
+    summaries: SettingsHubSummaryTexts,
+    onOpenSmsSignatures: () -> Unit,
+    onOpenQuickReplies: () -> Unit,
+) {
     item(key = "msg_drilldown_sms_signatures") {
         SettingsSubScreenDrillDownCard(
             title = stringResource(R.string.settings_sms_signature_title),
