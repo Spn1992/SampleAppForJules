@@ -899,6 +899,13 @@ class DirectBootAndSmsLedgerAcceptanceTest {
                                 simSlotIndex = 0,
                                 carrierName = "Airtel",
                                 displayName = "SIM 1",
+                                isDefaultSms = true,
+                            ),
+                            ActiveSimSlot(
+                                subscriptionId = 3,
+                                simSlotIndex = 1,
+                                carrierName = "Jio",
+                                displayName = "SIM 2",
                             ),
                         )
 
@@ -911,7 +918,7 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             val radioDispatcher = createRadioDispatcher(ioDispatcher = testDispatcher, activeSimProvider = activeSims)
             val notificationManager = context.getSystemService(NotificationManager::class.java)!!
 
-            // Dispatch with removed SIM subId=2 -> fails cleanly without radio transmission
+            // Ambiguous dual-SIM with removed SIM subId=2 -> fails cleanly without radio transmission
             val dispatchUuid = "94444444-4444-4444-8444-444444444444"
             radioDispatcher.scheduleMessage(
                 scheduleUuid = dispatchUuid,
@@ -934,7 +941,8 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             assertEquals(ScheduledSmsRadioDispatcher.FAILURE_REASON_INACTIVE_SIM, failedDispatch.orderedParts.single().failureReason)
             assertTrue(shadowOf(notificationManager).allNotifications.isNotEmpty())
 
-            // Retry with removed SIM -> fails cleanly without radio transmission
+            // Retry with zero active SIMs -> fails cleanly without radio transmission
+            activeSims.sims = emptyList()
             notificationManager.cancelAll()
             smsRadioTransport.clearRecordedCalls()
             assertEquals(0, radioDispatcher.retryFailedParts(dispatchUuid, nowEpochMillis = now + 5_000L))
@@ -943,6 +951,110 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             assertEquals(ScheduledMessageState.FAILED.name, failedRetry.message.state)
             assertEquals(ScheduledSmsRadioDispatcher.FAILURE_REASON_INACTIVE_SIM, failedRetry.orderedParts.single().failureReason)
             assertTrue(shadowOf(notificationManager).allNotifications.isNotEmpty())
+        }
+
+    @Test
+    fun `scheduled SMS dispatch and retry fall back to sole active default SIM when stored subId is stale`() =
+        runTest {
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val now = 1_750_100_000_000L
+            val singleDefaultSimProvider =
+                object : ActiveSimProvider {
+                    override fun hasReadPhoneStatePermission(): Boolean = true
+
+                    override fun getActiveSims(): List<ActiveSimSlot> =
+                        listOf(
+                            ActiveSimSlot(
+                                subscriptionId = 10,
+                                simSlotIndex = 0,
+                                carrierName = "Airtel",
+                                displayName = "SIM 1",
+                                isDefaultSms = true,
+                            ),
+                        )
+
+                    override fun getDefaultSmsSubscriptionId(): Int = 10
+                }
+            val radioDispatcher = createRadioDispatcher(ioDispatcher = testDispatcher, activeSimProvider = singleDefaultSimProvider)
+
+            val scheduleUuid = "95555555-5555-4555-8555-555555555555"
+            radioDispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 92L,
+                recipientAddress = "+919820199999",
+                recipientDisplayName = "Neha",
+                bodyText = "Restored backup message",
+                subId = 2,
+                simLabel = "SIM 2",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now,
+            )
+            smsRadioTransport.clearRecordedCalls()
+
+            assertTrue(radioDispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
+            assertEquals(1, smsRadioTransport.singlePartCalls.size)
+            assertEquals(10, smsRadioTransport.singlePartCalls.single().subId)
+            val dispatched = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val outboxId = ContentUris.parseId(Uri.parse(dispatched.message.providerMessageUri!!))
+            assertEquals(10, smsProvider.smsRows[outboxId]?.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID))
+
+            // Simulate radio send failure then retry -> retry also uses unambiguous fallback subId=10
+            radioDispatcher.onSegmentRadioResult(
+                scheduleUuid = scheduleUuid,
+                partIndex = 0,
+                resultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
+                nowEpochMillis = now + 2_000L,
+            )
+            smsRadioTransport.clearRecordedCalls()
+            assertEquals(1, radioDispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = now + 5_000L))
+            assertEquals(1, smsRadioTransport.singlePartCalls.size)
+            assertEquals(10, smsRadioTransport.singlePartCalls.single().subId)
+            assertEquals(10, smsProvider.smsRows[outboxId]?.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID))
+        }
+
+    @Test
+    fun `scheduled SMS dispatch fails with inactive SIM when sole active SIM does not match default SMS subscription`() =
+        runTest {
+            val testDispatcher = UnconfinedTestDispatcher(testScheduler)
+            val now = 1_750_200_000_000L
+            val nonDefaultSingleSimProvider =
+                object : ActiveSimProvider {
+                    override fun hasReadPhoneStatePermission(): Boolean = true
+
+                    override fun getActiveSims(): List<ActiveSimSlot> =
+                        listOf(
+                            ActiveSimSlot(
+                                subscriptionId = 10,
+                                simSlotIndex = 0,
+                                carrierName = "Airtel",
+                                displayName = "SIM 1",
+                                isDefaultSms = false,
+                            ),
+                        )
+
+                    override fun getDefaultSmsSubscriptionId(): Int = android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                }
+            val radioDispatcher = createRadioDispatcher(ioDispatcher = testDispatcher, activeSimProvider = nonDefaultSingleSimProvider)
+
+            val scheduleUuid = "96666666-6666-4666-8666-666666666666"
+            radioDispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 93L,
+                recipientAddress = "+919820177777",
+                recipientDisplayName = "Rohan",
+                bodyText = "Ambiguous default SIM message",
+                subId = 2,
+                simLabel = "SIM 2",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now,
+            )
+            smsRadioTransport.clearRecordedCalls()
+
+            assertFalse(radioDispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
+            assertEquals(0, smsRadioTransport.totalTransmissions)
+            val failed = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            assertEquals(ScheduledMessageState.FAILED.name, failed.message.state)
+            assertEquals(ScheduledSmsRadioDispatcher.FAILURE_REASON_INACTIVE_SIM, failed.orderedParts.single().failureReason)
         }
 
     @Test

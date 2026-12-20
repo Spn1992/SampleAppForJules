@@ -167,6 +167,59 @@ class OutboundCustodySuspendTest {
         }
 
     @Test
+    fun `retryFailedSmsSuspend and onSendStatusResultSuspend propagate CancellationException`() =
+        runTest {
+            val store = TelephonySmsProviderStore(context, NoOpInboxSorter())
+            val uri =
+                store.insertOutboxRow(
+                    recipient = "+15550008888",
+                    body = "Retry body",
+                    subId = 1,
+                    timestampEpochMs = 1_750_000_000_000L,
+                )!!
+
+            val cancellingDaoHandler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = CapturingSmsTransportGateway(),
+                    notificationDispatcher = TrackingFailedNotificationDispatcher(),
+                    providerStore = store,
+                    preferenceReader =
+                        TelephonyMetadataPreferenceReader(
+                            context,
+                            SuspendingAppMetadataDao(emptyMap(), throwCancellation = true),
+                        ),
+                )
+            try {
+                cancellingDaoHandler.retryFailedSmsSuspend(uri)
+                fail("Expected CancellationException from AppMetadataDao to propagate")
+            } catch (expected: CancellationException) {
+                assertEquals("cancelled dao read", expected.message)
+            }
+
+            val cancellingNotifyHandler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = CapturingSmsTransportGateway(throwOnSend = true),
+                    notificationDispatcher = TrackingFailedNotificationDispatcher(throwCancellationOnNotify = true),
+                    providerStore = store,
+                    preferenceReader = TelephonyMetadataPreferenceReader(context, SuspendingAppMetadataDao(emptyMap())),
+                )
+            try {
+                cancellingNotifyHandler.onSendStatusResultSuspend(
+                    smsUri = uri,
+                    recipient = "+15550008888",
+                    partIndex = 0,
+                    totalParts = 1,
+                    resultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                )
+                fail("Expected CancellationException from notifyFailedMessageSuspend to propagate")
+            } catch (expected: CancellationException) {
+                assertEquals("cancelled failed notification", expected.message)
+            }
+        }
+
+    @Test
     fun `DefaultMmsTransferLifecycleHooks and dispatcher route outbound MMS failures via notifyFailedMessageSuspend`() =
         runTest {
             val dispatcher = TrackingFailedNotificationDispatcher()
@@ -420,7 +473,9 @@ class OutboundCustodySuspendTest {
         ): Int = 1
     }
 
-    private class TrackingFailedNotificationDispatcher : SmsNotificationDispatcher {
+    private class TrackingFailedNotificationDispatcher(
+        private val throwCancellationOnNotify: Boolean = false,
+    ) : SmsNotificationDispatcher {
         var syncFailedCalls: Int = 0
         var suspendFailedCalls: Int = 0
 
@@ -470,6 +525,9 @@ class OutboundCustodySuspendTest {
             recipient: String,
         ) {
             yield()
+            if (throwCancellationOnNotify) {
+                throw CancellationException("cancelled failed notification")
+            }
             suspendFailedCalls += 1
         }
 
@@ -480,6 +538,9 @@ class OutboundCustodySuspendTest {
             recipientDisplayName: String?,
         ) {
             yield()
+            if (throwCancellationOnNotify) {
+                throw CancellationException("cancelled failed notification")
+            }
             suspendFailedCalls += 1
         }
     }

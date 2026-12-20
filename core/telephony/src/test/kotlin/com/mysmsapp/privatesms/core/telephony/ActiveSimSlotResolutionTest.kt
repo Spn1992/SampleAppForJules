@@ -223,6 +223,47 @@ class ActiveSimSlotResolutionTest {
             assertNull(unresolvedThreads.first { it.threadId == 10L }.simBadgeLabel)
             assertNull(unresolvedThreads.first { it.threadId == 20L }.simBadgeLabel)
         }
+
+    @Test
+    fun `resolveUnambiguousFallbackSim returns sole default SIM only when unambiguous`() {
+        fun provider(
+            hasPermission: Boolean = true,
+            sims: List<ActiveSimSlot>,
+            defaultSubId: Int,
+        ): ActiveSimProvider =
+            object : ActiveSimProvider {
+                override fun hasReadPhoneStatePermission(): Boolean = hasPermission
+
+                override fun getActiveSims(): List<ActiveSimSlot> = sims
+
+                override fun getDefaultSmsSubscriptionId(): Int = defaultSubId
+            }
+
+        val simA = ActiveSimSlot(subscriptionId = 10, simSlotIndex = 0, carrierName = "Jio", displayName = "Jio")
+        val simADefaultFlag = simA.copy(isDefaultSms = true)
+        val simB = ActiveSimSlot(subscriptionId = 20, simSlotIndex = 1, carrierName = "Airtel", displayName = "Airtel")
+
+        // Single active SIM matching default SMS subId -> unambiguous fallback
+        assertEquals(simA, provider(sims = listOf(simA), defaultSubId = 10).resolveUnambiguousFallbackSim())
+        // Single active SIM marked isDefaultSms when platform default subId is invalid -> unambiguous fallback
+        assertEquals(
+            simADefaultFlag,
+            provider(sims = listOf(simADefaultFlag), defaultSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                .resolveUnambiguousFallbackSim(),
+        )
+        // Single active SIM not matching default SMS subscription -> null
+        assertNull(
+            provider(sims = listOf(simA), defaultSubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                .resolveUnambiguousFallbackSim(),
+        )
+        assertNull(provider(sims = listOf(simADefaultFlag), defaultSubId = 99).resolveUnambiguousFallbackSim())
+        // Multiple active SIMs (ambiguous) -> null
+        assertNull(provider(sims = listOf(simADefaultFlag, simB), defaultSubId = 10).resolveUnambiguousFallbackSim())
+        // Zero active SIMs -> null
+        assertNull(provider(sims = emptyList(), defaultSubId = 10).resolveUnambiguousFallbackSim())
+        // Missing READ_PHONE_STATE permission -> null
+        assertNull(provider(hasPermission = false, sims = listOf(simADefaultFlag), defaultSubId = 10).resolveUnambiguousFallbackSim())
+    }
 }
 
 internal data class SimBadgeTestSmsRow(

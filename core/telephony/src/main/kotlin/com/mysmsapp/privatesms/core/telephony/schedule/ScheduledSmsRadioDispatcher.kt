@@ -760,7 +760,8 @@ class ScheduledSmsRadioDispatcher(
             return false
         }
 
-        if (isStoredSubIdInactive(current.message.subId)) {
+        val subIdResolution = resolveDispatchSubId(current.message.subId)
+        if (subIdResolution !is DispatchSubIdResolution.Active) {
             failDueMessageBeforeDispatch(
                 dao = dao,
                 canonicalUuid = canonicalUuid,
@@ -771,6 +772,7 @@ class ScheduledSmsRadioDispatcher(
             )
             return false
         }
+        val effectiveSubId = subIdResolution.subId
 
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
         val rematerialized =
@@ -787,7 +789,7 @@ class ScheduledSmsRadioDispatcher(
         val outboxUri =
             prepareDueOutboxRow(
                 canonicalUuid = canonicalUuid,
-                message = current.message,
+                message = current.message.withEffectiveSubId(effectiveSubId),
                 nowEpochMillis = nowEpochMillis,
                 requestDeliveryReport = requestDeliveryReport,
             )
@@ -840,7 +842,7 @@ class ScheduledSmsRadioDispatcher(
         return try {
             if (queuedParts.size == 1) {
                 smsRadioTransport.sendSinglePart(
-                    subId = current.message.subId,
+                    subId = effectiveSubId,
                     recipientAddress = current.message.recipientAddress,
                     text = partTexts.single(),
                     sentIntent = sentIntents.single(),
@@ -848,7 +850,7 @@ class ScheduledSmsRadioDispatcher(
                 )
             } else {
                 smsRadioTransport.sendMultipart(
-                    subId = current.message.subId,
+                    subId = effectiveSubId,
                     recipientAddress = current.message.recipientAddress,
                     parts = partTexts,
                     sentIntents = sentIntents,
@@ -913,7 +915,8 @@ class ScheduledSmsRadioDispatcher(
             return 0
         }
 
-        if (isStoredSubIdInactive(current.message.subId)) {
+        val subIdResolution = resolveDispatchSubId(current.message.subId)
+        if (subIdResolution !is DispatchSubIdResolution.Active) {
             handleInactiveSimOnRetry(
                 dao = dao,
                 canonicalUuid = canonicalUuid,
@@ -923,12 +926,13 @@ class ScheduledSmsRadioDispatcher(
             )
             return 0
         }
+        val effectiveSubId = subIdResolution.subId
 
         val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
         val outboxUri =
             prepareDueOutboxRow(
                 canonicalUuid = canonicalUuid,
-                message = current.message,
+                message = current.message.withEffectiveSubId(effectiveSubId),
                 nowEpochMillis = nowEpochMillis,
                 requestDeliveryReport = requestDeliveryReport,
             )
@@ -970,7 +974,7 @@ class ScheduledSmsRadioDispatcher(
             val retryText = current.slicePartText(part)
             try {
                 smsRadioTransport.sendSinglePart(
-                    subId = current.message.subId,
+                    subId = effectiveSubId,
                     recipientAddress = current.message.recipientAddress,
                     text = retryText,
                     sentIntent = sentIntent,
@@ -1260,18 +1264,37 @@ class ScheduledSmsRadioDispatcher(
         providerStore.refreshInboxIfAuthorized()
     }
 
-    private fun isStoredSubIdInactive(subId: Int?): Boolean {
+    private fun ScheduledMessageEntity.withEffectiveSubId(effectiveSubId: Int?): ScheduledMessageEntity =
+        if (effectiveSubId != subId) copy(subId = effectiveSubId) else this
+
+    private sealed interface DispatchSubIdResolution {
+        data class Active(
+            val subId: Int?,
+        ) : DispatchSubIdResolution
+
+        data object Inactive : DispatchSubIdResolution
+    }
+
+    private fun resolveDispatchSubId(storedSubId: Int?): DispatchSubIdResolution {
         if (
-            subId == null ||
-            subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID ||
-            subId == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+            storedSubId == null ||
+            storedSubId == SubscriptionManager.INVALID_SUBSCRIPTION_ID ||
+            storedSubId == SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
         ) {
-            return false
+            return DispatchSubIdResolution.Active(storedSubId)
         }
         if (!activeSimProvider.hasReadPhoneStatePermission()) {
-            return false
+            return DispatchSubIdResolution.Active(storedSubId)
         }
-        return activeSimProvider.findSimBySubscriptionId(subId) == null
+        if (activeSimProvider.findSimBySubscriptionId(storedSubId) != null) {
+            return DispatchSubIdResolution.Active(storedSubId)
+        }
+        val fallbackSim = activeSimProvider.resolveUnambiguousFallbackSim()
+        return if (fallbackSim != null) {
+            DispatchSubIdResolution.Active(fallbackSim.subscriptionId)
+        } else {
+            DispatchSubIdResolution.Inactive
+        }
     }
 
     @Suppress("LongParameterList")
