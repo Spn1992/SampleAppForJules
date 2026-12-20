@@ -5,7 +5,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionMode
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -170,61 +170,59 @@ class SettingsExperiencePreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observePreferences(): Flow<SettingsExperiencePreferences> =
-            combine(
-                appMetadataDao.observeByKey(KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE),
-                appMetadataDao.observeByKey(KEY_HIDE_NOTIFICATION_PREVIEWS),
-                appMetadataDao.observeByKey(KEY_CHAT_FONT_SIZE),
-                appMetadataDao.observeByKey(KEY_CHAT_FONT_SCALE),
-                appMetadataDao.observeByKey(KEY_SIMPLE_CHARACTERS_ENABLED),
-                appMetadataDao.observeByKey(KEY_SWIPE_LEFT_OVERRIDE),
-                appMetadataDao.observeByKey(KEY_SWIPE_RIGHT_OVERRIDE),
-                appMetadataDao.observeByKey(KEY_LONG_SMS_TO_MMS_MODE),
-                appMetadataDao.observeByKey(KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD),
-                appMetadataDao.observeByKey(KEY_SMS_SEND_DELAY_SECONDS),
-            ) { values ->
-                val privacyMode = values[0]
-                val legacyHidePreviews = values[1]
-                val fontSize = values[2]
-                val fontScale = values[3]
-                val simpleChars = values[4]
-                val leftOverride = values[5]
-                val rightOverride = values[6]
-                val longSmsMode = values[7]
-                val longSmsThreshold = values[8]
-                val smsSendDelay = values[9]
-                SettingsExperiencePreferences(
-                    hideNotificationPreviews = resolveHideNotificationPreviews(privacyMode, legacyHidePreviews),
-                    chatFontSize = resolveChatFontSize(fontSize, fontScale),
-                    simpleCharactersEnabled =
-                        simpleChars?.metadataValue?.toBooleanStrictOrNull() ?: false,
-                    leftSwipeOverride =
-                        SwipeActionUiOption.fromStorageValueOrNull(leftOverride?.metadataValue),
-                    rightSwipeOverride =
-                        SwipeActionUiOption.fromStorageValueOrNull(rightOverride?.metadataValue),
-                    longSmsToMmsMode =
-                        LongSmsToMmsModeOption.fromStorageValue(longSmsMode?.metadataValue),
-                    longSmsToMmsCustomThreshold =
-                        normalizeCustomThreshold(
-                            longSmsThreshold?.metadataValue?.toIntOrNull()
-                                ?: DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
-                        ),
-                    smsSendDelay =
-                        SmsSendDelayOption.fromStorageValue(smsSendDelay?.metadataValue),
-                )
-            }
+            appMetadataDao
+                .observeByKeys(ALL_KEYS)
+                .map(::parsePreferences)
+                .distinctUntilChanged()
 
         fun observeSmsSendDelay(): Flow<SmsSendDelayOption> =
-            appMetadataDao.observeByKey(KEY_SMS_SEND_DELAY_SECONDS).map { entity ->
-                SmsSendDelayOption.fromStorageValue(entity?.metadataValue)
-            }
+            appMetadataDao
+                .observeByKey(KEY_SMS_SEND_DELAY_SECONDS)
+                .map { entity ->
+                    SmsSendDelayOption.fromStorageValue(entity?.metadataValue)
+                }.distinctUntilChanged()
 
         fun observeHideNotificationPreviews(): Flow<Boolean> =
-            combine(
-                appMetadataDao.observeByKey(KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE),
-                appMetadataDao.observeByKey(KEY_HIDE_NOTIFICATION_PREVIEWS),
-            ) { privacyMode, legacyHidePreviews ->
-                resolveHideNotificationPreviews(privacyMode, legacyHidePreviews)
-            }
+            appMetadataDao
+                .observeByKeys(NOTIFICATION_PREVIEW_KEYS)
+                .map { entities ->
+                    val byKey = entities.associateBy { it.metadataKey }
+                    resolveHideNotificationPreviews(
+                        privacyMode = byKey[KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE],
+                        legacyHidePreviews = byKey[KEY_HIDE_NOTIFICATION_PREVIEWS],
+                    )
+                }.distinctUntilChanged()
+
+        private fun parsePreferences(entities: List<AppMetadataEntity>): SettingsExperiencePreferences {
+            val byKey = entities.associateBy { it.metadataKey }
+            return SettingsExperiencePreferences(
+                hideNotificationPreviews =
+                    resolveHideNotificationPreviews(
+                        privacyMode = byKey[KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE],
+                        legacyHidePreviews = byKey[KEY_HIDE_NOTIFICATION_PREVIEWS],
+                    ),
+                chatFontSize =
+                    resolveChatFontSize(
+                        fontSize = byKey[KEY_CHAT_FONT_SIZE],
+                        fontScale = byKey[KEY_CHAT_FONT_SCALE],
+                    ),
+                simpleCharactersEnabled =
+                    byKey[KEY_SIMPLE_CHARACTERS_ENABLED]?.metadataValue?.toBooleanStrictOrNull() ?: false,
+                leftSwipeOverride =
+                    SwipeActionUiOption.fromStorageValueOrNull(byKey[KEY_SWIPE_LEFT_OVERRIDE]?.metadataValue),
+                rightSwipeOverride =
+                    SwipeActionUiOption.fromStorageValueOrNull(byKey[KEY_SWIPE_RIGHT_OVERRIDE]?.metadataValue),
+                longSmsToMmsMode =
+                    LongSmsToMmsModeOption.fromStorageValue(byKey[KEY_LONG_SMS_TO_MMS_MODE]?.metadataValue),
+                longSmsToMmsCustomThreshold =
+                    normalizeCustomThreshold(
+                        byKey[KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD]?.metadataValue?.toIntOrNull()
+                            ?: DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
+                    ),
+                smsSendDelay =
+                    SmsSendDelayOption.fromStorageValue(byKey[KEY_SMS_SEND_DELAY_SECONDS]?.metadataValue),
+            )
+        }
 
         suspend fun setHideNotificationPreviews(
             enabled: Boolean,
@@ -321,6 +319,24 @@ class SettingsExperiencePreferencesStore
             const val KEY_SMS_SEND_DELAY_SECONDS = "sms_send_delay_seconds"
             const val KEY_SWIPE_LEFT_OVERRIDE = "inbox_swipe_left_override"
             const val KEY_SWIPE_RIGHT_OVERRIDE = "inbox_swipe_right_override"
+            private val NOTIFICATION_PREVIEW_KEYS: List<String> =
+                listOf(
+                    KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                    KEY_HIDE_NOTIFICATION_PREVIEWS,
+                )
+            private val ALL_KEYS: List<String> =
+                listOf(
+                    KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
+                    KEY_HIDE_NOTIFICATION_PREVIEWS,
+                    KEY_CHAT_FONT_SIZE,
+                    KEY_CHAT_FONT_SCALE,
+                    KEY_SIMPLE_CHARACTERS_ENABLED,
+                    KEY_SWIPE_LEFT_OVERRIDE,
+                    KEY_SWIPE_RIGHT_OVERRIDE,
+                    KEY_LONG_SMS_TO_MMS_MODE,
+                    KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
+                    KEY_SMS_SEND_DELAY_SECONDS,
+                )
             const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
             const val PRIVACY_MODE_HIDE_OTP_CODES = "HIDE_OTP_CODES"
             const val MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = 2

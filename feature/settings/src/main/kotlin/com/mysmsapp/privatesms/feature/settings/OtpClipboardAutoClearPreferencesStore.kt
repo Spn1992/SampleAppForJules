@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.settings
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -21,14 +22,18 @@ class OtpClipboardAutoClearPreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observeDelaySeconds(): Flow<Int> =
-            appMetadataDao.observeByKey(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS).map { entity ->
-                normalizeDelaySeconds(entity?.metadataValue?.toIntOrNull())
-            }
+            appMetadataDao
+                .observeByKey(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+                .map { entity ->
+                    normalizeDelaySeconds(entity?.metadataValue?.toIntOrNull())
+                }.distinctUntilChanged()
 
         fun observeExplicitDelaySeconds(): Flow<Int?> =
-            appMetadataDao.observeByKey(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS).map { entity ->
-                entity?.metadataValue?.toIntOrNull()?.let(::normalizeDelaySeconds)
-            }
+            appMetadataDao
+                .observeByKey(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+                .map { entity ->
+                    entity?.metadataValue?.toIntOrNull()?.let(::normalizeDelaySeconds)
+                }.distinctUntilChanged()
 
         suspend fun getExplicitDelaySeconds(): Int? =
             appMetadataDao

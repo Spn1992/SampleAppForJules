@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
@@ -27,6 +28,7 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
 import com.mysmsapp.privatesms.core.model.OemSkin
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
+import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -42,15 +44,17 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -189,6 +193,7 @@ class SettingsViewModel private constructor(
     private val batteryOptimizationChecker: BatteryOptimizationChecker? = null,
     private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
     private val inboxPreferencesStore: InboxPreferencesStore? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -257,6 +262,7 @@ class SettingsViewModel private constructor(
         batteryOptimizationChecker = batteryOptimizationChecker,
         customQuickRepliesStore = customQuickRepliesStore,
         inboxPreferencesStore = inboxPreferencesStore,
+        ioDispatcher = Dispatchers.IO,
     )
 
     constructor(
@@ -274,6 +280,7 @@ class SettingsViewModel private constructor(
         themePreferenceStore = themePreferenceStore,
         swipeGesturePreferencesStore = swipeGesturePreferencesStore,
         contactsResolver = null,
+        ioDispatcher = Dispatchers.Unconfined,
     )
 
     constructor(
@@ -289,6 +296,7 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         themePreferenceStore = themePreferenceStore,
         contactsResolver = null,
+        ioDispatcher = Dispatchers.Unconfined,
     )
 
     constructor(
@@ -304,6 +312,7 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         swipeGesturePreferencesStore = swipeGesturePreferencesStore,
         contactsResolver = null,
+        ioDispatcher = Dispatchers.Unconfined,
     )
 
     constructor(
@@ -319,6 +328,7 @@ class SettingsViewModel private constructor(
         backgroundInboxSorter = backgroundInboxSorter,
         distributionFlavor = distributionFlavor,
         contactsResolver = null,
+        ioDispatcher = Dispatchers.Unconfined,
     )
 
     internal constructor(
@@ -353,6 +363,7 @@ class SettingsViewModel private constructor(
         batteryOptimizationChecker: BatteryOptimizationChecker? = null,
         customQuickRepliesStore: CustomQuickRepliesStore? = null,
         inboxPreferencesStore: InboxPreferencesStore? = null,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) : this(
         context = context,
         installSourceDetector = installSourceDetector,
@@ -390,12 +401,10 @@ class SettingsViewModel private constructor(
         batteryOptimizationChecker = batteryOptimizationChecker,
         customQuickRepliesStore = customQuickRepliesStore,
         inboxPreferencesStore = inboxPreferencesStore,
+        ioDispatcher = ioDispatcher,
     )
 
-    private val initialSource = installSourceDetector.classifyInstallSource()
     private val initialSkin = installSourceDetector.detectOemSkin()
-    private val initialRoleHeld = smsRoleController.isSmsRoleHeld()
-    private val initialContactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
     private val initialTheme = themePreferenceStore.currentThemeStateSync()
 
     private val _uiState =
@@ -403,10 +412,10 @@ class SettingsViewModel private constructor(
             SettingsUiState(
                 appName = AppBrandConfig.DEFAULT_APP_NAME,
                 packageName = smsRoleController.packageName,
-                isSmsRoleHeld = initialRoleHeld,
-                isNotificationsGranted = smsRoleController.isNotificationsPermissionGranted(),
-                isContactsGranted = initialContactsGranted,
-                installSource = initialSource,
+                isSmsRoleHeld = false,
+                isNotificationsGranted = false,
+                isContactsGranted = true,
+                installSource = defaultInstallSource(),
                 selectedOemSkin = initialSkin,
                 isOemGuideExpanded = initialSkin != OemSkin.PIXEL,
                 sortingState = backgroundInboxSorter.sortingState.value,
@@ -418,8 +427,7 @@ class SettingsViewModel private constructor(
                     vaultAuthSessionManager?.isPinConfigured?.value == true ||
                         financeAuthSessionManager?.isPinConfigured?.value == true,
                 eraseAllPinThrottledUntilMillis = currentEraseAllPinThrottledUntilMillis(),
-                batteryOptimizationStatus =
-                    batteryOptimizationChecker?.checkStatus() ?: BatteryOptimizationStatus.UNKNOWN,
+                batteryOptimizationStatus = BatteryOptimizationStatus.UNKNOWN,
             ),
         )
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
@@ -446,7 +454,7 @@ class SettingsViewModel private constructor(
     }
 
     init {
-        backgroundInboxSorter.syncAuthorizationState()
+        hydrateInitialSystemState()
         viewModelScope.launch {
             backgroundInboxSorter.sortingState.collect { sortState ->
                 _uiState.update { it.copy(sortingState = sortState) }
@@ -587,8 +595,9 @@ class SettingsViewModel private constructor(
         }
         if (scopedMoveRuleDao != null) {
             viewModelScope.launch {
-                scopedMoveRuleDao.observeAllRules().collect { entities ->
-                    val summaries =
+                scopedMoveRuleDao
+                    .observeAllRules()
+                    .map { entities ->
                         entities.map { entity ->
                             SavedMoveRuleSummary(
                                 ruleId = entity.ruleId,
@@ -600,22 +609,27 @@ class SettingsViewModel private constructor(
                                 customFolderName = entity.customFolderName,
                             )
                         }
-                    _uiState.update { it.copy(savedMoveRules = summaries) }
-                }
+                    }.distinctUntilChanged()
+                    .collect { summaries ->
+                        _uiState.update { it.copy(savedMoveRules = summaries) }
+                    }
             }
         }
         if (customFolderDao != null) {
             viewModelScope.launch {
-                customFolderDao.observeAllFolders().collect { folders ->
-                    val summaries =
+                customFolderDao
+                    .observeAllFolders()
+                    .map { folders ->
                         folders.map { folder ->
                             CustomFolderSummary(
                                 folderId = folder.folderId,
                                 displayName = folder.displayName,
                             )
                         }
-                    _uiState.update { it.copy(customFolders = summaries) }
-                }
+                    }.distinctUntilChanged()
+                    .collect { summaries ->
+                        _uiState.update { it.copy(customFolders = summaries) }
+                    }
             }
         }
         if (mmsAutoDownloadPreferencesStore != null) {
@@ -682,6 +696,26 @@ class SettingsViewModel private constructor(
         }
     }
 
+    private fun hydrateInitialSystemState() {
+        viewModelScope.launch(ioDispatcher) {
+            val source = installSourceDetector.classifyInstallSource()
+            val roleHeld = smsRoleController.isSmsRoleHeld()
+            val notifGranted = smsRoleController.isNotificationsPermissionGranted()
+            val contactsGranted = contactsResolver?.hasReadContactsPermission() ?: true
+            val batteryStatus = batteryOptimizationChecker?.checkStatus() ?: BatteryOptimizationStatus.UNKNOWN
+            backgroundInboxSorter.syncAuthorizationState()
+            _uiState.update { current ->
+                current.copy(
+                    installSource = source,
+                    isSmsRoleHeld = roleHeld,
+                    isNotificationsGranted = notifGranted,
+                    isContactsGranted = contactsGranted,
+                    batteryOptimizationStatus = batteryStatus,
+                )
+            }
+        }
+    }
+
     fun onSelectThemePreference(preference: ThemePreference) {
         _uiState.update { it.copy(themePreference = preference) }
         viewModelScope.launch {
@@ -701,54 +735,58 @@ class SettingsViewModel private constructor(
      * first (`Requirement 3` & `Requirement 7`) before showing App Info unlock steps if guarded.
      */
     fun onRestoreDefaultSmsClicked() {
-        if (smsRoleController.isSmsRoleHeld()) {
-            onForegroundResume()
-            return
+        viewModelScope.launch(ioDispatcher) {
+            if (smsRoleController.isSmsRoleHeld()) {
+                refreshForegroundState()
+                return@launch
+            }
+            val message = context.getString(R.string.settings_status_requesting_default_sms)
+            _uiState.update {
+                it.copy(
+                    hasTriggeredRecoveryRolePrompt = true,
+                    restrictedUnlockStatusMessage = if (it.showRestrictedUnlockGuide) message else null,
+                    snackbarEvent = newSnackbarEvent(message),
+                )
+            }
+            _effects.trySend(SettingsEffect.LaunchSmsRoleRequest)
         }
-        val message = context.getString(R.string.settings_status_requesting_default_sms)
-        _uiState.update {
-            it.copy(
-                hasTriggeredRecoveryRolePrompt = true,
-                restrictedUnlockStatusMessage = if (it.showRestrictedUnlockGuide) message else null,
-                snackbarEvent = newSnackbarEvent(message),
-            )
-        }
-        _effects.trySend(SettingsEffect.LaunchSmsRoleRequest)
     }
 
     fun onSmsRoleRequestResult() {
-        val roleHeld = smsRoleController.isSmsRoleHeld()
-        backgroundInboxSorter.syncAuthorizationState()
-        if (roleHeld) {
+        viewModelScope.launch(ioDispatcher) {
+            val roleHeld = smsRoleController.isSmsRoleHeld()
+            backgroundInboxSorter.syncAuthorizationState()
+            if (roleHeld) {
+                _uiState.update {
+                    it.copy(
+                        isSmsRoleHeld = true,
+                        showRestrictedUnlockGuide = false,
+                        awaitingReturnFromAppInfo = false,
+                        restrictedUnlockStatusMessage = null,
+                        snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_default_sms_restored)),
+                    )
+                }
+                return@launch
+            }
+
+            val refreshedSource = installSourceDetector.classifyInstallSource()
+            val message =
+                if (refreshedSource.isRestrictedSettingsGuarded) {
+                    context.getString(R.string.settings_status_restricted_settings_blocked)
+                } else {
+                    context.getString(R.string.settings_status_default_sms_not_granted)
+                }
             _uiState.update {
                 it.copy(
-                    isSmsRoleHeld = true,
-                    showRestrictedUnlockGuide = false,
+                    installSource = refreshedSource,
+                    isSmsRoleHeld = false,
+                    showRestrictedUnlockGuide = refreshedSource.isRestrictedSettingsGuarded,
+                    unlockPhase = UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS,
                     awaitingReturnFromAppInfo = false,
-                    restrictedUnlockStatusMessage = null,
-                    snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_default_sms_restored)),
+                    restrictedUnlockStatusMessage = if (refreshedSource.isRestrictedSettingsGuarded) message else null,
+                    snackbarEvent = newSnackbarEvent(message),
                 )
             }
-            return
-        }
-
-        val refreshedSource = installSourceDetector.classifyInstallSource()
-        val message =
-            if (refreshedSource.isRestrictedSettingsGuarded) {
-                context.getString(R.string.settings_status_restricted_settings_blocked)
-            } else {
-                context.getString(R.string.settings_status_default_sms_not_granted)
-            }
-        _uiState.update {
-            it.copy(
-                installSource = refreshedSource,
-                isSmsRoleHeld = false,
-                showRestrictedUnlockGuide = refreshedSource.isRestrictedSettingsGuarded,
-                unlockPhase = UnlockChecklistPhase.ALLOW_RESTRICTED_SETTINGS,
-                awaitingReturnFromAppInfo = false,
-                restrictedUnlockStatusMessage = if (refreshedSource.isRestrictedSettingsGuarded) message else null,
-                snackbarEvent = newSnackbarEvent(message),
-            )
         }
     }
 
@@ -769,6 +807,12 @@ class SettingsViewModel private constructor(
     }
 
     fun onForegroundResume() {
+        viewModelScope.launch(ioDispatcher) {
+            refreshForegroundState()
+        }
+    }
+
+    private fun refreshForegroundState() {
         val roleHeld = smsRoleController.isSmsRoleHeld()
         val notifGranted = smsRoleController.isNotificationsPermissionGranted()
         val previousContactsGranted = _uiState.value.isContactsGranted
@@ -837,20 +881,28 @@ class SettingsViewModel private constructor(
     }
 
     fun onRequestContactsPermissionClicked() {
-        if (contactsResolver?.hasReadContactsPermission() == true) {
-            onContactsPermissionResult(granted = true)
-            return
+        viewModelScope.launch(ioDispatcher) {
+            if (contactsResolver?.hasReadContactsPermission() == true) {
+                applyContactsPermissionResult(granted = true)
+                return@launch
+            }
+            _uiState.update {
+                it.copy(
+                    hasRequestedContactsPermission = true,
+                    snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_requesting_contacts)),
+                )
+            }
+            _effects.trySend(SettingsEffect.RequestContactsPermission)
         }
-        _uiState.update {
-            it.copy(
-                hasRequestedContactsPermission = true,
-                snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_requesting_contacts)),
-            )
-        }
-        _effects.trySend(SettingsEffect.RequestContactsPermission)
     }
 
     fun onContactsPermissionResult(granted: Boolean) {
+        viewModelScope.launch(ioDispatcher) {
+            applyContactsPermissionResult(granted)
+        }
+    }
+
+    private fun applyContactsPermissionResult(granted: Boolean) {
         val effectiveGranted = granted || (contactsResolver?.hasReadContactsPermission() == true)
         val wasGranted = _uiState.value.isContactsGranted
         _uiState.update {
@@ -1212,8 +1264,14 @@ class SettingsViewModel private constructor(
                 current.copy(
                     isEraseAllAuthPending = false,
                     storageBreakdown = updatedStorage ?: current.storageBreakdown,
+                    isSmsSignatureEnabled = true,
+                    globalSmsSignature = "",
+                    perSimSignatures = emptyMap(),
                     snackbarEvent = newSnackbarEvent(message),
                 )
+            }
+            if (smsSignaturePreferencesStore != null || activeSimProvider != null) {
+                refreshSmsSignatureSettings()
             }
         }
     }
@@ -1417,13 +1475,13 @@ class SettingsViewModel private constructor(
     }
 
     private fun refreshSmsSignatureSettings() {
-        viewModelScope.launch {
+        viewModelScope.launch(ioDispatcher) {
             val sims =
                 if (activeSimProvider != null) {
                     runCatching {
-                        withContext(Dispatchers.IO) {
-                            activeSimProvider.getActiveSims()
-                        }
+                        activeSimProvider.getActiveSims()
+                    }.onFailure { throwable ->
+                        if (throwable is kotlinx.coroutines.CancellationException) throw throwable
                     }.getOrDefault(emptyList())
                 } else {
                     _uiState.value.activeSims
@@ -1454,20 +1512,22 @@ class SettingsViewModel private constructor(
     }
 
     fun onManualRetryRoleClicked() {
-        if (smsRoleController.isSmsRoleHeld()) {
-            onForegroundResume()
-            return
+        viewModelScope.launch(ioDispatcher) {
+            if (smsRoleController.isSmsRoleHeld()) {
+                refreshForegroundState()
+                return@launch
+            }
+            val message = context.getString(R.string.settings_status_retrying_default_sms)
+            _uiState.update {
+                it.copy(
+                    unlockPhase = UnlockChecklistPhase.SET_DEFAULT_SMS_ROLE,
+                    awaitingReturnFromAppInfo = false,
+                    restrictedUnlockStatusMessage = if (it.showRestrictedUnlockGuide) message else null,
+                    snackbarEvent = newSnackbarEvent(message),
+                )
+            }
+            _effects.trySend(SettingsEffect.LaunchSmsRoleRequest)
         }
-        val message = context.getString(R.string.settings_status_retrying_default_sms)
-        _uiState.update {
-            it.copy(
-                unlockPhase = UnlockChecklistPhase.SET_DEFAULT_SMS_ROLE,
-                awaitingReturnFromAppInfo = false,
-                restrictedUnlockStatusMessage = if (it.showRestrictedUnlockGuide) message else null,
-                snackbarEvent = newSnackbarEvent(message),
-            )
-        }
-        _effects.trySend(SettingsEffect.LaunchSmsRoleRequest)
     }
 
     fun onToggleOemGuide() {
@@ -2322,6 +2382,16 @@ class SettingsViewModel private constructor(
     fun buildAppInfoSettingsIntent() = smsRoleController.createAppInfoSettingsIntent()
 
     private companion object {
+        fun defaultInstallSource(): InstallSourceClassification =
+            if (Build.VERSION.SDK_INT >= PackageSourceKind.ANDROID_13_API_LEVEL) {
+                InstallSourceClassification.fromApi33InstallSource(
+                    sdkInt = Build.VERSION.SDK_INT,
+                    rawPackageSource = PackageSourceKind.UNSPECIFIED.code,
+                )
+            } else {
+                InstallSourceClassification.preAndroid13(sdkInt = Build.VERSION.SDK_INT)
+            }
+
         fun defaultDistributionFlavor(): DistributionFlavor =
             if (BuildConfig.OFFLINE_ONLY) {
                 DistributionFlavor.OFFLINE

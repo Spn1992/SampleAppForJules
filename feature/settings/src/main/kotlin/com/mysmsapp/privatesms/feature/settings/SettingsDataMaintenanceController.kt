@@ -19,6 +19,7 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -314,6 +315,7 @@ class SettingsDataMaintenanceController internal constructor(
         block: () -> Unit,
     ) {
         runCatching(block).onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
             val errorType = throwable::class.simpleName ?: "Throwable"
             erasureHooks.appLogger?.warn(
                 TAG,

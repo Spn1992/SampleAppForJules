@@ -5,6 +5,7 @@ import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
@@ -37,6 +38,7 @@ class KeywordSortingRulesStore
                 .observeAll()
                 .onStart { migrateLegacyMetadataIfNeeded() }
                 .map { entities -> entities.map { it.toSummary() } }
+                .distinctUntilChanged()
 
         suspend fun getRules(): List<SavedKeywordRuleSummary> {
             migrateLegacyMetadataIfNeeded()

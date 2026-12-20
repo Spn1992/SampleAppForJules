@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.settings
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import javax.inject.Inject
@@ -36,9 +37,11 @@ class CustomQuickRepliesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observeTemplates(): Flow<List<String>> =
-            appMetadataDao.observeByKey(KEY_CUSTOM_QUICK_REPLIES).map { entity ->
-                decodeTemplatesOrDefault(entity?.metadataValue)
-            }
+            appMetadataDao
+                .observeByKey(KEY_CUSTOM_QUICK_REPLIES)
+                .map { entity ->
+                    decodeTemplatesOrDefault(entity?.metadataValue)
+                }.distinctUntilChanged()
 
         suspend fun getTemplates(): List<String> =
             decodeTemplatesOrDefault(appMetadataDao.getByKey(KEY_CUSTOM_QUICK_REPLIES)?.metadataValue)

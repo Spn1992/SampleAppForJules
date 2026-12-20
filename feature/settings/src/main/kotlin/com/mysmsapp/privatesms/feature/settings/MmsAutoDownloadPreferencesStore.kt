@@ -1,8 +1,10 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -31,41 +33,23 @@ class MmsAutoDownloadPreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observePreferences(): Flow<MmsAutoDownloadPreferences> =
-            combine(
-                appMetadataDao.observeByKey(KEY_MMS_AUTO_DOWNLOAD_ENABLED),
-                appMetadataDao.observeByKey(KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED),
-                appMetadataDao.observeByKey(KEY_MULTI_RECIPIENT_SEND_MODE),
-            ) { homeEntity, roamingEntity, sendModeEntity ->
-                MmsAutoDownloadPreferences(
-                    autoDownloadMms =
-                        homeEntity?.metadataValue?.toBooleanStrictOrNull() ?: DEFAULT_AUTO_DOWNLOAD_MMS,
-                    autoDownloadMmsWhenRoaming =
-                        roamingEntity?.metadataValue?.toBooleanStrictOrNull() ?: DEFAULT_AUTO_DOWNLOAD_MMS_ROAMING,
-                    defaultMultiRecipientSendMode = normalizeMultiRecipientSendMode(sendModeEntity?.metadataValue),
-                )
-            }
+            appMetadataDao
+                .observeByKeys(ALL_KEYS)
+                .map(::parsePreferences)
+                .distinctUntilChanged()
 
-        suspend fun getPreferences(): MmsAutoDownloadPreferences {
-            val home =
-                appMetadataDao
-                    .getByKey(KEY_MMS_AUTO_DOWNLOAD_ENABLED)
-                    ?.metadataValue
-                    ?.toBooleanStrictOrNull()
-                    ?: DEFAULT_AUTO_DOWNLOAD_MMS
-            val roaming =
-                appMetadataDao
-                    .getByKey(KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED)
-                    ?.metadataValue
-                    ?.toBooleanStrictOrNull()
-                    ?: DEFAULT_AUTO_DOWNLOAD_MMS_ROAMING
-            val sendMode =
-                normalizeMultiRecipientSendMode(
-                    appMetadataDao.getByKey(KEY_MULTI_RECIPIENT_SEND_MODE)?.metadataValue,
-                )
+        suspend fun getPreferences(): MmsAutoDownloadPreferences = parsePreferences(appMetadataDao.getByKeys(ALL_KEYS))
+
+        private fun parsePreferences(entities: List<AppMetadataEntity>): MmsAutoDownloadPreferences {
+            val valuesByKey = entities.associateBy({ it.metadataKey }, { it.metadataValue })
             return MmsAutoDownloadPreferences(
-                autoDownloadMms = home,
-                autoDownloadMmsWhenRoaming = roaming,
-                defaultMultiRecipientSendMode = sendMode,
+                autoDownloadMms =
+                    valuesByKey[KEY_MMS_AUTO_DOWNLOAD_ENABLED]?.toBooleanStrictOrNull() ?: DEFAULT_AUTO_DOWNLOAD_MMS,
+                autoDownloadMmsWhenRoaming =
+                    valuesByKey[KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED]?.toBooleanStrictOrNull()
+                        ?: DEFAULT_AUTO_DOWNLOAD_MMS_ROAMING,
+                defaultMultiRecipientSendMode =
+                    normalizeMultiRecipientSendMode(valuesByKey[KEY_MULTI_RECIPIENT_SEND_MODE]),
             )
         }
 
@@ -118,6 +102,12 @@ class MmsAutoDownloadPreferencesStore
             const val KEY_MMS_AUTO_DOWNLOAD_ENABLED = "mms_auto_download_enabled"
             const val KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED = "mms_auto_download_roaming_enabled"
             const val KEY_MULTI_RECIPIENT_SEND_MODE = "multi_recipient_send_mode"
+            private val ALL_KEYS: List<String> =
+                listOf(
+                    KEY_MMS_AUTO_DOWNLOAD_ENABLED,
+                    KEY_MMS_AUTO_DOWNLOAD_ROAMING_ENABLED,
+                    KEY_MULTI_RECIPIENT_SEND_MODE,
+                )
             const val MODE_GROUP_MMS = "GROUP_MMS"
             const val MODE_MASS_SMS = "MASS_SMS"
             const val DEFAULT_AUTO_DOWNLOAD_MMS = true
