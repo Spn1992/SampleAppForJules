@@ -12,6 +12,8 @@ import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.feature.backup.AndroidBackupSimMetadataProvider
+import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClientFactory
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -48,12 +50,20 @@ import javax.inject.Singleton
 object BackupModule {
     @Provides
     @Singleton
+    fun provideBackupSimMetadataProvider(
+        @ApplicationContext context: Context,
+    ): BackupSimMetadataProvider = AndroidBackupSimMetadataProvider(context)
+
+    @Provides
+    @Singleton
+    @Suppress("LongParameterList")
     fun provideBackupPayloadProvider(
         @ApplicationContext context: Context,
         databaseProvider: Provider<PrivateSmsDatabase>,
         dispatcherProvider: DispatcherProvider,
         providerGateway: TelephonyProviderGateway,
         attachmentCrypto: TinkStreamingAttachmentCrypto,
+        simMetadataProvider: BackupSimMetadataProvider,
     ): BackupPayloadProvider =
         DeviceBackupPayloadProvider(
             context = context,
@@ -61,6 +71,7 @@ object BackupModule {
             dispatcherProvider = dispatcherProvider,
             providerGateway = providerGateway,
             attachmentCrypto = attachmentCrypto,
+            simMetadataProvider = simMetadataProvider,
         )
 
     @Provides
@@ -180,11 +191,13 @@ object BackupModule {
         store: SmsRestoreStore,
         logger: PrivacySafeLogger,
         dispatcherProvider: DispatcherProvider,
+        simMetadataProvider: BackupSimMetadataProvider,
     ): BackupRestoreManager =
         BackupRestoreManager(
             store = store,
             logger = logger,
             dispatcherProvider = dispatcherProvider,
+            simMetadataProvider = simMetadataProvider,
         )
 
     @Provides

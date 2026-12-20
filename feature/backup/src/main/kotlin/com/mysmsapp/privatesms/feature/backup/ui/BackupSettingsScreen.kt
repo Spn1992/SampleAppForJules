@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -35,6 +36,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -86,6 +88,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -101,7 +104,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -1324,6 +1326,7 @@ fun BackupSettingsScreen(
                                         MaterialTheme.colorScheme.onSurface
                                     },
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
                             )
                             if (isSelected) {
                                 Icon(
@@ -1493,6 +1496,7 @@ internal fun BackupScheduleDialog(
                                         MaterialTheme.colorScheme.onSurface
                                     },
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp),
                             )
                             if (isSelected) {
                                 Icon(
@@ -1509,7 +1513,7 @@ internal fun BackupScheduleDialog(
                 if (draftFrequency != ScheduleFrequency.MANUAL) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
-                    Row(
+                    FlowRow(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
@@ -1519,7 +1523,8 @@ internal fun BackupScheduleDialog(
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
                                 .testTag("schedule_time_row"),
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = stringResource(R.string.backup_schedule_time_label),
@@ -1699,6 +1704,7 @@ private fun BackupTopBar(onNavigateBack: () -> Unit) {
                         text = stringResource(R.string.backup_top_bar_encrypted_subtitle),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                 }
             },
@@ -1742,7 +1748,7 @@ private fun PrimarySafBackupCard(
             if (isSafActive) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(16.dp),
                     modifier =
                         Modifier
                             .semantics { liveRegion = LiveRegionMode.Polite }
@@ -1763,6 +1769,7 @@ private fun PrimarySafBackupCard(
                             text = stringResource(R.string.backup_saf_active_badge),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
                 }
@@ -1774,7 +1781,7 @@ private fun PrimarySafBackupCard(
                         } else {
                             MaterialTheme.colorScheme.errorContainer
                         },
-                    shape = CircleShape,
+                    shape = RoundedCornerShape(16.dp),
                     modifier =
                         Modifier
                             .semantics { liveRegion = LiveRegionMode.Polite }
@@ -1810,6 +1817,7 @@ private fun PrimarySafBackupCard(
                                 } else {
                                     MaterialTheme.colorScheme.onErrorContainer
                                 },
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
                 }
@@ -1838,9 +1846,7 @@ private fun PrimarySafBackupCard(
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("saf_folder_path_text"),
+                        modifier = Modifier.weight(1f).testTag("saf_folder_path_text"),
                     )
                 }
             }
@@ -2407,8 +2413,6 @@ private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp,
                     color = extendedColors.subtleText,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 val sizeBytes = pendingUnlock.archiveSizeBytes
                 if (sizeBytes != null) {
@@ -2417,8 +2421,6 @@ private fun RestoreUnlockArchiveHeader(pendingUnlock: PendingRestoreUnlock) {
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,
                         color = extendedColors.subtleText,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -2433,40 +2435,77 @@ private fun RestoreUnlockModeToggle(
     onSelectMode: (RestoreUnlockMode) -> Unit,
 ) {
     val extendedColors = LocalPrivateSmsExtendedColors.current
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        shape = CircleShape,
-        border = BorderStroke(1.dp, extendedColors.controlBorder),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(3.dp)
-                    .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val stackVertically = maxWidth < 360.dp || fontScale >= 1.3f
+        val containerShape = if (stackVertically) MaterialTheme.shapes.medium else CircleShape
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            shape = containerShape,
+            border = BorderStroke(1.dp, extendedColors.controlBorder),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            UnlockModeSegmentButton(
-                label = stringResource(R.string.backup_unlock_mode_passphrase),
-                selected = mode == RestoreUnlockMode.PASSPHRASE,
-                enabled = enabled,
-                onClick = { onSelectMode(RestoreUnlockMode.PASSPHRASE) },
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .testTag("unlock_mode_passphrase"),
-            )
-            UnlockModeSegmentButton(
-                label = stringResource(R.string.backup_unlock_mode_recovery_key),
-                selected = mode == RestoreUnlockMode.RECOVERY_KEY,
-                enabled = enabled,
-                onClick = { onSelectMode(RestoreUnlockMode.RECOVERY_KEY) },
-                modifier =
-                    Modifier
-                        .weight(1f)
-                        .testTag("unlock_mode_recovery_key"),
-            )
+            if (stackVertically) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp)
+                            .selectableGroup(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    UnlockModeSegmentButton(
+                        label = stringResource(R.string.backup_unlock_mode_passphrase),
+                        selected = mode == RestoreUnlockMode.PASSPHRASE,
+                        enabled = enabled,
+                        onClick = { onSelectMode(RestoreUnlockMode.PASSPHRASE) },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("unlock_mode_passphrase"),
+                    )
+                    UnlockModeSegmentButton(
+                        label = stringResource(R.string.backup_unlock_mode_recovery_key),
+                        selected = mode == RestoreUnlockMode.RECOVERY_KEY,
+                        enabled = enabled,
+                        onClick = { onSelectMode(RestoreUnlockMode.RECOVERY_KEY) },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag("unlock_mode_recovery_key"),
+                    )
+                }
+            } else {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(3.dp)
+                            .selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    UnlockModeSegmentButton(
+                        label = stringResource(R.string.backup_unlock_mode_passphrase),
+                        selected = mode == RestoreUnlockMode.PASSPHRASE,
+                        enabled = enabled,
+                        onClick = { onSelectMode(RestoreUnlockMode.PASSPHRASE) },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .testTag("unlock_mode_passphrase"),
+                    )
+                    UnlockModeSegmentButton(
+                        label = stringResource(R.string.backup_unlock_mode_recovery_key),
+                        selected = mode == RestoreUnlockMode.RECOVERY_KEY,
+                        enabled = enabled,
+                        onClick = { onSelectMode(RestoreUnlockMode.RECOVERY_KEY) },
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .testTag("unlock_mode_recovery_key"),
+                    )
+                }
+            }
         }
     }
 }
@@ -2985,8 +3024,6 @@ private fun UnlockModeSegmentButton(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 color =
                     if (selected) {
                         selectedColors.content

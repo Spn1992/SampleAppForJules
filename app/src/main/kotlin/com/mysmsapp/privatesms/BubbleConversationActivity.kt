@@ -9,9 +9,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -401,6 +403,7 @@ private fun startBubbleMainActivityHandoff(
     runCatching { context.startActivity(intent) }
 }
 
+@Immutable
 internal data class BubbleConversationHostActions(
     val onClose: () -> Unit,
     val onRefreshInbox: () -> Unit,
@@ -483,77 +486,253 @@ internal fun BubbleConversationContent(
         onMarkBoundThreadAsRead = conversationViewModel::markBoundThreadAsRead,
     )
 
-    val launchVisualMediaPicker: () -> Unit = {
-        mmsVisualMediaLauncher.launch(
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-        )
-    }
+    val latestSelectedItem by rememberUpdatedState(conversationState.selectedItem)
 
-    val batchMoveToTrash: (List<EvaluatedSmsMessage>) -> Unit = { messages ->
-        val messageIds = messages.map { it.sms.messageId }
-        val batchJob =
-            coroutineScope.async(Dispatchers.IO) {
-                actions.onMoveMessagesToTrashBatch(messageIds)
+    val launchVisualMediaPicker: () -> Unit =
+        remember(mmsVisualMediaLauncher) {
+            {
+                mmsVisualMediaLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                )
             }
-        messages.forEach { msg ->
-            trashedMetaIdsByMessageId[msg.sms.messageId] =
-                coroutineScope.async(Dispatchers.IO) {
-                    batchJob.await()[msg.sms.messageId].orEmpty()
-                }
         }
-    }
+
+    val batchMoveToTrash: (List<EvaluatedSmsMessage>) -> Unit =
+        remember(coroutineScope, actions, trashedMetaIdsByMessageId) {
+            { messages ->
+                val messageIds = messages.map { it.sms.messageId }
+                val batchJob =
+                    coroutineScope.async(Dispatchers.IO) {
+                        actions.onMoveMessagesToTrashBatch(messageIds)
+                    }
+                messages.forEach { msg ->
+                    trashedMetaIdsByMessageId[msg.sms.messageId] =
+                        coroutineScope.async(Dispatchers.IO) {
+                            batchJob.await()[msg.sms.messageId].orEmpty()
+                        }
+                }
+            }
+        }
+
+    val onForwardMessage =
+        remember(conversationViewModel, actions) {
+            { msg: EvaluatedSmsMessage ->
+                conversationViewModel.dismissSheet()
+                actions.onHandoffForward(msg.sms.body, emptyList())
+            }
+        }
+    val onForwardMessageWithAttachments =
+        remember(conversationViewModel, actions) {
+            { msg: EvaluatedSmsMessage, attachmentUris: List<String> ->
+                conversationViewModel.dismissSheet()
+                actions.onHandoffForward(msg.sms.body, attachmentUris)
+            }
+        }
+    val onDeleteMessage =
+        remember(conversationViewModel, coroutineScope, actions, trashedMetaIdsByMessageId) {
+            { msg: EvaluatedSmsMessage ->
+                conversationViewModel.dismissSheet()
+                val trashJob =
+                    coroutineScope.async(Dispatchers.IO) {
+                        val movedIds = actions.onMoveMessagesToTrashBatch(listOf(msg.sms.messageId))[msg.sms.messageId].orEmpty()
+                        conversationViewModel.refreshThreadAfterMutation()
+                        movedIds
+                    }
+                trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
+            }
+        }
+    val onUndoDeleteMessage =
+        remember(conversationViewModel, coroutineScope, actions, trashedMetaIdsByMessageId) {
+            { msg: EvaluatedSmsMessage ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    val restored = actions.onRestoreTrashedMessages(listOf(msg.sms.messageId), trashedMetaIdsByMessageId)
+                    if (restored.isNotEmpty()) {
+                        conversationViewModel.refreshThreadAfterMutation()
+                    }
+                }
+                Unit
+            }
+        }
+    val onApplyScopedMove =
+        remember(conversationViewModel, actions) {
+            { conversationViewModel.applyScopedMove(actions.onRefreshInbox) }
+        }
+    val onJustThisMessageClick =
+        remember(conversationViewModel, actions) {
+            { conversationViewModel.applyJustThisMessageMove(actions.onRefreshInbox) }
+        }
+    val onDeleteActiveRule =
+        remember(conversationViewModel, actions) {
+            { ruleId: String -> conversationViewModel.removeRule(ruleId, actions.onRefreshInbox) }
+        }
+    val onAttachDocumentClick =
+        remember(mmsDocumentLauncher) {
+            {
+                mmsDocumentLauncher.launch(
+                    arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
+                )
+            }
+        }
+    val onConfirmSimPermissionRequest =
+        remember(conversationViewModel, phoneStatePermissionLauncher) {
+            {
+                conversationViewModel.dismissSimPermissionRationale()
+                phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+            }
+        }
+    val onCopyOtp =
+        remember(conversationViewModel, actions) {
+            { otpCode: String ->
+                val feedback = actions.onCopyOtp(otpCode)
+                conversationViewModel.dismissSheet()
+                conversationViewModel.showActionFeedback(feedback)
+            }
+        }
+    val onCopyMessage =
+        remember(conversationViewModel, actions) {
+            { messageBody: String ->
+                val isOtp =
+                    latestSelectedItem?.let { selected ->
+                        MessageLabel.OTP in selected.decision.labels
+                    } == true ||
+                        OtpCodeExtractor.isOtpMessage(messageBody)
+                val feedback = actions.onCopyMessage(messageBody, isOtp)
+                conversationViewModel.dismissSheet()
+                conversationViewModel.showActionFeedback(feedback)
+            }
+        }
+    val onBlockSender =
+        remember(actions, senderAddress) {
+            { actions.onHandoffBlocking(senderAddress, null, false) }
+        }
+    val onReportSpam1909 =
+        remember(actions, senderAddress) {
+            { actions.onHandoffBlocking(senderAddress, latestSelectedItem?.sms?.body, true) }
+        }
+    val onBlockSenderAddress =
+        remember(actions, senderAddress) {
+            { targetAddress: String ->
+                val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
+                actions.onHandoffBlocking(resolvedSender, null, false)
+            }
+        }
+    val onReportSpam1909Address =
+        remember(actions, senderAddress) {
+            { targetAddress: String ->
+                val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
+                actions.onHandoffBlocking(resolvedSender, latestSelectedItem?.sms?.body, true)
+            }
+        }
+    val onMessageParticipant =
+        remember(conversationViewModel, coroutineScope, actions) {
+            { participant: com.mysmsapp.privatesms.feature.inbox.GroupParticipantUiModel ->
+                val targetAddress = participant.address.trim()
+                if (targetAddress.isNotEmpty()) {
+                    conversationViewModel.dismissSheet()
+                    coroutineScope.launch {
+                        actions.onHandoffMessageParticipant(targetAddress)
+                    }
+                }
+            }
+        }
+    val onLockConversationToVault =
+        remember(actions, coroutineScope) {
+            {
+                if (!actions.isVaultPinConfigured()) {
+                    actions.onHandoffVaultPinSetup()
+                } else {
+                    coroutineScope.launch(Dispatchers.IO) {
+                        actions.onTransitionSenderInVaultTrash(false)
+                        withContext(Dispatchers.Main) {
+                            actions.onClose()
+                        }
+                    }
+                }
+                Unit
+            }
+        }
+    val onLockConversationToVaultResult: suspend () -> Result<Unit> =
+        remember(actions) {
+            {
+                if (!actions.isVaultPinConfigured()) {
+                    actions.onHandoffVaultPinSetup()
+                    Result.success(Unit)
+                } else {
+                    runCatchingNonCancellation {
+                        val lockedIds =
+                            withContext(Dispatchers.IO) {
+                                actions.onTransitionSenderInVaultTrash(false)
+                            }
+                        check(lockedIds.isNotEmpty())
+                        actions.onClose()
+                        Unit
+                    }
+                }
+            }
+        }
+    val onMoveConversationToTrash =
+        remember(actions, coroutineScope) {
+            {
+                coroutineScope.launch(Dispatchers.IO) {
+                    actions.onTransitionSenderInVaultTrash(true)
+                    withContext(Dispatchers.Main) {
+                        actions.onClose()
+                    }
+                }
+                Unit
+            }
+        }
+    val onBatchDeleteSelected =
+        remember(conversationViewModel, batchMoveToTrash) {
+            { conversationViewModel.deleteSelectedMessages(batchMoveToTrash) }
+        }
+    val onUndoLastAction =
+        remember(conversationViewModel, coroutineScope, actions, trashedMetaIdsByMessageId) {
+            {
+                conversationViewModel.undoLastAction { restoredMessages ->
+                    coroutineScope.launch(Dispatchers.IO) {
+                        val restored =
+                            actions.onRestoreTrashedMessages(
+                                restoredMessages.map { it.sms.messageId },
+                                trashedMetaIdsByMessageId,
+                            )
+                        if (restored.isNotEmpty()) {
+                            conversationViewModel.refreshThreadAfterMutation()
+                        }
+                    }
+                }
+            }
+        }
+    val onEmptySpam =
+        remember(conversationViewModel, batchMoveToTrash) {
+            { conversationViewModel.emptySpamMessages(batchMoveToTrash) }
+        }
 
     ConversationMoveRuleScreen(
         state = conversationState,
         onBackClick = actions.onClose,
         onSelectMessage = conversationViewModel::openMessageActions,
         onLongPressMessage = conversationViewModel::openMessageActionBar,
-        onForwardMessage = { msg ->
-            conversationViewModel.dismissSheet()
-            actions.onHandoffForward(msg.sms.body, emptyList())
-        },
-        onForwardMessageWithAttachments = { msg, attachmentUris ->
-            conversationViewModel.dismissSheet()
-            actions.onHandoffForward(msg.sms.body, attachmentUris)
-        },
+        onForwardMessage = onForwardMessage,
+        onForwardMessageWithAttachments = onForwardMessageWithAttachments,
         onToggleStarMessage = conversationViewModel::toggleStarMessage,
-        onDeleteMessage = { msg ->
-            conversationViewModel.dismissSheet()
-            val trashJob =
-                coroutineScope.async(Dispatchers.IO) {
-                    val movedIds = actions.onMoveMessagesToTrashBatch(listOf(msg.sms.messageId))[msg.sms.messageId].orEmpty()
-                    conversationViewModel.refreshThreadAfterMutation()
-                    movedIds
-                }
-            trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
-        },
-        onUndoDeleteMessage = { msg ->
-            coroutineScope.launch(Dispatchers.IO) {
-                val restored = actions.onRestoreTrashedMessages(listOf(msg.sms.messageId), trashedMetaIdsByMessageId)
-                if (restored.isNotEmpty()) {
-                    conversationViewModel.refreshThreadAfterMutation()
-                }
-            }
-        },
+        onDeleteMessage = onDeleteMessage,
+        onUndoDeleteMessage = onUndoDeleteMessage,
         onMoveSelectedMessage = conversationViewModel::openMoveRuleForSelectedMessage,
         onSelectDestination = conversationViewModel::selectDestination,
         onSelectScope = conversationViewModel::selectScope,
-        onApplyScopedMove = { conversationViewModel.applyScopedMove(actions.onRefreshInbox) },
-        onJustThisMessageClick = { conversationViewModel.applyJustThisMessageMove(actions.onRefreshInbox) },
+        onApplyScopedMove = onApplyScopedMove,
+        onJustThisMessageClick = onJustThisMessageClick,
         onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
         onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
-        onDeleteActiveRule = { ruleId -> conversationViewModel.removeRule(ruleId, actions.onRefreshInbox) },
+        onDeleteActiveRule = onDeleteActiveRule,
         onDismissSheet = conversationViewModel::dismissSheet,
         onLoadOlderMessages = conversationViewModel::loadOlderMessages,
         onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
         onSendReply = conversationViewModel::onSendReply,
         onAttachClick = launchVisualMediaPicker,
         onAttachVisualMediaClick = launchVisualMediaPicker,
-        onAttachDocumentClick = {
-            mmsDocumentLauncher.launch(
-                arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
-            )
-        },
+        onAttachDocumentClick = onAttachDocumentClick,
         onAddAttachments = conversationViewModel::onAddAttachments,
         onRemoveAttachment = conversationViewModel::onRemoveAttachment,
         onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
@@ -562,89 +741,22 @@ internal fun BubbleConversationContent(
         onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
         onSelectSim = conversationViewModel::onSelectSim,
         onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
-        onConfirmSimPermissionRequest = {
-            conversationViewModel.dismissSimPermissionRationale()
-            phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
-        },
+        onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
         onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
-        onCopyOtp = { otpCode ->
-            val feedback = actions.onCopyOtp(otpCode)
-            conversationViewModel.dismissSheet()
-            conversationViewModel.showActionFeedback(feedback)
-        },
-        onCopyMessage = { messageBody ->
-            val isOtp =
-                conversationState.selectedItem?.let { selected ->
-                    MessageLabel.OTP in selected.decision.labels
-                } == true ||
-                    OtpCodeExtractor.isOtpMessage(messageBody)
-            val feedback = actions.onCopyMessage(messageBody, isOtp)
-            conversationViewModel.dismissSheet()
-            conversationViewModel.showActionFeedback(feedback)
-        },
+        onCopyOtp = onCopyOtp,
+        onCopyMessage = onCopyMessage,
         onOpenMoveAndSetRuleFromActions = conversationViewModel::openMoveAndSetRuleFromActions,
-        onBlockSender = {
-            actions.onHandoffBlocking(senderAddress, null, false)
-        },
-        onReportSpam1909 = {
-            actions.onHandoffBlocking(senderAddress, conversationState.selectedItem?.sms?.body, true)
-        },
-        onBlockSenderAddress = { targetAddress ->
-            val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
-            actions.onHandoffBlocking(resolvedSender, null, false)
-        },
-        onReportSpam1909Address = { targetAddress ->
-            val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
-            actions.onHandoffBlocking(resolvedSender, conversationState.selectedItem?.sms?.body, true)
-        },
-        onMessageParticipant = { participant ->
-            val targetAddress = participant.address.trim()
-            if (targetAddress.isNotEmpty()) {
-                conversationViewModel.dismissSheet()
-                coroutineScope.launch {
-                    actions.onHandoffMessageParticipant(targetAddress)
-                }
-            }
-        },
+        onBlockSender = onBlockSender,
+        onReportSpam1909 = onReportSpam1909,
+        onBlockSenderAddress = onBlockSenderAddress,
+        onReportSpam1909Address = onReportSpam1909Address,
+        onMessageParticipant = onMessageParticipant,
         onSelectCustomFolder = conversationViewModel::selectCustomFolder,
         onDismissCustomFolderDialog = conversationViewModel::dismissCustomFolderDialog,
         onDismissActionFeedback = conversationViewModel::dismissActionFeedback,
-        onLockConversationToVault = {
-            if (!actions.isVaultPinConfigured()) {
-                actions.onHandoffVaultPinSetup()
-            } else {
-                coroutineScope.launch(Dispatchers.IO) {
-                    actions.onTransitionSenderInVaultTrash(false)
-                    withContext(Dispatchers.Main) {
-                        actions.onClose()
-                    }
-                }
-            }
-        },
-        onLockConversationToVaultResult = {
-            if (!actions.isVaultPinConfigured()) {
-                actions.onHandoffVaultPinSetup()
-                Result.success(Unit)
-            } else {
-                runCatchingNonCancellation {
-                    val lockedIds =
-                        withContext(Dispatchers.IO) {
-                            actions.onTransitionSenderInVaultTrash(false)
-                        }
-                    check(lockedIds.isNotEmpty())
-                    actions.onClose()
-                    Unit
-                }
-            }
-        },
-        onMoveConversationToTrash = {
-            coroutineScope.launch(Dispatchers.IO) {
-                actions.onTransitionSenderInVaultTrash(true)
-                withContext(Dispatchers.Main) {
-                    actions.onClose()
-                }
-            }
-        },
+        onLockConversationToVault = onLockConversationToVault,
+        onLockConversationToVaultResult = onLockConversationToVaultResult,
+        onMoveConversationToTrash = onMoveConversationToTrash,
         onOpenScheduleSheet = conversationViewModel::onOpenScheduleSheet,
         onDismissScheduleSheet = conversationViewModel::onDismissScheduleSheet,
         onSelectSchedulePreset = conversationViewModel::onSelectSchedulePreset,
@@ -666,54 +778,29 @@ internal fun BubbleConversationContent(
         onSelectAllMessages = conversationViewModel::selectAllMessages,
         onClearMessageSelection = conversationViewModel::clearMessageSelection,
         onBatchToggleStarSelected = conversationViewModel::batchToggleStarSelectedMessages,
-        onBatchDeleteSelected = {
-            conversationViewModel.deleteSelectedMessages(batchMoveToTrash)
-        },
-        onUndoLastAction = {
-            conversationViewModel.undoLastAction { restoredMessages ->
-                coroutineScope.launch(Dispatchers.IO) {
-                    val restored =
-                        actions.onRestoreTrashedMessages(
-                            restoredMessages.map { it.sms.messageId },
-                            trashedMetaIdsByMessageId,
-                        )
-                    if (restored.isNotEmpty()) {
-                        conversationViewModel.refreshThreadAfterMutation()
-                    }
-                }
-            }
-        },
+        onBatchDeleteSelected = onBatchDeleteSelected,
+        onUndoLastAction = onUndoLastAction,
         onDismissPendingUndo = conversationViewModel::dismissPendingUndoAction,
         onInsertQuickReplyTemplate = conversationViewModel::onInsertQuickReplyTemplate,
         onVoiceTypingResult = conversationViewModel::onVoiceTypingTextRecognized,
-        onOpenMessageDetails = { conversationViewModel.openMessageDetails() },
+        onOpenMessageDetails = conversationViewModel::openMessageDetails,
         onOpenThreadGallery = conversationViewModel::openThreadGallery,
         onCloseThreadGallery = conversationViewModel::closeThreadGallery,
         onJumpToMessageFromGallery = conversationViewModel::jumpToMessageFromGallery,
         onToggleSimpleCharacters = conversationViewModel::setSimpleCharactersEnabled,
-        onChatFontScaleChanged = { scale -> conversationViewModel.onChatFontScaleChanged(scale) },
-        onReportNotSpam = { conversationViewModel.reportNotSpam() },
-        onSnoozeChat = { preset -> conversationViewModel.snoozeChat(preset) },
-        onClearChatSnooze = { conversationViewModel.clearChatSnooze() },
-        onScheduleRemindMe = { message, preset -> conversationViewModel.scheduleRemindMe(message, preset) },
-        onEmptySpam = {
-            conversationViewModel.emptySpamMessages(batchMoveToTrash)
-        },
-        onSetCustomScheduleEpochMillis = { epochMillis ->
-            conversationViewModel.onSetCustomScheduleEpochMillis(epochMillis)
-        },
-        onEditScheduledMessage = { uuid, body, scheduledAtEpochMillis ->
-            conversationViewModel.onEditScheduledMessage(
-                scheduleUuid = uuid,
-                updatedBody = body,
-                updatedEpochMillis = scheduledAtEpochMillis,
-            )
-        },
-        onSendScheduledMessageNow = { uuid -> conversationViewModel.onSendScheduledMessageNow(uuid) },
-        onCancelScheduledMessage = { uuid -> conversationViewModel.onCancelScheduledMessage(uuid) },
-        onToggleMuteChat = { muted -> conversationViewModel.setChatMuted(muted) },
-        onSelectNotificationMode = { mode -> conversationViewModel.setChatNotificationMode(mode) },
+        onChatFontScaleChanged = conversationViewModel::onChatFontScaleChanged,
+        onReportNotSpam = conversationViewModel::reportNotSpam,
+        onSnoozeChat = conversationViewModel::snoozeChat,
+        onClearChatSnooze = conversationViewModel::clearChatSnooze,
+        onScheduleRemindMe = conversationViewModel::scheduleRemindMe,
+        onEmptySpam = onEmptySpam,
+        onSetCustomScheduleEpochMillis = conversationViewModel::onSetCustomScheduleEpochMillis,
+        onEditScheduledMessage = conversationViewModel::onEditScheduledMessage,
+        onSendScheduledMessageNow = conversationViewModel::onSendScheduledMessageNow,
+        onCancelScheduledMessage = conversationViewModel::onCancelScheduledMessage,
+        onToggleMuteChat = conversationViewModel::setChatMuted,
+        onSelectNotificationMode = conversationViewModel::setChatNotificationMode,
         onOpenSystemNotificationSettings = actions.onOpenSystemNotificationSettings,
-        onSelectChatThemeColor = { themeColor -> conversationViewModel.setChatThemeColor(themeColor) },
+        onSelectChatThemeColor = conversationViewModel::setChatThemeColor,
     )
 }

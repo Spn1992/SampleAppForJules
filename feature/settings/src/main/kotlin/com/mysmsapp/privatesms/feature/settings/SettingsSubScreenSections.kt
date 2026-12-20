@@ -49,6 +49,7 @@ internal fun LazyListScope.messagingAppearanceSubScreenItems(
     onToggleSimpleCharacters: (Boolean) -> Unit,
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit,
     onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit,
+    onSelectSmsSendDelay: (SmsSendDelayOption) -> Unit,
     onToggleAutoDownloadMms: (Boolean) -> Unit,
     onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit,
     onToggleGroupMmsDefault: (Boolean) -> Unit,
@@ -102,6 +103,7 @@ internal fun LazyListScope.messagingAppearanceSubScreenItems(
         onToggleSimpleCharacters = onToggleSimpleCharacters,
         onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
         onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
+        onSelectSmsSendDelay = onSelectSmsSendDelay,
         onToggleAutoDownloadMms = onToggleAutoDownloadMms,
         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
         onToggleGroupMmsDefault = onToggleGroupMmsDefault,
@@ -122,6 +124,7 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
     onToggleSimpleCharacters: (Boolean) -> Unit,
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit,
     onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit,
+    onSelectSmsSendDelay: (SmsSendDelayOption) -> Unit,
     onToggleAutoDownloadMms: (Boolean) -> Unit,
     onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit,
     onToggleGroupMmsDefault: (Boolean) -> Unit,
@@ -162,6 +165,12 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
             customThreshold = uiState.longSmsToMmsCustomThreshold,
             onSelectMode = onSelectLongSmsToMmsMode,
             onSelectCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
+        )
+    }
+    item(key = "msg_sms_send_delay") {
+        SettingsSmsSendDelayCard(
+            selectedDelay = uiState.smsSendDelay,
+            onSelectDelay = onSelectSmsSendDelay,
         )
     }
     item(key = "msg_mms_auto_download") {

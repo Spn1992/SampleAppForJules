@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -98,6 +99,40 @@ enum class LongSmsToMmsModeOption(
     }
 }
 
+/**
+ * Optional delay before dispatching an outgoing SMS so users can cancel accidental sends.
+ */
+enum class SmsSendDelayOption(
+    val delaySeconds: Int,
+    val storageValue: String,
+) {
+    OFF(delaySeconds = 0, storageValue = "0"),
+    THREE_SECONDS(delaySeconds = 3, storageValue = "3"),
+    FIVE_SECONDS(delaySeconds = 5, storageValue = "5"),
+    ;
+
+    val delayMillis: Long
+        get() = delaySeconds * 1_000L
+
+    companion object {
+        fun fromStorageValue(raw: String?): SmsSendDelayOption {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return OFF
+            return entries.firstOrNull {
+                it.storageValue.equals(trimmed, ignoreCase = true) ||
+                    it.name.equals(trimmed, ignoreCase = true)
+            } ?: trimmed.toIntOrNull()?.let(::fromSeconds) ?: OFF
+        }
+
+        fun fromSeconds(seconds: Int): SmsSendDelayOption =
+            when {
+                seconds >= FIVE_SECONDS.delaySeconds -> FIVE_SECONDS
+                seconds >= THREE_SECONDS.delaySeconds -> THREE_SECONDS
+                else -> OFF
+            }
+    }
+}
+
 data class SettingsExperiencePreferences(
     val hideNotificationPreviews: Boolean = false,
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
@@ -107,6 +142,7 @@ data class SettingsExperiencePreferences(
     val longSmsToMmsMode: LongSmsToMmsModeOption = LongSmsToMmsModeOption.CARRIER_DEFAULT,
     val longSmsToMmsCustomThreshold: Int =
         SettingsExperiencePreferencesStore.DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
+    val smsSendDelay: SmsSendDelayOption = SmsSendDelayOption.OFF,
 ) {
     fun toLongSmsToMmsConversionMode(): LongSmsToMmsConversionMode =
         when (longSmsToMmsMode) {
@@ -127,6 +163,7 @@ data class SettingsExperiencePreferences(
  * without requiring schema or module changes outside `:feature:settings`.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class SettingsExperiencePreferencesStore
     @Inject
     constructor(
@@ -143,6 +180,7 @@ class SettingsExperiencePreferencesStore
                 appMetadataDao.observeByKey(KEY_SWIPE_RIGHT_OVERRIDE),
                 appMetadataDao.observeByKey(KEY_LONG_SMS_TO_MMS_MODE),
                 appMetadataDao.observeByKey(KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD),
+                appMetadataDao.observeByKey(KEY_SMS_SEND_DELAY_SECONDS),
             ) { values ->
                 val privacyMode = values[0]
                 val legacyHidePreviews = values[1]
@@ -153,6 +191,7 @@ class SettingsExperiencePreferencesStore
                 val rightOverride = values[6]
                 val longSmsMode = values[7]
                 val longSmsThreshold = values[8]
+                val smsSendDelay = values[9]
                 SettingsExperiencePreferences(
                     hideNotificationPreviews = resolveHideNotificationPreviews(privacyMode, legacyHidePreviews),
                     chatFontSize = resolveChatFontSize(fontSize, fontScale),
@@ -169,7 +208,14 @@ class SettingsExperiencePreferencesStore
                             longSmsThreshold?.metadataValue?.toIntOrNull()
                                 ?: DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
                         ),
+                    smsSendDelay =
+                        SmsSendDelayOption.fromStorageValue(smsSendDelay?.metadataValue),
                 )
+            }
+
+        fun observeSmsSendDelay(): Flow<SmsSendDelayOption> =
+            appMetadataDao.observeByKey(KEY_SMS_SEND_DELAY_SECONDS).map { entity ->
+                SmsSendDelayOption.fromStorageValue(entity?.metadataValue)
             }
 
         fun observeHideNotificationPreviews(): Flow<Boolean> =
@@ -223,6 +269,13 @@ class SettingsExperiencePreferencesStore
             upsert(KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD, normalized.toString(), nowMillis)
         }
 
+        suspend fun setSmsSendDelay(
+            option: SmsSendDelayOption,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            upsert(KEY_SMS_SEND_DELAY_SECONDS, option.storageValue, nowMillis)
+        }
+
         suspend fun setLeftSwipeOverride(
             option: SwipeActionUiOption?,
             nowMillis: Long = System.currentTimeMillis(),
@@ -265,6 +318,7 @@ class SettingsExperiencePreferencesStore
             const val KEY_SIMPLE_CHARACTERS_ENABLED = "sms_simple_characters_enabled"
             const val KEY_LONG_SMS_TO_MMS_MODE = "long_sms_to_mms_mode"
             const val KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = "long_sms_to_mms_custom_threshold"
+            const val KEY_SMS_SEND_DELAY_SECONDS = "sms_send_delay_seconds"
             const val KEY_SWIPE_LEFT_OVERRIDE = "inbox_swipe_left_override"
             const val KEY_SWIPE_RIGHT_OVERRIDE = "inbox_swipe_right_override"
             const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"

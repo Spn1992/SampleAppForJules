@@ -4,14 +4,12 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.SafFolderConfig
-import com.mysmsapp.privatesms.core.model.ScheduleFrequency
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.BackupCredentialsSnapshot
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
@@ -21,6 +19,7 @@ import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -60,15 +59,15 @@ class SharedPrefsBackupConfigRepository(
 
     override fun clearAll() {
         synchronized(secretLock) {
+            val configuredTreeUri = getSafFolderConfig()?.treeUri
+            SafBackupFolderManager.releasePersistedTreeUriPermissions(
+                contentResolver = context.contentResolver,
+                configuredTreeUri = configuredTreeUri,
+            )
             prefs.edit().clear().commit()
             credentialStore.clearAll()
             DriveOAuthRedirectBridge.clearPendingRedirect(context)
-            runCatching {
-                BackupScheduler.applySchedule(
-                    workManager = WorkManager.getInstance(context),
-                    config = BackupScheduleConfig(frequency = ScheduleFrequency.MANUAL),
-                )
-            }
+            BackupDataErasureCleanup.cancelScheduledBackupWork(context)
         }
     }
 
@@ -269,9 +268,9 @@ class SharedPrefsBackupConfigRepository(
 
     companion object {
         const val PREFS_NAME = "privatesms_backup_prefs"
-        private const val KEY_SAF_CONFIG = "saf_folder_config"
+        internal const val KEY_SAF_CONFIG = "saf_folder_config"
         private const val KEY_DRIVE_STATUS = "drive_sync_status"
-        private const val KEY_SCHEDULE_CONFIG = "backup_schedule_config"
+        internal const val KEY_SCHEDULE_CONFIG = "backup_schedule_config"
         private const val KEY_CONTENT_SELECTION = "backup_content_selection"
         const val KEY_DEFAULT_PASSPHRASE = "backup_passphrase_slot"
         const val KEY_RECOVERY_KEY = "printable_recovery_key"

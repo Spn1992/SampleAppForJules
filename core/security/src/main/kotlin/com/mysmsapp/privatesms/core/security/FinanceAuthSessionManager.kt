@@ -173,10 +173,24 @@ class FinanceAuthSessionManager(
         }
     }
 
+    fun clearForErasure() {
+        sessionCore.clearForErasure {
+            lastActivityMillis = 0L
+            persistedFinanceLockEnabled = false
+            if (!sessionCore.isHydratedOnceLocked) {
+                financeLockMutatedBeforeHydration = true
+                sessionUnlockedBeforeHydration = true
+            }
+            _isFinanceUnlocked.value = false
+        }
+    }
+
     private inner class FinancePinSessionAdapter : PinSessionAdapter<FinancePinRecord> {
         override fun readRecord(): FinancePinRecord = pinStore.read()
 
         override fun writeRecord(record: FinancePinRecord) = pinStore.write(record)
+
+        override fun clearRecord() = pinStore.clear()
 
         override fun extractSnapshot(record: FinancePinRecord): PinCredentialSnapshot =
             PinCredentialSnapshot(

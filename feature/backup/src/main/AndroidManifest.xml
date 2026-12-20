@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Primary SAF backup requires zero storage or network permissions. -->
+    <application>
+        <provider
+            android:name=".worker.BackupDataErasureInitProvider"
+            android:authorities="${applicationId}.backup-erasure-init"
+            android:exported="false" />
+    </application>
 </manifest>

@@ -87,16 +87,26 @@ class InMemoryVaultPinStore(
  * (`setUserAuthenticationRequired(false)` with StrongBox fallback) in `context.noBackupFilesDir`.
  */
 @Singleton
-class KeystoreVaultPinStore(
-    noBackupDir: File,
-    wrappingKeyProvider: () -> SecretKey,
+class KeystoreVaultPinStore private constructor(
+    private val noBackupDirProvider: () -> File,
+    private val wrappingKeyProvider: () -> SecretKey,
     override val policy: VaultPinKeyPolicy = VaultPinKeyPolicy(),
 ) : VaultPinStore {
+    constructor(
+        noBackupDir: File,
+        wrappingKeyProvider: () -> SecretKey,
+        policy: VaultPinKeyPolicy = VaultPinKeyPolicy(),
+    ) : this(
+        noBackupDirProvider = { noBackupDir },
+        wrappingKeyProvider = wrappingKeyProvider,
+        policy = policy,
+    )
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
     ) : this(
-        noBackupDir = context.noBackupFilesDir,
+        noBackupDirProvider = { context.noBackupFilesDir },
         wrappingKeyProvider =
             VaultPinKeyPolicy().let { defaultPolicy ->
                 keystoreWrappingKeyProvider(
@@ -109,7 +119,8 @@ class KeystoreVaultPinStore(
         policy = VaultPinKeyPolicy(),
     )
 
-    private val encryptedStore =
+    private val encryptedStore by lazy {
+        val noBackupDir = noBackupDirProvider()
         EncryptedJsonFileStore(
             keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
             stateFile = File(noBackupDir, ENCRYPTED_STATE_FILE_NAME),
@@ -118,12 +129,13 @@ class KeystoreVaultPinStore(
             aad = VAULT_PIN_AAD,
             defaultValue = { VaultPinRecord() },
         )
+    }
 
     override fun read(): VaultPinRecord = encryptedStore.read()
 
     override fun write(record: VaultPinRecord) = encryptedStore.write(record)
 
-    override fun clear() = encryptedStore.clear()
+    override fun clear() = encryptedStore.clear(deleteKeyset = true)
 
     companion object {
         const val WRAPPED_KEYSET_FILE_NAME = "vault_pin_keyset.enc"

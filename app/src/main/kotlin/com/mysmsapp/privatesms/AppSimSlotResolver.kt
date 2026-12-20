@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.telephony.SubscriptionManager
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
@@ -55,10 +56,17 @@ object AppSimSlotResolver {
         )
 }
 
+@Immutable
 internal data class AppSimBadgeColors(
     val containerColor: Color,
     val contentColor: Color,
     val borderColor: Color,
+)
+
+@Immutable
+internal data class AppSimTintPalette(
+    val availableSims: List<ActiveSimSlot> = emptyList(),
+    val subscriptionTints: Map<Int, Int> = emptyMap(),
 )
 
 /**
@@ -97,7 +105,8 @@ internal object AppSimColorResolver {
         isDarkTheme: Boolean = false,
         surfaceColor: Color = if (isDarkTheme) defaultDarkSurface else defaultLightSurface,
     ): AppSimBadgeColors {
-        val rawTint = subscriptionTints[sim.subscriptionId] ?: sim.iconTintArgb
+        val mapTint = if (sim.subscriptionId >= 0) subscriptionTints[sim.subscriptionId] else null
+        val rawTint = (mapTint ?: sim.iconTintArgb)?.takeIf { it != 0 }
         val resolved =
             SimColorResolver.resolveColors(
                 iconTint = rawTint,

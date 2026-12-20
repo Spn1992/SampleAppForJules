@@ -634,6 +634,7 @@ fun SettingsRoute(
             onToggleSimpleCharacters = viewModel::onToggleSimpleCharacters,
             onSelectLongSmsToMmsMode = viewModel::onSelectLongSmsToMmsMode,
             onSelectLongSmsToMmsCustomThreshold = viewModel::onSelectLongSmsToMmsCustomThreshold,
+            onSelectSmsSendDelay = viewModel::onSelectSmsSendDelay,
             onSelectLeftSwipeOption = viewModel::onSelectLeftSwipeOption,
             onSelectRightSwipeOption = viewModel::onSelectRightSwipeOption,
             onCreateCustomFolder = viewModel::onCreateCustomFolder,
@@ -762,6 +763,7 @@ fun SettingsScreen(
     onToggleSimpleCharacters: (Boolean) -> Unit = {},
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit = {},
     onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit = {},
+    onSelectSmsSendDelay: (SmsSendDelayOption) -> Unit = {},
     onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit = { option ->
         option.coreAction?.let(onSelectLeftSwipeAction)
     },
@@ -1104,6 +1106,7 @@ fun SettingsScreen(
                         onToggleSimpleCharacters = onToggleSimpleCharacters,
                         onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
                         onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
+                        onSelectSmsSendDelay = onSelectSmsSendDelay,
                         onToggleAutoDownloadMms = onToggleAutoDownloadMms,
                         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
                         onToggleGroupMmsDefault = onToggleGroupMmsDefault,

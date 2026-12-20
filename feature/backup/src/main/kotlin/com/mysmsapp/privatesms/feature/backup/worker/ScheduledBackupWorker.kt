@@ -12,6 +12,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.ScheduleFrequency
+import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import dagger.Lazy
 import java.time.Duration
 import java.time.ZonedDateTime
@@ -23,8 +24,16 @@ class ScheduledBackupWorker(
     private val orchestrator: BackupOrchestrator,
     private val clockEpochMs: () -> Long = { System.currentTimeMillis() },
 ) : CoroutineWorker(appContext, workerParams) {
-    override suspend fun doWork(): Result =
-        try {
+    override suspend fun doWork(): Result {
+        val hasSafFolder = orchestrator.hasConfiguredSafFolder()
+        if (!hasSafFolder || orchestrator.isManualSchedule()) {
+            if (!hasSafFolder) {
+                SafBackupFolderManager.releasePersistedTreeUriPermissions(applicationContext.contentResolver)
+            }
+            BackupDataErasureCleanup.cancelScheduledBackupWork(applicationContext)
+            return Result.failure()
+        }
+        return try {
             orchestrator.runBackupNow(clockEpochMs())
             Result.success()
         } catch (_: SecurityException) {
@@ -35,6 +44,7 @@ class ScheduledBackupWorker(
         } catch (_: Exception) {
             Result.retry()
         }
+    }
 
     companion object {
         const val UNIQUE_PERIODIC_WORK_NAME = "privatesms_scheduled_saf_backup"

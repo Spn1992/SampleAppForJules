@@ -115,6 +115,7 @@ data class SettingsUiState(
     val longSmsToMmsMode: LongSmsToMmsModeOption = LongSmsToMmsModeOption.CARRIER_DEFAULT,
     val longSmsToMmsCustomThreshold: Int =
         SettingsExperiencePreferencesStore.DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
+    val smsSendDelay: SmsSendDelayOption = SmsSendDelayOption.OFF,
     val leftSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(leftSwipeAction),
     val rightSwipeOption: SwipeActionUiOption = SwipeActionUiOption.fromCoreAction(rightSwipeAction),
     val batteryOptimizationStatus: BatteryOptimizationStatus = BatteryOptimizationStatus.UNKNOWN,
@@ -647,6 +648,7 @@ class SettingsViewModel private constructor(
                             simpleCharactersEnabled = prefs.simpleCharactersEnabled,
                             longSmsToMmsMode = prefs.longSmsToMmsMode,
                             longSmsToMmsCustomThreshold = prefs.longSmsToMmsCustomThreshold,
+                            smsSendDelay = prefs.smsSendDelay,
                             leftSwipeOption =
                                 prefs.leftSwipeOverride
                                     ?: SwipeActionUiOption.fromCoreAction(current.leftSwipeAction),
@@ -1654,6 +1656,28 @@ class SettingsViewModel private constructor(
         viewModelScope.launch {
             settingsExperiencePreferencesStore?.setLongSmsToMmsMode(LongSmsToMmsModeOption.CUSTOM_THRESHOLD)
             settingsExperiencePreferencesStore?.setLongSmsToMmsCustomThreshold(normalized)
+        }
+    }
+
+    fun onSelectSmsSendDelay(option: SmsSendDelayOption) {
+        val statusMessage =
+            if (option == SmsSendDelayOption.OFF) {
+                context.getString(R.string.settings_status_sms_send_delay_off)
+            } else {
+                context.resources.getQuantityString(
+                    R.plurals.settings_status_sms_send_delay_seconds,
+                    option.delaySeconds,
+                    option.delaySeconds,
+                )
+            }
+        _uiState.update {
+            it.copy(
+                smsSendDelay = option,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setSmsSendDelay(option)
         }
     }
 

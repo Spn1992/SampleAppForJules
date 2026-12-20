@@ -21,12 +21,14 @@ class DefaultInboxTabPreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observeDefaultTab(): Flow<InboxFilterTab> =
-            appMetadataDao.observeByKey(KEY_DEFAULT_INBOX_TAB).map { entity ->
-                InboxFilterTab.fromStorageName(
-                    raw = entity?.metadataValue,
-                    defaultValue = InboxFilterTab.ALL_MESSAGES,
-                )
-            }
+            appMetadataDao
+                .observeByKey(KEY_DEFAULT_INBOX_TAB)
+                .map { entity ->
+                    InboxFilterTab.fromStorageName(
+                        raw = entity?.metadataValue,
+                        defaultValue = InboxFilterTab.ALL_MESSAGES,
+                    )
+                }.distinctUntilChanged()
 
         suspend fun getDefaultTab(): InboxFilterTab {
             val raw = appMetadataDao.getByKey(KEY_DEFAULT_INBOX_TAB)?.metadataValue
@@ -67,32 +69,20 @@ class RetentionPreferencesStore
         fun observePreferences(): Flow<RetentionPreferences> =
             appMetadataDao
                 .observeByKeys(ALL_KEYS)
-                .map { entities ->
-                    val valuesByKey = entities.associateBy({ it.metadataKey }, { it.metadataValue })
-                    RetentionPreferences(
-                        otp = OtpRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_OTP]),
-                        promotions = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_PROMOTIONS]),
-                        blocked = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_BLOCKED]),
-                        spam = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_SPAM]),
-                    )
-                }.distinctUntilChanged()
+                .map(::parsePreferences)
+                .distinctUntilChanged()
 
-        suspend fun getPreferences(): RetentionPreferences =
-            RetentionPreferences(
-                otp = OtpRetentionWindow.fromStorageValue(appMetadataDao.getByKey(KEY_RETENTION_OTP)?.metadataValue),
-                promotions =
-                    FolderRetentionWindow.fromStorageValue(
-                        appMetadataDao.getByKey(KEY_RETENTION_PROMOTIONS)?.metadataValue,
-                    ),
-                blocked =
-                    FolderRetentionWindow.fromStorageValue(
-                        appMetadataDao.getByKey(KEY_RETENTION_BLOCKED)?.metadataValue,
-                    ),
-                spam =
-                    FolderRetentionWindow.fromStorageValue(
-                        appMetadataDao.getByKey(KEY_RETENTION_SPAM)?.metadataValue,
-                    ),
+        suspend fun getPreferences(): RetentionPreferences = parsePreferences(appMetadataDao.getByKeys(ALL_KEYS))
+
+        private fun parsePreferences(entities: List<AppMetadataEntity>): RetentionPreferences {
+            val valuesByKey = entities.associateBy({ it.metadataKey }, { it.metadataValue })
+            return RetentionPreferences(
+                otp = OtpRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_OTP]),
+                promotions = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_PROMOTIONS]),
+                blocked = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_BLOCKED]),
+                spam = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_SPAM]),
             )
+        }
 
         suspend fun setOtpRetention(
             window: OtpRetentionWindow,

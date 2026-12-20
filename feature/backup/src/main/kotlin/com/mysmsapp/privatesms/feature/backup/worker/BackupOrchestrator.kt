@@ -126,6 +126,11 @@ class BackupOrchestrator
             require(maxConcurrentDriveBlobUploads >= 1) { "maxConcurrentDriveBlobUploads must be >= 1" }
         }
 
+        fun hasConfiguredSafFolder(): Boolean = configRepository.getSafFolderConfig() != null
+
+        fun isManualSchedule(): Boolean =
+            configRepository.getScheduleConfig().frequency == com.mysmsapp.privatesms.core.model.ScheduleFrequency.MANUAL
+
         /**
          * Executes a bounded-memory end-to-end encrypted `PSMSBK01` streaming backup with sidecar MMS blobs:
          * 1. Seeds known per-blob encryption keys from retained `PSMSBK01` archives in the primary SAF folder.
@@ -193,6 +198,7 @@ class BackupOrchestrator
                                     } else {
                                         emptyMap()
                                     }
+                                val simSubscriptions = dataSource.loadSimSubscriptions()
                                 ndjsonWriter.writeRecord(
                                     NdjsonArchiveRecord.Header(
                                         schemaVersion = dataSource.schemaVersion,
@@ -200,6 +206,7 @@ class BackupOrchestrator
                                         createdAtEpochMs = dataSource.createdAtEpochMs,
                                         appVersion = dataSource.appVersion,
                                         settings = allowedSettings,
+                                        simSubscriptions = simSubscriptions,
                                     ),
                                 )
 

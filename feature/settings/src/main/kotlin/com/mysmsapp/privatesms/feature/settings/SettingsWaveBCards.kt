@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -706,12 +707,25 @@ internal fun SettingsSmartSortingCard(
                 )
             }
 
+            val totalSavedRules = savedMoveRules.size + savedKeywordRules.size
+            val savedRulesLabel =
+                pluralStringResource(
+                    R.plurals.settings_saved_rules_count,
+                    totalSavedRules,
+                    totalSavedRules,
+                )
+            val customFoldersLabel =
+                pluralStringResource(
+                    R.plurals.settings_custom_folders_count,
+                    customFolders.size,
+                    customFolders.size,
+                )
             Text(
                 text =
                     stringResource(
-                        R.string.settings_smart_sorting_counts_format,
-                        savedMoveRules.size + savedKeywordRules.size,
-                        customFolders.size,
+                        R.string.settings_smart_sorting_counts_plural_format,
+                        savedRulesLabel,
+                        customFoldersLabel,
                     ),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface,
