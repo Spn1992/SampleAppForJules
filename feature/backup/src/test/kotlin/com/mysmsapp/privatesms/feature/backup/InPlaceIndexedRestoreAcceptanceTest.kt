@@ -192,11 +192,13 @@ class InPlaceIndexedRestoreAcceptanceTest {
         val manager = BackupRestoreManager(store, logger)
 
         val outcome =
-            manager.restoreFromStream(
-                openArchiveStream = { archiveBytes.inputStream() },
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-            )
+            runBlocking {
+                manager.restoreFromArchiveStream(
+                    openArchiveStream = { archiveBytes.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                )
+            }
         assertTrue("Expected Completed outcome, got $outcome", outcome is RestoreOutcome.Completed)
         val summary = (outcome as RestoreOutcome.Completed).summary
 
@@ -269,11 +271,13 @@ class InPlaceIndexedRestoreAcceptanceTest {
         val manager = BackupRestoreManager(store, logger)
 
         val outcome =
-            manager.restoreFromStream(
-                openArchiveStream = { archiveBytes.inputStream() },
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-            ) as RestoreOutcome.Completed
+            runBlocking {
+                manager.restoreFromArchiveStream(
+                    openArchiveStream = { archiveBytes.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                )
+            } as RestoreOutcome.Completed
 
         assertEquals(0, outcome.summary.messagesInserted)
         assertEquals(1, outcome.summary.conflictsOverwritten)
@@ -343,11 +347,13 @@ class InPlaceIndexedRestoreAcceptanceTest {
 
         // Pass 1 only (returns ConfirmationRequired): must query Telephony.Sms.CONTENT_URI exactly once.
         val pass1Outcome =
-            manager.restoreFromStream(
-                openArchiveStream = { archiveBytes.inputStream() },
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-            )
+            runBlocking {
+                manager.restoreFromArchiveStream(
+                    openArchiveStream = { archiveBytes.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                )
+            }
         assertTrue("Expected ConfirmationRequired, got $pass1Outcome", pass1Outcome is RestoreOutcome.ConfirmationRequired)
         val confirmation = pass1Outcome as RestoreOutcome.ConfirmationRequired
         assertEquals(1, confirmation.conflictingMessageCount)
@@ -361,11 +367,13 @@ class InPlaceIndexedRestoreAcceptanceTest {
         // Pass 1 + Pass 2 full overwrite session: must also query Telephony.Sms.CONTENT_URI exactly once.
         smsProvider.resetCounters()
         val fullOutcome =
-            manager.restoreFromStream(
-                openArchiveStream = { archiveBytes.inputStream() },
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-            ) as RestoreOutcome.Completed
+            runBlocking {
+                manager.restoreFromArchiveStream(
+                    openArchiveStream = { archiveBytes.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                )
+            } as RestoreOutcome.Completed
         assertEquals(998, fullOutcome.summary.messagesInserted)
         assertEquals(1, fullOutcome.summary.duplicatesSkipped)
         assertEquals(1, fullOutcome.summary.conflictsOverwritten)
@@ -520,10 +528,12 @@ class InPlaceIndexedRestoreAcceptanceTest {
             )
 
         val outcome =
-            BackupRestoreManager(store, logger).restoreFromStream(
-                openArchiveStream = { archiveBytes.inputStream() },
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-            ) as RestoreOutcome.Completed
+            runBlocking {
+                BackupRestoreManager(store, logger).restoreFromArchiveStream(
+                    openArchiveStream = { archiveBytes.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                )
+            } as RestoreOutcome.Completed
         assertEquals(3, outcome.summary.remindersMerged)
 
         val restoredBundles =
@@ -742,10 +752,12 @@ class InPlaceIndexedRestoreAcceptanceTest {
                 logger = logger,
             )
         val outcome =
-            BackupRestoreManager(store, logger).restoreFromStream(
-                openArchiveStream = { archiveBytes.inputStream() },
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-            ) as RestoreOutcome.Completed
+            runBlocking {
+                BackupRestoreManager(store, logger).restoreFromArchiveStream(
+                    openArchiveStream = { archiveBytes.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                )
+            } as RestoreOutcome.Completed
         assertEquals(4, outcome.summary.financeRecordsMerged)
 
         val restoredTxns =
@@ -866,10 +878,12 @@ class InPlaceIndexedRestoreAcceptanceTest {
             )
 
         val outcome =
-            BackupRestoreManager(store, logger).restoreFromArchiveBytes(
-                archiveBytes = legacyArchiveBytes,
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-            ) as RestoreOutcome.Completed
+            runBlocking {
+                BackupRestoreManager(store, logger).restoreFromArchiveStream(
+                    openArchiveStream = { legacyArchiveBytes.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                )
+            } as RestoreOutcome.Completed
 
         assertEquals(1, outcome.summary.messagesInserted)
         assertEquals(1, outcome.summary.remindersMerged)

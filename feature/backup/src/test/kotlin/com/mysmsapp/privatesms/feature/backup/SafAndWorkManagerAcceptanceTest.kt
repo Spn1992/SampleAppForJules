@@ -2,11 +2,8 @@ package com.mysmsapp.privatesms.feature.backup
 
 import android.content.ContentResolver
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
-import android.provider.DocumentsContract
 import android.util.Log
-import androidx.core.content.IntentCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.ListenableWorker
@@ -47,7 +44,6 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.backup.worker.ScheduledBackupWorker
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -74,18 +70,9 @@ class SafAndWorkManagerAcceptanceTest {
         )
 
     @Test
-    fun safFolderManager_buildsOpenTreeIntent_persistsUriPermissions_andDetectsAllProviders() {
+    fun safFolderManager_persistsUriPermissions_andDetectsAllProviders() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val contentResolver: ContentResolver = context.contentResolver
-
-        val intent = SafBackupFolderManager.createOpenDocumentTreeIntent()
-        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, intent.action)
-        val expectedFlags =
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-                Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-        assertEquals(expectedFlags, intent.flags and expectedFlags)
 
         val providerCases =
             listOf(
@@ -107,20 +94,6 @@ class SafAndWorkManagerAcceptanceTest {
             assertTrue(persisted.hasPersistedReadWritePermission)
             assertTrue(SafBackupFolderManager.hasPersistedReadWritePermission(contentResolver, uri))
         }
-    }
-
-    @Test
-    fun safFolderManager_setsInitialUriExtraWhenProvidedAndOmitsWhenNull() {
-        val withoutInitialUri = SafBackupFolderManager.createOpenDocumentTreeIntent(initialUri = null)
-        assertFalse(withoutInitialUri.hasExtra(DocumentsContract.EXTRA_INITIAL_URI))
-
-        val initialUri = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADocuments%2FSMSBackups")
-        val withInitialUri = SafBackupFolderManager.createOpenDocumentTreeIntent(initialUri = initialUri)
-        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, withInitialUri.action)
-        assertEquals(
-            initialUri,
-            IntentCompat.getParcelableExtra(withInitialUri, DocumentsContract.EXTRA_INITIAL_URI, Uri::class.java),
-        )
     }
 
     @Test
@@ -232,12 +205,11 @@ class SafAndWorkManagerAcceptanceTest {
             assertEquals(10, retainedArchives.size)
 
             // Verify the newest PSMSBK01 archive decrypts cleanly via recovery key and contains all 14 messages from Day 14.
-            val newestBytes = safStorage.readBackup(syncthingUri, retainedArchives.first().uriString)
             val verifyStore = InMemorySmsRestoreStore()
             val verifyManager = BackupRestoreManager(verifyStore, logger)
             val verifyOutcome =
-                verifyManager.restoreFromArchiveBytes(
-                    archiveBytes = newestBytes,
+                verifyManager.restoreFromArchiveStream(
+                    openArchiveStream = { safStorage.openBackupStream(syncthingUri, retainedArchives.first().uriString) },
                     credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
                 ) as RestoreOutcome.Completed
             assertEquals(14, verifyOutcome.summary.messagesInserted)
@@ -318,7 +290,7 @@ class SafAndWorkManagerAcceptanceTest {
                     argon2Config = testArgon2Config,
                 )
             val phone1Report = phone1Orchestrator.runBackupNow(1_764_820_000_000L)
-            val archiveBytes = safStorage.readBackup(safUri, phone1Report.safResult.writtenEntry.uriString)
+            val archiveUri = phone1Report.safResult.writtenEntry.uriString
 
             // Phone 2 (Newly built sideloaded APK with a brand new signing keystore SHA-1: 11:22:33...)
             // Case A: Empty / partially overlapping store -> deduplicates by (address, timestamp, bodyHash).
@@ -333,8 +305,8 @@ class SafAndWorkManagerAcceptanceTest {
             val restoreManager = BackupRestoreManager(phone2Store, logger)
 
             val outcome1 =
-                restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { safStorage.openBackupStream(safUri, archiveUri) },
                     credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
                 )
             assertTrue(outcome1 is RestoreOutcome.Completed)
@@ -349,8 +321,8 @@ class SafAndWorkManagerAcceptanceTest {
             val conflictRestoreManager = BackupRestoreManager(conflictStore, logger)
 
             val unconfirmedOutcome =
-                conflictRestoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
+                conflictRestoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { safStorage.openBackupStream(safUri, archiveUri) },
                     credential = BackupUnlockCredential.Passphrase(passphrase),
                     conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
                 )
@@ -362,8 +334,8 @@ class SafAndWorkManagerAcceptanceTest {
 
             // Keeping existing preserves local message while inserting non-conflicting msg1.
             val keepExistingOutcome =
-                conflictRestoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
+                conflictRestoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { safStorage.openBackupStream(safUri, archiveUri) },
                     credential = BackupUnlockCredential.Passphrase(passphrase),
                     conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
                 ) as RestoreOutcome.Completed
@@ -373,8 +345,8 @@ class SafAndWorkManagerAcceptanceTest {
 
             // Explicit user confirmation allows overwriting conflict.
             val overwriteOutcome =
-                conflictRestoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
+                conflictRestoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { safStorage.openBackupStream(safUri, archiveUri) },
                     credential = BackupUnlockCredential.Passphrase(passphrase),
                     conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
                 ) as RestoreOutcome.Completed

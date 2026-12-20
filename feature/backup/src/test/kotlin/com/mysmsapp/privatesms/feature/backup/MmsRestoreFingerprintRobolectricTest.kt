@@ -96,7 +96,7 @@ class MmsRestoreFingerprintRobolectricTest {
                 )!!
                 .use { cursor ->
                     cursor.moveToFirst()
-                    fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor)
+                    fingerprintMmsFromTestProvider(context.contentResolver, cursor)
                 }
 
         // Expected backup fingerprint computed with millisecond EpochMillis (456ms sub-second offset)
@@ -161,7 +161,7 @@ class MmsRestoreFingerprintRobolectricTest {
                 .use { cursor ->
                     val set = LinkedHashSet<RestoreFingerprint>()
                     while (cursor.moveToNext()) {
-                        set.add(fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor))
+                        set.add(fingerprintMmsFromTestProvider(context.contentResolver, cursor))
                     }
                     set
                 }
@@ -243,7 +243,7 @@ class MmsRestoreFingerprintRobolectricTest {
                 )!!
                 .use { cursor ->
                     cursor.moveToFirst()
-                    fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor)
+                    fingerprintMmsFromTestProvider(context.contentResolver, cursor)
                 }
 
         val expected =
@@ -400,30 +400,22 @@ class MmsRestoreFingerprintRobolectricTest {
     }
 
     @Test
-    fun `fingerprintSmsCursorRow preserves self-message INBOX and SENT rows`() {
-        val columns =
-            arrayOf(
-                Telephony.Sms.ADDRESS,
-                Telephony.Sms.DATE,
-                Telephony.Sms.BODY,
-                Telephony.Sms.TYPE,
+    fun `fingerprintSms preserves self-message INBOX and SENT rows`() {
+        val sentFp =
+            fingerprinter.fingerprintSms(
+                address = "+919876543210",
+                timestamp = EpochMillis(1_796_486_300_123L),
+                body = "Note to self",
+                messageType = Telephony.Sms.MESSAGE_TYPE_SENT,
             )
-        val cursor =
-            MatrixCursor(columns).apply {
-                addRow(arrayOf<Any?>("+919876543210", 1_796_486_300_123L, "Note to self", Telephony.Sms.MESSAGE_TYPE_SENT))
-                addRow(arrayOf<Any?>("09876543210", 1_796_486_300_123L, "Note to self", Telephony.Sms.MESSAGE_TYPE_INBOX))
-            }
-
-        val fingerprints =
-            cursor.use { c ->
-                val list = ArrayList<RestoreFingerprint>(2)
-                while (c.moveToNext()) {
-                    list.add(fingerprinter.fingerprintSmsCursorRow(c))
-                }
-                list
-            }
-        assertEquals(2, fingerprints.size)
-        assertNotEquals(fingerprints[0], fingerprints[1])
+        val inboxFp =
+            fingerprinter.fingerprintSms(
+                address = "09876543210",
+                timestamp = EpochMillis(1_796_486_300_123L),
+                body = "Note to self",
+                messageType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+            )
+        assertNotEquals(sentFp, inboxFp)
     }
 
     private fun querySingleMmsFingerprint(mmsId: Long): RestoreFingerprint =
@@ -437,8 +429,119 @@ class MmsRestoreFingerprintRobolectricTest {
             )!!
             .use { cursor ->
                 cursor.moveToFirst()
-                fingerprinter.fingerprintMmsFromProvider(context.contentResolver, cursor)
+                fingerprintMmsFromTestProvider(context.contentResolver, cursor)
             }
+
+    @Suppress("LongMethod", "CyclomaticComplexMethod")
+    private fun fingerprintMmsFromTestProvider(
+        contentResolver: android.content.ContentResolver,
+        mmsCursor: Cursor,
+    ): RestoreFingerprint {
+        val mmsId = mmsCursor.getLong(mmsCursor.getColumnIndexOrThrow(BaseColumns._ID))
+        val dateIdx = mmsCursor.getColumnIndex(Telephony.Mms.DATE)
+        val rawDate = if (dateIdx >= 0 && !mmsCursor.isNull(dateIdx)) mmsCursor.getLong(dateIdx) else 0L
+        val timestamp = EpochMillis(if (rawDate in 1L..9_999_999_999L) rawDate * 1000L else rawDate)
+        val boxIdx = mmsCursor.getColumnIndex(Telephony.Mms.MESSAGE_BOX)
+        val rawBox = if (boxIdx >= 0 && !mmsCursor.isNull(boxIdx)) mmsCursor.getInt(boxIdx) else 0
+        val messageBox = if (rawBox > 0) rawBox else Telephony.Mms.MESSAGE_BOX_INBOX
+        val msgIdIdx = mmsCursor.getColumnIndex(Telephony.Mms.MESSAGE_ID)
+        val messageId = if (msgIdIdx >= 0 && !mmsCursor.isNull(msgIdIdx)) mmsCursor.getString(msgIdIdx) else null
+        val txIdIdx = mmsCursor.getColumnIndex(Telephony.Mms.TRANSACTION_ID)
+        val transactionId = if (txIdIdx >= 0 && !mmsCursor.isNull(txIdIdx)) mmsCursor.getString(txIdIdx) else null
+        val subIdx = mmsCursor.getColumnIndex(Telephony.Mms.SUBJECT)
+        val rawSubject = if (subIdx >= 0 && !mmsCursor.isNull(subIdx)) mmsCursor.getString(subIdx) else null
+        val csIdx = mmsCursor.getColumnIndex(Telephony.Mms.SUBJECT_CHARSET)
+        val subjectCharset = if (csIdx >= 0 && !mmsCursor.isNull(csIdx)) mmsCursor.getInt(csIdx) else null
+        val subject = RestoreFingerprinter.decodeMmsSubject(rawSubject, subjectCharset)
+
+        val addresses =
+            contentResolver
+                .query(
+                    com.mysmsapp.privatesms.core.telephony.MmsUris
+                        .addrUriForMessage(mmsId),
+                    null,
+                    null,
+                    null,
+                    null,
+                )?.use { c ->
+                    buildList {
+                        while (c.moveToNext()) {
+                            val type = c.getInt(c.getColumnIndexOrThrow(Telephony.Mms.Addr.TYPE))
+                            val addr = c.getString(c.getColumnIndexOrThrow(Telephony.Mms.Addr.ADDRESS)).orEmpty()
+                            if (addr.isNotBlank()) add(MmsAddressRole(type = type, address = addr))
+                        }
+                    }
+                } ?: emptyList()
+
+        val parts =
+            contentResolver
+                .query(
+                    com.mysmsapp.privatesms.core.telephony.MmsUris
+                        .partUriForMessage(mmsId),
+                    null,
+                    null,
+                    null,
+                    null,
+                )?.use { c ->
+                    data class Row(
+                        val id: Long,
+                        val seq: Int,
+                        val ct: String,
+                        val text: String?,
+                        val fn: String,
+                    )
+                    val rows = mutableListOf<Row>()
+                    while (c.moveToNext()) {
+                        val id = c.getLong(c.getColumnIndexOrThrow(BaseColumns._ID))
+                        val seqIdx = c.getColumnIndex(Telephony.Mms.Part.SEQ)
+                        val seq = if (seqIdx >= 0 && !c.isNull(seqIdx)) c.getInt(seqIdx) else 0
+                        val ctIdx = c.getColumnIndex(Telephony.Mms.Part.CONTENT_TYPE)
+                        val ct =
+                            if (ctIdx >= 0 && !c.isNull(ctIdx)) c.getString(ctIdx) else "application/octet-stream"
+                        val txtIdx = c.getColumnIndex(Telephony.Mms.Part.TEXT)
+                        val txt = if (txtIdx >= 0 && !c.isNull(txtIdx)) c.getString(txtIdx) else null
+                        val fnIdx = c.getColumnIndex(Telephony.Mms.Part.FILENAME)
+                        val nameIdx = c.getColumnIndex(Telephony.Mms.Part.NAME)
+                        val clIdx = c.getColumnIndex(Telephony.Mms.Part.CONTENT_LOCATION)
+                        val fn =
+                            RestoreFingerprinter.coalescePartFileName(
+                                fileName = if (fnIdx >= 0 && !c.isNull(fnIdx)) c.getString(fnIdx) else null,
+                                name = if (nameIdx >= 0 && !c.isNull(nameIdx)) c.getString(nameIdx) else null,
+                                contentLocation = if (clIdx >= 0 && !c.isNull(clIdx)) c.getString(clIdx) else null,
+                            )
+                        rows.add(Row(id, seq, ct, txt, fn))
+                    }
+                    rows.sortedWith(compareBy({ it.seq }, { it.id })).map { row ->
+                        val hashed =
+                            PartPayloadHasher.hashMmsPartPayload(
+                                contentResolver = contentResolver,
+                                partUri =
+                                    com.mysmsapp.privatesms.core.telephony.MmsUris
+                                        .singlePartUri(row.id),
+                                inlineText = row.text,
+                                contentType = row.ct,
+                            )
+                        MmsPartDigest(
+                            contentType = row.ct,
+                            payloadSha256Hex = hashed.sha256Hex,
+                            fileName = row.fn,
+                            byteSize = hashed.byteSize,
+                        )
+                    }
+                } ?: emptyList()
+
+        return fingerprinter.fingerprintMms(
+            MmsFingerprintInput(
+                messageId = messageId,
+                transactionId = transactionId,
+                timestamp = timestamp,
+                messageBox = messageBox,
+                subject = subject,
+                addresses = addresses,
+                parts = parts,
+            ),
+        )
+    }
 
     /**
      * Realistic in-memory `content://mms` provider modeling AOSP `MmsProvider` tables:

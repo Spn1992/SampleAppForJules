@@ -630,19 +630,6 @@ private class HardeningFakeDriveOAuthClient(
 private class HardeningNoOpDriveSyncClient : DriveSyncClient {
     override val isSupportedInFlavor: Boolean = true
 
-    override suspend fun uploadEncryptedArchive(
-        accessToken: String,
-        scopeMode: DriveSyncScopeMode,
-        fileName: String,
-        encryptedPsmsbakBytes: ByteArray,
-        keepLastN: Int,
-    ): DriveUploadOutcome =
-        DriveUploadOutcome.Success(
-            fileId = "file-$fileName",
-            folderId = "folder-1",
-            rotatedOutCount = 0,
-        )
-
     override suspend fun uploadEncryptedArchiveStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,

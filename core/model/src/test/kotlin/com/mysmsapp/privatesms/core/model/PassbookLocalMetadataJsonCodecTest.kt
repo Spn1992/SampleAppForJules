@@ -20,6 +20,14 @@ class PassbookLocalMetadataJsonCodecTest {
             "passbook_local_transaction_annotations_json",
             PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
         )
+        assertEquals(
+            "passbook_local_hidden_account_ids_json",
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS,
+        )
+        assertEquals(
+            "passbook_local_account_nicknames_json",
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES,
+        )
     }
 
     @Test
@@ -196,5 +204,61 @@ class PassbookLocalMetadataJsonCodecTest {
                 listOf(" #Travel ", "travel", "##", "  ", "#Work", "WORK", "Personal"),
             )
         assertEquals(listOf("Travel", "#", "Work", "Personal"), result)
+    }
+
+    @Test
+    fun decodeAndEncodeHiddenAccountIds_sortsTrimsDeduplicatesAndHandlesMalformedInputs() {
+        val decoded =
+            PassbookLocalMetadataJsonCodec.decodeHiddenAccountIds(
+                """["  hdfc:1234  ", "", "   ", {"nested": true}, null, "axis:9999", "hdfc:1234"]""",
+            )
+        assertEquals(setOf("hdfc:1234", "axis:9999"), decoded)
+
+        val encoded = PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(setOf("  zeta:2 ", "alpha:1", "", "alpha:1"))
+        val parsed = Json.parseToJsonElement(encoded).jsonArray
+        assertEquals(listOf("alpha:1", "zeta:2"), parsed.map { it.jsonPrimitive.content })
+
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeHiddenAccountIds(null).isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeHiddenAccountIds("  ").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeHiddenAccountIds("{}").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeHiddenAccountIds("[broken").isEmpty())
+    }
+
+    @Test
+    fun decodeAndEncodeAccountNicknames_normalizesTruncatesSortsAndHandlesMalformedInputs() {
+        val longNickname = "A".repeat(60)
+        assertEquals("", PassbookLocalMetadataJsonCodec.normalizeAccountNickname("   "))
+        assertEquals(48, PassbookLocalMetadataJsonCodec.normalizeAccountNickname("  $longNickname  ").length)
+
+        val decoded =
+            PassbookLocalMetadataJsonCodec.decodeAccountNicknames(
+                """{"  hdfc:1234  ": "  Salary Account  ", "": "ignored", "axis:9999": "   ", "icici:4321": "$longNickname", "bad": {"nested": true}}""",
+            )
+        assertEquals(
+            mapOf(
+                "hdfc:1234" to "Salary Account",
+                "icici:4321" to "A".repeat(48),
+            ),
+            decoded,
+        )
+
+        val encoded =
+            PassbookLocalMetadataJsonCodec.encodeAccountNicknames(
+                mapOf(
+                    "zeta:2" to "  Rent  ",
+                    "alpha:1" to "  $longNickname  ",
+                    "blank_val" to "   ",
+                    "   " to "Ignored",
+                ),
+            )
+        val parsed = Json.parseToJsonElement(encoded).jsonObject
+        assertEquals(listOf("alpha:1", "zeta:2"), parsed.keys.toList())
+        assertEquals("A".repeat(48), parsed["alpha:1"]?.jsonPrimitive?.content)
+        assertEquals("Rent", parsed["zeta:2"]?.jsonPrimitive?.content)
+
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeAccountNicknames(null).isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeAccountNicknames("").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeAccountNicknames("[]").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeAccountNicknames("{broken").isEmpty())
     }
 }

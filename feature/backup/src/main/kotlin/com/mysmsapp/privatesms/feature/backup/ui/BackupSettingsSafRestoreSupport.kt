@@ -70,6 +70,12 @@ internal fun formatOrganizationCountsDetail(counts: RestoredOrganizationCounts?)
     if (counts.passbookTransactionAnnotationsRestored > 0) {
         orgParts.add("${counts.passbookTransactionAnnotationsRestored} transaction notes")
     }
+    if (counts.passbookHiddenAccountsRestored > 0) {
+        orgParts.add("${counts.passbookHiddenAccountsRestored} hidden accounts")
+    }
+    if (counts.passbookAccountNicknamesRestored > 0) {
+        orgParts.add("${counts.passbookAccountNicknamesRestored} account nicknames")
+    }
     return orgParts.takeIf { it.isNotEmpty() }?.joinToString(", ")
 }
 
@@ -156,25 +162,6 @@ internal fun BackupSettingsUiState.withSelectedArchiveUri(
                 archiveSizeBytes = sizeBytes,
                 errorMessage = null,
                 blobTreeUri = blobTreeUri,
-            ),
-        statusMessage = null,
-        statusKind = BackupStatusKind.INFO,
-    )
-
-internal fun BackupSettingsUiState.withSelectedArchiveBytes(
-    archiveBytes: ByteArray,
-    displayName: String,
-): BackupSettingsUiState =
-    copy(
-        pendingRestoreConfirmation = null,
-        pendingRestorePreview = null,
-        pendingRestoreUnlock =
-            PendingRestoreUnlock(
-                archiveUriString = null,
-                archiveBytes = archiveBytes,
-                displayName = displayName,
-                archiveSizeBytes = archiveBytes.size.toLong(),
-                errorMessage = null,
             ),
         statusMessage = null,
         statusKind = BackupStatusKind.INFO,

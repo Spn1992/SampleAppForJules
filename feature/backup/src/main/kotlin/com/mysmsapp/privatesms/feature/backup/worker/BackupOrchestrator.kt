@@ -627,6 +627,12 @@ class BackupOrchestrator
                                             }
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookTransactionAnnotation(enriched))
                                     }
+                                    dataSource.passbookHiddenAccounts().collect { hiddenAccount ->
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookHiddenAccount(hiddenAccount))
+                                    }
+                                    dataSource.passbookAccountNicknames().collect { accountNickname ->
+                                        ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookAccountNickname(accountNickname))
+                                    }
                                 }
                                 val vaultBlobDelta =
                                     writeVaultAndTrashRecords(

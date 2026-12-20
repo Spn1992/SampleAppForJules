@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import android.content.res.Resources
@@ -119,6 +121,16 @@ internal fun buildArchiveStreamOpener(
         }
     }
 
+internal fun restoreRetryOperationFor(
+    archiveSource: RestoreArchiveSource?,
+    blobTreeUri: String?,
+): BackupRetryOperation =
+    when {
+        archiveSource is RestoreArchiveSource.DriveFile -> BackupRetryOperation.DriveRestore
+        !blobTreeUri.isNullOrBlank() -> BackupRetryOperation.SafRestore(treeUri = blobTreeUri)
+        else -> BackupRetryOperation.Restore
+    }
+
 internal fun clearPendingRestoreConfirmation(pending: PendingRestoreConfirmation?) {
     pending?.restoreSession?.close()
     zeroizeBackupCredential(pending?.credential)
@@ -144,12 +156,14 @@ internal sealed interface PendingRestoreStepResult {
                 credential = pending.credential,
                 outcome = outcome,
                 clearUnlockPrompt = false,
+                blobTreeUri = pending.blobTreeUri,
                 resources = resources,
             ).first
     }
 
     data class Failure(
         val message: String,
+        val failedOperation: BackupRetryOperation = BackupRetryOperation.Restore,
     ) : PendingRestoreStepResult {
         override fun applyTo(
             current: BackupSettingsUiState,
@@ -159,7 +173,7 @@ internal sealed interface PendingRestoreStepResult {
                 isRestoring = false,
                 statusMessage = message,
                 statusKind = BackupStatusKind.ERROR,
-                failedOperation = BackupRetryOperation.Restore,
+                failedOperation = failedOperation,
             )
     }
 }
@@ -187,7 +201,8 @@ internal suspend fun executePendingStreamingRestore(
         throw e
     } catch (e: Exception) {
         PendingRestoreStepResult.Failure(
-            sanitizeBackupErrorMessage(e.message, "Backup restore could not be completed. Please try again."),
+            message = sanitizeBackupErrorMessage(e.message, "Backup restore could not be completed. Please try again."),
+            failedOperation = restoreRetryOperationFor(pending.archiveSource, pending.blobTreeUri),
         )
     } finally {
         clearPendingRestoreConfirmation(pending)
@@ -329,6 +344,6 @@ internal fun applyRestoreOutcomeState(
                 pendingRestorePreview = null,
                 statusMessage = outcome.reason,
                 statusKind = BackupStatusKind.ERROR,
-                failedOperation = BackupRetryOperation.Restore,
+                failedOperation = restoreRetryOperationFor(archiveSource, blobTreeUri),
             ) to false
     }

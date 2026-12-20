@@ -491,11 +491,11 @@ class BackupRecoveryKeySecurityTest {
     @Test
     fun viewModel_rejectsUnauthenticatedSavedKeyRestoreAndPassphraseChange_andZeroizesPassphrase() {
         val env = BackupAuthTestFixtures.createEnv(tempFolder.newFolder("vm_defense_saf"))
-        val archiveBytes = BackupAuthTestFixtures.createEncryptedArchive(env)
+        val archiveUri = BackupAuthTestFixtures.createEncryptedArchiveUri(env)
         val authSession = BackupAuthTestFixtures.lockedAuthSessionWithPin("4829")
         assertFalse(authSession.isUnlocked.value)
 
-        env.viewModel.onRestoreArchiveBytesSelected(archiveBytes, "canary.psmsbak")
+        env.viewModel.onRestoreArchiveUriSelected(archiveUri, "canary.psmsbak")
         env.viewModel.onUnlockWithSavedDeviceKey()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
 
@@ -571,13 +571,13 @@ class BackupRecoveryKeySecurityTest {
     @Test
     fun savedKeyRestore_requiresAuth_blocksOnCancelOrFail_andAllowsPinBiometricOrManualRestore() {
         val env = BackupAuthTestFixtures.createEnv(tempFolder.newFolder("saved_key_gate_saf"))
-        val archiveBytes = BackupAuthTestFixtures.createEncryptedArchive(env)
+        val archiveUri = BackupAuthTestFixtures.createEncryptedArchiveUri(env)
         val authSession = BackupAuthTestFixtures.lockedAuthSessionWithPin("4829")
         val biometric = BackupAuthTestFixtures.MutableBiometricAuthenticator(VaultBiometricAuthResult.Cancelled)
         composeRule.setContent {
             MySmsTheme { BackupSettingsRoute(env.viewModel, authSessionManager = authSession, biometricAuthenticator = biometric) }
         }
-        env.viewModel.onRestoreArchiveBytesSelected(archiveBytes, "canary.psmsbak")
+        env.viewModel.onRestoreArchiveUriSelected(archiveUri, "canary.psmsbak")
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("unlock_use_device_key_checkbox").performClick()
@@ -599,7 +599,7 @@ class BackupRecoveryKeySecurityTest {
         assertFalse(authSession.isAppUnlocked.value)
 
         biometric.nextResult = VaultBiometricAuthResult.Succeeded
-        env.viewModel.onRestoreArchiveBytesSelected(archiveBytes, "canary2.psmsbak")
+        env.viewModel.onRestoreArchiveUriSelected(archiveUri, "canary2.psmsbak")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("unlock_use_device_key_checkbox").performClick()
         composeRule.onNodeWithTag("unlock_confirm_btn").performClick()
@@ -612,7 +612,7 @@ class BackupRecoveryKeySecurityTest {
         assertFalse(authSession.isUnlocked.value)
 
         // Manual archive restore via user-entered passphrase remains unblocked without auth.
-        env.viewModel.onRestoreArchiveBytesSelected(archiveBytes, "manual.psmsbak")
+        env.viewModel.onRestoreArchiveUriSelected(archiveUri, "manual.psmsbak")
         env.viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase("test-passphrase-123".toCharArray()))
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertEquals(null, env.viewModel.uiState.value.pendingRestoreUnlock)
@@ -626,7 +626,7 @@ class BackupRecoveryKeySecurityTest {
     @Test
     fun restoreUnlockBottomSheet_enablesFlagSecure_andClearsOnDismiss() {
         val env = BackupAuthTestFixtures.createEnv(tempFolder.newFolder("restore_flag_secure_saf"))
-        val archiveBytes = BackupAuthTestFixtures.createEncryptedArchive(env)
+        val archiveUri = BackupAuthTestFixtures.createEncryptedArchiveUri(env)
         val authSession = BackupAuthTestFixtures.lockedAuthSessionWithPin("4829")
         val biometric = BackupAuthTestFixtures.MutableBiometricAuthenticator(VaultBiometricAuthResult.Cancelled)
 
@@ -642,7 +642,7 @@ class BackupRecoveryKeySecurityTest {
         composeRule.waitForIdle()
         assertFalse(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
 
-        env.viewModel.onRestoreArchiveBytesSelected(archiveBytes, "secure-restore.psmsbak")
+        env.viewModel.onRestoreArchiveUriSelected(archiveUri, "secure-restore.psmsbak")
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("restore_unlock_modal").assertIsDisplayed()
@@ -666,7 +666,7 @@ class BackupRecoveryKeySecurityTest {
             FlagSecureWindowController.acquireFlagSecureToken(composeRule.activity.window)
         }
         assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
-        env.viewModel.onRestoreArchiveBytesSelected(archiveBytes, "secure-restore-nested.psmsbak")
+        env.viewModel.onRestoreArchiveUriSelected(archiveUri, "secure-restore-nested.psmsbak")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("restore_unlock_modal").assertIsDisplayed()
         assertTrue(FlagSecureWindowController.isFlagSecureActive(composeRule.activity.window))
@@ -747,16 +747,21 @@ private object BackupAuthTestFixtures {
                 configRepository = repo,
                 orchestrator = orchestrator,
                 restoreManager = BackupRestoreManager(store = restoreStore, logger = logger, dispatcherProvider = dispatchers),
+                archiveStreamOpener = { uri -> safStorage.openBackupStream(repo.getSafFolderConfig()!!.treeUri, uri) },
                 dispatcherProvider = dispatchers,
-                options = BackupSettingsViewModelOptions(isDriveSupportedOverride = true, ioDispatcher = Dispatchers.Unconfined),
+                options =
+                    BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = true,
+                        ioDispatcher = Dispatchers.Unconfined,
+                    ),
             )
         return Env(repo, safStorage, orchestrator, restoreStore, viewModel)
     }
 
-    fun createEncryptedArchive(env: Env): ByteArray =
+    fun createEncryptedArchiveUri(env: Env): String =
         runBlocking {
             val report = env.orchestrator.runBackupNow(1_765_000_000_000L)
-            env.safStorage.readBackup(SAF_URI, report.safResult.writtenEntry.uriString)
+            report.safResult.writtenEntry.uriString
         }
 
     fun lockedAuthSessionWithPin(pin: String): VaultAuthSessionManager =

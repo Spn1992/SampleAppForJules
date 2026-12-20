@@ -191,6 +191,17 @@ data class PassbookTransactionAnnotationBackupRecord(
 )
 
 @Serializable
+data class PassbookHiddenAccountBackupRecord(
+    val accountId: String,
+)
+
+@Serializable
+data class PassbookAccountNicknameBackupRecord(
+    val accountId: String,
+    val nickname: String,
+)
+
+@Serializable
 data class SavedOfferBookmarkBackupRecord(
     val offerId: String,
     val sourceSmsId: String,
@@ -274,6 +285,8 @@ data class RestoredOrganizationCounts(
     val passbookMonthlyBudgetsRestored: Int = 0,
     val passbookManualCashExpensesRestored: Int = 0,
     val passbookTransactionAnnotationsRestored: Int = 0,
+    val passbookHiddenAccountsRestored: Int = 0,
+    val passbookAccountNicknamesRestored: Int = 0,
     val savedOfferBookmarksRestored: Int = 0,
 ) {
     val totalItems: Int
@@ -293,6 +306,8 @@ data class RestoredOrganizationCounts(
                 passbookMonthlyBudgetsRestored +
                 passbookManualCashExpensesRestored +
                 passbookTransactionAnnotationsRestored +
+                passbookHiddenAccountsRestored +
+                passbookAccountNicknamesRestored +
                 savedOfferBookmarksRestored
 }
 

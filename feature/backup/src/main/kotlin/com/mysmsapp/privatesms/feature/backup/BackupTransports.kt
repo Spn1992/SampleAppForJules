@@ -1,15 +1,11 @@
 package com.mysmsapp.privatesms.feature.backup
 
-import android.content.ContentResolver
-import android.net.Uri
-import android.os.ParcelFileDescriptor
 import android.system.ErrnoException
 import android.system.Os
 import com.mysmsapp.privatesms.core.security.RecoveryKey
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import java.io.FileDescriptor
 import java.io.FileOutputStream
-import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -97,47 +93,6 @@ internal object FileDescriptorSyncHelper {
     }
 }
 
-private class FsyncingFileOutputStream(
-    private val fileOut: FileOutputStream,
-    private val pfdToClose: ParcelFileDescriptor? = null,
-) : FilterOutputStream(fileOut) {
-    private var closed = false
-
-    override fun write(
-        b: ByteArray,
-        off: Int,
-        len: Int,
-    ) {
-        fileOut.write(b, off, len)
-    }
-
-    override fun close() {
-        if (closed) return
-        closed = true
-        var firstError: Throwable? = null
-        try {
-            fileOut.flush()
-            FileDescriptorSyncHelper.fsync(fileOut.fd)
-        } catch (t: Throwable) {
-            firstError = t
-        } finally {
-            try {
-                fileOut.close()
-            } catch (t: Throwable) {
-                if (firstError == null) firstError = t
-            }
-            try {
-                pfdToClose?.close()
-            } catch (t: Throwable) {
-                if (firstError == null) firstError = t
-            }
-        }
-        if (firstError != null) {
-            throw firstError
-        }
-    }
-}
-
 /**
  * Storage Access Framework (`ContentResolver.openFileDescriptor(uri, "wt")` / `openOutputStream(uri, "wt")`)
  * single-document adapter.
@@ -156,19 +111,5 @@ class SafDocumentBackupStore(
 
     companion object {
         const val WRITE_TRUNCATE_MODE = "wt"
-
-        internal fun openTruncatedSafOutputStream(
-            contentResolver: ContentResolver,
-            documentUri: Uri,
-        ): OutputStream {
-            val pfd = contentResolver.openFileDescriptor(documentUri, WRITE_TRUNCATE_MODE)
-            if (pfd != null) {
-                val fos = FileOutputStream(pfd.fileDescriptor)
-                FileDescriptorSyncHelper.truncateToZero(pfd.fileDescriptor, fos)
-                return FsyncingFileOutputStream(fos, pfd)
-            }
-            return contentResolver.openOutputStream(documentUri, WRITE_TRUNCATE_MODE)
-                ?: throw IOException("SAF ContentResolver returned null OutputStream for mode $WRITE_TRUNCATE_MODE")
-        }
     }
 }

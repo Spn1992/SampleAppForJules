@@ -1006,7 +1006,15 @@ class BackupSettingsViewModel
 
         fun onRevokeBackupAuthState(preservePendingPlaintextExport: Boolean = false) {
             authGate.revokeAll(preservePlaintextExport = preservePendingPlaintextExport)
-            _uiState.update { it.clearSensitiveDialogs(preservePendingPlaintextExport = preservePendingPlaintextExport) }
+            var revokedConfirmation: PendingRestoreConfirmation? = null
+            var revokedPreview: PendingRestorePreview? = null
+            _uiState.update { state ->
+                revokedConfirmation = state.pendingRestoreConfirmation
+                revokedPreview = state.pendingRestorePreview
+                state.clearSensitiveDialogs(preservePendingPlaintextExport = preservePendingPlaintextExport)
+            }
+            clearPendingRestoreConfirmation(revokedConfirmation)
+            clearPendingRestorePreview(revokedPreview)
         }
 
         fun onRecoveryKeyAuthenticated() {
@@ -1071,7 +1079,7 @@ class BackupSettingsViewModel
                     it.copy(
                         statusMessage = "Backup folder storage is not set up",
                         statusKind = BackupStatusKind.ERROR,
-                        failedOperation = BackupRetryOperation.Restore,
+                        failedOperation = BackupRetryOperation.SafRestore(treeUri = treeUri),
                     )
                 }
             if (alwaysShowPicker) {
@@ -1104,7 +1112,7 @@ class BackupSettingsViewModel
                                 safArchivePickerError = message,
                                 statusMessage = message,
                                 statusKind = BackupStatusKind.ERROR,
-                                failedOperation = BackupRetryOperation.Restore,
+                                failedOperation = BackupRetryOperation.SafRestore(treeUri = treeUri),
                             )
                         }
                     }
@@ -1127,7 +1135,7 @@ class BackupSettingsViewModel
                             safArchivePickerError = null,
                             statusMessage = "No encrypted backups found in the selected folder",
                             statusKind = BackupStatusKind.ERROR,
-                            failedOperation = BackupRetryOperation.Restore,
+                            failedOperation = BackupRetryOperation.SafRestore(treeUri = treeUri),
                         )
                     }
                 entries.size == 1 && !alwaysShowPicker -> {
@@ -1193,15 +1201,6 @@ class BackupSettingsViewModel
             clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
             clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
             _uiState.update { it.withSelectedDriveArchive(archive) }
-        }
-
-        fun onRestoreArchiveBytesSelected(
-            archiveBytes: ByteArray,
-            displayName: String = "archive.psmsbak",
-        ) {
-            clearPendingRestoreConfirmation(_uiState.value.pendingRestoreConfirmation)
-            clearPendingRestorePreview(_uiState.value.pendingRestorePreview)
-            _uiState.update { it.withSelectedArchiveBytes(archiveBytes, displayName) }
         }
 
         fun onDismissRestoreUnlockDialog() {
@@ -1320,13 +1319,14 @@ class BackupSettingsViewModel
                             error.message,
                             "Backup verification failed",
                         )
+                    val retryOp = restoreRetryOperationFor(pendingUnlock.toArchiveSource(), pendingUnlock.blobTreeUri)
                     _uiState.update {
                         it.copy(
                             isRestoring = false,
                             pendingRestoreUnlock = pendingUnlock.copy(errorMessage = message),
                             statusMessage = message,
                             statusKind = BackupStatusKind.ERROR,
-                            failedOperation = BackupRetryOperation.Restore,
+                            failedOperation = retryOp,
                         )
                     }
                 },
@@ -1337,11 +1337,7 @@ class BackupSettingsViewModel
             val pending = _uiState.value.pendingRestoreConfirmation ?: return
             if (_uiState.value.isRestoring) return
             val policy =
-                if (overwriteExisting) {
-                    ConflictResolutionPolicy.OVERWRITE_CONFIRMED
-                } else {
-                    ConflictResolutionPolicy.KEEP_EXISTING
-                }
+                if (overwriteExisting) ConflictResolutionPolicy.OVERWRITE_CONFIRMED else ConflictResolutionPolicy.KEEP_EXISTING
             _uiState.update {
                 it.copy(
                     pendingRestoreConfirmation = null,
@@ -1350,7 +1346,6 @@ class BackupSettingsViewModel
                     statusKind = BackupStatusKind.INFO,
                 )
             }
-
             viewModelScope.launch {
                 val activeSession = pending.restoreSession
                 if (activeSession != null) {
@@ -1375,17 +1370,14 @@ class BackupSettingsViewModel
                                 blobTreeUri = pending.blobTreeUri,
                             ),
                         onFailure = { error ->
-                            val message =
-                                sanitizeBackupErrorMessage(
-                                    error.message,
-                                    "Restore failed",
-                                )
+                            val message = sanitizeBackupErrorMessage(error.message, "Restore failed")
+                            val retryOp = restoreRetryOperationFor(pending.archiveSource, pending.blobTreeUri)
                             _uiState.update {
                                 it.copy(
                                     isRestoring = false,
                                     statusMessage = message,
                                     statusKind = BackupStatusKind.ERROR,
-                                    failedOperation = BackupRetryOperation.Restore,
+                                    failedOperation = retryOp,
                                 )
                             }
                         },
@@ -1496,20 +1488,28 @@ class BackupSettingsViewModel
                                 contentSelection = pending.selection,
                                 displayName = pending.displayName,
                             ),
-                        onFailure = ::applyRestorePreviewFailure,
+                        onFailure = { error ->
+                            applyRestorePreviewFailure(
+                                error = error,
+                                failedOperation = restoreRetryOperationFor(pending.archiveSource, pending.blobTreeUri),
+                            )
+                        },
                     )
                 }
             }
         }
 
-        private fun applyRestorePreviewFailure(error: Exception) {
+        private fun applyRestorePreviewFailure(
+            error: Exception,
+            failedOperation: BackupRetryOperation,
+        ) {
             val message = sanitizeBackupErrorMessage(error.message, "Restore failed")
             _uiState.update {
                 it.copy(
                     isRestoring = false,
                     statusMessage = message,
                     statusKind = BackupStatusKind.ERROR,
-                    failedOperation = BackupRetryOperation.Restore,
+                    failedOperation = failedOperation,
                 )
             }
         }
@@ -1695,6 +1695,8 @@ private fun BackupSettingsUiState.clearSensitiveDialogs(preservePendingPlaintext
         passphraseError = null,
         showPlaintextExportDialog = if (preservePendingPlaintextExport) showPlaintextExportDialog else false,
         showDeleteAllDriveDialog = false,
+        pendingRestoreConfirmation = null,
+        pendingRestorePreview = null,
     )
 
 private fun BackupSettingsUiState.applySavedDeviceKeyAuthError(message: String): BackupSettingsUiState =

@@ -49,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -221,7 +222,7 @@ class SidecarBlobStreamingAcceptanceTest {
             val streamingRestoreStore = CountingStreamingRestoreStore()
             val restoreManager = BackupRestoreManager(streamingRestoreStore, logger)
             val restoreOutcome =
-                restoreManager.restoreFromStream(
+                restoreManager.restoreFromArchiveStream(
                     openArchiveStream = { safStorage.openBackupStream(treeUri, secondReport.safResult.writtenEntry.uriString) },
                     credential = BackupUnlockCredential.Passphrase(passphrase),
                     blobSource = SafSidecarBlobSource(safStorage, treeUri),
@@ -266,12 +267,14 @@ class SidecarBlobStreamingAcceptanceTest {
         val populatedStore = PopulatedIndexedStreamingRestoreStore(seededDuplicateCount)
         val restoreManager = BackupRestoreManager(populatedStore, logger)
         val outcome =
-            restoreManager.restoreFromStream(
-                openArchiveStream = { archiveFile.inputStream() },
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-                stagingDirectory = tempFolder.newFolder("restore_staging_100k_populated"),
-            ) as RestoreOutcome.Completed
+            runBlocking {
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { archiveFile.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                    stagingDirectory = tempFolder.newFolder("restore_staging_100k_populated"),
+                )
+            } as RestoreOutcome.Completed
 
         assertEquals(totalArchiveSms, outcome.summary.totalInArchive)
         assertEquals(seededDuplicateCount, outcome.summary.duplicatesSkipped)
@@ -535,7 +538,7 @@ class SidecarBlobStreamingAcceptanceTest {
             val fullStore = InMemorySmsRestoreStore()
             val fullManager = BackupRestoreManager(fullStore, logger)
             val fullOutcome =
-                fullManager.restoreFromStream(
+                fullManager.restoreFromArchiveStream(
                     openArchiveStream = { safStorage.openBackupStream(treeUri, archiveUri) },
                     credential = BackupUnlockCredential.Passphrase(passphrase),
                     blobSource = SafSidecarBlobSource(safStorage, treeUri),
@@ -555,7 +558,7 @@ class SidecarBlobStreamingAcceptanceTest {
             val standaloneStore = InMemorySmsRestoreStore()
             val standaloneManager = BackupRestoreManager(standaloneStore, logger)
             val standaloneOutcome =
-                standaloneManager.restoreFromStream(
+                standaloneManager.restoreFromArchiveStream(
                     openArchiveStream = { safStorage.openBackupStream(treeUri, archiveUri) },
                     credential = BackupUnlockCredential.RecoveryKey(recoveryKey),
                     blobSource = null,
@@ -580,11 +583,13 @@ class SidecarBlobStreamingAcceptanceTest {
                 (tamperedBlobBytes[tamperedBlobBytes.lastIndex].toInt() xor 0xFF).toByte()
             blobFile.writeBytes(tamperedBlobBytes)
             assertThrows(Exception::class.java) {
-                BackupRestoreManager(InMemorySmsRestoreStore(), logger).restoreFromStream(
-                    openArchiveStream = { safStorage.openBackupStream(treeUri, archiveUri) },
-                    credential = BackupUnlockCredential.Passphrase(passphrase),
-                    blobSource = SafSidecarBlobSource(safStorage, treeUri),
-                )
+                runBlocking {
+                    BackupRestoreManager(InMemorySmsRestoreStore(), logger).restoreFromArchiveStream(
+                        openArchiveStream = { safStorage.openBackupStream(treeUri, archiveUri) },
+                        credential = BackupUnlockCredential.Passphrase(passphrase),
+                        blobSource = SafSidecarBlobSource(safStorage, treeUri),
+                    )
+                }
             }
             blobFile.writeBytes(originalBlobBytes)
 
@@ -600,8 +605,8 @@ class SidecarBlobStreamingAcceptanceTest {
                 )
             val legacyStore = InMemorySmsRestoreStore()
             val legacyOutcome =
-                BackupRestoreManager(legacyStore, logger).restoreFromArchiveBytes(
-                    archiveBytes = legacyBytes,
+                BackupRestoreManager(legacyStore, logger).restoreFromArchiveStream(
+                    openArchiveStream = { legacyBytes.inputStream() },
                     credential = BackupUnlockCredential.Passphrase(passphrase),
                 ) as RestoreOutcome.Completed
             assertEquals(1, legacyOutcome.summary.messagesInserted)
@@ -1111,7 +1116,7 @@ class SidecarBlobStreamingAcceptanceTest {
             h.argon2Calls.set(0)
             h.countingGateway.resetCounts()
             val normal =
-                BackupRestoreManager(InMemorySmsRestoreStore(), h.logger, streamingEngine = h.engine).restoreFromStream(
+                BackupRestoreManager(InMemorySmsRestoreStore(), h.logger, streamingEngine = h.engine).restoreFromArchiveStream(
                     openArchiveStream = { h.safStorage.openBackupStream(h.treeUri, uri) },
                     credential = BackupUnlockCredential.Passphrase(h.passphrase.copyOf()),
                     stagingDirectory = tempFolder.newFolder("restore_staging_normal"),

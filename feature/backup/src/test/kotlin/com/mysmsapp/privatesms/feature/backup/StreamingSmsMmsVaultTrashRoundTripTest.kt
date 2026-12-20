@@ -148,6 +148,7 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
         }
 
     @Test
+    @Suppress("LongMethod")
     fun backupSettingsViewModel_restoreFromSafFolder_andStandaloneFallback_workEndToEnd() =
         runTest {
             val testDispatcher = StandardTestDispatcher(testScheduler)
@@ -181,7 +182,10 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
                         logger,
                     )
                 orchestrator.runBackupNow(nowEpochMs = 1_765_001_100_000L)
-                val archiveBytes = safStorage.readBackup(treeUri, safStorage.listBackups(treeUri).first().uriString)
+                val standaloneFile = tempFolder.newFile("standalone.psmsbak")
+                safStorage.openBackupStream(treeUri, safStorage.listBackups(treeUri).first().uriString).use { input ->
+                    standaloneFile.outputStream().use { input.copyTo(it) }
+                }
                 smsProvider.clear()
                 providerGateway.clear()
 
@@ -190,14 +194,18 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
                         configRepository = configRepo,
                         orchestrator = orchestrator,
                         restoreManager = buildRestoreManager(providerGateway, attachmentCrypto, dispatcherProvider, logger),
+                        archiveStreamOpener = { uri -> java.io.File(java.net.URI.create(uri)).inputStream() },
                         dispatcherProvider = dispatcherProvider,
-                        options = BackupSettingsViewModelOptions(ioDispatcher = testDispatcher),
+                        options =
+                            BackupSettingsViewModelOptions(
+                                ioDispatcher = testDispatcher,
+                            ),
                         safStorage = safStorage,
                     )
                 runViewModelFolderAndStandaloneRestore(
                     viewModel = viewModel,
                     treeUri = treeUri,
-                    archiveBytes = archiveBytes,
+                    standaloneUri = standaloneFile.toURI().toString(),
                     passphrase = passphrase,
                     providerGateway = providerGateway,
                     mmsBytes = mmsBytes,
@@ -212,7 +220,7 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
     private fun runViewModelFolderAndStandaloneRestore(
         viewModel: BackupSettingsViewModel,
         treeUri: String,
-        archiveBytes: ByteArray,
+        standaloneUri: String,
         passphrase: CharArray,
         providerGateway: FakeTelephonyProviderGateway,
         mmsBytes: ByteArray,
@@ -231,7 +239,7 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
 
         smsProvider.clear()
         providerGateway.clear()
-        viewModel.onRestoreArchiveBytesSelected(archiveBytes, "standalone.psmsbak")
+        viewModel.onRestoreArchiveUriSelected(standaloneUri, "standalone.psmsbak")
         viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase.copyOf()))
         advance()
         verifyStandaloneFallbackViewModelRestore(viewModel)
@@ -269,8 +277,8 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
                 )
             val legacyBytes = buildLegacyPsmsbak1ArchiveBytes(legacyPayload, passphrase.copyOf())
             val legacyOutcome =
-                restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = legacyBytes,
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { java.io.ByteArrayInputStream(legacyBytes) },
                     credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
                     conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
                 ) as RestoreOutcome.Completed
@@ -278,8 +286,8 @@ class StreamingSmsMmsVaultTrashRoundTripTest {
 
             val olderArchiveBytes = buildOlderPsmsbk01ArchiveBytes(passphrase.copyOf())
             val psmsbk01Outcome =
-                restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = olderArchiveBytes,
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { java.io.ByteArrayInputStream(olderArchiveBytes) },
                     credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
                     conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
                 ) as RestoreOutcome.Completed

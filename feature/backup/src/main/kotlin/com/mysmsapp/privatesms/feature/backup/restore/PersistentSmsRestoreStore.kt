@@ -71,7 +71,9 @@ import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
@@ -1741,6 +1743,76 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                     AppMetadataEntity(
                         metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
                         metadataValue = PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(mergedByTxId.values),
+                        createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+            restored
+        }
+    }
+
+    override suspend fun restorePassbookHiddenAccountsBatch(hiddenAccounts: List<PassbookHiddenAccountBackupRecord>): Int {
+        if (hiddenAccounts.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().appMetadataDao()
+            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS)
+            val merged =
+                PassbookLocalMetadataJsonCodec
+                    .decodeHiddenAccountIds(existingRow?.metadataValue)
+                    .toMutableSet()
+            var restored = 0
+            for (record in hiddenAccounts) {
+                val accountId = record.accountId.trim()
+                if (accountId.isEmpty()) continue
+                if (merged.add(accountId)) {
+                    restored++
+                }
+            }
+            if (restored > 0) {
+                val now = System.currentTimeMillis()
+                dao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS,
+                        metadataValue = PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(merged),
+                        createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+            restored
+        }
+    }
+
+    override suspend fun restorePassbookAccountNicknamesBatch(
+        nicknames: List<PassbookAccountNicknameBackupRecord>,
+        overwriteExisting: Boolean,
+    ): Int {
+        if (nicknames.isEmpty()) return 0
+        return withContext(dispatcherProvider.io) {
+            val dao = databaseProvider.get().appMetadataDao()
+            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES)
+            val merged =
+                PassbookLocalMetadataJsonCodec
+                    .decodeAccountNicknames(existingRow?.metadataValue)
+                    .toMutableMap()
+            var restored = 0
+            for (record in nicknames) {
+                val accountId = record.accountId.trim()
+                val nickname = PassbookLocalMetadataJsonCodec.normalizeAccountNickname(record.nickname)
+                if (accountId.isEmpty() || nickname.isEmpty()) continue
+                val existing = merged[accountId]
+                if (existing == nickname) continue
+                if (existing != null && !overwriteExisting) continue
+                merged[accountId] = nickname
+                restored++
+            }
+            if (restored > 0) {
+                val now = System.currentTimeMillis()
+                dao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES,
+                        metadataValue = PassbookLocalMetadataJsonCodec.encodeAccountNicknames(merged),
                         createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
                         updatedAtEpochMillis = now,
                     ),

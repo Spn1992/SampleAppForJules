@@ -1,16 +1,19 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -24,9 +27,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -56,6 +64,7 @@ internal fun RestorePreviewBottomSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -65,6 +74,7 @@ internal fun RestorePreviewBottomSheet(
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = stringResource(R.string.backup_restore_preview_subtitle, pending.displayName),
@@ -151,7 +161,12 @@ internal fun RestorePreviewBottomSheet(
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.error,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.testTag("restore_preview_conflicts_banner"),
+                    modifier =
+                        Modifier
+                            .semantics {
+                                heading()
+                                liveRegion = LiveRegionMode.Polite
+                            }.testTag("restore_preview_conflicts_banner"),
                 )
                 Column(
                     modifier = Modifier.selectableGroup(),
@@ -174,8 +189,70 @@ internal fun RestorePreviewBottomSheet(
                 }
             }
 
+            if (!selection.hasAnySelection) {
+                Text(
+                    text = stringResource(R.string.backup_restore_preview_no_selection_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier =
+                        Modifier
+                            .semantics { liveRegion = LiveRegionMode.Polite }
+                            .testTag("restore_preview_no_selection_hint"),
+                )
+            }
+
             Spacer(modifier = Modifier.height(8.dp))
 
+            RestorePreviewActionButtons(
+                isRestoring = isRestoring,
+                hasAnySelection = selection.hasAnySelection,
+                onDismiss = onDismiss,
+                onConfirmRestore = onConfirmRestore,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun RestorePreviewActionButtons(
+    isRestoring: Boolean,
+    hasAnySelection: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmRestore: () -> Unit,
+) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val stackVertically = maxWidth < 360.dp || fontScale >= 1.3f
+        if (stackVertically) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = onConfirmRestore,
+                    enabled = !isRestoring && hasAnySelection,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("restore_preview_confirm_btn"),
+                ) {
+                    Text(stringResource(R.string.backup_restore_preview_confirm_btn))
+                }
+                OutlinedButton(
+                    onClick = onDismiss,
+                    enabled = !isRestoring,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("restore_preview_cancel_btn"),
+                ) {
+                    Text(stringResource(R.string.backup_restore_preview_cancel_btn))
+                }
+            }
+        } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -193,7 +270,7 @@ internal fun RestorePreviewBottomSheet(
                 }
                 Button(
                     onClick = onConfirmRestore,
-                    enabled = !isRestoring && selection.hasAnySelection,
+                    enabled = !isRestoring && hasAnySelection,
                     modifier =
                         Modifier
                             .weight(1f)
@@ -203,7 +280,6 @@ internal fun RestorePreviewBottomSheet(
                     Text(stringResource(R.string.backup_restore_preview_confirm_btn))
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
@@ -222,7 +298,15 @@ private fun RestorePreviewDatasetToggleRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
-                .padding(vertical = 4.dp),
+                .clip(MaterialTheme.shapes.small)
+                .semantics(mergeDescendants = true) {}
+                .toggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = onCheckedChange,
+                ).padding(vertical = 4.dp)
+                .testTag(testTag),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -250,9 +334,8 @@ private fun RestorePreviewDatasetToggleRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             enabled = enabled,
-            modifier = Modifier.testTag(testTag),
         )
     }
 }

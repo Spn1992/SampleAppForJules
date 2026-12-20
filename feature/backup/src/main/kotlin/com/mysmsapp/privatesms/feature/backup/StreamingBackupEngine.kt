@@ -402,17 +402,6 @@ class StreamingBackupEngine(
             }
     }
 
-    @Throws(IOException::class, GeneralSecurityException::class)
-    fun verifyBackup(
-        sourceStore: BackupArtifactStore,
-        credential: BackupUnlockCredential,
-    ): BackupVerificationResult =
-        verifyBackupInternal(
-            sourceStore = sourceStore,
-            credential = credential,
-            zeroizeCredential = true,
-        )
-
     /**
      * Zero-disk-plaintext two-pass streaming restore:
      *
@@ -770,39 +759,6 @@ class StreamingBackupEngine(
         val header = BackupEnvelopeHeader.readFrom(encryptedInputStream)
         val opened = envelopeSession.unwrapForVerification(header)
         return verifyDecryptedStream(encryptedInputStream, header, opened)
-    }
-
-    private fun verifyBackupInternal(
-        sourceStore: BackupArtifactStore,
-        credential: BackupUnlockCredential,
-        zeroizeCredential: Boolean,
-    ): BackupVerificationResult {
-        try {
-            enforceTransportPolicy(sourceStore)
-            return sourceStore.openInputStream().use { cipherStream ->
-                verifyBackupStreamInternal(cipherStream, credential, zeroizeCredential = false)
-            }
-        } finally {
-            if (zeroizeCredential) {
-                zeroizeCredentialIfPassphrase(credential)
-            }
-        }
-    }
-
-    private fun verifyBackupStreamInternal(
-        encryptedInputStream: InputStream,
-        credential: BackupUnlockCredential,
-        zeroizeCredential: Boolean,
-    ): BackupVerificationResult {
-        try {
-            val header = BackupEnvelopeHeader.readFrom(encryptedInputStream)
-            val opened = unlockEnvelope(header, credential)
-            return verifyDecryptedStream(encryptedInputStream, header, opened)
-        } finally {
-            if (zeroizeCredential) {
-                zeroizeCredentialIfPassphrase(credential)
-            }
-        }
     }
 
     private fun verifyDecryptedStream(

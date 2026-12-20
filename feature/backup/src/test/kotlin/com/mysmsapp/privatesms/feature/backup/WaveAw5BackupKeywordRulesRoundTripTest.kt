@@ -126,8 +126,8 @@ class WaveAw5BackupKeywordRulesRoundTripTest {
                     store = inMemoryStore,
                     logger = logger,
                     dispatcherProvider = immediateDispatchers,
-                ).restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
+                ).restoreFromArchiveStream(
+                    openArchiveStream = { java.io.ByteArrayInputStream(archiveBytes) },
                     credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
                 ) as RestoreOutcome.Completed
             assertEquals(2, inMemoryOutcome.organizationCounts.keywordSortingRulesRestored)
@@ -146,8 +146,8 @@ class WaveAw5BackupKeywordRulesRoundTripTest {
                     store = persistentStore,
                     logger = logger,
                     dispatcherProvider = immediateDispatchers,
-                ).restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
+                ).restoreFromArchiveStream(
+                    openArchiveStream = { java.io.ByteArrayInputStream(archiveBytes) },
                     credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
                 ) as RestoreOutcome.Completed
             assertEquals(2, persistentOutcome.organizationCounts.keywordSortingRulesRestored)
@@ -233,7 +233,8 @@ class WaveAw5BackupKeywordRulesRoundTripTest {
 
         val archives = safStorage.listBackups(safUri)
         assertEquals(1, archives.size)
-        return safStorage.readBackup(safUri, archives.first().uriString) to configRepo.getPassphraseChars()
+        return safStorage.openBackupStream(safUri, archives.first().uriString).use { it.readBytes() } to
+            configRepo.getPassphraseChars()
     }
 
     private fun assertRestoredKeywordRules(restoredEntities: List<KeywordSortingRuleEntity>) {

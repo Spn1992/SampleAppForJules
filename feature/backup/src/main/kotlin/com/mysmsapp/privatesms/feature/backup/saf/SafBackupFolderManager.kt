@@ -13,23 +13,6 @@ object SafBackupFolderManager {
     const val PERSISTABLE_RW_FLAGS: Int =
         Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
 
-    const val OPEN_TREE_INTENT_FLAGS: Int =
-        PERSISTABLE_RW_FLAGS or
-            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
-            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
-
-    /**
-     * Builds an [Intent.ACTION_OPEN_DOCUMENT_TREE] intent for persistent folder selection
-     * across local storage, Syncthing, Nextcloud, and the Google Drive DocumentsProvider.
-     */
-    fun createOpenDocumentTreeIntent(initialUri: Uri? = null): Intent =
-        Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-            addFlags(OPEN_TREE_INTENT_FLAGS)
-            if (initialUri != null) {
-                putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri)
-            }
-        }
-
     /**
      * Takes a persistable read/write URI permission on [treeUri] and returns the resolved
      * [SafFolderConfig] describing the provider and display path.

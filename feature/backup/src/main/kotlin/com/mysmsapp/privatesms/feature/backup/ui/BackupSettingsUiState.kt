@@ -93,6 +93,12 @@ sealed interface BackupRetryOperation {
 
     data object Restore : BackupRetryOperation
 
+    data class SafRestore(
+        val treeUri: String? = null,
+    ) : BackupRetryOperation
+
+    data object DriveRestore : BackupRetryOperation
+
     data object PlaintextExport : BackupRetryOperation
 
     data class DriveDeleteArchive(
