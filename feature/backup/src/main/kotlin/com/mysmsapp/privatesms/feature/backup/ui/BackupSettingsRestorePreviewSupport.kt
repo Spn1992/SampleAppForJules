@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.PendingStreamingRestoreSession
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreOutcome
@@ -14,13 +16,14 @@ internal fun clearPendingRestorePreview(pending: PendingRestorePreview?) {
     zeroizeBackupCredential(pending?.credential)
 }
 
-@Suppress("TooGenericExceptionCaught")
+@Suppress("LongParameterList", "TooGenericExceptionCaught")
 internal suspend fun executePendingPreviewStreamingRestore(
     pending: PendingRestorePreview,
     activeSession: PendingStreamingRestoreSession,
     policy: ConflictResolutionPolicy,
     restoreManager: BackupRestoreManager,
     ioDispatcher: CoroutineDispatcher,
+    resources: Resources? = null,
 ): PendingRestoreStepResult =
     try {
         val outcome =
@@ -48,7 +51,12 @@ internal suspend fun executePendingPreviewStreamingRestore(
         throw e
     } catch (e: Exception) {
         PendingRestoreStepResult.Failure(
-            message = sanitizeBackupErrorMessage(e.message, "Backup restore could not be completed. Please try again."),
+            message =
+                sanitizeBackupErrorMessage(
+                    e.message,
+                    resources?.getString(R.string.backup_restore_generic_error)
+                        ?: "Backup restore could not be completed. Please try again.",
+                ),
             failedOperation = restoreRetryOperationFor(pending.archiveSource, pending.blobTreeUri),
         )
     } finally {

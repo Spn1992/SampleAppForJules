@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
@@ -17,6 +19,7 @@ internal suspend fun exchangeDriveAuthCodeSafely(
     code: String,
     pending: PendingDriveOAuthRequest,
     ioDispatcher: CoroutineDispatcher,
+    resources: Resources? = null,
 ): DriveOAuthResult =
     try {
         withContext(ioDispatcher) {
@@ -31,7 +34,12 @@ internal suspend fun exchangeDriveAuthCodeSafely(
     } catch (e: Exception) {
         DriveOAuthResult.Failed(
             errorType = DriveOAuthErrorType.INVALID_GRANT,
-            message = sanitizeBackupErrorMessage(e.message, "Google Drive sign-in could not be completed. Please try again."),
+            message =
+                sanitizeBackupErrorMessage(
+                    e.message,
+                    resources?.getString(R.string.backup_drive_signin_failed)
+                        ?: "Google Drive sign-in could not be completed. Please try again.",
+                ),
         )
     }
 
@@ -51,12 +59,14 @@ internal sealed interface DriveOAuthFlowOutcome {
     ) : DriveOAuthFlowOutcome
 }
 
+@Suppress("LongParameterList")
 internal suspend fun persistDriveOAuthOutcome(
     result: DriveOAuthResult,
     grantedScopeMode: DriveSyncScopeMode,
     configRepository: BackupConfigRepository,
     clockEpochMs: () -> Long,
     ioDispatcher: CoroutineDispatcher,
+    resources: Resources? = null,
 ): DriveOAuthFlowOutcome =
     when (result) {
         is DriveOAuthResult.Authorized -> {
@@ -79,7 +89,9 @@ internal suspend fun persistDriveOAuthOutcome(
                     lastErrorType = DriveOAuthErrorType.NONE,
                 ),
             )
-            DriveOAuthFlowOutcome.Connected()
+            DriveOAuthFlowOutcome.Connected(
+                message = resources?.getString(R.string.backup_drive_connected) ?: "Google Drive connected",
+            )
         }
         is DriveOAuthResult.Cancelled -> DriveOAuthFlowOutcome.Cancelled(result.reason)
         is DriveOAuthResult.Failed -> {
@@ -94,6 +106,7 @@ internal data class DriveOAuthRedirectContext(
     val clockEpochMs: () -> Long,
     val ioDispatcher: CoroutineDispatcher,
     val onExchangingChanged: (Boolean) -> Unit,
+    val resources: Resources? = null,
 )
 
 internal suspend fun processPendingDriveOAuthRedirect(
@@ -111,10 +124,18 @@ internal suspend fun processPendingDriveOAuthRedirect(
         withContext(context.ioDispatcher) {
             context.configRepository.setPendingDriveOAuthRequest(null)
         }
-        return DriveOAuthFlowOutcome.Failed("Google Drive sign-in expired. Please try connecting again.")
+        return DriveOAuthFlowOutcome.Failed(
+            context.resources?.getString(R.string.backup_drive_signin_expired)
+                ?: "Google Drive sign-in expired. Please try connecting again.",
+        )
     }
 
-    val parsed = context.driveOAuthClient.parseRedirectUri(redirectUriString, expectedState = pending.state)
+    val parsed =
+        context.driveOAuthClient.parseRedirectUri(
+            redirectUriString = redirectUriString,
+            expectedState = pending.state,
+            resources = context.resources,
+        )
     if (parsed is DriveOAuthRedirectResult.Failed && parsed.isInvalidState) {
         return null
     }
@@ -133,6 +154,7 @@ internal suspend fun processPendingDriveOAuthRedirect(
                         code = parsed.code,
                         pending = pending,
                         ioDispatcher = context.ioDispatcher,
+                        resources = context.resources,
                     )
                 persistDriveOAuthOutcome(
                     result = result,
@@ -140,6 +162,7 @@ internal suspend fun processPendingDriveOAuthRedirect(
                     configRepository = context.configRepository,
                     clockEpochMs = context.clockEpochMs,
                     ioDispatcher = context.ioDispatcher,
+                    resources = context.resources,
                 )
             } finally {
                 context.onExchangingChanged(false)

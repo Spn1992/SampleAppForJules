@@ -317,27 +317,50 @@ internal object OffersUiStateMapper : OffersStateMapper {
         expiryDisplay: OfferExpiryDisplay,
         resources: Resources? = null,
         locale: Locale = Locale.getDefault(),
-    ): String {
+    ): String =
         if (resources != null) {
-            return when (expiryDisplay) {
-                OfferExpiryDisplay.NoExpiry -> resources.getString(R.string.offers_expiry_none)
-                OfferExpiryDisplay.Expired -> resources.getString(R.string.offers_expiry_expired)
-                OfferExpiryDisplay.ExpiresTonight -> resources.getString(R.string.offers_expiry_tonight)
-                is OfferExpiryDisplay.DaysLeft ->
-                    resources.getQuantityString(R.plurals.offers_expiry_days_left, expiryDisplay.days, expiryDisplay.days)
-                is OfferExpiryDisplay.OnDate ->
-                    resources.getString(R.string.offers_expiry_on_date, expiryDisplay.formattedDate)
-            }
+            resolveExpiryLabelWithResources(expiryDisplay, resources, locale)
+        } else {
+            resolveExpiryLabelFallback(expiryDisplay, locale)
         }
-        return when (expiryDisplay) {
+
+    private fun resolveExpiryLabelWithResources(
+        expiryDisplay: OfferExpiryDisplay,
+        resources: Resources,
+        locale: Locale,
+    ): String =
+        when (expiryDisplay) {
+            OfferExpiryDisplay.NoExpiry -> resources.getString(R.string.offers_expiry_none)
+            OfferExpiryDisplay.Expired -> resources.getString(R.string.offers_expiry_expired)
+            OfferExpiryDisplay.ExpiresTonight -> resources.getString(R.string.offers_expiry_tonight)
+            is OfferExpiryDisplay.DaysLeft ->
+                resources.getQuantityString(R.plurals.offers_expiry_days_left, expiryDisplay.days, expiryDisplay.days)
+            is OfferExpiryDisplay.OnDate ->
+                resources.getString(R.string.offers_expiry_on_date, resolveOnDateFormatted(expiryDisplay, locale))
+        }
+
+    private fun resolveExpiryLabelFallback(
+        expiryDisplay: OfferExpiryDisplay,
+        locale: Locale,
+    ): String =
+        when (expiryDisplay) {
             OfferExpiryDisplay.NoExpiry -> "No expiry"
             OfferExpiryDisplay.Expired -> "Expired"
             OfferExpiryDisplay.ExpiresTonight -> "Expires tonight"
             is OfferExpiryDisplay.DaysLeft ->
                 MessageFormat(FALLBACK_DAYS_LEFT_PATTERN, locale).format(arrayOf(expiryDisplay.days))
-            is OfferExpiryDisplay.OnDate -> "Expires ${expiryDisplay.formattedDate}"
+            is OfferExpiryDisplay.OnDate -> "Expires ${resolveOnDateFormatted(expiryDisplay, locale)}"
         }
-    }
+
+    private fun resolveOnDateFormatted(
+        expiryDisplay: OfferExpiryDisplay.OnDate,
+        locale: Locale,
+    ): String = expiryDisplay.expiryDate?.let { formatExpiryDate(it, locale) } ?: expiryDisplay.formattedDate
+
+    internal fun formatExpiryDate(
+        expiryDate: LocalDate,
+        locale: Locale,
+    ): String = expiryDate.format(expiryDateFormatter(locale))
 
     @Suppress("LongMethod", "CyclomaticComplexMethod")
     private fun ExtractedOfferEntity.toCardItem(
@@ -416,7 +439,11 @@ internal object OffersUiStateMapper : OffersStateMapper {
         return when {
             dayDiff <= 0L -> OfferExpiryDisplay.ExpiresTonight
             dayDiff <= DAYS_LEFT_THRESHOLD -> OfferExpiryDisplay.DaysLeft(dayDiff.toInt())
-            else -> OfferExpiryDisplay.OnDate(expiryDate.format(expiryDateFormatter(locale)))
+            else ->
+                OfferExpiryDisplay.OnDate(
+                    formattedDate = formatExpiryDate(expiryDate, locale),
+                    expiryDate = expiryDate,
+                )
         }
     }
 }

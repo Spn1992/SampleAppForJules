@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.feature.backup.AndroidBackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClientFactory
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -98,12 +99,14 @@ object BackupModule {
     @Provides
     @Singleton
     fun provideSafBackupStorage(
+        @ApplicationContext context: Context,
         gateway: SafTreeGateway,
         logger: PrivacySafeLogger,
     ): SafBackupStorage =
         SafBackupStorage(
             gateway = gateway,
             logger = logger,
+            resources = context.resources,
         )
 
     @Provides
@@ -119,6 +122,7 @@ object BackupModule {
         DriveOAuthClientFactory.create(
             logger = logger,
             redirectUri = "${context.packageName}:/oauth2redirect",
+            resources = context.resources,
         )
 
     @Provides
@@ -129,7 +133,7 @@ object BackupModule {
         BackupArchiveStreamOpener { uriString ->
             val uri = Uri.parse(uriString)
             context.contentResolver.openInputStream(uri)
-                ?: throw IOException("Unable to open selected backup archive")
+                ?: throw IOException(context.getString(R.string.backup_restore_unable_to_open_archive))
         }
 
     @Provides

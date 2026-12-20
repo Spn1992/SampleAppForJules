@@ -358,7 +358,7 @@ internal fun PlaintextExportConfirmationDialog(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = format.displayName,
+                                text = stringResource(format.displayNameRes),
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                         }

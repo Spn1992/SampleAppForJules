@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.drive.DEFAULT_MAX_CONCURRENT_ARCHIVE_DOWNLOADS
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
@@ -56,6 +58,7 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
     ioDispatcher: CoroutineDispatcher,
     streamingEngine: StreamingBackupEngine = StreamingBackupEngine(),
     maxConcurrentArchiveDownloads: Int = DEFAULT_MAX_CONCURRENT_ARCHIVE_DOWNLOADS,
+    resources: Resources? = null,
 ): DriveSingleDeleteResult {
     require(maxConcurrentArchiveDownloads >= 1) { "maxConcurrentArchiveDownloads must be >= 1" }
     return withContext(ioDispatcher) {
@@ -73,7 +76,7 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
                 is DriveTokenResolution.Valid -> tokenResolution.accessToken
                 is DriveTokenResolution.Failure ->
                     return@withContext DriveSingleDeleteResult.Failed(
-                        formatDriveAuthErrorMessage(tokenResolution.errorType),
+                        formatDriveAuthErrorMessage(tokenResolution.errorType, resources = resources),
                     )
             }
 
@@ -81,7 +84,8 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
         when (driveSyncClient.deleteRemoteArchive(accessToken, scopeMode, archive.fileId)) {
             is DriveDeleteOutcome.Failure ->
                 return@withContext DriveSingleDeleteResult.Failed(
-                    "Could not delete ${archive.name} from Google Drive. Please try again.",
+                    resources?.getString(R.string.backup_drive_delete_single_error, archive.name)
+                        ?: "Could not delete ${archive.name} from Google Drive. Please try again.",
                 )
             is DriveDeleteOutcome.Success -> Unit
         }
@@ -96,7 +100,9 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
                         deletedArchive = archive,
                         remainingArchives = emptyList(),
                         prunedBlobCount = 0,
-                        skippedBlobPruningReason = "Could not verify remaining cloud backups; cloud attachments were kept safely.",
+                        skippedBlobPruningReason =
+                            resources?.getString(R.string.backup_drive_delete_verify_remaining_skipped)
+                                ?: "Could not verify remaining cloud backups; cloud attachments were kept safely.",
                     )
             }
 
@@ -123,7 +129,9 @@ internal suspend fun deleteSingleDriveArchiveWithSafeBlobPruning(
                     deletedArchive = archive,
                     remainingArchives = remainingArchives,
                     prunedBlobCount = 0,
-                    skippedBlobPruningReason = "Some remaining cloud backups could not be verified; cloud attachments were kept safely.",
+                    skippedBlobPruningReason =
+                        resources?.getString(R.string.backup_drive_delete_some_remaining_skipped)
+                            ?: "Some remaining cloud backups could not be verified; cloud attachments were kept safely.",
                 )
 
         val pruned = pruneUnreferencedBlobsSafely(driveSyncClient, accessToken, scopeMode, referencedShas)
@@ -153,12 +161,14 @@ private suspend fun pruneUnreferencedBlobsSafely(
     }
 }
 
+@Suppress("LongParameterList")
 internal suspend fun deleteAllDriveBackupsForActiveScope(
     configRepository: BackupConfigRepository,
     driveOAuthClient: DriveOAuthClient,
     driveSyncClient: DriveSyncClient,
     nowEpochMs: Long,
     ioDispatcher: CoroutineDispatcher,
+    resources: Resources? = null,
 ): DriveDeleteAllResult =
     withContext(ioDispatcher) {
         val driveStatus = configRepository.getDriveSyncStatus()
@@ -174,7 +184,7 @@ internal suspend fun deleteAllDriveBackupsForActiveScope(
                 is DriveTokenResolution.Valid -> tokenResolution.accessToken
                 is DriveTokenResolution.Failure ->
                     return@withContext DriveDeleteAllResult.Failed(
-                        formatDriveAuthErrorMessage(tokenResolution.errorType),
+                        formatDriveAuthErrorMessage(tokenResolution.errorType, resources = resources),
                     )
             }
 
@@ -187,7 +197,8 @@ internal suspend fun deleteAllDriveBackupsForActiveScope(
                 )
             is DriveDeleteAllOutcome.Failure ->
                 DriveDeleteAllResult.Failed(
-                    "Could not delete cloud backups from Google Drive. Please try again.",
+                    resources?.getString(R.string.backup_drive_delete_all_error)
+                        ?: "Could not delete cloud backups from Google Drive. Please try again.",
                 )
         }
     }

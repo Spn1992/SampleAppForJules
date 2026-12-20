@@ -1,9 +1,11 @@
 package com.mysmsapp.privatesms.feature.backup.export
 
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -29,11 +31,12 @@ enum class PlaintextExportFormat(
     val displayName: String,
     val mimeType: String,
     val extension: String,
+    @StringRes val displayNameRes: Int,
 ) {
-    TXT("Plain Text (.txt)", "text/plain", "txt"),
-    CSV("CSV Spreadsheet (.csv)", "text/csv", "csv"),
-    JSON("JSON (.json)", "application/json", "json"),
-    PDF("Paginated PDF (.pdf)", "application/pdf", "pdf"),
+    TXT("Plain Text (.txt)", "text/plain", "txt", R.string.backup_plaintext_format_txt),
+    CSV("CSV Spreadsheet (.csv)", "text/csv", "csv", R.string.backup_plaintext_format_csv),
+    JSON("JSON (.json)", "application/json", "json", R.string.backup_plaintext_format_json),
+    PDF("Paginated PDF (.pdf)", "application/pdf", "pdf", R.string.backup_plaintext_format_pdf),
 }
 
 data class PlaintextExportProgress(

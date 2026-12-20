@@ -48,6 +48,7 @@
     <string name="offers_detail_dismiss">Dismiss</string>
     <string name="offers_detail_share">Share</string>
     <string name="offers_share_chooser_title">Share Offer</string>
+    <string name="offers_share_code_line">Code: %1$s</string>
     <string name="offers_share_cd">Share %1$s offer</string>
     <string name="offers_share_unavailable_snackbar">No app available to share this offer.</string>
     <string name="offers_detail_remind_before_expiry">Remind before expiry</string>

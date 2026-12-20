@@ -33,16 +33,18 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 import java.time.ZoneId
 import javax.inject.Inject
 
 enum class OfferFilterTab(
     val label: String,
+    @StringRes val labelRes: Int,
 ) {
-    ALL_ACTIVE("All Active"),
-    EXPIRING_SOON("Expiring Soon"),
-    SAVED("Saved"),
-    USED("Used"),
+    ALL_ACTIVE("All Active", R.string.offers_filter_all_active),
+    EXPIRING_SOON("Expiring Soon", R.string.offers_filter_expiring_soon),
+    SAVED("Saved", R.string.offers_filter_saved),
+    USED("Used", R.string.offers_filter_used),
 }
 
 enum class UndoableOfferAction {
@@ -71,6 +73,7 @@ sealed interface OfferExpiryDisplay {
 
     data class OnDate(
         val formattedDate: String,
+        val expiryDate: LocalDate? = null,
     ) : OfferExpiryDisplay
 }
 
@@ -285,7 +288,10 @@ class OffersViewModel
                 }.catch { throwable ->
                     if (throwable is CancellationException) throw throwable
                     isStreamFailed = true
-                    errorFlow.value = OffersErrorState.LoadFailure(message = LOAD_ERROR_MESSAGE)
+                    errorFlow.value =
+                        OffersErrorState.LoadFailure(
+                            message = resources?.getString(R.string.offers_error_load) ?: LOAD_ERROR_MESSAGE,
+                        )
                     emit(OffersStreamState.Failed)
                 }
             }
@@ -574,7 +580,7 @@ class OffersViewModel
                     if (throwable is CancellationException) throw throwable
                     errorFlow.value =
                         OffersErrorState.MutationFailure(
-                            message = MUTATION_ERROR_MESSAGE,
+                            message = resources?.getString(R.string.offers_error_mutation) ?: MUTATION_ERROR_MESSAGE,
                             failedMutation =
                                 FailedStatusMutation(
                                     offerId = offerId,

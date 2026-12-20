@@ -1,14 +1,22 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.feature.backup.R
 
-class OfflineDriveOAuthClient : DriveOAuthClient {
+class OfflineDriveOAuthClient(
+    private val resources: Resources? = null,
+) : DriveOAuthClient {
     override val isSupportedInFlavor: Boolean = false
 
+    private fun disabledMessage(): String =
+        resources?.getString(R.string.backup_drive_offline_oauth_disabled)
+            ?: "Google Drive OAuth is disabled in the offline flavor"
+
     override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest =
-        throw UnsupportedOperationException("Google Drive OAuth is disabled in the offline flavor")
+        throw UnsupportedOperationException(disabledMessage())
 
     override suspend fun exchangeAuthorizationCode(
         code: String,
@@ -18,7 +26,7 @@ class OfflineDriveOAuthClient : DriveOAuthClient {
     ): DriveOAuthResult =
         DriveOAuthResult.Failed(
             errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-            message = "Google Drive OAuth is disabled in the offline flavor",
+            message = disabledMessage(),
         )
 
     override suspend fun refreshAccessToken(
@@ -27,7 +35,7 @@ class OfflineDriveOAuthClient : DriveOAuthClient {
     ): DriveOAuthResult =
         DriveOAuthResult.Failed(
             errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-            message = "Google Drive OAuth is disabled in the offline flavor",
+            message = disabledMessage(),
         )
 }
 
@@ -35,5 +43,6 @@ object DriveOAuthClientFactory {
     fun create(
         @Suppress("UNUSED_PARAMETER") logger: PrivacySafeLogger,
         @Suppress("UNUSED_PARAMETER") redirectUri: String = "",
-    ): DriveOAuthClient = OfflineDriveOAuthClient()
+        resources: Resources? = null,
+    ): DriveOAuthClient = OfflineDriveOAuthClient(resources = resources)
 }

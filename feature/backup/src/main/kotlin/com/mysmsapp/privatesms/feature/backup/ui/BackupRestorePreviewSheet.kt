@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -154,8 +155,9 @@ internal fun RestorePreviewBottomSheet(
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                 Text(
                     text =
-                        stringResource(
-                            R.string.backup_restore_preview_conflicts_header,
+                        pluralStringResource(
+                            R.plurals.backup_restore_preview_conflicts_header_plural,
+                            preview.conflictingMessageCount,
                             preview.conflictingMessageCount,
                         ),
                     style = MaterialTheme.typography.titleSmall,

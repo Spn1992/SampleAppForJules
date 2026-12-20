@@ -1,9 +1,11 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.BuildConfig
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.StandardBackupTransportModule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -40,6 +42,7 @@ data class DriveOAuthEndpoints(
  * Uses zero proprietary Google Play Services SDKs so F-Droid and de-Googled builds remain clean.
  * Strictly allows only minimal Drive scopes (`drive.file` or `drive.appdata`).
  */
+@Suppress("LongParameterList")
 class PkceBrowserDriveOAuthClient(
     private val logger: PrivacySafeLogger,
     private val clientId: String = BuildConfig.DRIVE_OAUTH_CLIENT_ID,
@@ -47,6 +50,7 @@ class PkceBrowserDriveOAuthClient(
     private val endpoints: DriveOAuthEndpoints = DriveOAuthEndpoints(),
     private val httpClient: OkHttpClient = StandardBackupTransportModule.provideDriveBackupHttpClient(),
     private val secureRandom: SecureRandom = SecureRandom(),
+    private val resources: Resources? = null,
 ) : DriveOAuthClient {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -54,10 +58,12 @@ class PkceBrowserDriveOAuthClient(
 
     override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest {
         require(clientId.isNotBlank()) {
-            "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID)."
+            resources?.getString(R.string.backup_drive_client_id_missing)
+                ?: "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID)."
         }
         require(redirectUri.isNotBlank()) {
-            "Google Drive sign-in is not available in this build."
+            resources?.getString(R.string.backup_drive_signin_unavailable_build)
+                ?: "Google Drive sign-in is not available in this build."
         }
         validateAllowedScope(scopeMode)
         val codeVerifier = generateUrlSafeRandom(CODE_VERIFIER_BYTE_LENGTH)
@@ -91,7 +97,8 @@ class PkceBrowserDriveOAuthClient(
 
     private fun validateAllowedScope(scopeMode: DriveSyncScopeMode) {
         require(scopeMode.oauthScope in ALLOWED_SCOPES) {
-            "Unsupported Google Drive folder option selected."
+            resources?.getString(R.string.backup_drive_unsupported_folder_option)
+                ?: "Unsupported Google Drive folder option selected."
         }
     }
 
@@ -105,7 +112,9 @@ class PkceBrowserDriveOAuthClient(
             if (clientId.isBlank()) {
                 return@withContext DriveOAuthResult.Failed(
                     errorType = DriveOAuthErrorType.CLIENT_USER_MISMATCH,
-                    message = "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).",
+                    message =
+                        resources?.getString(R.string.backup_drive_client_id_missing)
+                            ?: "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).",
                 )
             }
             val formBody =
@@ -134,13 +143,17 @@ class PkceBrowserDriveOAuthClient(
             if (clientId.isBlank()) {
                 return@withContext DriveOAuthResult.Failed(
                     errorType = DriveOAuthErrorType.CLIENT_USER_MISMATCH,
-                    message = "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).",
+                    message =
+                        resources?.getString(R.string.backup_drive_client_id_missing)
+                            ?: "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).",
                 )
             }
             if (refreshToken.isBlank()) {
                 return@withContext DriveOAuthResult.Failed(
                     errorType = DriveOAuthErrorType.INVALID_GRANT,
-                    message = "Google Drive sign-in expired. Please reconnect Google Drive.",
+                    message =
+                        resources?.getString(R.string.backup_drive_signin_expired_reconnect)
+                            ?: "Google Drive sign-in expired. Please reconnect Google Drive.",
                 )
             }
             val formBody =
@@ -186,7 +199,9 @@ class PkceBrowserDriveOAuthClient(
             logger.warn(event = "${eventPrefix}_network_unavailable")
             DriveOAuthResult.Failed(
                 errorType = DriveOAuthErrorType.NETWORK_UNAVAILABLE,
-                message = "Network unavailable during Google Drive sign-in",
+                message =
+                    resources?.getString(R.string.backup_drive_signin_network_unavailable)
+                        ?: "Network unavailable during Google Drive sign-in",
             )
         }
     }
@@ -208,14 +223,19 @@ class PkceBrowserDriveOAuthClient(
         val message =
             when (errorType) {
                 DriveOAuthErrorType.INVALID_GRANT ->
-                    "Google Drive sign-in expired or was revoked. Tap Reconnect to sign in again."
+                    resources?.getString(R.string.backup_drive_signin_revoked_reconnect)
+                        ?: "Google Drive sign-in expired or was revoked. Tap Reconnect to sign in again."
                 DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
-                    "Google Drive connection does not match this app. Tap Reconnect to sign in again."
+                    resources?.getString(R.string.backup_drive_signin_mismatch_reconnect)
+                        ?: "Google Drive connection does not match this app. Tap Reconnect to sign in again."
                 DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
-                    "Google Drive is missing folder permissions. Tap Reconnect to sign in again."
+                    resources?.getString(R.string.backup_drive_signin_scope_reconnect)
+                        ?: "Google Drive is missing folder permissions. Tap Reconnect to sign in again."
                 DriveOAuthErrorType.NETWORK_UNAVAILABLE,
                 DriveOAuthErrorType.NONE,
-                -> "Google Drive sign-in could not be completed. Please try again."
+                ->
+                    resources?.getString(R.string.backup_drive_signin_failed)
+                        ?: "Google Drive sign-in could not be completed. Please try again."
             }
         return DriveOAuthResult.Failed(errorType = errorType, message = message)
     }
@@ -236,7 +256,9 @@ class PkceBrowserDriveOAuthClient(
             logger.warn(event = "${eventPrefix}_missing_token")
             return DriveOAuthResult.Failed(
                 errorType = DriveOAuthErrorType.INVALID_GRANT,
-                message = "Google Drive sign-in did not finish. Please try connecting again.",
+                message =
+                    resources?.getString(R.string.backup_drive_signin_incomplete)
+                        ?: "Google Drive sign-in did not finish. Please try connecting again.",
             )
         }
 
@@ -288,10 +310,12 @@ object DriveOAuthClientFactory {
     fun create(
         logger: PrivacySafeLogger,
         redirectUri: String = PkceBrowserDriveOAuthClient.DEFAULT_REDIRECT_URI,
+        resources: Resources? = null,
     ): DriveOAuthClient =
         PkceBrowserDriveOAuthClient(
             logger = logger,
             redirectUri = redirectUri,
             httpClient = StandardBackupTransportModule.provideDriveBackupHttpClient(),
+            resources = resources,
         )
 }

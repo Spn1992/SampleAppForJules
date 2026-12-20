@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="backup_top_bar_title">Backup &amp; restore</string>
     <string name="backup_top_bar_back_cd">Back</string>
     <string name="backup_top_bar_encrypted_subtitle">End-to-end encrypted</string>
@@ -211,4 +211,202 @@
     <string name="backup_schedule_time_label">Backup time</string>
     <string name="backup_schedule_time_picker_title">Choose backup time</string>
     <string name="backup_schedule_time_picker_confirm">Set time</string>
+
+    <!-- Wave V23: Backup ViewModel, Drive OAuth, SAF storage, restore & export localization -->
+    <plurals name="backup_restore_preview_conflicts_header_plural">
+        <item quantity="one">%1$d conflicting message found on this device</item>
+        <item quantity="other">%1$d conflicting messages found on this device</item>
+    </plurals>
+    <plurals name="backup_restore_status_missing_attachments">
+        <item quantity="one">Warning: %1$d media attachment missing (make sure the attachments folder is copied alongside the backup file)</item>
+        <item quantity="other">Warning: %1$d media attachments missing (make sure the attachments folder is copied alongside the backup file)</item>
+    </plurals>
+    <plurals name="backup_drive_delete_pruned_blobs">
+        <item quantity="one"> · Removed %1$d unused media attachment</item>
+        <item quantity="other"> · Removed %1$d unused media attachments</item>
+    </plurals>
+    <plurals name="backup_drive_delete_all_archives_count">
+        <item quantity="one">%1$d cloud backup</item>
+        <item quantity="other">%1$d cloud backups</item>
+    </plurals>
+    <plurals name="backup_drive_delete_all_blobs_count">
+        <item quantity="one">%1$d media attachment</item>
+        <item quantity="other">%1$d media attachments</item>
+    </plurals>
+    <string name="backup_drive_delete_all_success">Deleted %1$s and %2$s from Google Drive.</string>
+    <plurals name="backup_xml_import_duplicates_skipped">
+        <item quantity="one">%1$d duplicate</item>
+        <item quantity="other">%1$d duplicates</item>
+    </plurals>
+    <string name="backup_xml_import_complete">XML import complete: %1$d SMS and %2$d MMS imported, %3$s skipped.</string>
+    <string name="backup_xml_import_progress">Processed %1$d · Imported %2$d SMS, %3$d MMS · Skipped %4$s</string>
+    <plurals name="backup_plaintext_export_progress">
+        <item quantity="one">Exported %1$d message to %2$s…</item>
+        <item quantity="other">Exported %1$d messages to %2$s…</item>
+    </plurals>
+    <plurals name="backup_plaintext_export_complete">
+        <item quantity="one">Exported %1$d message to unencrypted %2$s (OTPs redacted).</item>
+        <item quantity="other">Exported %1$d messages to unencrypted %2$s (OTPs redacted).</item>
+    </plurals>
+    <plurals name="backup_restore_status_messages_inserted">
+        <item quantity="one">%1$d message</item>
+        <item quantity="other">%1$d messages</item>
+    </plurals>
+    <plurals name="backup_restore_status_duplicates_skipped">
+        <item quantity="one">%1$d duplicate skipped</item>
+        <item quantity="other">%1$d duplicates skipped</item>
+    </plurals>
+    <string name="backup_restore_status_summary_base">Restored %1$s (%2$s)</string>
+    <string name="backup_restore_status_mms_count">%1$d MMS</string>
+    <string name="backup_restore_status_vault_count" tools:ignore="PluralsCandidate">%1$d Vault</string>
+    <string name="backup_restore_status_trash_count" tools:ignore="PluralsCandidate">%1$d Trash</string>
+    <plurals name="backup_restore_org_folders">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <plurals name="backup_restore_org_block_rules">
+        <item quantity="one">%1$d block rule</item>
+        <item quantity="other">%1$d block rules</item>
+    </plurals>
+    <string name="backup_restore_org_starred" tools:ignore="PluralsCandidate">%1$d starred</string>
+    <plurals name="backup_restore_org_overrides">
+        <item quantity="one">%1$d override</item>
+        <item quantity="other">%1$d overrides</item>
+    </plurals>
+    <plurals name="backup_restore_org_thread_states">
+        <item quantity="one">%1$d thread state</item>
+        <item quantity="other">%1$d thread states</item>
+    </plurals>
+    <plurals name="backup_restore_org_settings">
+        <item quantity="one">%1$d setting</item>
+        <item quantity="other">%1$d settings</item>
+    </plurals>
+    <plurals name="backup_restore_org_passbook_overrides">
+        <item quantity="one">%1$d passbook override</item>
+        <item quantity="other">%1$d passbook overrides</item>
+    </plurals>
+    <plurals name="backup_restore_org_cash_expenses">
+        <item quantity="one">%1$d cash expense</item>
+        <item quantity="other">%1$d cash expenses</item>
+    </plurals>
+    <plurals name="backup_restore_org_transaction_notes">
+        <item quantity="one">%1$d transaction note</item>
+        <item quantity="other">%1$d transaction notes</item>
+    </plurals>
+    <plurals name="backup_restore_org_hidden_accounts">
+        <item quantity="one">%1$d hidden account</item>
+        <item quantity="other">%1$d hidden accounts</item>
+    </plurals>
+    <plurals name="backup_restore_org_account_nicknames">
+        <item quantity="one">%1$d account nickname</item>
+        <item quantity="other">%1$d account nicknames</item>
+    </plurals>
+
+    <string name="backup_credential_recovery_notice">Local backup keys were reset after a device security storage error. Save your new printable recovery key and reconnect Google Drive if cloud sync is enabled.</string>
+    <string name="backup_auth_required_passphrase_error">Verify your identity before changing the backup passphrase.</string>
+    <string name="backup_auth_required_saved_key_error">Verify your identity before unlocking with this device\'s saved backup key.</string>
+    <string name="backup_auth_required_plaintext_export_error">Verify your identity before exporting unencrypted messages.</string>
+    <string name="backup_auth_required_drive_delete_error">Verify your identity before deleting cloud backups from Google Drive.</string>
+    <string name="backup_xml_open_file_error">Could not open selected XML file</string>
+    <string name="backup_plaintext_open_destination_error">Could not open destination file</string>
+    <string name="backup_credentials_load_error">Local backup credentials could not be loaded</string>
+    <string name="backup_drive_sync_enabled">Google Drive sync enabled</string>
+    <string name="backup_drive_signin_start_error">Google Drive sign-in could not be started</string>
+    <string name="backup_drive_signin_cancelled">Google Drive sign-in cancelled</string>
+    <string name="backup_drive_signin_expired">Google Drive sign-in expired. Please try connecting again.</string>
+    <string name="backup_drive_signin_failed">Google Drive sign-in could not be completed. Please try again.</string>
+    <string name="backup_drive_signin_invalid_link">Google Drive sign-in link was invalid. Please try connecting again.</string>
+    <string name="backup_drive_signin_unverified">Google Drive sign-in could not be verified. Please try connecting again.</string>
+    <string name="backup_drive_signin_incomplete">Google Drive sign-in did not finish. Please try connecting again.</string>
+    <string name="backup_drive_signin_network_unavailable">Network unavailable during Google Drive sign-in</string>
+    <string name="backup_drive_signin_expired_reconnect">Google Drive sign-in expired. Please reconnect Google Drive.</string>
+    <string name="backup_drive_signin_revoked_reconnect">Google Drive sign-in expired or was revoked. Tap Reconnect to sign in again.</string>
+    <string name="backup_drive_signin_mismatch_reconnect">Google Drive connection does not match this app. Tap Reconnect to sign in again.</string>
+    <string name="backup_drive_signin_scope_reconnect">Google Drive is missing folder permissions. Tap Reconnect to sign in again.</string>
+    <string name="backup_drive_connected">Google Drive connected</string>
+    <string name="backup_drive_offline_unavailable">Google Drive backup is not available in this offline version of the app.</string>
+    <string name="backup_drive_offline_oauth_disabled">Google Drive OAuth is disabled in the offline flavor</string>
+    <string name="backup_drive_client_id_missing">Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).</string>
+    <string name="backup_drive_signin_unavailable_build">Google Drive sign-in is not available in this build.</string>
+    <string name="backup_drive_unsupported_folder_option">Unsupported Google Drive folder option selected.</string>
+    <string name="backup_content_updated">Backup content updated: %1$s</string>
+    <string name="backup_content_sms">SMS</string>
+    <string name="backup_content_mms_attachments">MMS attachments</string>
+    <string name="backup_content_rules">Rules</string>
+    <string name="backup_content_reminders">Reminders</string>
+    <string name="backup_content_finance">Finance</string>
+    <string name="backup_content_settings">Settings</string>
+    <string name="backup_drive_delete_single_success">Deleted %1$s from Google Drive</string>
+    <string name="backup_drive_delete_single_success_with_detail">Deleted %1$s from Google Drive%2$s</string>
+    <string name="backup_drive_delete_single_error">Could not delete %1$s from Google Drive. Please try again.</string>
+    <string name="backup_drive_delete_verify_remaining_skipped">Could not verify remaining cloud backups; cloud attachments were kept safely.</string>
+    <string name="backup_drive_delete_some_remaining_skipped">Some remaining cloud backups could not be verified; cloud attachments were kept safely.</string>
+    <string name="backup_drive_delete_all_progress">Deleting all cloud backups…</string>
+    <string name="backup_drive_delete_all_error">Could not delete cloud backups from Google Drive. Please try again.</string>
+    <string name="backup_xml_import_reading">Reading XML backup…</string>
+    <string name="backup_xml_import_error">XML import could not be completed. Please try again.</string>
+    <string name="backup_plaintext_export_starting">Exporting %1$s (OTPs redacted)…</string>
+    <string name="backup_plaintext_export_cancelled">Unencrypted export cancelled.</string>
+    <string name="backup_plaintext_export_error">Unencrypted export could not be completed. Please try again.</string>
+    <string name="backup_plaintext_format_txt">Plain Text (.txt)</string>
+    <string name="backup_plaintext_format_csv">CSV Spreadsheet (.csv)</string>
+    <string name="backup_plaintext_format_json">JSON (.json)</string>
+    <string name="backup_plaintext_format_pdf">Paginated PDF (.pdf)</string>
+    <string name="backup_saf_not_configured">Backup folder storage is not set up</string>
+    <string name="backup_saf_unable_to_read">Unable to read selected backup folder</string>
+    <string name="backup_saf_no_encrypted_backups">No encrypted backups found in the selected folder</string>
+    <string name="backup_saved_key_load_error">Saved device backup key could not be loaded</string>
+    <string name="backup_unlock_credential_required">Enter a passphrase or recovery key to unlock this archive</string>
+    <string name="backup_verification_failed">Backup verification failed</string>
+    <string name="backup_restore_failed">Restore failed</string>
+    <string name="backup_restore_generic_error">Backup restore could not be completed. Please try again.</string>
+    <string name="backup_restore_no_archive_source">No archive source available</string>
+    <string name="backup_restore_drive_auth_required">Google Drive authorization is required to restore this backup</string>
+    <string name="backup_restore_drive_config_unavailable">Google Drive configuration is unavailable for restore</string>
+    <string name="backup_restore_unable_to_open_archive">Unable to open selected backup archive</string>
+    <string name="backup_passphrase_save_error">Could not save backup passphrase. Please try again.</string>
+    <string name="backup_passphrase_updated_status">Backup passphrase updated for future encrypted archives</string>
+    <string name="backup_sms_permission_required">SMS permission is required to back up messages</string>
+    <string name="backup_local_backup_failed">Local folder backup could not be completed. Please try again.</string>
+
+    <string name="backup_outcome_synced_drive">%1$s · Synced to Google Drive</string>
+    <string name="backup_outcome_drive_invalid_grant">%1$s · Google Drive needs reconnection (sign-in expired or revoked)</string>
+    <string name="backup_outcome_drive_mismatch">%1$s · Google Drive connection mismatch — reconnect required</string>
+    <string name="backup_outcome_drive_insufficient_scope">%1$s · Google Drive needs reconnection (missing folder permissions)</string>
+    <string name="backup_outcome_drive_network_deferred">%1$s · Google Drive sync deferred (network unavailable)</string>
+    <string name="backup_outcome_drive_rejection">%1$s · %2$s</string>
+
+    <string name="backup_saf_metadata_choose_folder">Choose a backup folder on this device or synced storage (Syncthing, Nextcloud, or Drive)</string>
+    <string name="backup_saf_metadata_access_expired">Folder access expired · Tap Change folder to re-authorize</string>
+    <string name="backup_saf_metadata_ready">Ready · Encrypted backups rotate automatically</string>
+    <string name="backup_saf_metadata_last_verified">Last verified · %1$s (.psmsbak)</string>
+
+    <string name="backup_drive_reconnect_action">Reconnect</string>
+    <string name="backup_drive_alert_signin_required">Sign in to Google Drive to mirror backups to the cloud.</string>
+    <string name="backup_drive_alert_expired_testing">Google Drive sign-in expired after 7 days. Reconnect to resume cloud sync. Local folder backups continue normally.</string>
+    <string name="backup_drive_alert_invalid_grant">Google Drive sign-in expired or was revoked. Your local folder backups continue normally.</string>
+    <string name="backup_drive_alert_client_mismatch">Google Drive connection does not match this app installation. Reconnect to resume cloud sync. Local folder backups continue normally.</string>
+    <string name="backup_drive_alert_insufficient_scope">Google Drive permissions do not match the selected cloud folder mode. Local folder backups continue normally.</string>
+    <string name="backup_drive_rejection_quota">Google Drive storage quota is full. Free up space in Google Drive and try again.</string>
+    <string name="backup_drive_rejection_too_large">Google Drive rejected the backup because the file exceeded the upload limit.</string>
+    <string name="backup_drive_rejection_generic">Google Drive rejected the backup request. Please try again later.</string>
+    <string name="backup_drive_auth_error_invalid_grant">Google Drive sign-in expired or was revoked. Reconnect Google Drive to continue.</string>
+    <string name="backup_drive_auth_error_client_mismatch">Google Drive connection does not match this app. Reconnect Google Drive to continue.</string>
+    <string name="backup_drive_auth_error_insufficient_scope">Google Drive permissions are missing for the selected folder mode. Reconnect Google Drive to continue.</string>
+    <string name="backup_drive_auth_error_network">Network unavailable. Connect to the internet and try again.</string>
+    <string name="backup_drive_auth_error_not_connected">Google Drive is not connected. Enable Google Drive sync to restore cloud backups.</string>
+
+    <string name="backup_saf_error_folder_access_expired">Backup folder access expired. Choose the backup folder again to restore access.</string>
+    <string name="backup_saf_error_unable_to_open_folder">Unable to open the selected backup folder. Please choose the folder again.</string>
+    <string name="backup_saf_error_unable_to_create_backup_file">Could not create the backup file in the selected folder.</string>
+    <string name="backup_saf_error_unable_to_write_backup_file">Could not write to the backup file in the selected folder.</string>
+    <string name="backup_saf_error_backup_file_not_found">Backup file could not be found in the selected folder.</string>
+    <string name="backup_saf_error_unable_to_read_backup_file">Could not read the backup file from the selected folder.</string>
+    <string name="backup_saf_error_unable_to_access_attachments_folder">Could not access the media attachments folder inside the backup folder.</string>
+    <string name="backup_saf_error_unable_to_create_attachment">Could not save a media attachment in the backup folder.</string>
+    <string name="backup_saf_error_unable_to_write_attachment">Could not write a media attachment to the backup folder.</string>
+    <string name="backup_saf_error_attachments_folder_not_found">Media attachments folder was not found in the backup folder.</string>
+    <string name="backup_saf_error_attachment_not_found">A required media attachment could not be found in the backup folder.</string>
+    <string name="backup_saf_error_unable_to_read_attachment">Could not read a media attachment from the backup folder.</string>
+    <string name="backup_saf_error_unable_to_verify_backup_file">Backup file could not be verified in the selected folder.</string>
 </resources>

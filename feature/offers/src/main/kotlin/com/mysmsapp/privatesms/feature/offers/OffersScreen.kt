@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -236,13 +237,14 @@ fun OffersScreen(
         showTransientSnackbar(resources.getString(R.string.offers_copied_snackbar, code))
     }
 
+    val locale = LocalLocale.current.platformLocale
     val triggerShareOffer: (OfferCardItem) -> Unit = { offer ->
         if (onShareOffer != null) {
             onShareOffer(offer)
         } else {
-            val resolvedExpiry = resolveOfferExpiryLabelForShare(resources, offer)
+            val resolvedExpiry = resolveOfferExpiryLabelForShare(resources, offer, locale)
             val chooserTitle = resources.getString(R.string.offers_share_chooser_title)
-            val launched = launchShareOfferChooser(context, offer, resolvedExpiry, chooserTitle)
+            val launched = launchShareOfferChooser(context, offer, resolvedExpiry, chooserTitle, resources)
             if (!launched) {
                 showTransientSnackbar(resources.getString(R.string.offers_share_unavailable_snackbar))
             }
@@ -778,17 +780,23 @@ private fun OffersContentGrid(
 }
 
 @Composable
-internal fun resolveOfferExpiryLabel(offer: OfferCardItem): String =
-    when (val display = offer.expiryDisplay) {
+internal fun resolveOfferExpiryLabel(offer: OfferCardItem): String {
+    val locale = LocalLocale.current.platformLocale
+    return when (val display = offer.expiryDisplay) {
         null -> offer.expiryLabel
         OfferExpiryDisplay.NoExpiry -> stringResource(R.string.offers_expiry_none)
         OfferExpiryDisplay.Expired -> stringResource(R.string.offers_expiry_expired)
         OfferExpiryDisplay.ExpiresTonight -> stringResource(R.string.offers_expiry_tonight)
         is OfferExpiryDisplay.DaysLeft ->
             pluralStringResource(R.plurals.offers_expiry_days_left, display.days, display.days)
-        is OfferExpiryDisplay.OnDate ->
-            stringResource(R.string.offers_expiry_on_date, display.formattedDate)
+        is OfferExpiryDisplay.OnDate -> {
+            val formattedDate =
+                display.expiryDate?.let { OffersUiStateMapper.formatExpiryDate(it, locale) }
+                    ?: display.formattedDate
+            stringResource(R.string.offers_expiry_on_date, formattedDate)
+        }
     }
+}
 
 @Composable
 private fun ExpiringTonightBanner(
@@ -1204,9 +1212,10 @@ private fun copyCouponCodeToClipboard(
 private fun resolveOfferExpiryLabelForShare(
     resources: android.content.res.Resources,
     offer: OfferCardItem,
+    locale: Locale,
 ): String =
     offer.expiryDisplay?.let { display ->
-        OffersUiStateMapper.resolveExpiryLabel(display, resources)
+        OffersUiStateMapper.resolveExpiryLabel(display, resources, locale)
     } ?: offer.expiryLabel
 
 private fun launchShareOfferChooser(
@@ -1214,12 +1223,14 @@ private fun launchShareOfferChooser(
     offer: OfferCardItem,
     resolvedExpiryLabel: String,
     chooserTitle: String,
+    resources: android.content.res.Resources,
 ): Boolean {
     val chooserIntent =
         OfferShareAndReminderHelper.createShareOfferIntent(
             offer = offer,
             resolvedExpiryLabel = resolvedExpiryLabel,
             chooserTitle = chooserTitle,
+            resources = resources,
         )
     if (context !is Activity) {
         chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
