@@ -41,6 +41,123 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
+    fun `refresh_verification_metadata separates unit tests from Roborazzi and workflow raises timeout`() {
+        val script = File(repoRoot, "scripts/ci/refresh_verification_metadata.sh").readText()
+        val logicalLines = script.replace(Regex("""\\\r?\n\s*"""), " ").lines()
+        val refreshInvocations =
+            logicalLines
+                .map { it.trim() }
+                .filter { it.startsWith("run_refresh ") }
+
+        assertTrue(refreshInvocations.isNotEmpty(), "Expected run_refresh invocations in refresh_verification_metadata.sh")
+        refreshInvocations.forEach { invocation ->
+            val hasUnitTest = Regex("""\btest\b""").containsMatchIn(invocation)
+            val hasRoborazzi = invocation.contains("verifyRoborazzi")
+            assertFalse(
+                hasUnitTest && hasRoborazzi,
+                "refresh_verification_metadata.sh must never combine test and verifyRoborazzi* in one Gradle call: $invocation",
+            )
+        }
+
+        assertTrue(
+            refreshInvocations.any {
+                it.contains("-PskipRoborazzi=true") && Regex("""\btest\b""").containsMatchIn(it)
+            },
+            "refresh_verification_metadata.sh must run root test with -PskipRoborazzi=true",
+        )
+        assertTrue(
+            refreshInvocations.any { invocation ->
+                invocation.contains("-ProborazziOnly=true") &&
+                    invocation.contains(":feature:inbox:verifyRoborazziDebug") &&
+                    invocation.contains(":feature:finance:verifyRoborazziDebug") &&
+                    invocation.contains(":feature:settings:verifyRoborazziStandardDebug")
+            },
+            "refresh_verification_metadata.sh must run verifyRoborazzi* tasks with -ProborazziOnly=true",
+        )
+
+        val workflow = File(repoRoot, ".github/workflows/refresh-gradle-verification.yml").readText()
+        val timeoutMatch = Regex("""(?m)^\s*timeout-minutes:\s*(\d+)\s*$""").find(workflow)
+        val timeoutMinutes = timeoutMatch?.groupValues?.get(1)?.toInt() ?: 0
+        assertTrue(
+            timeoutMinutes > 45,
+            "refresh-gradle-verification.yml timeout-minutes must exceed 45 for full --refresh-dependencies stages (got $timeoutMinutes)",
+        )
+        listOf("build", "release-build", "test", "roborazzi", "static").forEach { stage ->
+            assertTrue(
+                workflow.contains("./scripts/ci/refresh_verification_metadata.sh --stage $stage"),
+                "refresh-gradle-verification.yml must invoke --stage $stage",
+            )
+        }
+    }
+
+    @Test
+    fun `plugin and build-logic settings place gradlePluginPortal before mavenCentral with google scoping`() {
+        val rootSettings = File(repoRoot, "settings.gradle.kts").readText()
+        val rootPluginMgmt = rootSettings.substringAfter("pluginManagement {").substringBefore("dependencyResolutionManagement {")
+        assertPluginRepoOrderAndGoogleScoping("settings.gradle.kts pluginManagement", rootPluginMgmt, requireGoogleScoping = true)
+
+        val buildLogicSettings = File(repoRoot, "build-logic/settings.gradle.kts").readText()
+        val blPluginMgmt =
+            buildLogicSettings.substringAfter("pluginManagement {").substringBefore("dependencyResolutionManagement {")
+        val blDepRes = buildLogicSettings.substringAfter("dependencyResolutionManagement {")
+        assertPluginRepoOrderAndGoogleScoping("build-logic/settings.gradle.kts pluginManagement", blPluginMgmt, requireGoogleScoping = true)
+        assertPluginRepoOrderAndGoogleScoping(
+            "build-logic/settings.gradle.kts dependencyResolutionManagement",
+            blDepRes,
+            requireGoogleScoping = false,
+        )
+    }
+
+    @Test
+    fun `ci and release quick jobs enforce shell, hook, and YAML syntax checks`() {
+        val syntaxScript = File(repoRoot, "scripts/ci/verify_ci_syntax.sh").readText()
+        assertTrue(syntaxScript.contains("sh -n"), "verify_ci_syntax.sh must run sh -n on .githooks/pre-commit")
+        assertTrue(syntaxScript.contains("bash -n"), "verify_ci_syntax.sh must run bash -n on scripts/ci/*.sh")
+        assertTrue(syntaxScript.contains("safe_load"), "verify_ci_syntax.sh must parse GitHub YAML files with safe_load")
+
+        val ciQuickJob = extractWorkflowJobBlock(File(repoRoot, ".github/workflows/ci.yml").readText(), "quick-checks")
+        assertTrue(ciQuickJob.contains("./scripts/ci/verify_ci_syntax.sh"), "ci.yml quick-checks must run verify_ci_syntax.sh")
+        assertTrue(
+            ciQuickJob.contains("./scripts/ci/verify_ci_syntax.sh --self-test"),
+            "ci.yml quick-checks must run verify_ci_syntax.sh --self-test",
+        )
+
+        val releaseQuickJob =
+            extractWorkflowJobBlock(File(repoRoot, ".github/workflows/release.yml").readText(), "verify-quick-and-version")
+        assertTrue(
+            releaseQuickJob.contains("./scripts/ci/verify_ci_syntax.sh"),
+            "release.yml verify-quick-and-version must run verify_ci_syntax.sh",
+        )
+        assertTrue(
+            releaseQuickJob.contains("./scripts/ci/verify_ci_syntax.sh --self-test"),
+            "release.yml verify-quick-and-version must run verify_ci_syntax.sh --self-test",
+        )
+    }
+
+    private fun assertPluginRepoOrderAndGoogleScoping(
+        label: String,
+        block: String,
+        requireGoogleScoping: Boolean,
+    ) {
+        val portalIdx = block.indexOf("gradlePluginPortal()")
+        val mavenCentralIdx = block.indexOf("mavenCentral()")
+        assertTrue(portalIdx >= 0, "$label must declare gradlePluginPortal()")
+        assertTrue(mavenCentralIdx >= 0, "$label must declare mavenCentral()")
+        assertTrue(
+            portalIdx < mavenCentralIdx,
+            "$label must place gradlePluginPortal() before mavenCentral() to avoid HTTP 429 aborts",
+        )
+        if (requireGoogleScoping) {
+            assertTrue(
+                block.contains("includeGroupByRegex(\"com\\\\.android.*\")") &&
+                    block.contains("includeGroupByRegex(\"com\\\\.google.*\")") &&
+                    block.contains("includeGroupByRegex(\"androidx.*\")"),
+                "$label must keep google() content scoping for com.android.*, com.google.*, and androidx.*",
+            )
+        }
+    }
+
+    @Test
     fun `verify_gradle_gates script verifies native 16 KB alignment in both PR and full modes`() {
         val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
         val buildStageBody = extractShellFunctionBody(script, "run_build_stage")
