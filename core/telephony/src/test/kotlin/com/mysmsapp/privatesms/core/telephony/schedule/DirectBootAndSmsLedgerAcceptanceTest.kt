@@ -42,6 +42,9 @@ import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -62,6 +65,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.Executors
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Provider
@@ -939,6 +943,188 @@ class DirectBootAndSmsLedgerAcceptanceTest {
             assertEquals(ScheduledMessageState.FAILED.name, failedRetry.message.state)
             assertEquals(ScheduledSmsRadioDispatcher.FAILURE_REASON_INACTIVE_SIM, failedRetry.orderedParts.single().failureReason)
             assertTrue(shadowOf(notificationManager).allNotifications.isNotEmpty())
+        }
+
+    @Test
+    fun `concurrent multipart radio callbacks serialize under message lock and fire SENT outcome once`() =
+        runTest {
+            val executor = Executors.newFixedThreadPool(4)
+            val multiThreadDispatcher = executor.asCoroutineDispatcher()
+            try {
+                val now = 1_765_800_000_000L
+                val scheduleUuid = "77777777-7777-4777-8777-777777777777"
+                val dispatcher = createRadioDispatcher(ioDispatcher = multiThreadDispatcher)
+                dispatcher.scheduleMessage(
+                    scheduleUuid = scheduleUuid,
+                    conversationId = 201L,
+                    recipientAddress = "+919820144120",
+                    recipientDisplayName = "Maa",
+                    bodyText = buildThreePartHindiBody(),
+                    subId = 1,
+                    simLabel = "Airtel SIM 1",
+                    scheduledForEpochMillis = now,
+                    nowEpochMillis = now - 30_000L,
+                )
+                assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
+                val refreshesBeforeCallbacks = inboxSorter.refreshCount
+
+                val results =
+                    listOf(0, 1, 2, 0, 2)
+                        .map { partIndex ->
+                            async(multiThreadDispatcher) {
+                                dispatcher.onSegmentRadioResult(
+                                    scheduleUuid = scheduleUuid,
+                                    partIndex = partIndex,
+                                    resultCode = Activity.RESULT_OK,
+                                    nowEpochMillis = now + 1_000L + partIndex,
+                                )
+                            }
+                        }.awaitAll()
+
+                assertTrue(results.contains(ScheduledMessageState.SENT))
+                val finalBundle = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+                assertEquals(ScheduledMessageState.SENT.name, finalBundle.message.state)
+                assertTrue(finalBundle.orderedParts.all { it.state == ScheduledMessagePartState.SENT.name })
+                assertEquals(
+                    "Provider SENT refresh must fire strictly once across concurrent callbacks",
+                    refreshesBeforeCallbacks + 1,
+                    inboxSorter.refreshCount,
+                )
+            } finally {
+                multiThreadDispatcher.close()
+                executor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `late non-OK radio broadcast on SENT part does not downgrade part or allow duplicate retry`() =
+        runTest {
+            val now = 1_765_800_000_000L
+            val scheduleUuid = "88888888-8888-4888-8888-888888888888"
+            val dispatcher = createRadioDispatcher()
+            dispatcher.scheduleMessage(
+                scheduleUuid = scheduleUuid,
+                conversationId = 202L,
+                recipientAddress = "+919820144120",
+                recipientDisplayName = "Maa",
+                bodyText = buildThreePartHindiBody(),
+                subId = 1,
+                simLabel = "Airtel SIM 1",
+                scheduledForEpochMillis = now,
+                nowEpochMillis = now - 30_000L,
+            )
+            assertTrue(dispatcher.dispatchDueMessage(scheduleUuid, nowEpochMillis = now))
+
+            // Parts 0 and 1 succeed, part 2 fails
+            dispatcher.onSegmentRadioResult(scheduleUuid, 0, Activity.RESULT_OK, now + 100L)
+            dispatcher.onSegmentRadioResult(scheduleUuid, 1, Activity.RESULT_OK, now + 200L)
+            dispatcher.onSegmentRadioResult(scheduleUuid, 2, SmsManager.RESULT_ERROR_NO_SERVICE, now + 300L)
+
+            // Late stale error broadcast arrives for already-SENT part 0
+            val stateAfterLateError =
+                dispatcher.onSegmentRadioResult(
+                    scheduleUuid = scheduleUuid,
+                    partIndex = 0,
+                    resultCode = SmsManager.RESULT_ERROR_GENERIC_FAILURE,
+                    nowEpochMillis = now + 400L,
+                )
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION, stateAfterLateError)
+
+            val afterLateError = database.scheduledMessageLedgerDao().getMessageWithParts(scheduleUuid)!!
+            val part0 = afterLateError.orderedParts[0]
+            assertEquals(ScheduledMessagePartState.SENT.name, part0.state)
+            assertEquals(Activity.RESULT_OK, part0.radioResultCode)
+            assertEquals(null, part0.failureReason)
+
+            // Retry must transmit ONLY part 2, never re-sending already-SENT part 0
+            smsRadioTransport.clearRecordedCalls()
+            val retried = dispatcher.retryFailedParts(scheduleUuid, nowEpochMillis = now + 500L)
+            assertEquals(1, retried)
+            assertEquals(1, smsRadioTransport.singlePartCalls.size)
+        }
+
+    @Test
+    fun `radio callback racing with cancel exits cleanly without deadlock`() =
+        runTest {
+            val executor = Executors.newFixedThreadPool(4)
+            val multiThreadDispatcher = executor.asCoroutineDispatcher()
+            try {
+                val now = 1_765_800_000_000L
+                val dispatcher = createRadioDispatcher(ioDispatcher = multiThreadDispatcher)
+                val cancelUuid = "99999999-9999-4999-8999-999999999999"
+                dispatcher.scheduleMessage(
+                    scheduleUuid = cancelUuid,
+                    conversationId = 203L,
+                    recipientAddress = "+919820144121",
+                    recipientDisplayName = "Rohan",
+                    bodyText = "Cancel race message",
+                    scheduledForEpochMillis = now,
+                    nowEpochMillis = now - 30_000L,
+                )
+                assertTrue(dispatcher.dispatchDueMessage(cancelUuid, nowEpochMillis = now))
+                val cancelDeferred =
+                    async(multiThreadDispatcher) {
+                        dispatcher.cancelScheduledMessage(cancelUuid, nowEpochMillis = now + 50L)
+                    }
+                val callbackDeferred =
+                    async(multiThreadDispatcher) {
+                        dispatcher.onSegmentRadioResult(cancelUuid, 0, Activity.RESULT_OK, now + 60L)
+                    }
+                cancelDeferred.await()
+                callbackDeferred.await()
+                assertEquals(null, database.scheduledMessageLedgerDao().getMessageWithParts(cancelUuid))
+            } finally {
+                multiThreadDispatcher.close()
+                executor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `late error callback racing with retry serializes cleanly without duplicate send`() =
+        runTest {
+            val executor = Executors.newFixedThreadPool(4)
+            val multiThreadDispatcher = executor.asCoroutineDispatcher()
+            try {
+                val now = 1_765_800_000_000L
+                val dispatcher = createRadioDispatcher(ioDispatcher = multiThreadDispatcher)
+                val retryUuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+                dispatcher.scheduleMessage(
+                    scheduleUuid = retryUuid,
+                    conversationId = 204L,
+                    recipientAddress = "+919820144120",
+                    recipientDisplayName = "Maa",
+                    bodyText = buildThreePartHindiBody(),
+                    scheduledForEpochMillis = now,
+                    nowEpochMillis = now - 30_000L,
+                )
+                assertTrue(dispatcher.dispatchDueMessage(retryUuid, nowEpochMillis = now))
+                dispatcher.onSegmentRadioResult(retryUuid, 0, Activity.RESULT_OK, now + 100L)
+                dispatcher.onSegmentRadioResult(retryUuid, 1, Activity.RESULT_OK, now + 200L)
+                dispatcher.onSegmentRadioResult(retryUuid, 2, SmsManager.RESULT_ERROR_NO_SERVICE, now + 300L)
+                smsRadioTransport.clearRecordedCalls()
+
+                val retryCall =
+                    async(multiThreadDispatcher) {
+                        dispatcher.retryFailedParts(retryUuid, nowEpochMillis = now + 400L)
+                    }
+                val lateErrorCall =
+                    async(multiThreadDispatcher) {
+                        dispatcher.onSegmentRadioResult(
+                            scheduleUuid = retryUuid,
+                            partIndex = 0,
+                            resultCode = SmsManager.RESULT_ERROR_RADIO_OFF,
+                            nowEpochMillis = now + 400L,
+                        )
+                    }
+                assertEquals(1, retryCall.await())
+                lateErrorCall.await()
+                val afterRace = database.scheduledMessageLedgerDao().getMessageWithParts(retryUuid)!!
+                assertEquals(ScheduledMessagePartState.SENT.name, afterRace.orderedParts[0].state)
+                assertEquals(1, smsRadioTransport.singlePartCalls.size)
+            } finally {
+                multiThreadDispatcher.close()
+                executor.shutdownNow()
+            }
         }
 
     private fun createRadioDispatcher(
