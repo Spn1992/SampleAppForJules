@@ -248,6 +248,118 @@ class ExtractedOffersPipelineTest {
             assertEquals(null, afterReingest.savedAtEpochMillis)
         }
 
+    @Test
+    fun `getSavedOffersSnapshot excludes unsaved offers in SQL and preserves ordering`() =
+        runTest {
+            val smsIds = listOf("sms:s1", "sms:s2", "sms:s3", "sms:s4", "sms:s5", "sms:s6")
+            seedPromoSmsRows(smsIds)
+            val dao = database.extractedOfferDao()
+            dao.upsertAll(
+                listOf(
+                    sampleOffer("off-unsaved-soon", "sms:s1", "swiggy", anchorMillis + 1_000L, ExtractedOfferStatus.ACTIVE),
+                    sampleOffer("off-saved-null-old", "sms:s2", "zomato", null, ExtractedOfferStatus.ACTIVE)
+                        .copy(receivedAtEpochMillis = anchorMillis + 100L, isSaved = true, savedAtEpochMillis = anchorMillis + 1L),
+                    sampleOffer("off-saved-null-new", "sms:s3", "myntra", null, ExtractedOfferStatus.USED)
+                        .copy(receivedAtEpochMillis = anchorMillis + 500L, isSaved = true, savedAtEpochMillis = anchorMillis + 2L),
+                    sampleOffer("off-saved-exp-tie-old", "sms:s4", "flipkart", anchorMillis + 5_000L, ExtractedOfferStatus.ACTIVE)
+                        .copy(receivedAtEpochMillis = anchorMillis + 200L, isSaved = true, savedAtEpochMillis = anchorMillis + 3L),
+                    sampleOffer("off-saved-exp-tie-new", "sms:s5", "amazon", anchorMillis + 5_000L, ExtractedOfferStatus.ACTIVE)
+                        .copy(receivedAtEpochMillis = anchorMillis + 600L, isSaved = true, savedAtEpochMillis = anchorMillis + 4L),
+                    sampleOffer("off-saved-exp-soon", "sms:s6", "blinkit", anchorMillis + 2_000L, ExtractedOfferStatus.ACTIVE)
+                        .copy(receivedAtEpochMillis = anchorMillis + 50L, isSaved = true, savedAtEpochMillis = anchorMillis + 5L),
+                ),
+            )
+
+            val saved = dao.getSavedOffersSnapshot()
+            assertEquals(
+                listOf(
+                    "off-saved-exp-soon",
+                    "off-saved-exp-tie-new",
+                    "off-saved-exp-tie-old",
+                    "off-saved-null-new",
+                    "off-saved-null-old",
+                ),
+                saved.map { it.offerId },
+            )
+            assertTrue(saved.all { it.isSaved })
+
+            val queryPlan =
+                database.openHelper.readableDatabase
+                    .query(
+                        """
+                        EXPLAIN QUERY PLAN
+                        SELECT * FROM extracted_offers
+                        WHERE is_saved = 1
+                        ORDER BY
+                            CASE WHEN expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
+                            expiry_epoch_millis ASC,
+                            received_at_epoch_millis DESC
+                        """.trimIndent(),
+                    ).use { cursor ->
+                        buildList {
+                            while (cursor.moveToNext()) {
+                                add(cursor.getString(cursor.columnCount - 1))
+                            }
+                        }
+                    }
+            assertTrue(
+                "Expected query plan to use is_saved index, got: $queryPlan",
+                queryPlan.any { it.contains("index_extracted_offers_is_saved_saved_at_epoch_millis") },
+            )
+        }
+
+    @Test
+    fun `getSavedOffersSnapshot returns saved offers when more than 500 unsaved offers exist`() =
+        runTest {
+            val unsavedCount = 520
+            val unsavedSmsIds = (1..unsavedCount).map { "sms:unsaved-$it" }
+            val savedSmsIds = listOf("sms:saved-1", "sms:saved-2")
+            seedPromoSmsRows(unsavedSmsIds + savedSmsIds)
+
+            val unsavedOffers =
+                unsavedSmsIds.mapIndexed { idx, smsId ->
+                    sampleOffer(
+                        offerId = "off-unsaved-$idx",
+                        sourceSmsId = smsId,
+                        merchantNormalized = "swiggy",
+                        expiryEpochMillis = anchorMillis + idx + 1L,
+                        status = ExtractedOfferStatus.ACTIVE,
+                    )
+                }
+            val savedOffers =
+                listOf(
+                    sampleOffer("off-saved-late-exp", "sms:saved-1", "myntra", anchorMillis + 100_000L, ExtractedOfferStatus.ACTIVE)
+                        .copy(isSaved = true, savedAtEpochMillis = anchorMillis + 10L),
+                    sampleOffer("off-saved-no-exp", "sms:saved-2", "amazon", null, ExtractedOfferStatus.ACTIVE)
+                        .copy(isSaved = true, savedAtEpochMillis = anchorMillis + 20L),
+                )
+            val dao = database.extractedOfferDao()
+            dao.upsertAll(unsavedOffers + savedOffers)
+
+            // Unfiltered snapshot is capped at 500 and filled by earlier-expiring unsaved offers
+            assertTrue(dao.getAllOffersSnapshot().none { it.isSaved })
+
+            val savedSnapshot = dao.getSavedOffersSnapshot()
+            assertEquals(listOf("off-saved-late-exp", "off-saved-no-exp"), savedSnapshot.map { it.offerId })
+        }
+
+    private suspend fun seedPromoSmsRows(smsIds: List<String>) {
+        database.passbookDao().upsertSmsMessages(
+            smsIds.mapIndexed { idx, id ->
+                SmsMessageMetaEntity(
+                    smsId = id,
+                    senderAddress = "VM-OFFER-P",
+                    previewBody = "Promo $idx",
+                    timestampEpochMillis = anchorMillis + idx,
+                    simSlot = 0,
+                    category = "Promotions",
+                    createdAt = anchorMillis,
+                    updatedAt = anchorMillis,
+                )
+            },
+        )
+    }
+
     private fun sampleOffer(
         offerId: String,
         sourceSmsId: String,

@@ -14,9 +14,13 @@ import androidx.room.RoomDatabase
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
+import com.mysmsapp.privatesms.core.database.ExtractedOfferCategory
+import com.mysmsapp.privatesms.core.database.ExtractedOfferEntity
+import com.mysmsapp.privatesms.core.database.ExtractedOfferStatus
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -278,6 +282,139 @@ class WaveV6BackupPerfTest {
                 },
             )
         }
+
+    @Test
+    fun savedOfferBookmarks_filtersSavedInSqliteAndPreservesOutputBeyond500UnsavedOffers() =
+        runBlocking {
+            val now = 1_765_000_300_000L
+            seedSavedAndUnsavedOffers(now = now, unsavedCount = 510)
+
+            executedSqlQueries.clear()
+            val bookmarks =
+                StreamingDeviceBackupDataSource(
+                    context = application,
+                    database = database,
+                    providerGateway = null,
+                    attachmentCrypto = null,
+                    createdAtEpochMs = now,
+                ).use { dataSource ->
+                    dataSource.savedOfferBookmarks().toList()
+                }
+
+            assertEquals(listOf("offer-saved-exp", "offer-saved-no-exp"), bookmarks.map { it.offerId })
+            val first = bookmarks.first()
+            assertEquals("sms:saved-1", first.sourceSmsId)
+            assertEquals("VM-MYNTRA-P", first.senderAddress)
+            assertEquals("myntra", first.merchantNormalized)
+            assertEquals("Myntra", first.merchantDisplayName)
+            assertEquals("MYNTRA20", first.couponCode)
+            assertEquals("20% off", first.discountSummary)
+            assertEquals(now + 100_000L, first.expiryEpochMillis)
+            assertEquals(ExtractedOfferCategory.SHOPPING, first.category)
+            assertTrue(first.isSaved)
+            assertEquals(now + 10L, first.savedAtEpochMillis)
+
+            val offerSelects =
+                executedSqlQueries.filter {
+                    it.contains("extracted_offers", ignoreCase = true) && it.trimStart().startsWith("SELECT", ignoreCase = true)
+                }
+            assertTrue(
+                "Expected SQLite WHERE is_saved = 1 query on extracted_offers, got: $offerSelects",
+                offerSelects.any { it.contains("WHERE is_saved = 1", ignoreCase = true) },
+            )
+            assertFalse(
+                "Must not execute capped LIMIT 500 snapshot query on extracted_offers: $offerSelects",
+                offerSelects.any { it.contains("LIMIT 500", ignoreCase = true) },
+            )
+        }
+
+    private suspend fun seedSavedAndUnsavedOffers(
+        now: Long,
+        unsavedCount: Int,
+    ) {
+        val unsavedSmsIds = (1..unsavedCount).map { "sms:unsaved-$it" }
+        val savedSmsIds = listOf("sms:saved-1", "sms:saved-2")
+        database.passbookDao().upsertSmsMessages(
+            (unsavedSmsIds + savedSmsIds).mapIndexed { idx, smsId ->
+                SmsMessageMetaEntity(
+                    smsId = smsId,
+                    senderAddress = "VM-PROMO-P",
+                    previewBody = "Promo $idx",
+                    timestampEpochMillis = now + idx,
+                    simSlot = 0,
+                    category = "Promotions",
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            },
+        )
+        val unsaved =
+            unsavedSmsIds.mapIndexed { idx, smsId ->
+                sampleOffer(
+                    offerId = "offer-unsaved-$idx",
+                    sourceSmsId = smsId,
+                    expiryEpochMillis = now + idx + 1L,
+                    now = now,
+                    receivedAtEpochMillis = now + idx,
+                )
+            }
+        val saved =
+            listOf(
+                sampleOffer("offer-saved-exp", "sms:saved-1", now + 100_000L, now, now + 1_000L).copy(
+                    senderAddress = "VM-MYNTRA-P",
+                    merchantNormalized = "myntra",
+                    merchantDisplayName = "Myntra",
+                    couponCode = "MYNTRA20",
+                    discountSummary = "20% off",
+                    confidence = 0.95f,
+                    sourceBodyPreview = "Use MYNTRA20",
+                    category = ExtractedOfferCategory.SHOPPING,
+                    isSaved = true,
+                    savedAtEpochMillis = now + 10L,
+                ),
+                sampleOffer("offer-saved-no-exp", "sms:saved-2", null, now, now + 2_000L).copy(
+                    senderAddress = "VM-AMAZON-P",
+                    merchantNormalized = "amazon",
+                    merchantDisplayName = "Amazon",
+                    couponCode = "AMZ50",
+                    discountSummary = "Rs 50 off",
+                    confidence = 0.92f,
+                    status = ExtractedOfferStatus.USED,
+                    sourceBodyPreview = "Use AMZ50",
+                    category = ExtractedOfferCategory.SHOPPING,
+                    isSaved = true,
+                    savedAtEpochMillis = now + 20L,
+                ),
+            )
+        database.extractedOfferDao().upsertAll(unsaved + saved)
+    }
+
+    private fun sampleOffer(
+        offerId: String,
+        sourceSmsId: String,
+        expiryEpochMillis: Long?,
+        now: Long,
+        receivedAtEpochMillis: Long,
+    ): ExtractedOfferEntity =
+        ExtractedOfferEntity(
+            offerId = offerId,
+            sourceSmsId = sourceSmsId,
+            senderAddress = "VM-SWIGGY-P",
+            merchantNormalized = "swiggy",
+            merchantDisplayName = "Swiggy",
+            couponCode = "SWIGGY10",
+            discountSummary = "10% off",
+            expiryEpochMillis = expiryEpochMillis,
+            confidence = 0.9f,
+            status = ExtractedOfferStatus.ACTIVE,
+            sourceBodyPreview = "Promo",
+            receivedAtEpochMillis = receivedAtEpochMillis,
+            createdAtEpochMillis = now,
+            updatedAtEpochMillis = now,
+            category = ExtractedOfferCategory.FOOD,
+            isSaved = false,
+            savedAtEpochMillis = null,
+        )
 
     private suspend fun seedScheduledMessages(now: Long) {
         database.scheduledMessageLedgerDao().insertScheduledMessageWithParts(
