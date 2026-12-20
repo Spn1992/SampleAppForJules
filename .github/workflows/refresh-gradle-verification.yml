@@ -18,7 +18,7 @@ concurrency:
 jobs:
   refresh-verification-metadata:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     permissions:
       contents: write
       pull-requests: read

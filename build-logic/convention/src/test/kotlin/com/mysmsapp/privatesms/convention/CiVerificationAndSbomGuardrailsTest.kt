@@ -79,8 +79,8 @@ class CiVerificationAndSbomGuardrailsTest {
         val timeoutMatch = Regex("""(?m)^\s*timeout-minutes:\s*(\d+)\s*$""").find(workflow)
         val timeoutMinutes = timeoutMatch?.groupValues?.get(1)?.toInt() ?: 0
         assertTrue(
-            timeoutMinutes > 45,
-            "refresh-gradle-verification.yml timeout-minutes must exceed 45 for full --refresh-dependencies stages (got $timeoutMinutes)",
+            timeoutMinutes in 46..90,
+            "refresh-gradle-verification.yml timeout-minutes must be in 46..90 for full --refresh-dependencies stages (got $timeoutMinutes)",
         )
         listOf("build", "release-build", "test", "roborazzi", "static").forEach { stage ->
             assertTrue(
