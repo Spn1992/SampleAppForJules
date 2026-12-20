@@ -244,4 +244,44 @@
     <string name="passbook_merchant_rule_apply_all">Apply to all transactions from %1$s</string>
     <string name="passbook_merchant_rule_active_badge">Merchant rule: %1$s</string>
     <string name="passbook_merchant_rule_clear">Clear merchant rule</string>
+
+    <!-- Multi-period reporting scope & amount range filter -->
+    <string name="passbook_period_scope_month">Month</string>
+    <string name="passbook_period_scope_quarter">Quarter</string>
+    <string name="passbook_period_scope_year">Year</string>
+    <string name="passbook_period_scope_custom">Custom</string>
+    <string name="passbook_period_quarter_label">Q%1$d %2$d</string>
+    <string name="passbook_period_year_label">%1$d</string>
+    <string name="passbook_prev_quarter_cd">Previous quarter</string>
+    <string name="passbook_next_quarter_cd">Next quarter</string>
+    <string name="passbook_prev_year_cd">Previous year</string>
+    <string name="passbook_next_year_cd">Next year</string>
+    <string name="passbook_custom_range_edit_cd">Edit custom date range</string>
+    <string name="passbook_custom_range_picker_title">Select custom date range</string>
+    <string name="passbook_custom_range_apply">Apply</string>
+    <string name="passbook_amount_filter_chip">Amount</string>
+    <string name="passbook_amount_filter_chip_range">%1$s – %2$s</string>
+    <string name="passbook_amount_filter_chip_min">≥ %1$s</string>
+    <string name="passbook_amount_filter_chip_max">≤ %1$s</string>
+    <string name="passbook_amount_filter_chip_cd">Filter transactions by amount range</string>
+    <string name="passbook_amount_filter_dialog_title">Filter by amount</string>
+    <string name="passbook_amount_filter_min_label">Minimum amount (₹)</string>
+    <string name="passbook_amount_filter_max_label">Maximum amount (₹)</string>
+    <string name="passbook_amount_filter_min_placeholder">e.g. 500</string>
+    <string name="passbook_amount_filter_max_placeholder">e.g. 5000</string>
+    <string name="passbook_amount_filter_error_invalid">Enter a valid amount in rupees.</string>
+    <string name="passbook_amount_filter_error_order">Minimum amount cannot exceed maximum amount.</string>
+    <string name="passbook_amount_filter_apply">Apply</string>
+    <string name="passbook_amount_filter_clear">Clear</string>
+
+    <!-- Destructive action & unsaved edit confirmation guards -->
+    <string name="passbook_detail_unsaved_keep_editing">Keep editing</string>
+    <string name="passbook_discard_changes_title">Discard unsaved changes?</string>
+    <string name="passbook_discard_changes_body">Your unsaved edits will be lost if you leave now.</string>
+    <string name="passbook_discard_changes_keep_editing">Keep editing</string>
+    <string name="passbook_discard_changes_confirm">Discard</string>
+    <string name="passbook_budget_clear_confirm_title">Clear budget?</string>
+    <string name="passbook_budget_clear_confirm_impact_recurring">This removes the recurring monthly budget target for %1$s.</string>
+    <string name="passbook_budget_clear_confirm_impact_month">This removes the %2$s budget override for %1$s.</string>
+    <string name="passbook_budget_clear_confirm_action">Clear budget</string>
 </resources>

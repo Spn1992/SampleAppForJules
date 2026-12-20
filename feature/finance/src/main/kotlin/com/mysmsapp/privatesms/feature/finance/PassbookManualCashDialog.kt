@@ -75,6 +75,7 @@ object PassbookManualCashTestTags {
     const val NOTE_INPUT = "passbook_cash_note_input"
     const val TAGS_INPUT = "passbook_cash_tags_input"
     const val SAVE_BUTTON = "passbook_cash_save_button"
+    const val CANCEL_BUTTON = "passbook_cash_cancel_button"
     const val DELETE_BUTTON = "passbook_cash_delete_button"
     const val DELETE_CONFIRM_DIALOG = "passbook_cash_delete_confirm_dialog"
     const val DELETE_CONFIRM_BUTTON = "passbook_cash_delete_confirm_button"
@@ -136,17 +137,20 @@ internal fun PassbookManualCashEditorSheet(
     var hasUserEditedAmount by remember(stateKey, hideBalances) { mutableStateOf(false) }
     val isAmountMasked = isEditing && hideBalances && !isAmountRevealed
 
-    var amountText by remember(stateKey, hideBalances) {
-        mutableStateOf(
+    val initialAmountText =
+        remember(stateKey, hideBalances) {
             if (isEditing && hideBalances) {
                 ""
             } else {
                 existingExpense?.let { PassbookBudgetCalculator.formatPaiseForInput(it.amountPaise) }.orEmpty()
-            },
-        )
+            }
+        }
+    var amountText by remember(stateKey, hideBalances) {
+        mutableStateOf(initialAmountText)
     }
+    val initialMerchantText = existingExpense?.merchantName.orEmpty()
     var merchantText by remember(stateKey) {
-        mutableStateOf(existingExpense?.merchantName.orEmpty())
+        mutableStateOf(initialMerchantText)
     }
     var selectedCategoryKey by remember(stateKey, initialCategoryKey) {
         mutableStateOf(initialCategoryKey)
@@ -156,17 +160,50 @@ internal fun PassbookManualCashEditorSheet(
     }
     var showDatePicker by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+    val initialNoteText = existingExpense?.note.orEmpty()
     var noteText by remember(stateKey) {
-        mutableStateOf(existingExpense?.note.orEmpty())
+        mutableStateOf(initialNoteText)
     }
+    val initialTags = remember(stateKey) { existingExpense?.tags.orEmpty() }
     var tagsText by remember(stateKey) {
         mutableStateOf(existingExpense?.let { formatTransactionTags(it.tags) }.orEmpty())
     }
     var showAmountError by remember(stateKey, hideBalances) { mutableStateOf(false) }
     var showMerchantError by remember(stateKey) { mutableStateOf(false) }
 
+    val amountDirty =
+        if (isEditing && hideBalances) {
+            hasUserEditedAmount &&
+                amountText.trim() !=
+                (
+                    if (isAmountRevealed) {
+                        PassbookBudgetCalculator.formatPaiseForInput(existingExpense!!.amountPaise)
+                    } else {
+                        ""
+                    }
+                )
+        } else {
+            amountText.trim() != initialAmountText.trim()
+        }
+    val hasUnsavedChanges =
+        amountDirty ||
+            merchantText.trim() != initialMerchantText.trim() ||
+            selectedCategoryKey != initialCategoryKey ||
+            selectedEpochMillis != initialEpochMillis ||
+            noteText.trim() != initialNoteText.trim() ||
+            parseTransactionTags(tagsText) != initialTags
+
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         testTag = PassbookManualCashTestTags.DIALOG_SHEET,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
@@ -403,8 +440,11 @@ internal fun PassbookManualCashEditorSheet(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = requestDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookManualCashTestTags.CANCEL_BUTTON),
                 ) {
                     Text(stringResource(R.string.passbook_cancel))
                 }
@@ -483,6 +523,16 @@ internal fun PassbookManualCashEditorSheet(
             onConfirmDelete = {
                 showDeleteConfirm = false
                 onDelete(existingExpense.id)
+                onDismiss()
+            },
+        )
+    }
+
+    if (showDiscardConfirm) {
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { showDiscardConfirm = false },
+            onDiscard = {
+                showDiscardConfirm = false
                 onDismiss()
             },
         )

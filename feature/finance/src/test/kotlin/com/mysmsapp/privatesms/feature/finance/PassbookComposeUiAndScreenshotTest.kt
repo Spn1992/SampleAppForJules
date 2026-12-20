@@ -510,6 +510,7 @@ class PassbookComposeUiAndScreenshotTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun `renders all 6 accounts across banks, RuPay cards, and wallets and filters settled activity on tap`() {
         val authSession =
             FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
@@ -567,8 +568,10 @@ class PassbookComposeUiAndScreenshotTest {
                 .first()
                 .sourceSmsId,
         )
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("clear_account_filter_chip"))
         composeRule.onNodeWithTag("clear_account_filter_chip").assertIsDisplayed()
 
+        composeRule.onNodeWithTag("passbook_lazy_list").performScrollToNode(hasTestTag("accounts_carousel"))
         composeRule.onNodeWithTag("account_card_${hdfc.accountId}").performClick()
         composeRule.waitForIdle()
         assertEquals(null, viewModel.uiState.value.selectedAccountId)

@@ -56,6 +56,7 @@ import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
@@ -71,7 +72,11 @@ object PassbookBudgetTestTags {
     const val BUDGET_AMOUNT_ERROR = "passbook_budget_amount_error"
     const val BUDGET_MONTH_ONLY_CHECKBOX = "passbook_budget_month_only_checkbox"
     const val BUDGET_SAVE_BUTTON = "passbook_budget_save_button"
+    const val BUDGET_CANCEL_BUTTON = "passbook_budget_cancel_button"
     const val BUDGET_CLEAR_BUTTON = "passbook_budget_clear_button"
+    const val BUDGET_CLEAR_CONFIRM_DIALOG = "passbook_budget_clear_confirm_dialog"
+    const val BUDGET_CLEAR_CONFIRM_BUTTON = "passbook_budget_clear_confirm_button"
+    const val BUDGET_CLEAR_DISMISS_BUTTON = "passbook_budget_clear_dismiss_button"
 
     fun alertBanner(scopeKey: String): String = "passbook_budget_alert_$scopeKey"
 
@@ -470,23 +475,47 @@ internal fun PassbookBudgetEditorDialog(
                 it.scopeKey == selectedScopeKey && it.yearMonth == PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
             }
         }
+    val initialMonthOnly = existingMonthOverride != null
     var monthOnly by remember(selectedScopeKey, existingMonthOverride) {
-        mutableStateOf(existingMonthOverride != null)
+        mutableStateOf(initialMonthOnly)
     }
     val currentConfig = if (monthOnly) existingMonthOverride else existingRecurring
-    var amountText by remember(selectedScopeKey, monthOnly, currentConfig) {
-        mutableStateOf(
+    val initialAmountText =
+        remember(selectedScopeKey, monthOnly, currentConfig, hideBalances) {
             if (hideBalances) {
                 ""
             } else {
                 currentConfig?.let { PassbookBudgetCalculator.formatPaiseForInput(it.limitPaise) }.orEmpty()
-            },
-        )
+            }
+        }
+    var amountText by remember(selectedScopeKey, monthOnly, currentConfig, hideBalances) {
+        mutableStateOf(initialAmountText)
     }
     var showAmountError by remember(selectedScopeKey, monthOnly) { mutableStateOf(false) }
+    var showClearConfirm by remember { mutableStateOf(false) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
+
+    val hasUnsavedChanges =
+        selectedCategoryKey != initialCategoryKey ||
+            monthOnly != initialMonthOnly ||
+            amountText.trim() != initialAmountText.trim()
+
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    val selectedScopeLabel =
+        selectedCategoryKey?.let { key ->
+            key.builtInOrNull?.let { stringResource(it.labelResId) }
+                ?: customCategories.firstOrNull { it.key == key }?.label
+        } ?: stringResource(R.string.passbook_budget_dialog_scope_overall)
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -602,14 +631,7 @@ internal fun PassbookBudgetEditorDialog(
 
             if (currentConfig != null) {
                 PrivateSmsOutlinedButton(
-                    onClick = {
-                        if (onClearByKey != null) {
-                            onClearByKey(selectedCategoryKey, monthOnly)
-                        } else {
-                            onClear(selectedCategoryKey?.builtInOrNull, monthOnly)
-                        }
-                        onDismiss()
-                    },
+                    onClick = { showClearConfirm = true },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -626,8 +648,11 @@ internal fun PassbookBudgetEditorDialog(
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = requestDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookBudgetTestTags.BUDGET_CANCEL_BUTTON),
                 ) {
                     Text(stringResource(R.string.passbook_cancel))
                 }
@@ -654,6 +679,44 @@ internal fun PassbookBudgetEditorDialog(
                 }
             }
         }
+    }
+
+    if (showClearConfirm) {
+        val clearImpactSummary =
+            if (monthOnly && monthLabel.isNotBlank()) {
+                stringResource(R.string.passbook_budget_clear_confirm_impact_month, selectedScopeLabel, monthLabel)
+            } else {
+                stringResource(R.string.passbook_budget_clear_confirm_impact_recurring, selectedScopeLabel)
+            }
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_budget_clear_confirm_title),
+            impactSummary = clearImpactSummary,
+            confirmLabel = stringResource(R.string.passbook_budget_clear_confirm_action),
+            cancelLabel = stringResource(R.string.passbook_cancel),
+            onConfirm = {
+                showClearConfirm = false
+                if (onClearByKey != null) {
+                    onClearByKey(selectedCategoryKey, monthOnly)
+                } else {
+                    onClear(selectedCategoryKey?.builtInOrNull, monthOnly)
+                }
+                onDismiss()
+            },
+            onDismiss = { showClearConfirm = false },
+            dialogTestTag = PassbookBudgetTestTags.BUDGET_CLEAR_CONFIRM_DIALOG,
+            confirmTestTag = PassbookBudgetTestTags.BUDGET_CLEAR_CONFIRM_BUTTON,
+            dismissTestTag = PassbookBudgetTestTags.BUDGET_CLEAR_DISMISS_BUTTON,
+        )
+    }
+
+    if (showDiscardConfirm) {
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { showDiscardConfirm = false },
+            onDiscard = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+        )
     }
 }
 

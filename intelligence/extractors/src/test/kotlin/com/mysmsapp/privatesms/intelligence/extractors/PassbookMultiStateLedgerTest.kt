@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import org.json.JSONArray
 import org.json.JSONObject
@@ -205,6 +206,115 @@ class PassbookMultiStateLedgerTest {
         val editedRow = updated.allTransactions.first { it.id == walletLoadTxn.id }
         assertEquals("Paytm Merchant Gift", editedRow.merchantDisplayName)
         assertTrue(editedRow.userOverridden)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `merchant rename on POSTED_EXPENSE credit row preserves CREDIT direction and does not inflate net spend`() {
+        val refTime = SamplePassbookCorpus.istEpochMillis(2026, 11, 20, 12, 0)
+        val debitSms =
+            PassbookSmsRecord(
+                smsId = "CREDIT-REG-DEBIT",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "INR 1,500.00 debited from HDFC Bank A/c XX1234 to Swiggy via UPI. " +
+                        "UPI Ref 631099887766. Avl Bal: INR 48,500.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 10, 0),
+            )
+        val creditSms =
+            PassbookSmsRecord(
+                smsId = "CREDIT-REG-SALARY",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "INR 50,000.00 credited to HDFC Bank A/c XX1234 from ACME CORP PAYROLL. " +
+                        "Avl Bal: INR 98,500.00.",
+                timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 12, 9, 0),
+            )
+        val messages = listOf(debitSms, creditSms)
+        val initial = engine.processCorpus(messages = messages, referenceTimeEpochMillis = refTime)
+        val creditTxn = initial.allTransactions.first { it.sourceSmsId == "CREDIT-REG-SALARY" }
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, creditTxn.state)
+        assertEquals(TransactionDirection.CREDIT, creditTxn.direction)
+        assertEquals(150_000L, initial.netSpendPaise)
+
+        // Rename merchant while keeping POSTED_EXPENSE state
+        val renameOverrides =
+            mapOf(
+                creditTxn.id to
+                    UserTransactionOverride(
+                        transactionId = creditTxn.id,
+                        overriddenState = FinancialTransactionState.POSTED_EXPENSE,
+                        overriddenMerchantName = "Acme Monthly Salary",
+                        updatedAtEpochMillis = refTime,
+                    ),
+            )
+        val renamed =
+            engine.processCorpus(
+                messages = messages,
+                userOverrides = renameOverrides,
+                referenceTimeEpochMillis = refTime,
+            )
+        val renamedCredit = renamed.allTransactions.first { it.id == creditTxn.id }
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, renamedCredit.state)
+        assertEquals(TransactionDirection.CREDIT, renamedCredit.direction)
+        assertEquals("Acme Monthly Salary", renamedCredit.merchantDisplayName)
+        assertFalse(renamedCredit.countsTowardMonthlySpend)
+        assertEquals(150_000L, renamed.netSpendPaise)
+        assertEquals(1, renamed.settledExpenseCount)
+
+        // Round-trip CREDIT row through INTERNAL_TRANSFER and back to POSTED_EXPENSE
+        val transferOverride =
+            mapOf(
+                creditTxn.id to
+                    UserTransactionOverride(
+                        transactionId = creditTxn.id,
+                        overriddenState = FinancialTransactionState.INTERNAL_TRANSFER,
+                        overriddenMerchantName = "Acme Monthly Salary",
+                        updatedAtEpochMillis = refTime,
+                    ),
+            )
+        val asTransfer = engine.processCorpus(messages, userOverrides = transferOverride, referenceTimeEpochMillis = refTime)
+        val transferCredit = asTransfer.allTransactions.first { it.id == creditTxn.id }
+        assertEquals(TransactionDirection.CREDIT, transferCredit.direction)
+        val backToPosted =
+            engine.buildSummaryFromPersistedRows(
+                transactions = asTransfer.allTransactions,
+                accounts = asTransfer.accounts,
+                reminders = asTransfer.syncedReminders,
+                userOverrides = renameOverrides,
+                referenceTimeEpochMillis = refTime,
+            )
+        val restoredCredit = backToPosted.allTransactions.first { it.id == creditTxn.id }
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, restoredCredit.state)
+        assertEquals(TransactionDirection.CREDIT, restoredCredit.direction)
+        assertEquals(150_000L, backToPosted.netSpendPaise)
+
+        // Explicit reclassification to CREDIT_CARD_UPI_SPEND maps to DEBIT, and mandate states map to NOTICE
+        val cardOverride =
+            mapOf(
+                creditTxn.id to
+                    UserTransactionOverride(
+                        transactionId = creditTxn.id,
+                        overriddenState = FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
+                        overriddenMerchantName = null,
+                        updatedAtEpochMillis = refTime,
+                    ),
+            )
+        val asCard = engine.processCorpus(messages, userOverrides = cardOverride, referenceTimeEpochMillis = refTime)
+        assertEquals(TransactionDirection.DEBIT, asCard.allTransactions.first { it.id == creditTxn.id }.direction)
+
+        val mandateOverride =
+            mapOf(
+                creditTxn.id to
+                    UserTransactionOverride(
+                        transactionId = creditTxn.id,
+                        overriddenState = FinancialTransactionState.UPCOMING_MANDATE,
+                        overriddenMerchantName = null,
+                        updatedAtEpochMillis = refTime,
+                    ),
+            )
+        val asMandate = engine.processCorpus(messages, userOverrides = mandateOverride, referenceTimeEpochMillis = refTime)
+        assertEquals(TransactionDirection.NOTICE, asMandate.allTransactions.first { it.id == creditTxn.id }.direction)
     }
 
     @Test

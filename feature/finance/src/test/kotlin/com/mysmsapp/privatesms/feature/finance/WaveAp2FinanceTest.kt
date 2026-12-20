@@ -319,6 +319,9 @@ class WaveAp2FinanceTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_CLEAR_BUTTON).performScrollTo().performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_CLEAR_CONFIRM_DIALOG).assertIsDisplayed()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_CLEAR_CONFIRM_BUTTON).performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(PassbookBudgetTestTags.OVERALL_BUDGET_PROGRESS).assertDoesNotExist()
 
         // Set a Food & Dining category budget (₹500 vs ₹450 spend = 90% WARNING_80)

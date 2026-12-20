@@ -40,6 +40,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.LocalOffer
@@ -52,6 +53,8 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChipDefaults
@@ -63,6 +66,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +95,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
@@ -117,6 +122,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlin.math.roundToInt
 
 @Suppress("LongMethod", "CyclomaticComplexMethod")
@@ -163,6 +171,10 @@ fun PassbookScreen(
     onSaveBudgetForKey: ((PassbookCategoryKey?, Long, Boolean) -> Unit)? = null,
     onClearBudgetForKey: ((PassbookCategoryKey?, Boolean) -> Unit)? = null,
     onSaveManualCashWithCategoryKey: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
+    onSelectPeriodScope: ((PassbookPeriodScope) -> Unit)? = null,
+    onPreviousPeriodClick: (() -> Unit)? = null,
+    onNextPeriodClick: (() -> Unit)? = null,
+    onSetAmountRangeFilter: ((Long?, Long?) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -289,6 +301,123 @@ fun PassbookScreen(
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
     var localCustomCategoryFilter by remember { mutableStateOf<PassbookCategoryKey?>(null) }
+    var localPeriodScope by remember { mutableStateOf<PassbookPeriodScope?>(null) }
+    var localMinAmountPaise by remember { mutableStateOf<Long?>(null) }
+    var localMaxAmountPaise by remember { mutableStateOf<Long?>(null) }
+    var hasLocalAmountFilter by remember { mutableStateOf(false) }
+    var showCustomRangeDialog by remember { mutableStateOf(false) }
+    var showAmountFilterDialog by remember { mutableStateOf(false) }
+    val effectivePeriodScope =
+        if (onSelectPeriodScope != null) state.periodScope else (localPeriodScope ?: state.periodScope)
+    val effectiveMinAmountPaise =
+        when {
+            onSetAmountRangeFilter != null -> state.minAmountPaise
+            hasLocalAmountFilter -> localMinAmountPaise
+            else -> state.minAmountPaise
+        }
+    val effectiveMaxAmountPaise =
+        when {
+            onSetAmountRangeFilter != null -> state.maxAmountPaise
+            hasLocalAmountFilter -> localMaxAmountPaise
+            else -> state.maxAmountPaise
+        }
+    val effectiveState =
+        remember(state, effectivePeriodScope, effectiveMinAmountPaise, effectiveMaxAmountPaise) {
+            if (
+                effectivePeriodScope == state.periodScope &&
+                effectiveMinAmountPaise == state.minAmountPaise &&
+                effectiveMaxAmountPaise == state.maxAmountPaise
+            ) {
+                state
+            } else {
+                state.copy(
+                    periodScope = effectivePeriodScope,
+                    minAmountPaise = effectiveMinAmountPaise,
+                    maxAmountPaise = effectiveMaxAmountPaise,
+                )
+            }
+        }
+    val effectiveOnSelectPeriodScope: (PassbookPeriodScope) -> Unit = { scope ->
+        if (onSelectPeriodScope != null) {
+            onSelectPeriodScope(scope)
+        } else {
+            localPeriodScope = scope
+        }
+    }
+    val effectiveOnSelectPeriodScopeKind: (PassbookPeriodScopeKind) -> Unit = { kind ->
+        val anchorYm =
+            effectiveState.selectedYearMonth
+                ?: effectiveState.availableYearMonths.lastOrNull()
+                ?: SmsDateFormatter.yearMonthOf(effectiveState.referenceTimeMillis)
+        when (kind) {
+            PassbookPeriodScopeKind.MONTH -> effectiveOnSelectPeriodScope(PassbookPeriodScope.Month)
+            PassbookPeriodScopeKind.QUARTER ->
+                effectiveOnSelectPeriodScope(
+                    PassbookPeriodScope.Quarter(
+                        year = anchorYm.year,
+                        quarter = PassbookDateFormatters.quarterOf(anchorYm),
+                    ),
+                )
+            PassbookPeriodScopeKind.YEAR ->
+                effectiveOnSelectPeriodScope(PassbookPeriodScope.Year(year = anchorYm.year))
+            PassbookPeriodScopeKind.CUSTOM -> showCustomRangeDialog = true
+        }
+    }
+    val effectiveOnPreviousPeriodClick: () -> Unit = {
+        if (onPreviousPeriodClick != null) {
+            onPreviousPeriodClick()
+        } else {
+            when (val scope = effectiveState.periodScope) {
+                PassbookPeriodScope.Month -> onPreviousMonthClick()
+                is PassbookPeriodScope.Quarter -> {
+                    val idx = effectiveState.availableQuarters.indexOf(scope.year to scope.quarter)
+                    if (idx > 0) {
+                        val (year, quarter) = effectiveState.availableQuarters[idx - 1]
+                        effectiveOnSelectPeriodScope(PassbookPeriodScope.Quarter(year, quarter))
+                    }
+                }
+                is PassbookPeriodScope.Year -> {
+                    val idx = effectiveState.availableYears.indexOf(scope.year)
+                    if (idx > 0) {
+                        effectiveOnSelectPeriodScope(PassbookPeriodScope.Year(effectiveState.availableYears[idx - 1]))
+                    }
+                }
+                is PassbookPeriodScope.CustomRange -> Unit
+            }
+        }
+    }
+    val effectiveOnNextPeriodClick: () -> Unit = {
+        if (onNextPeriodClick != null) {
+            onNextPeriodClick()
+        } else {
+            when (val scope = effectiveState.periodScope) {
+                PassbookPeriodScope.Month -> onNextMonthClick()
+                is PassbookPeriodScope.Quarter -> {
+                    val idx = effectiveState.availableQuarters.indexOf(scope.year to scope.quarter)
+                    if (idx in 0 until effectiveState.availableQuarters.lastIndex) {
+                        val (year, quarter) = effectiveState.availableQuarters[idx + 1]
+                        effectiveOnSelectPeriodScope(PassbookPeriodScope.Quarter(year, quarter))
+                    }
+                }
+                is PassbookPeriodScope.Year -> {
+                    val idx = effectiveState.availableYears.indexOf(scope.year)
+                    if (idx in 0 until effectiveState.availableYears.lastIndex) {
+                        effectiveOnSelectPeriodScope(PassbookPeriodScope.Year(effectiveState.availableYears[idx + 1]))
+                    }
+                }
+                is PassbookPeriodScope.CustomRange -> Unit
+            }
+        }
+    }
+    val effectiveOnSetAmountRangeFilter: (Long?, Long?) -> Unit = { minPaise, maxPaise ->
+        if (onSetAmountRangeFilter != null) {
+            onSetAmountRangeFilter(minPaise, maxPaise)
+        } else {
+            hasLocalAmountFilter = true
+            localMinAmountPaise = minPaise
+            localMaxAmountPaise = maxPaise
+        }
+    }
     val effectiveSelectedCategoryKey =
         state.effectiveSelectedCategoryKey
             ?: localCustomCategoryFilter?.takeIf { key ->
@@ -305,24 +434,27 @@ fun PassbookScreen(
             localCustomCategoryFilter = if (localCustomCategoryFilter == key) null else key
         }
     }
-    val summary = state.summary
-    val hideBalances = state.hideBalances
-    val selectedAccount = remember(summary, state.selectedAccountId) { state.selectedAccount }
+    val summary = effectiveState.summary
+    val hideBalances = effectiveState.hideBalances
+    val selectedAccount = remember(summary, effectiveState.selectedAccountId) { effectiveState.selectedAccount }
     val baseFilteredSettledActivity =
         remember(
             summary,
-            state.selectedAccountId,
-            state.searchQuery,
-            state.directionFilter,
-            state.selectedCategory,
-            state.selectedCategoryKey,
-            state.categoryOverrides,
-            state.categoryKeyOverrides,
-            state.merchantCategoryRules,
-            state.customCategories,
-            state.manualCashExpenses,
-            state.transactionAnnotations,
-        ) { state.filteredSettledActivity }
+            effectiveState.periodScope,
+            effectiveState.minAmountPaise,
+            effectiveState.maxAmountPaise,
+            effectiveState.selectedAccountId,
+            effectiveState.searchQuery,
+            effectiveState.directionFilter,
+            effectiveState.selectedCategory,
+            effectiveState.selectedCategoryKey,
+            effectiveState.categoryOverrides,
+            effectiveState.categoryKeyOverrides,
+            effectiveState.merchantCategoryRules,
+            effectiveState.customCategories,
+            effectiveState.manualCashExpenses,
+            effectiveState.transactionAnnotations,
+        ) { effectiveState.filteredSettledActivity }
     val filteredSettledActivity =
         remember(
             baseFilteredSettledActivity,
@@ -421,18 +553,21 @@ fun PassbookScreen(
     val filteredMandateCaps =
         remember(
             summary,
-            state.selectedAccountId,
-            state.searchQuery,
-            state.directionFilter,
-            state.selectedCategory,
-            state.selectedCategoryKey,
-            state.categoryOverrides,
-            state.categoryKeyOverrides,
-            state.merchantCategoryRules,
-            state.customCategories,
-            state.manualCashExpenses,
-            state.transactionAnnotations,
-        ) { state.filteredMandateCaps }
+            effectiveState.periodScope,
+            effectiveState.minAmountPaise,
+            effectiveState.maxAmountPaise,
+            effectiveState.selectedAccountId,
+            effectiveState.searchQuery,
+            effectiveState.directionFilter,
+            effectiveState.selectedCategory,
+            effectiveState.selectedCategoryKey,
+            effectiveState.categoryOverrides,
+            effectiveState.categoryKeyOverrides,
+            effectiveState.merchantCategoryRules,
+            effectiveState.customCategories,
+            effectiveState.manualCashExpenses,
+            effectiveState.transactionAnnotations,
+        ) { effectiveState.filteredMandateCaps }
     val combinedSettledActivity =
         remember(filteredSettledActivity, filteredMandateCaps) {
             if (filteredMandateCaps.isEmpty()) {
@@ -668,8 +803,8 @@ fun PassbookScreen(
                     }
                 }
 
-                val budgetSummary = state.budgetSummary
-                if (budgetSummary.activeAlerts.isNotEmpty()) {
+                val budgetSummary = effectiveState.budgetSummary
+                if (effectiveState.isMonthlyBudgetScope && budgetSummary.activeAlerts.isNotEmpty()) {
                     budgetSummary.activeAlerts.forEach { alert ->
                         item(key = "budget_alert_${alert.scopeKey}_${alert.yearMonth}") {
                             PassbookBudgetAlertBannerItem(
@@ -691,15 +826,19 @@ fun PassbookScreen(
                     Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                         NetSpendHeroCard(
                             monthLabel = summary.monthLabel,
-                            netSpendPaise = summary.netSpendPaise,
-                            excludedTransfersPaise = summary.excludedInternalTransferPaise,
-                            excludedMandateCapsPaise = summary.excludedMandateCapPaise,
-                            buckets = summary.spendChartBuckets,
+                            periodScope = effectiveState.periodScope,
+                            netSpendPaise = effectiveState.activePeriodNetSpendPaise,
+                            excludedTransfersPaise = effectiveState.activePeriodExcludedInternalTransferPaise,
+                            excludedMandateCapsPaise = effectiveState.activePeriodExcludedMandateCapPaise,
+                            buckets = effectiveState.activePeriodSpendChartBuckets,
                             hideBalances = hideBalances,
-                            canNavigatePreviousMonth = state.canNavigatePreviousMonth,
-                            canNavigateNextMonth = state.canNavigateNextMonth,
-                            onPreviousMonthClick = onPreviousMonthClick,
-                            onNextMonthClick = onNextMonthClick,
+                            canNavigatePreviousMonth = effectiveState.canNavigatePreviousPeriod,
+                            canNavigateNextMonth = effectiveState.canNavigateNextPeriod,
+                            onPreviousMonthClick = effectiveOnPreviousPeriodClick,
+                            onNextMonthClick = effectiveOnNextPeriodClick,
+                            onSelectPeriodScopeKind = effectiveOnSelectPeriodScopeKind,
+                            onEditCustomRangeClick = { showCustomRangeDialog = true },
+                            isMonthlyBudgetScope = effectiveState.isMonthlyBudgetScope,
                             overallBudgetProgress = budgetSummary.overallProgress,
                             hasAnyBudget = budgetSummary.hasAnyBudget,
                             onOpenBudgetEditor = {
@@ -710,7 +849,7 @@ fun PassbookScreen(
                     }
                 }
 
-                if (budgetSummary.categoryProgresses.isNotEmpty()) {
+                if (effectiveState.isMonthlyBudgetScope && budgetSummary.categoryProgresses.isNotEmpty()) {
                     item(key = "category_budgets_card") {
                         PassbookCategoryBudgetsCard(
                             categoryProgresses = budgetSummary.categoryProgresses,
@@ -773,18 +912,25 @@ fun PassbookScreen(
                     customCategories = state.customCategories,
                     categoryOverrides = state.categoryOverrides,
                     categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
-                    merchantCategoryRules = state.merchantCategoryRules,
-                    transactionAnnotations = state.transactionAnnotations,
-                    hasActiveFilters = state.hasActiveActivityFilters || localCustomCategoryFilter != null,
+                    merchantCategoryRules = effectiveState.merchantCategoryRules,
+                    transactionAnnotations = effectiveState.transactionAnnotations,
+                    minAmountPaise = effectiveState.minAmountPaise,
+                    maxAmountPaise = effectiveState.maxAmountPaise,
+                    hasActiveFilters = effectiveState.hasActiveActivityFilters || localCustomCategoryFilter != null,
                     onSearchQueryChange = onSearchQueryChange,
                     onSelectDirectionFilter = onSelectDirectionFilter,
                     onToggleCategoryFilter = onToggleCategoryFilter,
                     onToggleCategoryKeyFilter = effectiveOnToggleCategoryKeyFilter,
+                    onOpenAmountFilterClick = { showAmountFilterDialog = true },
                     onClearAccountFilter = {
-                        state.selectedAccountId?.let(onToggleAccountFilter)
+                        effectiveState.selectedAccountId?.let(onToggleAccountFilter)
                     },
                     onClearAllFilters = {
                         localCustomCategoryFilter = null
+                        hasLocalAmountFilter = false
+                        localMinAmountPaise = null
+                        localMaxAmountPaise = null
+                        onSetAmountRangeFilter?.invoke(null, null)
                         onClearAllFilters()
                     },
                     onAddManualCashClick = {
@@ -803,7 +949,7 @@ fun PassbookScreen(
 
                 item(key = "category_spend_breakdown") {
                     PassbookCategorySpendBreakdownCard(
-                        items = state.categorySpendBreakdown,
+                        items = effectiveState.categorySpendBreakdown,
                         hideBalances = hideBalances,
                         onSelectCategory = onToggleCategoryFilter,
                         onSelectCategoryKey = effectiveOnToggleCategoryKeyFilter,
@@ -816,7 +962,7 @@ fun PassbookScreen(
 
                 item(key = "top_merchants_card") {
                     PassbookTopMerchantsCard(
-                        items = state.topMerchantSpends,
+                        items = effectiveState.topMerchantSpends,
                         hideBalances = hideBalances,
                         modifier =
                             Modifier
@@ -827,7 +973,7 @@ fun PassbookScreen(
 
                 item(key = "spend_trends_card") {
                     PassbookSpendTrendsCard(
-                        trend = state.spendTrendComparison,
+                        trend = effectiveState.spendTrendComparison,
                         hideBalances = hideBalances,
                         modifier =
                             Modifier
@@ -838,7 +984,7 @@ fun PassbookScreen(
 
                 item(key = "recurring_bills_card") {
                     PassbookRecurringBillsCard(
-                        summary = state.recurringBillsSummary,
+                        summary = effectiveState.recurringBillsSummary,
                         hideBalances = hideBalances,
                         modifier =
                             Modifier
@@ -1005,6 +1151,36 @@ fun PassbookScreen(
                 },
                 onOpenSourceSms = { smsId ->
                     onOpenSourceSms(smsId)
+                },
+            )
+        }
+
+        if (showAmountFilterDialog && !state.isFinanceLocked) {
+            PassbookAmountFilterDialog(
+                initialMinPaise = effectiveState.minAmountPaise,
+                initialMaxPaise = effectiveState.maxAmountPaise,
+                onDismiss = { showAmountFilterDialog = false },
+                onApply = { minPaise, maxPaise ->
+                    effectiveOnSetAmountRangeFilter(minPaise, maxPaise)
+                },
+            )
+        }
+
+        if (showCustomRangeDialog && !state.isFinanceLocked) {
+            val anchorYm =
+                effectiveState.selectedYearMonth
+                    ?: effectiveState.availableYearMonths.lastOrNull()
+                    ?: SmsDateFormatter.yearMonthOf(effectiveState.referenceTimeMillis)
+            val existingCustom = effectiveState.periodScope as? PassbookPeriodScope.CustomRange
+            PassbookCustomDateRangeDialog(
+                initialStartDate = existingCustom?.startDate ?: anchorYm.atDay(1),
+                initialEndDate = existingCustom?.endDate ?: anchorYm.atEndOfMonth(),
+                onDismiss = { showCustomRangeDialog = false },
+                onApply = { startDate, endDate ->
+                    val (normStart, normEnd) =
+                        if (startDate.isAfter(endDate)) endDate to startDate else startDate to endDate
+                    effectiveOnSelectPeriodScope(PassbookPeriodScope.CustomRange(normStart, normEnd))
+                    showCustomRangeDialog = false
                 },
             )
         }
@@ -1277,20 +1453,35 @@ private fun LockedPassbookCard(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun NetSpendMonthHeaderRow(
     monthLabel: String,
+    periodScope: PassbookPeriodScope,
     canNavigatePreviousMonth: Boolean,
     canNavigateNextMonth: Boolean,
     onPreviousMonthClick: () -> Unit,
     onNextMonthClick: () -> Unit,
+    onEditCustomRangeClick: () -> Unit,
 ) {
+    val activePeriodLabel =
+        when (periodScope) {
+            PassbookPeriodScope.Month -> monthLabel.trim()
+            is PassbookPeriodScope.Quarter ->
+                stringResource(R.string.passbook_period_quarter_label, periodScope.quarter, periodScope.year)
+            is PassbookPeriodScope.Year ->
+                stringResource(R.string.passbook_period_year_label, periodScope.year)
+            is PassbookPeriodScope.CustomRange ->
+                PassbookDateFormatters.formatDateRange(periodScope.startDate, periodScope.endDate)
+        }
     val netSpendTitle =
-        if (monthLabel.isBlank()) {
+        if (activePeriodLabel.isBlank()) {
             stringResource(R.string.passbook_net_spend_title)
         } else {
-            stringResource(R.string.passbook_net_spend_month_title, monthLabel.trim())
+            stringResource(R.string.passbook_net_spend_month_title, activePeriodLabel)
         }
+    val prevCdRes = periodNavigationCdRes(periodScope, isNext = false)
+    val nextCdRes = periodNavigationCdRes(periodScope, isNext = true)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1305,7 +1496,20 @@ private fun NetSpendMonthHeaderRow(
                     .weight(1f)
                     .testTag("net_spend_title"),
         )
-        if (monthLabel.isNotBlank()) {
+        if (periodScope is PassbookPeriodScope.CustomRange) {
+            IconButton(
+                onClick = onEditCustomRangeClick,
+                modifier =
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("passbook_edit_custom_range_btn"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DateRange,
+                    contentDescription = stringResource(R.string.passbook_custom_range_edit_cd),
+                )
+            }
+        } else if (activePeriodLabel.isNotBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = onPreviousMonthClick,
@@ -1317,7 +1521,7 @@ private fun NetSpendMonthHeaderRow(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                        contentDescription = stringResource(R.string.passbook_prev_month_cd),
+                        contentDescription = stringResource(prevCdRes),
                     )
                 }
                 IconButton(
@@ -1330,7 +1534,7 @@ private fun NetSpendMonthHeaderRow(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                        contentDescription = stringResource(R.string.passbook_next_month_cd),
+                        contentDescription = stringResource(nextCdRes),
                     )
                 }
             }
@@ -1338,10 +1542,89 @@ private fun NetSpendMonthHeaderRow(
     }
 }
 
-@Suppress("LongMethod")
+private fun periodNavigationCdRes(
+    periodScope: PassbookPeriodScope,
+    isNext: Boolean,
+): Int =
+    when (periodScope) {
+        PassbookPeriodScope.Month,
+        is PassbookPeriodScope.CustomRange,
+        -> if (isNext) R.string.passbook_next_month_cd else R.string.passbook_prev_month_cd
+        is PassbookPeriodScope.Quarter ->
+            if (isNext) R.string.passbook_next_quarter_cd else R.string.passbook_prev_quarter_cd
+        is PassbookPeriodScope.Year ->
+            if (isNext) R.string.passbook_next_year_cd else R.string.passbook_prev_year_cd
+    }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PassbookCustomDateRangeDialog(
+    initialStartDate: LocalDate,
+    initialEndDate: LocalDate,
+    onDismiss: () -> Unit,
+    onApply: (LocalDate, LocalDate) -> Unit,
+) {
+    val dateRangePickerState =
+        rememberDateRangePickerState(
+            initialSelectedStartDateMillis =
+                initialStartDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            initialSelectedEndDateMillis =
+                initialEndDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        )
+    DatePickerDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("passbook_custom_range_dialog"),
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val startMillis = dateRangePickerState.selectedStartDateMillis
+                    val endMillis = dateRangePickerState.selectedEndDateMillis ?: startMillis
+                    if (startMillis != null && endMillis != null) {
+                        val startDate = Instant.ofEpochMilli(startMillis).atZone(ZoneOffset.UTC).toLocalDate()
+                        val endDate = Instant.ofEpochMilli(endMillis).atZone(ZoneOffset.UTC).toLocalDate()
+                        onApply(startDate, endDate)
+                    }
+                },
+                enabled = dateRangePickerState.selectedStartDateMillis != null,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_custom_range_apply_btn"),
+            ) {
+                Text(stringResource(R.string.passbook_custom_range_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_custom_range_cancel_btn"),
+            ) {
+                Text(stringResource(R.string.passbook_cancel))
+            }
+        },
+    ) {
+        DateRangePicker(
+            state = dateRangePickerState,
+            title = {
+                Text(
+                    text = stringResource(R.string.passbook_custom_range_picker_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                )
+            },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun NetSpendHeroCard(
     monthLabel: String,
+    periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
     netSpendPaise: Long,
     excludedTransfersPaise: Long,
     excludedMandateCapsPaise: Long,
@@ -1351,6 +1634,9 @@ private fun NetSpendHeroCard(
     canNavigateNextMonth: Boolean = false,
     onPreviousMonthClick: () -> Unit = {},
     onNextMonthClick: () -> Unit = {},
+    onSelectPeriodScopeKind: (PassbookPeriodScopeKind) -> Unit = {},
+    onEditCustomRangeClick: () -> Unit = {},
+    isMonthlyBudgetScope: Boolean = true,
     overallBudgetProgress: PassbookBudgetProgress? = null,
     hasAnyBudget: Boolean = false,
     onOpenBudgetEditor: () -> Unit = {},
@@ -1370,11 +1656,39 @@ private fun NetSpendHeroCard(
         ) {
             NetSpendMonthHeaderRow(
                 monthLabel = monthLabel,
+                periodScope = periodScope,
                 canNavigatePreviousMonth = canNavigatePreviousMonth,
                 canNavigateNextMonth = canNavigateNextMonth,
                 onPreviousMonthClick = onPreviousMonthClick,
                 onNextMonthClick = onNextMonthClick,
+                onEditCustomRangeClick = onEditCustomRangeClick,
             )
+            FlowRow(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup()
+                        .testTag("passbook_period_scope_row"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                PassbookPeriodScopeKind.entries.forEach { kind ->
+                    val labelRes =
+                        when (kind) {
+                            PassbookPeriodScopeKind.MONTH -> R.string.passbook_period_scope_month
+                            PassbookPeriodScopeKind.QUARTER -> R.string.passbook_period_scope_quarter
+                            PassbookPeriodScopeKind.YEAR -> R.string.passbook_period_scope_year
+                            PassbookPeriodScopeKind.CUSTOM -> R.string.passbook_period_scope_custom
+                        }
+                    PrivateSmsFilterChip(
+                        selected = periodScope.kind == kind,
+                        onClick = { onSelectPeriodScopeKind(kind) },
+                        label = { Text(stringResource(labelRes)) },
+                        role = Role.RadioButton,
+                        modifier = Modifier.testTag("passbook_period_scope_${kind.name}"),
+                    )
+                }
+            }
             Text(
                 text = InrCurrencyFormatter.formatMaskedOrValue(netSpendPaise, hideBalances),
                 style = TabularDisplayStyle,
@@ -1396,14 +1710,16 @@ private fun NetSpendHeroCard(
                 NetSpendBreakdownSection(buckets = buckets)
             }
 
-            PassbookBudgetHeroStrip(
-                overallProgress = overallBudgetProgress,
-                hasAnyBudget = hasAnyBudget,
-                monthLabel = monthLabel,
-                hideBalances = hideBalances,
-                onOpenBudgetEditor = onOpenBudgetEditor,
-                modifier = Modifier.padding(top = 4.dp),
-            )
+            if (isMonthlyBudgetScope) {
+                PassbookBudgetHeroStrip(
+                    overallProgress = overallBudgetProgress,
+                    hasAnyBudget = hasAnyBudget,
+                    monthLabel = monthLabel,
+                    hideBalances = hideBalances,
+                    onOpenBudgetEditor = onOpenBudgetEditor,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
         }
     }
 }
@@ -1762,6 +2078,7 @@ fun StateBadgePill(
 private enum class PendingDetailUnsavedAction {
     DISMISS,
     EDIT_MANUAL_CASH,
+    OPEN_SOURCE_SMS,
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1865,6 +2182,17 @@ private fun TransactionDetailOverlay(
         } else {
             null
         }
+
+    val requestOpenSourceSms: () -> Unit = {
+        val smsId = sourceSms?.smsId
+        if (smsId != null) {
+            if (hasUnsavedChanges) {
+                pendingUnsavedAction = PendingDetailUnsavedAction.OPEN_SOURCE_SMS
+            } else {
+                onOpenSourceSms(smsId)
+            }
+        }
+    }
 
     MySmsModalBottomSheet(
         onDismissRequest = requestDismiss,
@@ -2110,7 +2438,7 @@ private fun TransactionDetailOverlay(
                             itemVerticalAlignment = Alignment.CenterVertically,
                         ) {
                             OutlinedButton(
-                                onClick = { onOpenSourceSms(sourceSms.smsId) },
+                                onClick = requestOpenSourceSms,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier =
                                     Modifier
@@ -2277,6 +2605,9 @@ private fun TransactionDetailOverlay(
                             onDismiss()
                         }
                     }
+                    PendingDetailUnsavedAction.OPEN_SOURCE_SMS -> {
+                        sourceSms?.smsId?.let(onOpenSourceSms) ?: onDismiss()
+                    }
                 }
             },
             onSaveAndContinue = {
@@ -2298,6 +2629,10 @@ private fun TransactionDetailOverlay(
                         } else {
                             onDismiss()
                         }
+                    }
+                    PendingDetailUnsavedAction.OPEN_SOURCE_SMS -> {
+                        commitBufferedChanges(false)
+                        sourceSms?.smsId?.let(onOpenSourceSms) ?: onDismiss()
                     }
                 }
             },
@@ -2321,6 +2656,17 @@ private fun TransactionDetailUnsavedChangesDialog(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        },
+        neutralButton = {
+            TextButton(
+                onClick = onKeepEditing,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("detail_unsaved_keep_editing_button"),
+            ) {
+                Text(stringResource(R.string.passbook_detail_unsaved_keep_editing))
+            }
         },
         confirmButton = {
             TextButton(
