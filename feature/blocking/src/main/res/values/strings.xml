@@ -141,4 +141,64 @@
     <string name="blocking_preview_category_personal">Personal</string>
     <string name="blocking_preview_category_transactions">Transactions</string>
     <string name="blocking_preview_category_promotions">Promotions</string>
+    <string name="blocking_quarantine_search_label">Search quarantined messages</string>
+    <string name="blocking_quarantine_search_placeholder">Sender, message text, or rule…</string>
+    <string name="blocking_quarantine_search_clear_cd">Clear quarantine search</string>
+    <string name="blocking_quarantine_filter_all">All</string>
+    <string name="blocking_quarantine_filter_spam">Spam</string>
+    <string name="blocking_quarantine_filter_unknown_sender">Unknown Sender</string>
+    <string name="blocking_quarantine_filter_blocked_rule">Blocked Rule</string>
+    <string name="blocking_quarantine_filtered_empty_title">No matching quarantined messages</string>
+    <string name="blocking_quarantine_filtered_empty_body">Try another search term or clear your active filters to view all quarantined messages.</string>
+    <string name="blocking_quarantine_clear_filters_cta">Clear filters</string>
+    <string name="blocking_quarantine_select_message_cd_format">Select quarantined message from %1$s</string>
+    <plurals name="blocking_quarantine_selected_count">
+        <item quantity="one">%1$d selected</item>
+        <item quantity="other">%1$d selected</item>
+    </plurals>
+    <string name="blocking_quarantine_select_all_cta">Select all visible</string>
+    <string name="blocking_quarantine_clear_selection_cta">Clear selection</string>
+    <string name="blocking_quarantine_restore_selected_cta">Restore selected</string>
+    <string name="blocking_quarantine_delete_selected_cta">Delete selected</string>
+    <string name="blocking_quarantine_empty_cta">Empty quarantine</string>
+    <string name="blocking_quarantine_empty_filtered_cta">Empty matching</string>
+    <string name="blocking_confirm_bulk_delete_title">Remove quarantined messages?</string>
+    <string name="blocking_confirm_empty_quarantine_title">Empty quarantine?</string>
+    <string name="blocking_confirm_empty_filtered_title">Remove matching quarantined messages?</string>
+    <plurals name="blocking_confirm_bulk_delete_body">
+        <item quantity="one">Move %1$d quarantined message to Recycle Bin so you can recover it later, or choose Delete permanently.</item>
+        <item quantity="other">Move %1$d quarantined messages to Recycle Bin so you can recover them later, or choose Delete permanently.</item>
+    </plurals>
+    <plurals name="blocking_confirm_bulk_delete_move_to_bin_cta">
+        <item quantity="one">Move %1$d to Recycle Bin</item>
+        <item quantity="other">Move %1$d to Recycle Bin</item>
+    </plurals>
+    <string name="blocking_confirm_bulk_delete_permanent_option_cta">Delete permanently…</string>
+    <string name="blocking_confirm_permanent_bulk_delete_title">Delete quarantined messages permanently?</string>
+    <plurals name="blocking_confirm_permanent_bulk_delete_body">
+        <item quantity="one">This permanently removes %1$d quarantined message from this device. This cannot be undone.</item>
+        <item quantity="other">This permanently removes %1$d quarantined messages from this device. This cannot be undone.</item>
+    </plurals>
+    <plurals name="blocking_confirm_permanent_bulk_delete_cta">
+        <item quantity="one">Delete %1$d permanently</item>
+        <item quantity="other">Delete %1$d permanently</item>
+    </plurals>
+    <plurals name="blocking_status_bulk_restored">
+        <item quantity="one">Restored %1$d message to inbox.</item>
+        <item quantity="other">Restored %1$d messages to inbox.</item>
+    </plurals>
+    <plurals name="blocking_status_bulk_restored_with_rules">
+        <item quantity="one">Restored %1$d message to inbox. Broader block rules remain active.</item>
+        <item quantity="other">Restored %1$d messages to inbox. Broader block rules remain active.</item>
+    </plurals>
+    <string name="blocking_error_bulk_restore">Could not restore selected messages. Please try again.</string>
+    <plurals name="blocking_status_bulk_moved_to_bin">
+        <item quantity="one">Moved %1$d quarantined message to Recycle Bin.</item>
+        <item quantity="other">Moved %1$d quarantined messages to Recycle Bin.</item>
+    </plurals>
+    <plurals name="blocking_status_bulk_deleted_permanently">
+        <item quantity="one">Permanently deleted %1$d quarantined message.</item>
+        <item quantity="other">Permanently deleted %1$d quarantined messages.</item>
+    </plurals>
+    <string name="blocking_error_bulk_delete">Could not remove quarantined messages. Make sure this app is your default SMS app and try again.</string>
 </resources>

@@ -1,18 +1,24 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import java.time.Instant
 import java.time.ZoneId
@@ -99,6 +105,8 @@ internal fun BlockingTextResource.resolve(): String =
             val ruleLabel = stringResource(ruleKind.labelRes).lowercase(locale)
             stringResource(resId, ruleLabel)
         }
+
+        is BlockingTextResource.Plural -> pluralStringResource(resId, quantity, quantity)
     }
 
 private const val QUARANTINE_TIMESTAMP_PATTERN = "MMM d · h:mm a"
@@ -238,5 +246,115 @@ internal fun ConfirmDeleteQuarantinedDialog(
                 Text(stringResource(R.string.blocking_cancel))
             }
         },
+    )
+}
+
+@Composable
+internal fun ConfirmBulkDeleteQuarantinedDialog(
+    itemCount: Int,
+    isEmptyQuarantine: Boolean,
+    isFilteredScope: Boolean,
+    onMoveToRecycleBin: () -> Unit,
+    onRequestPermanentDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val titleRes =
+        when {
+            isEmptyQuarantine && isFilteredScope -> R.string.blocking_confirm_empty_filtered_title
+            isEmptyQuarantine -> R.string.blocking_confirm_empty_quarantine_title
+            else -> R.string.blocking_confirm_bulk_delete_title
+        }
+    PrivateSmsAlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("blocking_confirm_bulk_delete_dialog"),
+        title = stringResource(titleRes),
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text =
+                        pluralStringResource(
+                            R.plurals.blocking_confirm_bulk_delete_body,
+                            itemCount,
+                            itemCount,
+                        ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = onRequestPermanentDelete,
+                    colors =
+                        ButtonDefaults.outlinedButtonColors(
+                            contentColor = colors.error,
+                        ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("blocking_confirm_bulk_delete_permanent_option"),
+                ) {
+                    Text(stringResource(R.string.blocking_confirm_bulk_delete_permanent_option_cta))
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onMoveToRecycleBin,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("blocking_confirm_bulk_delete_move_to_bin"),
+            ) {
+                Text(
+                    pluralStringResource(
+                        R.plurals.blocking_confirm_bulk_delete_move_to_bin_cta,
+                        itemCount,
+                        itemCount,
+                    ),
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("blocking_confirm_bulk_delete_cancel"),
+            ) {
+                Text(stringResource(R.string.blocking_cancel))
+            }
+        },
+    )
+}
+
+@Composable
+internal fun ConfirmPermanentBulkDeleteQuarantinedDialog(
+    itemCount: Int,
+    onConfirmPermanentDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    DestructiveActionConfirmDialog(
+        title = stringResource(R.string.blocking_confirm_permanent_bulk_delete_title),
+        impactSummary =
+            pluralStringResource(
+                R.plurals.blocking_confirm_permanent_bulk_delete_body,
+                itemCount,
+                itemCount,
+            ),
+        confirmLabel =
+            pluralStringResource(
+                R.plurals.blocking_confirm_permanent_bulk_delete_cta,
+                itemCount,
+                itemCount,
+            ),
+        onConfirm = onConfirmPermanentDelete,
+        onDismiss = onDismiss,
+        dialogTestTag = "blocking_confirm_permanent_bulk_delete_dialog",
+        confirmTestTag = "blocking_confirm_permanent_bulk_delete_confirm",
+        dismissTestTag = "blocking_confirm_permanent_bulk_delete_cancel",
     )
 }
