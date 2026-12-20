@@ -293,16 +293,18 @@ class BubbleConversationActivity : FragmentActivity() {
         trashedMetaIdsByMessageId: MutableMap<String, Deferred<List<Long>>>,
     ): List<Long> {
         val vaultTrashDao = privateSmsDatabase.get().vaultTrashDao()
+        val inFlightDeferreds =
+            buildMap {
+                for (messageId in messageIds) {
+                    trashedMetaIdsByMessageId.remove(messageId)?.let { put(messageId, it) }
+                }
+            }
         val allIdsToRestore =
-            messageIds
-                .flatMap { messageId ->
-                    val inFlight = trashedMetaIdsByMessageId.remove(messageId)
-                    resolveTrashedMetaIdsForUndo(
-                        messageId = messageId,
-                        inFlightTrashDeferred = inFlight,
-                        vaultTrashDao = vaultTrashDao,
-                    )
-                }.distinct()
+            resolveBatchTrashedMetaIdsForUndo(
+                messageIds = messageIds,
+                inFlightTrashDeferreds = inFlightDeferreds,
+                vaultTrashDao = vaultTrashDao,
+            )
         if (allIdsToRestore.isNotEmpty()) {
             runCatchingNonCancellation {
                 vaultTrashStateMachine.get().restoreFromTrash(allIdsToRestore)

@@ -595,12 +595,16 @@ class ScopedInboxRepositoryTest {
                     nowEpochMs = baseTime + 4 * hourMs,
                     persistDerivedLedger = false,
                 )
-            assertNotNull(evalMetaOnly.single().financialTransaction)
+            assertNull(evalMetaOnly.single().financialTransaction)
             assertNotNull(db.passbookDao().getSmsById("sms:acct-meta-only"))
             assertNotNull(db.classificationAuditDao().getByMessageId("sms:acct-meta-only"))
             assertTrue(
                 "persistDerivedLedger=false must not write unreconciled accounts",
                 db.passbookDao().getAccountsSnapshot().none { it.last4 == "7788" },
+            )
+            assertTrue(
+                "persistDerivedLedger=false must not write derived transactions",
+                db.passbookDao().getTransactionsSnapshot().none { it.sourceSmsId == "sms:acct-meta-only" },
             )
         }
 

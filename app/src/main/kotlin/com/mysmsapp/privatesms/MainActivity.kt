@@ -1545,12 +1545,8 @@ class MainActivity : FragmentActivity() {
                                                                                     )
                                                                                 }
                                                                             }
-                                                                            resumeSyncCoordinator.recordExternalSync(
+                                                                            resumeSyncCoordinator.recordExternalSyncWithoutFingerprint(
                                                                                 nowMs = System.currentTimeMillis(),
-                                                                                fingerprint =
-                                                                                    readTelephonyProviderFingerprint(
-                                                                                        context.contentResolver,
-                                                                                    ),
                                                                             )
                                                                         }
                                                                     }
@@ -2708,18 +2704,22 @@ class MainActivity : FragmentActivity() {
                                             onUndoLastAction = {
                                                 conversationViewModel.undoLastAction { restoredMessages ->
                                                     preLockScope.launch(Dispatchers.IO) {
+                                                        val restoredIds = restoredMessages.map { it.sms.messageId }
+                                                        val inFlightDeferreds =
+                                                            buildMap {
+                                                                for (messageId in restoredIds) {
+                                                                    trashedMetaIdsByMessageId
+                                                                        .remove(messageId)
+                                                                        ?.let { put(messageId, it) }
+                                                                }
+                                                            }
                                                         val allIdsToRestore =
-                                                            restoredMessages
-                                                                .flatMap { msg ->
-                                                                    val inFlightTrash =
-                                                                        trashedMetaIdsByMessageId.remove(msg.sms.messageId)
-                                                                    resolveTrashedMetaIdsForUndo(
-                                                                        messageId = msg.sms.messageId,
-                                                                        inFlightTrashDeferred = inFlightTrash,
-                                                                        vaultTrashDao =
-                                                                            privateSmsDatabase.get().vaultTrashDao(),
-                                                                    )
-                                                                }.distinct()
+                                                            resolveBatchTrashedMetaIdsForUndo(
+                                                                messageIds = restoredIds,
+                                                                inFlightTrashDeferreds = inFlightDeferreds,
+                                                                vaultTrashDao =
+                                                                    privateSmsDatabase.get().vaultTrashDao(),
+                                                            )
                                                         if (allIdsToRestore.isNotEmpty()) {
                                                             runCatching {
                                                                 vaultTrashStateMachine

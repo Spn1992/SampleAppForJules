@@ -6,8 +6,11 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+
+private const val STARRED_DELETE_CHUNK_SIZE = 500
 
 /**
  * Persists message IDs explicitly starred by the user (`SPEC.md` Section 4.2 & 4.4).
@@ -45,4 +48,15 @@ interface StarredMessageDao {
 
     @Query("DELETE FROM starred_messages WHERE message_id = :messageId")
     suspend fun unstar(messageId: String)
+
+    @Query("DELETE FROM starred_messages WHERE message_id IN (:messageIds)")
+    suspend fun unstarChunk(messageIds: List<String>)
+
+    @Transaction
+    suspend fun unstarAll(messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        for (chunk in messageIds.distinct().chunked(STARRED_DELETE_CHUNK_SIZE)) {
+            unstarChunk(chunk)
+        }
+    }
 }
