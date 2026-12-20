@@ -294,22 +294,24 @@ class BlockingRepository internal constructor(
                                 candidates = messages,
                                 compiledTrustedSenders = compiledTrustedSenders,
                             )
-                        val restoredIds = loadRestoredOverrideMessageIds()
                         val isUnknownSender =
                             buildUnknownSenderPredicate(
                                 quarantineUnknownSenders = quarantineUnknownSenders,
                                 messages = messages,
                             )
-                        matchCache
-                            .evaluateCandidates(
+                        val matched =
+                            matchCache.evaluateCandidates(
                                 messages = messages,
                                 rules = rules,
                                 matcher = blockRuleMatcher,
                                 isUnknownSender = isUnknownSender,
-                            ).filterNot { item ->
-                                item.smsId in restoredIds ||
-                                    compiledTrustedSenders.isTrusted(item.senderAddress)
-                            }
+                            )
+                        if (matched.isEmpty()) return@combine emptyList()
+                        val restoredIds = loadRestoredOverrideMessageIds(matched.map { it.smsId })
+                        matched.filterNot { item ->
+                            item.smsId in restoredIds ||
+                                compiledTrustedSenders.isTrusted(item.senderAddress)
+                        }
                     },
                 )
             } finally {
@@ -376,10 +378,11 @@ class BlockingRepository internal constructor(
         restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
     }
 
-    private suspend fun loadRestoredOverrideMessageIds(): Set<String> {
+    private suspend fun loadRestoredOverrideMessageIds(candidateMessageIds: List<String>): Set<String> {
+        if (candidateMessageIds.isEmpty()) return emptySet()
         val overrideDao = singleMessageOverrideDao ?: return emptySet()
         return overrideDao
-            .getAllOverrides()
+            .getByMessageIdsChunked(candidateMessageIds)
             .asSequence()
             .filterNot { it.targetCategory.equals(SmsCategory.SPAM.name, ignoreCase = true) }
             .map { it.messageId }

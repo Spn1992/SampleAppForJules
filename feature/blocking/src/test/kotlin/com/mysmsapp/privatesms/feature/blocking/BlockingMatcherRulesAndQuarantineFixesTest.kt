@@ -782,9 +782,13 @@ class BlockingMatcherRulesAndQuarantineFixesTest {
         Proxy.newProxyInstance(
             SingleMessageOverrideDao::class.java.classLoader,
             arrayOf(SingleMessageOverrideDao::class.java),
-        ) { _, method, _ ->
+        ) { _, method, args ->
             when (method.name) {
                 "getAllOverrides" -> overrides
+                "getByMessageIds", "getByMessageIdsChunked" -> {
+                    val requestedIds = (args?.firstOrNull() as? Collection<*>)?.toSet().orEmpty()
+                    overrides.filter { it.messageId in requestedIds }
+                }
                 else -> null
             }
         } as SingleMessageOverrideDao
