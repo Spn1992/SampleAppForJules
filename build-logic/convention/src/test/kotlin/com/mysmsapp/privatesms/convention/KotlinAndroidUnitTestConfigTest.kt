@@ -149,13 +149,28 @@ class KotlinAndroidUnitTestConfigTest {
         assertEquals(25, activeModules.size, "Expected 25 active modules in settings.gradle.kts")
 
         val verifyScript = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
-        val roborazziTasksBlock =
-            Regex("""(?ms)^ROBORAZZI_VERIFY_TASKS=\((.*?)^\)$""")
-                .find(verifyScript)
-                ?.groupValues
-                ?.get(1)
-                ?: error("Unable to find ROBORAZZI_VERIFY_TASKS in scripts/ci/verify_gradle_gates.sh")
+        val roborazziTasksBlock = extractRoborazziVerifyTasksBlock(verifyScript)
+        assertRoborazziStageUsesRoborazziOnlyFlag(verifyScript)
 
+        val totalRegisteredScreenshotClasses =
+            activeModules.sumOf { modulePath ->
+                verifyModuleRoborazziConfiguration(modulePath, roborazziTasksBlock)
+            }
+
+        assertTrue(
+            totalRegisteredScreenshotClasses >= 9,
+            "Expected at least 9 Roborazzi screenshot test classes across active modules, found $totalRegisteredScreenshotClasses",
+        )
+    }
+
+    private fun extractRoborazziVerifyTasksBlock(verifyScript: String): String =
+        Regex("""(?ms)^ROBORAZZI_VERIFY_TASKS=\((.*?)^\)$""")
+            .find(verifyScript)
+            ?.groupValues
+            ?.get(1)
+            ?: error("Unable to find ROBORAZZI_VERIFY_TASKS in scripts/ci/verify_gradle_gates.sh")
+
+    private fun assertRoborazziStageUsesRoborazziOnlyFlag(verifyScript: String) {
         val roborazziStageBlock =
             Regex("""(?ms)^run_roborazzi_stage\(\)\s*\{(.*?)^\}""")
                 .find(verifyScript)
@@ -168,84 +183,83 @@ class KotlinAndroidUnitTestConfigTest {
             flagIdx >= 0 && tasksIdx > flagIdx,
             "run_roborazzi_stage() in verify_gradle_gates.sh must pass -ProborazziOnly=true before ROBORAZZI_VERIFY_TASKS",
         )
+    }
+
+    private fun verifyModuleRoborazziConfiguration(
+        modulePath: String,
+        roborazziTasksBlock: String,
+    ): Int {
+        val moduleDir = File(repoRoot, modulePath.removePrefix(":").replace(":", "/"))
+        val buildText = File(moduleDir, "build.gradle.kts").readText()
+        val appliesRoborazzi = buildText.contains("libs.plugins.roborazzi")
+        val allowlist = extractRoborazziAllowlist(buildText)
+
+        if (appliesRoborazzi) {
+            assertTrue(
+                buildText.contains("configureRoborazziTestScoping("),
+                "$modulePath applies libs.plugins.roborazzi and must call configureRoborazziTestScoping(...)",
+            )
+            assertTrue(
+                allowlist.isNotEmpty(),
+                "$modulePath configureRoborazziTestScoping(...) must register at least one screenshot test class",
+            )
+            val taskPattern = Regex("""${Regex.escape(modulePath)}:verifyRoborazzi(?:Standard)?Debug\b""")
+            assertTrue(
+                taskPattern.containsMatchIn(roborazziTasksBlock),
+                "$modulePath applies libs.plugins.roborazzi and must have a matching verifyRoborazzi* entry in ROBORAZZI_VERIFY_TASKS",
+            )
+        }
+
+        val screenshotTests = findCaptureRoboImageTestClasses(moduleDir)
+        screenshotTests.forEach { (file, fqn) ->
+            assertTrue(
+                appliesRoborazzi,
+                "$modulePath contains captureRoboImage test ${file.name} and must apply libs.plugins.roborazzi",
+            )
+            assertTrue(
+                fqn in allowlist,
+                "Screenshot test class $fqn in ${file.relativeTo(
+                    repoRoot,
+                )} is missing from $modulePath configureRoborazziTestScoping(...) allowlist",
+            )
+        }
+        return screenshotTests.size
+    }
+
+    private fun extractRoborazziAllowlist(buildText: String): Set<String> {
+        val scopingCallRegex = Regex("""(?ms)configureRoborazziTestScoping\s*\((.*?)\)""")
+        val quotedStringRegex = Regex(""""([^"]+)"""")
+        return scopingCallRegex
+            .find(buildText)
+            ?.groupValues
+            ?.get(1)
+            ?.let { body -> quotedStringRegex.findAll(body).map { it.groupValues[1] }.toSet() }
+            .orEmpty()
+    }
+
+    private fun findCaptureRoboImageTestClasses(moduleDir: File): List<Pair<File, String>> {
+        val testDir = File(moduleDir, "src/test")
+        if (!testDir.isDirectory) return emptyList()
 
         val captureCallRegex = Regex("""\bcaptureRoboImage\s*\(""")
         val packageRegex = Regex("""(?m)^\s*package\s+([A-Za-z0-9_.]+)""")
         val testClassRegex = Regex("""(?m)^(?:(?:public|internal)\s+)?class\s+([A-Za-z0-9_]+Tests?)\b""")
-        val scopingCallRegex = Regex("""(?ms)configureRoborazziTestScoping\s*\((.*?)\)""")
-        val quotedStringRegex = Regex(""""([^"]+)"""")
 
-        var totalRegisteredScreenshotClasses = 0
-
-        activeModules.forEach { modulePath ->
-            val moduleDir = File(repoRoot, modulePath.removePrefix(":").replace(":", "/"))
-            val buildFile = File(moduleDir, "build.gradle.kts")
-            val buildText = buildFile.readText()
-            val appliesRoborazzi = buildText.contains("libs.plugins.roborazzi")
-
-            val allowlist =
-                scopingCallRegex
-                    .find(buildText)
-                    ?.groupValues
-                    ?.get(1)
-                    ?.let { body -> quotedStringRegex.findAll(body).map { it.groupValues[1] }.toSet() }
-                    .orEmpty()
-
-            if (appliesRoborazzi) {
-                assertTrue(
-                    buildText.contains("configureRoborazziTestScoping("),
-                    "$modulePath applies libs.plugins.roborazzi and must call configureRoborazziTestScoping(...)",
-                )
-                assertTrue(
-                    allowlist.isNotEmpty(),
-                    "$modulePath configureRoborazziTestScoping(...) must register at least one screenshot test class",
-                )
-                val taskPattern = Regex("""${Regex.escape(modulePath)}:verifyRoborazzi(?:Standard)?Debug\b""")
-                assertTrue(
-                    taskPattern.containsMatchIn(roborazziTasksBlock),
-                    "$modulePath applies libs.plugins.roborazzi and must have a matching verifyRoborazzi* entry in ROBORAZZI_VERIFY_TASKS",
-                )
-            }
-
-            val testDir = File(moduleDir, "src/test")
-            if (testDir.isDirectory) {
-                testDir
-                    .walkTopDown()
-                    .filter { it.isFile && it.extension == "kt" }
-                    .forEach { file ->
-                        val content = file.readText()
-                        if (!captureCallRegex.containsMatchIn(content)) return@forEach
-                        if (!content.contains("@Test")) return@forEach
-
-                        val testClasses = testClassRegex.findAll(content).map { it.groupValues[1] }.toList()
-                        if (testClasses.isEmpty()) return@forEach
-
-                        val pkg =
-                            packageRegex.find(content)?.groupValues?.get(1)
-                                ?: error("Missing package declaration in ${file.relativeTo(repoRoot)}")
-
-                        assertTrue(
-                            appliesRoborazzi,
-                            "$modulePath contains captureRoboImage test ${file.name} and must apply libs.plugins.roborazzi",
-                        )
-
-                        testClasses.forEach { className ->
-                            val fqn = "$pkg.$className"
-                            val relativeFile = file.relativeTo(repoRoot)
-                            totalRegisteredScreenshotClasses++
-                            assertTrue(
-                                fqn in allowlist,
-                                "Screenshot test class $fqn in $relativeFile is missing from $modulePath configureRoborazziTestScoping(...) allowlist",
-                            )
-                        }
-                    }
-            }
-        }
-
-        assertTrue(
-            totalRegisteredScreenshotClasses >= 9,
-            "Expected at least 9 Roborazzi screenshot test classes across active modules, found $totalRegisteredScreenshotClasses",
-        )
+        return testDir
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }
+            .flatMap { file ->
+                val content = file.readText()
+                if (!captureCallRegex.containsMatchIn(content) || !content.contains("@Test")) {
+                    return@flatMap emptySequence()
+                }
+                val testClasses = testClassRegex.findAll(content).map { it.groupValues[1] }.toList()
+                if (testClasses.isEmpty()) return@flatMap emptySequence()
+                val pkg =
+                    packageRegex.find(content)?.groupValues?.get(1)
+                        ?: error("Missing package declaration in ${file.relativeTo(repoRoot)}")
+                testClasses.asSequence().map { className -> file to "$pkg.$className" }
+            }.toList()
     }
 
     private fun parseActiveModules(): List<String> =

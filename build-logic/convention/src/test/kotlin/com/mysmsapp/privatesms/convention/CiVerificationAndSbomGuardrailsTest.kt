@@ -167,36 +167,68 @@ class CiVerificationAndSbomGuardrailsTest {
 
     @Test
     fun `verify_gradle_gates unit-test shards partition all 25 active modules without duplicates or omissions`() {
-        val activeModules =
-            Regex(""""(:[a-z0-9:_-]+)"""")
-                .findAll(File(repoRoot, "settings.gradle.kts").readText())
-                .map { it.groupValues[1] }
-                .distinct()
-                .toList()
+        val activeModules = parseActiveModules()
         assertEquals(25, activeModules.size, "Expected 25 active modules in settings.gradle.kts")
 
         val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
-        val shardNames =
-            extractShellArrayBody(script, "UNIT_TEST_SHARD_NAMES")
-                .lines()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() && !it.startsWith("#") }
+        val shardNames = parseShellArrayItems(script, "UNIT_TEST_SHARD_NAMES")
         assertTrue(shardNames.size >= 2, "Expected multiple unit-test shards in UNIT_TEST_SHARD_NAMES")
 
-        val modulesByShard = linkedMapOf<String, List<String>>()
-        val allShardedModules = mutableListOf<String>()
-        shardNames.forEach { shardName ->
-            val arrayName = "UNIT_TEST_SHARD_${shardName.uppercase().replace('-', '_')}_MODULES"
-            val modules =
-                extractShellArrayBody(script, arrayName)
-                    .lines()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() && !it.startsWith("#") }
-            assertTrue(modules.isNotEmpty(), "Shard '$shardName' ($arrayName) must contain at least one module")
-            modulesByShard[shardName] = modules
-            allShardedModules.addAll(modules)
-        }
+        val modulesByShard =
+            shardNames.associateWith { shardName ->
+                val arrayName = "UNIT_TEST_SHARD_${shardName.uppercase().replace('-', '_')}_MODULES"
+                val modules = parseShellArrayItems(script, arrayName)
+                assertTrue(modules.isNotEmpty(), "Shard '$shardName' ($arrayName) must contain at least one module")
+                modules
+            }
 
+        assertShardPartitionCoverage(activeModules, modulesByShard)
+
+        val shardedStageBody = extractShellFunctionBody(script, "run_sharded_test_stage")
+        assertTrue(
+            Regex("""if\s+\[\[\s+"\${'$'}shard"\s*==\s*"[^"]+"\s*\]\][\s\S]*?:build-logic:convention:check""")
+                .containsMatchIn(shardedStageBody),
+            "run_sharded_test_stage() must gate :build-logic:convention:check to a single designated shard",
+        )
+
+        val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml").readText()
+        assertShardedUnitTestMatrixJob(
+            workflowPath = ".github/workflows/ci.yml",
+            jobName = "unit-tests",
+            jobBlock = extractWorkflowJobBlock(ciWorkflow, "unit-tests"),
+            expectedShards = shardNames,
+        )
+
+        val releaseWorkflow = File(repoRoot, ".github/workflows/release.yml").readText()
+        assertShardedUnitTestMatrixJob(
+            workflowPath = ".github/workflows/release.yml",
+            jobName = "verify-unit-tests",
+            jobBlock = extractWorkflowJobBlock(releaseWorkflow, "verify-unit-tests"),
+            expectedShards = shardNames,
+        )
+    }
+
+    private fun parseActiveModules(): List<String> =
+        Regex(""""(:[a-z0-9:_-]+)"""")
+            .findAll(File(repoRoot, "settings.gradle.kts").readText())
+            .map { it.groupValues[1] }
+            .distinct()
+            .toList()
+
+    private fun parseShellArrayItems(
+        script: String,
+        arrayName: String,
+    ): List<String> =
+        extractShellArrayBody(script, arrayName)
+            .lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+
+    private fun assertShardPartitionCoverage(
+        activeModules: List<String>,
+        modulesByShard: Map<String, List<String>>,
+    ) {
+        val allShardedModules = modulesByShard.values.flatten()
         val duplicates =
             allShardedModules
                 .groupingBy { it }
@@ -221,31 +253,6 @@ class CiVerificationAndSbomGuardrailsTest {
             heavyModules.size,
             heavyModuleShards.toSet().size,
             "Heavy modules $heavyModules must be assigned to distinct shards, got $heavyModuleShards",
-        )
-
-        val shardedStageBody = extractShellFunctionBody(script, "run_sharded_test_stage")
-        assertTrue(
-            Regex("""if\s+\[\[\s+"\${'$'}shard"\s*==\s*"[^"]+"\s*\]\][\s\S]*?:build-logic:convention:check""")
-                .containsMatchIn(shardedStageBody),
-            "run_sharded_test_stage() must gate :build-logic:convention:check to a single designated shard",
-        )
-
-        val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml").readText()
-        val ciUnitTestsJob = extractWorkflowJobBlock(ciWorkflow, "unit-tests")
-        assertShardedUnitTestMatrixJob(
-            workflowPath = ".github/workflows/ci.yml",
-            jobName = "unit-tests",
-            jobBlock = ciUnitTestsJob,
-            expectedShards = shardNames,
-        )
-
-        val releaseWorkflow = File(repoRoot, ".github/workflows/release.yml").readText()
-        val releaseUnitTestsJob = extractWorkflowJobBlock(releaseWorkflow, "verify-unit-tests")
-        assertShardedUnitTestMatrixJob(
-            workflowPath = ".github/workflows/release.yml",
-            jobName = "verify-unit-tests",
-            jobBlock = releaseUnitTestsJob,
-            expectedShards = shardNames,
         )
     }
 
