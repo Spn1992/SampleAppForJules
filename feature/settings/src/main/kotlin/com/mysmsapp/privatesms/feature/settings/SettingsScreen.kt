@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -151,6 +152,15 @@ object SettingsTestTags {
     const val SETTINGS_CREATE_FOLDER_INPUT = "settings_create_folder_input"
     const val SETTINGS_CREATE_FOLDER_CONFIRM_BUTTON = "settings_create_folder_confirm_button"
     const val SETTINGS_CREATE_FOLDER_CANCEL_BUTTON = "settings_create_folder_cancel_button"
+    const val SETTINGS_CREATE_FOLDER_DISCARD_DIALOG = "settings_create_folder_discard_dialog"
+    const val SETTINGS_CREATE_FOLDER_DISCARD_CONFIRM_BUTTON = "settings_create_folder_discard_confirm_button"
+    const val SETTINGS_CREATE_FOLDER_DISCARD_KEEP_BUTTON = "settings_create_folder_discard_keep_button"
+    const val SETTINGS_RENAME_FOLDER_INPUT = "settings_rename_folder_input"
+    const val SETTINGS_RENAME_FOLDER_CONFIRM_BUTTON = "settings_rename_folder_confirm_button"
+    const val SETTINGS_RENAME_FOLDER_CANCEL_BUTTON = "settings_rename_folder_cancel_button"
+    const val SETTINGS_RENAME_FOLDER_DISCARD_DIALOG = "settings_rename_folder_discard_dialog"
+    const val SETTINGS_RENAME_FOLDER_DISCARD_CONFIRM_BUTTON = "settings_rename_folder_discard_confirm_button"
+    const val SETTINGS_RENAME_FOLDER_DISCARD_KEEP_BUTTON = "settings_rename_folder_discard_keep_button"
     const val SETTINGS_STATUS_ANNOUNCEMENT = "settings_status_announcement"
     const val SETTINGS_DELIVERY_REPORTS_CARD = "settings_delivery_reports_card"
     const val SETTINGS_DELIVERY_REPORTS_SWITCH = "settings_delivery_reports_switch"
@@ -800,23 +810,40 @@ fun SettingsScreen(
     var currentSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.HUB) }
     var parentSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.HUB) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var hasUnsavedSmsSignatureChanges by remember { mutableStateOf(false) }
+    var showDiscardSmsSignatureDialog by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
 
     fun navigateToSubScreen(
         target: SettingsSubScreen,
         from: SettingsSubScreen = currentSubScreen,
     ) {
+        hasUnsavedSmsSignatureChanges = false
         parentSubScreen = from
         currentSubScreen = target
     }
 
     fun navigateBackSubScreen() {
+        hasUnsavedSmsSignatureChanges = false
         val target = parentSubScreen
         currentSubScreen = target
         parentSubScreen = target.defaultParent()
     }
 
-    BackHandler(enabled = currentSubScreen != SettingsSubScreen.HUB) {
-        navigateBackSubScreen()
+    fun requestNavigateBackSubScreen() {
+        if (currentSubScreen == SettingsSubScreen.SMS_SIGNATURES && hasUnsavedSmsSignatureChanges) {
+            showDiscardSmsSignatureDialog = true
+        } else {
+            navigateBackSubScreen()
+        }
+    }
+
+    BackHandler(enabled = currentSubScreen != SettingsSubScreen.HUB || searchQuery.isNotBlank()) {
+        if (currentSubScreen != SettingsSubScreen.HUB) {
+            requestNavigateBackSubScreen()
+        } else {
+            searchQuery = ""
+        }
     }
 
     Scaffold(
@@ -850,7 +877,7 @@ fun SettingsScreen(
                         IconButton(
                             onClick = {
                                 if (isSubScreen) {
-                                    navigateBackSubScreen()
+                                    requestNavigateBackSubScreen()
                                 } else {
                                     onBackClick?.invoke()
                                 }
@@ -888,6 +915,9 @@ fun SettingsScreen(
     ) { innerPadding ->
         val snackbarClearance = if (snackbarHostState.currentSnackbarData != null) 88.dp else 0.dp
         val isSearching = searchQuery.isNotBlank()
+        LaunchedEffect(currentSubScreen, isSearching) {
+            listState.scrollToItem(0)
+        }
         val summaries = SettingsHubSummaries(uiState = uiState)
 
         val visibility =
@@ -913,6 +943,7 @@ fun SettingsScreen(
             }
 
         LazyColumn(
+            state = listState,
             modifier =
                 Modifier
                     .fillMaxSize()
@@ -1216,6 +1247,7 @@ fun SettingsScreen(
                             onToggleSignatureEnabled = onToggleSmsSignatureEnabled,
                             onSaveGlobalSignature = onSaveGlobalSmsSignature,
                             onSavePerSimSignature = onSavePerSimSmsSignature,
+                            onUnsavedChangesChanged = { hasUnsavedSmsSignatureChanges = it },
                         )
                     }
                 }
@@ -1228,6 +1260,8 @@ fun SettingsScreen(
                             onEditQuickReply = onEditQuickReply,
                             onDeleteQuickReply = onDeleteQuickReply,
                             onResetQuickRepliesToDefaults = onResetQuickRepliesToDefaults,
+                            initialExpanded = true,
+                            showTitle = false,
                         )
                     }
                 }
@@ -1241,6 +1275,7 @@ fun SettingsScreen(
                             onSelectBlockedRetention = onSelectBlockedRetention,
                             onSelectSpamRetention = onSelectSpamRetention,
                             onRunCleanupNow = onRunRetentionCleanupNow,
+                            showTitle = false,
                         )
                     }
                 }
@@ -1260,11 +1295,26 @@ fun SettingsScreen(
                             onSaveKeywordRule = onSaveKeywordRule,
                             onToggleKeywordRuleEnabled = onToggleKeywordRuleEnabled,
                             onDeleteKeywordRule = onDeleteKeywordRule,
+                            initialExpanded = true,
+                            showTitle = false,
                         )
                     }
                 }
             }
         }
+    }
+
+    if (showDiscardSmsSignatureDialog) {
+        RuleEditorDiscardDialog(
+            onConfirmDiscard = {
+                showDiscardSmsSignatureDialog = false
+                navigateBackSubScreen()
+            },
+            onKeepEditing = { showDiscardSmsSignatureDialog = false },
+            dialogTestTag = SettingsWaveAj1TestTags.SMS_SIGNATURE_DISCARD_DIALOG,
+            confirmTestTag = SettingsWaveAj1TestTags.SMS_SIGNATURE_DISCARD_CONFIRM_BUTTON,
+            dismissTestTag = SettingsWaveAj1TestTags.SMS_SIGNATURE_DISCARD_KEEP_BUTTON,
+        )
     }
 }
 
@@ -1276,10 +1326,8 @@ internal fun SettingsRestrictedUnlockChecklistCard(
     onOpenAppInfoClick: () -> Unit,
     onRetryRolePromptClick: () -> Unit,
 ) {
-    Surface(
+    SettingsCardSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1348,10 +1396,8 @@ private fun SettingsUnifiedDiagnosticsCard(
     onExportDiagnosticsFileClick: () -> Unit,
     onShareDiagnosticsClick: () -> Unit,
 ) {
-    Surface(
+    SettingsCardSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1497,14 +1543,11 @@ internal fun SettingsAppearanceCard(
     val themeModeGroupCd = stringResource(R.string.settings_appearance_mode_group_cd)
     val chatFontSizeGroupCd = stringResource(R.string.settings_chat_font_size_group_cd)
 
-    Surface(
+    SettingsCardSurface(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_APPEARANCE_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1622,6 +1665,12 @@ internal fun SettingsDefaultSmsRoleCard(
                 MaterialTheme.colorScheme.surfaceContainerLow
             } else {
                 MaterialTheme.colorScheme.errorContainer
+            },
+        border =
+            if (uiState.isSmsRoleHeld) {
+                BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.cardBorder)
+            } else {
+                null
             },
     ) {
         Column(

@@ -17,7 +17,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,6 +39,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 
 @Composable
+@Suppress("LongParameterList")
 internal fun SettingsCustomQuickRepliesCard(
     templates: List<String>,
     onAddQuickReply: (String) -> Unit,
@@ -47,32 +47,32 @@ internal fun SettingsCustomQuickRepliesCard(
     onDeleteQuickReply: (index: Int) -> Unit,
     onResetQuickRepliesToDefaults: () -> Unit,
     modifier: Modifier = Modifier,
+    initialExpanded: Boolean = false,
+    showCollapseToggle: Boolean = !initialExpanded,
+    showTitle: Boolean = true,
 ) {
-    var isManagerExpanded by remember { mutableStateOf(false) }
+    var isManagerExpanded by remember(initialExpanded) { mutableStateOf(initialExpanded) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
     var showResetConfirm by remember { mutableStateOf(false) }
 
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveD9TestTags.QUICK_REPLIES_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_quick_replies_title),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                if (showTitle) {
+                    Text(
+                        text = stringResource(R.string.settings_quick_replies_title),
+                        modifier = Modifier.semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 Text(
                     text = stringResource(R.string.settings_quick_replies_subtitle),
                     style = MaterialTheme.typography.bodySmall,
@@ -91,24 +91,26 @@ internal fun SettingsCustomQuickRepliesCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
-            OutlinedButton(
-                onClick = { isManagerExpanded = !isManagerExpanded },
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_MANAGE_BUTTON),
-                shape = CircleShape,
-            ) {
-                Text(
-                    text =
-                        if (isManagerExpanded) {
-                            stringResource(R.string.settings_quick_replies_hide_cta)
-                        } else {
-                            stringResource(R.string.settings_quick_replies_manage_cta)
-                        },
-                    style = MaterialTheme.typography.labelLarge,
-                )
+            if (showCollapseToggle) {
+                OutlinedButton(
+                    onClick = { isManagerExpanded = !isManagerExpanded },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveD9TestTags.QUICK_REPLIES_MANAGE_BUTTON),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text =
+                            if (isManagerExpanded) {
+                                stringResource(R.string.settings_quick_replies_hide_cta)
+                            } else {
+                                stringResource(R.string.settings_quick_replies_manage_cta)
+                            },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
 
             if (isManagerExpanded) {
@@ -291,6 +293,15 @@ private fun QuickReplyEditorDialog(
 ) {
     var inputText by remember(initialValue, editingIndex) { mutableStateOf(initialValue) }
     var validationError by remember(initialValue, editingIndex) { mutableStateOf<String?>(null) }
+    var showDiscardConfirm by remember(initialValue, editingIndex) { mutableStateOf(false) }
+    val hasUnsavedChanges = inputText != initialValue
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
     val emptyError = stringResource(R.string.settings_quick_replies_error_empty)
     val duplicateError = stringResource(R.string.settings_quick_replies_error_duplicate)
     val tooLongError =
@@ -305,7 +316,7 @@ private fun QuickReplyEditorDialog(
         )
 
     PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
         title = title,
         modifier = Modifier.padding(horizontal = 24.dp),
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -356,7 +367,7 @@ private fun QuickReplyEditorDialog(
         },
         dismissButton = {
             TextButton(
-                onClick = onDismiss,
+                onClick = requestDismiss,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
@@ -366,4 +377,17 @@ private fun QuickReplyEditorDialog(
             }
         },
     )
+
+    if (showDiscardConfirm) {
+        RuleEditorDiscardDialog(
+            dialogTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DISCARD_DIALOG,
+            confirmTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DISCARD_CONFIRM_BUTTON,
+            dismissTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DISCARD_KEEP_BUTTON,
+            onConfirmDiscard = {
+                showDiscardConfirm = false
+                onDismiss()
+            },
+            onKeepEditing = { showDiscardConfirm = false },
+        )
+    }
 }
