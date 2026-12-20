@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -577,12 +578,7 @@ private fun RecurringBillRow(
 }
 
 @Composable
-private fun formatTransactionCountLabel(count: Int): String =
-    if (count == 1) {
-        stringResource(R.string.passbook_insights_txn_count_one)
-    } else {
-        stringResource(R.string.passbook_insights_txn_count_many, count)
-    }
+private fun formatTransactionCountLabel(count: Int): String = pluralStringResource(R.plurals.passbook_insights_txn_count, count, count)
 
 @Composable
 private fun formatSpendTrendDeltaText(

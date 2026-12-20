@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -224,7 +225,7 @@ private fun HiddenAccountsBanner(
     hiddenCount: Int,
     onClick: () -> Unit,
 ) {
-    val bannerText = stringResource(R.string.passbook_accounts_hidden_banner, hiddenCount)
+    val bannerText = pluralStringResource(R.plurals.passbook_accounts_hidden_banner, hiddenCount, hiddenCount)
     Surface(
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.secondaryContainer,

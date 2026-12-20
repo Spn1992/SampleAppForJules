@@ -46,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -281,7 +282,8 @@ private fun SavedSearchPresetRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
-    val subtitle = formatSavedSearchSubtitle(preset)
+    val resources = LocalResources.current
+    val subtitle = formatSavedSearchSubtitle(resources, preset)
     val applyDescription = stringResource(R.string.offline_search_apply_saved_cd, preset.name)
 
     Surface(

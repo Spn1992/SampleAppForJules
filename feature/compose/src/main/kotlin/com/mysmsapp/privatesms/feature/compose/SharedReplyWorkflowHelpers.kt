@@ -1,6 +1,9 @@
 package com.mysmsapp.privatesms.feature.compose
 
+import android.content.Context
+import android.content.res.Resources
 import android.net.Uri
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
@@ -71,6 +74,7 @@ data class SchedulePresetValidationState(
     val selectedPreset: ScheduleSendPreset,
     val customScheduledEpochMillis: Long?,
     val validationError: String?,
+    @StringRes val validationErrorRes: Int? = null,
 )
 
 /**
@@ -101,16 +105,12 @@ object SharedSchedulePresetValidator {
                 nowEpochMillis = nowEpochMillis,
                 customEpochMillis = customMillis,
             )
-        val error =
-            if (ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, nowEpochMillis)) {
-                null
-            } else {
-                futureTimeErrorMessage
-            }
+        val isValid = ScheduleSendTimeCalculator.isFutureTimestamp(targetMillis, nowEpochMillis)
         return SchedulePresetValidationState(
             selectedPreset = preset,
             customScheduledEpochMillis = customMillis,
-            validationError = error,
+            validationError = if (isValid) null else futureTimeErrorMessage,
+            validationErrorRes = if (isValid) null else R.string.compose_schedule_future_time_error,
         )
     }
 
@@ -133,16 +133,12 @@ object SharedSchedulePresetValidator {
                 deltaDays = deltaDays,
                 deltaMinutes = deltaMinutes,
             )
-        val error =
-            if (ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, nowEpochMillis)) {
-                null
-            } else {
-                futureTimeErrorMessage
-            }
+        val isValid = ScheduleSendTimeCalculator.isFutureTimestamp(adjusted, nowEpochMillis)
         return SchedulePresetValidationState(
             selectedPreset = ScheduleSendPreset.CUSTOM,
             customScheduledEpochMillis = adjusted,
-            validationError = error,
+            validationError = if (isValid) null else futureTimeErrorMessage,
+            validationErrorRes = if (isValid) null else R.string.compose_schedule_future_time_error,
         )
     }
 
@@ -151,16 +147,12 @@ object SharedSchedulePresetValidator {
         nowEpochMillis: Long,
         futureTimeErrorMessage: String = DEFAULT_FUTURE_TIME_ERROR,
     ): SchedulePresetValidationState {
-        val error =
-            if (ScheduleSendTimeCalculator.isFutureTimestamp(epochMillis, nowEpochMillis)) {
-                null
-            } else {
-                futureTimeErrorMessage
-            }
+        val isValid = ScheduleSendTimeCalculator.isFutureTimestamp(epochMillis, nowEpochMillis)
         return SchedulePresetValidationState(
             selectedPreset = ScheduleSendPreset.CUSTOM,
             customScheduledEpochMillis = epochMillis,
-            validationError = error,
+            validationError = if (isValid) null else futureTimeErrorMessage,
+            validationErrorRes = if (isValid) null else R.string.compose_schedule_future_time_error,
         )
     }
 }
@@ -200,6 +192,49 @@ sealed interface StrictMmsAttachmentLoadResult {
     data class Unreadable(
         val unreadableAttachments: List<DraftMmsAttachment>,
     ) : StrictMmsAttachmentLoadResult {
+        fun toUiText(): ComposeUiText {
+            val names =
+                unreadableAttachments
+                    .map { item ->
+                        val sanitized = sanitizeAttachmentDisplayNameOrNull(item.displayName)
+                        if (sanitized != null) {
+                            ComposeUiText.Plain(sanitized)
+                        } else {
+                            ComposeUiText.Resource(R.string.compose_attachment_default_name)
+                        }
+                    }.distinct()
+            return if (names.isEmpty()) {
+                ComposeUiText.Resource(R.string.compose_attachment_unreadable_generic_error)
+            } else {
+                ComposeUiText.PluralResource(
+                    resId = R.plurals.compose_attachment_unreadable_named_error,
+                    quantity = names.size,
+                    args = listOf(names.size, ComposeUiText.Combined(names, separator = ", ")),
+                )
+            }
+        }
+
+        fun formatErrorMessage(context: Context): String = toUiText().resolve(context)
+
+        fun formatErrorMessage(resources: Resources): String {
+            val names =
+                unreadableAttachments
+                    .map { item ->
+                        sanitizeAttachmentDisplayNameOrNull(item.displayName)
+                            ?: resources.getString(R.string.compose_attachment_default_name)
+                    }.distinct()
+            return if (names.isEmpty()) {
+                resources.getString(R.string.compose_attachment_unreadable_generic_error)
+            } else {
+                resources.getQuantityString(
+                    R.plurals.compose_attachment_unreadable_named_error,
+                    names.size,
+                    names.size,
+                    names.joinToString(", "),
+                )
+            }
+        }
+
         fun formatErrorMessage(): String {
             val names =
                 unreadableAttachments
@@ -216,15 +251,17 @@ sealed interface StrictMmsAttachmentLoadResult {
     }
 }
 
-private fun sanitizeAttachmentDisplayName(rawName: String): String {
+private fun sanitizeAttachmentDisplayNameOrNull(rawName: String): String? {
     val trimmed = rawName.trim()
-    if (trimmed.isEmpty()) return "attachment"
+    if (trimmed.isEmpty()) return null
     val lower = trimmed.lowercase(Locale.ROOT)
     if (lower.startsWith("content://") || lower.startsWith("file://")) {
-        return "attachment"
+        return null
     }
     return trimmed
 }
+
+private fun sanitizeAttachmentDisplayName(rawName: String): String = sanitizeAttachmentDisplayNameOrNull(rawName) ?: "attachment"
 
 /**
  * Strictly loads every attachment in [attachments] using [loader].

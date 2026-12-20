@@ -9,12 +9,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
-import kotlin.math.max
-import kotlin.math.min
+import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
+import kotlinx.coroutines.CancellationException
 
 internal data class ComposeSimChipColors(
     val borderColor: Color,
@@ -54,9 +52,6 @@ internal fun rememberComposeSimChipColors(uiState: ComposeUiState): ComposeSimCh
  */
 internal object ComposeSimHighlightColors {
     private const val OPAQUE_ALPHA_MASK = 0xFF000000.toInt()
-    private const val MIN_TEXT_CONTRAST_RATIO = 4.5f
-    private const val MIN_BORDER_CONTRAST_RATIO = 3.0f
-    private val CONTRAST_ADJUSTMENT_STEPS = floatArrayOf(0.2f, 0.4f, 0.6f, 0.8f, 0.92f)
 
     @SuppressLint("MissingPermission")
     fun readSystemSimHighlightColors(context: Context): Map<Int, Int> {
@@ -66,16 +61,19 @@ internal object ComposeSimHighlightColors {
                 Manifest.permission.READ_PHONE_STATE,
             ) == PackageManager.PERMISSION_GRANTED
         if (!granted) return emptyMap()
-        val subscriptionManager =
-            context.getSystemService(SubscriptionManager::class.java)
-                ?: return emptyMap()
         return runCatching {
+            val subscriptionManager =
+                context.getSystemService(SubscriptionManager::class.java)
+                    ?: return emptyMap()
             subscriptionManager.activeSubscriptionInfoList
                 .orEmpty()
                 .mapNotNull { info ->
+                    val subId = info.subscriptionId
                     val tint = info.iconTint
-                    if (tint != 0) info.subscriptionId to tint else null
+                    if (subId >= 0 && tint != 0) subId to tint else null
                 }.toMap()
+        }.onFailure { error ->
+            if (error is CancellationException) throw error
         }.getOrDefault(emptyMap())
     }
 
@@ -94,17 +92,17 @@ internal object ComposeSimHighlightColors {
         }
         val rawTint = Color(simTintArgb or OPAQUE_ALPHA_MASK)
         val contentColor =
-            ensureContrast(
+            SimColorResolver.ensureContrast(
                 foreground = rawTint,
                 background = containerColor,
-                minContrastRatio = MIN_TEXT_CONTRAST_RATIO,
+                minContrastRatio = SimColorResolver.MIN_TEXT_CONTRAST_RATIO,
                 fallback = defaultContentColor,
             )
         val borderColor =
-            ensureContrast(
+            SimColorResolver.ensureContrast(
                 foreground = rawTint,
                 background = surfaceColor,
-                minContrastRatio = MIN_BORDER_CONTRAST_RATIO,
+                minContrastRatio = SimColorResolver.MIN_BORDER_CONTRAST_RATIO,
                 fallback = defaultBorderColor,
             )
         return ComposeSimChipColors(
@@ -116,30 +114,5 @@ internal object ComposeSimHighlightColors {
     internal fun contrastRatio(
         first: Color,
         second: Color,
-    ): Float {
-        val firstLum = first.luminance()
-        val secondLum = second.luminance()
-        val lighter = max(firstLum, secondLum)
-        val darker = min(firstLum, secondLum)
-        return (lighter + 0.05f) / (darker + 0.05f)
-    }
-
-    private fun ensureContrast(
-        foreground: Color,
-        background: Color,
-        minContrastRatio: Float,
-        fallback: Color,
-    ): Color {
-        if (contrastRatio(foreground, background) >= minContrastRatio) {
-            return foreground
-        }
-        val target = if (background.luminance() > 0.5f) Color.Black else Color.White
-        for (fraction in CONTRAST_ADJUSTMENT_STEPS) {
-            val candidate = lerp(foreground, target, fraction)
-            if (contrastRatio(candidate, background) >= minContrastRatio) {
-                return candidate
-            }
-        }
-        return fallback
-    }
+    ): Float = SimColorResolver.contrastRatio(first, second)
 }

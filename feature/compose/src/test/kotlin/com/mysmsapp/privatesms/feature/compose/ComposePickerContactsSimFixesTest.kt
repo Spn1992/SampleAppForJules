@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
@@ -25,6 +26,8 @@ import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
+import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -36,6 +39,7 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -355,16 +359,131 @@ class ComposePickerContactsSimFixesTest {
                 .setDisplayName("Jio")
                 .setIconTint(0)
                 .buildSubscriptionInfo()
-        shadowOf(subscriptionManager).setActiveSubscriptionInfos(sim1, sim2)
+        val negativeSubIdSim =
+            ShadowSubscriptionManager.SubscriptionInfoBuilder
+                .newBuilder()
+                .setId(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+                .setSimSlotIndex(2)
+                .setCarrierName("Invalid")
+                .setDisplayName("Invalid")
+                .setIconTint(0xFFAD1457.toInt())
+                .buildSubscriptionInfo()
+        shadowOf(subscriptionManager).setActiveSubscriptionInfos(sim1, sim2, negativeSubIdSim)
 
         // Permission denied -> empty map
         shadowOf(app).denyPermissions(Manifest.permission.READ_PHONE_STATE)
         assertTrue(ComposeSimHighlightColors.readSystemSimHighlightColors(app).isEmpty())
 
-        // Permission granted -> reads non-zero iconTint and ignores 0
+        // Permission granted -> reads non-zero iconTint, ignores 0 and negative subscriptionId
         shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE)
         val colors = ComposeSimHighlightColors.readSystemSimHighlightColors(app)
         assertEquals(mapOf(11 to 0xFF1565C0.toInt()), colors)
+    }
+
+    @Test
+    fun simHighlightColors_rethrowsCancellationExceptionFromSubscriptionLookup() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE)
+        val cancellingContext =
+            object : ContextWrapper(app) {
+                override fun getSystemService(name: String): Any? {
+                    if (name == Context.TELEPHONY_SUBSCRIPTION_SERVICE) {
+                        throw CancellationException("Simulated subscription lookup cancellation")
+                    }
+                    return super.getSystemService(name)
+                }
+            }
+
+        var rethrown = false
+        try {
+            ComposeSimHighlightColors.readSystemSimHighlightColors(cancellingContext)
+        } catch (_: CancellationException) {
+            rethrown = true
+        }
+        assertTrue("CancellationException must propagate from readSystemSimHighlightColors", rethrown)
+    }
+
+    @Test
+    fun simHighlightColors_delegatesContrastRatioAndEnforcesWcagAaWithSimColorResolver() {
+        val container = Color(0xFFCCE8E7)
+        val surface = Color(0xFFFAF9F6)
+        val resolved =
+            ComposeSimHighlightColors.resolveChipColors(
+                simTintArgb = 0xFFEEEEEE.toInt(),
+                containerColor = container,
+                surfaceColor = surface,
+                defaultBorderColor = Color(0xFF6E7979),
+                defaultContentColor = Color(0xFF005050),
+            )
+        assertEquals(
+            SimColorResolver.contrastRatio(resolved.contentColor, container),
+            ComposeSimHighlightColors.contrastRatio(resolved.contentColor, container),
+            0.0001f,
+        )
+        assertTrue(SimColorResolver.contrastRatio(resolved.contentColor, container) >= SimColorResolver.MIN_TEXT_CONTRAST_RATIO)
+        assertTrue(SimColorResolver.contrastRatio(resolved.borderColor, surface) >= SimColorResolver.MIN_BORDER_CONTRAST_RATIO)
+    }
+
+    @Test
+    fun sharedReplyWorkflowHelpers_formatsLocalizedSingularPluralUnreadableErrorsAndValidationRes() {
+        val emptyUnreadable = StrictMmsAttachmentLoadResult.Unreadable(emptyList())
+        assertEquals(
+            context.getString(R.string.compose_attachment_unreadable_generic_error),
+            emptyUnreadable.formatErrorMessage(context),
+        )
+
+        val singleUnreadable =
+            StrictMmsAttachmentLoadResult.Unreadable(
+                listOf(
+                    DraftMmsAttachment(
+                        uri = "content://media/external/images/media/1",
+                        displayName = "receipt.pdf",
+                        contentType = "application/pdf",
+                        sizeBytes = 64L,
+                    ),
+                ),
+            )
+        assertEquals(
+            "Couldn't open receipt.pdf. Remove or re-select it before sending.",
+            singleUnreadable.formatErrorMessage(context),
+        )
+
+        val multiUnreadable =
+            StrictMmsAttachmentLoadResult.Unreadable(
+                listOf(
+                    DraftMmsAttachment(
+                        uri = "content://media/external/images/media/1",
+                        displayName = "receipt.pdf",
+                        contentType = "application/pdf",
+                        sizeBytes = 64L,
+                    ),
+                    DraftMmsAttachment(
+                        uri = "content://media/external/images/media/2",
+                        displayName = "photo.jpg",
+                        contentType = "image/jpeg",
+                        sizeBytes = 128L,
+                    ),
+                ),
+            )
+        assertEquals(
+            "Couldn't open 2 attachments (receipt.pdf, photo.jpg). Remove or re-select them before sending.",
+            multiUnreadable.formatErrorMessage(context.resources),
+        )
+
+        val now = 1_700_000_000_000L
+        val pastState =
+            SharedSchedulePresetValidator.setCustomSchedule(
+                epochMillis = now - 60_000L,
+                nowEpochMillis = now,
+            )
+        assertEquals(R.string.compose_schedule_future_time_error, pastState.validationErrorRes)
+        val futureState =
+            SharedSchedulePresetValidator.selectPreset(
+                preset = ScheduleSendPreset.TOMORROW_MORNING,
+                currentCustomEpochMillis = null,
+                nowEpochMillis = now,
+            )
+        assertEquals(null, futureState.validationErrorRes)
     }
 
     @Test
