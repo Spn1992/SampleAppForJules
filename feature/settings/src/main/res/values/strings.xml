@@ -837,4 +837,30 @@
     <string name="settings_discard_changes_body">Your unsaved edits will be lost if you leave now.</string>
     <string name="settings_discard_changes_confirm_cta">Discard</string>
     <string name="settings_discard_changes_keep_cta">Keep editing</string>
+
+    <!-- Wave V8: Long SMS-to-MMS conversion settings -->
+    <string name="settings_long_sms_to_mms_title">Long text messages</string>
+    <string name="settings_long_sms_to_mms_subtitle">Choose whether long text messages automatically switch to multimedia messages (MMS) or stay as standard text messages.</string>
+    <string name="settings_long_sms_to_mms_mode_group_cd">Long text message conversion options</string>
+    <string name="settings_long_sms_to_mms_mode_carrier_default">Follow carrier</string>
+    <string name="settings_long_sms_to_mms_mode_custom_threshold">Convert after limit</string>
+    <string name="settings_long_sms_to_mms_mode_always_sms">Always send as SMS</string>
+    <string name="settings_long_sms_to_mms_desc_carrier_default">Uses your mobile carrier\'s default limit before switching long text messages to MMS.</string>
+    <string name="settings_long_sms_to_mms_desc_always_sms">Keeps long text messages as standard SMS instead of converting them to MMS.</string>
+    <plurals name="settings_long_sms_to_mms_desc_custom_threshold">
+        <item quantity="one">Automatically switches a long text message to MMS once it reaches %1$d message part.</item>
+        <item quantity="other">Automatically switches a long text message to MMS once it reaches %1$d message parts.</item>
+    </plurals>
+    <string name="settings_long_sms_to_mms_threshold_label">Switch to MMS at</string>
+    <string name="settings_long_sms_to_mms_threshold_group_cd">Custom long message limit options</string>
+    <plurals name="settings_long_sms_to_mms_threshold_option">
+        <item quantity="one">%1$d message</item>
+        <item quantity="other">%1$d messages</item>
+    </plurals>
+    <string name="settings_status_long_sms_to_mms_carrier_default">Long text messages will follow your carrier\'s default limit.</string>
+    <string name="settings_status_long_sms_to_mms_always_sms">Long text messages will always send as SMS.</string>
+    <plurals name="settings_status_long_sms_to_mms_custom_threshold">
+        <item quantity="one">Long text messages will switch to MMS at %1$d message.</item>
+        <item quantity="other">Long text messages will switch to MMS at %1$d messages.</item>
+    </plurals>
 </resources>

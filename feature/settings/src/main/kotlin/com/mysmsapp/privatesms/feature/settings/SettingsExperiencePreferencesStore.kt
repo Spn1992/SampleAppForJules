@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.settings
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import javax.inject.Inject
@@ -79,13 +80,47 @@ enum class SwipeActionUiOption(
     }
 }
 
+/**
+ * User preference for whether long outgoing text messages automatically convert to MMS.
+ */
+enum class LongSmsToMmsModeOption(
+    val storageValue: String,
+) {
+    CARRIER_DEFAULT(storageValue = "CARRIER_DEFAULT"),
+    CUSTOM_THRESHOLD(storageValue = "CUSTOM_THRESHOLD"),
+    ALWAYS_SMS(storageValue = "ALWAYS_SMS"),
+    ;
+
+    companion object {
+        fun fromStorageValue(raw: String?): LongSmsToMmsModeOption =
+            entries.firstOrNull { it.storageValue.equals(raw, ignoreCase = true) }
+                ?: CARRIER_DEFAULT
+    }
+}
+
 data class SettingsExperiencePreferences(
     val hideNotificationPreviews: Boolean = false,
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
     val simpleCharactersEnabled: Boolean = false,
     val leftSwipeOverride: SwipeActionUiOption? = null,
     val rightSwipeOverride: SwipeActionUiOption? = null,
-)
+    val longSmsToMmsMode: LongSmsToMmsModeOption = LongSmsToMmsModeOption.CARRIER_DEFAULT,
+    val longSmsToMmsCustomThreshold: Int =
+        SettingsExperiencePreferencesStore.DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
+) {
+    fun toLongSmsToMmsConversionMode(): LongSmsToMmsConversionMode =
+        when (longSmsToMmsMode) {
+            LongSmsToMmsModeOption.CARRIER_DEFAULT -> LongSmsToMmsConversionMode.CarrierDefault
+            LongSmsToMmsModeOption.ALWAYS_SMS -> LongSmsToMmsConversionMode.AlwaysSms
+            LongSmsToMmsModeOption.CUSTOM_THRESHOLD ->
+                LongSmsToMmsConversionMode.CustomSegmentThreshold(
+                    segmentThreshold =
+                        SettingsExperiencePreferencesStore.normalizeCustomThreshold(
+                            longSmsToMmsCustomThreshold,
+                        ),
+                )
+        }
+}
 
 /**
  * Persists Wave AR6 Settings experience preferences inside encrypted [AppMetadataDao]
@@ -106,6 +141,8 @@ class SettingsExperiencePreferencesStore
                 appMetadataDao.observeByKey(KEY_SIMPLE_CHARACTERS_ENABLED),
                 appMetadataDao.observeByKey(KEY_SWIPE_LEFT_OVERRIDE),
                 appMetadataDao.observeByKey(KEY_SWIPE_RIGHT_OVERRIDE),
+                appMetadataDao.observeByKey(KEY_LONG_SMS_TO_MMS_MODE),
+                appMetadataDao.observeByKey(KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD),
             ) { values ->
                 val privacyMode = values[0]
                 val legacyHidePreviews = values[1]
@@ -114,6 +151,8 @@ class SettingsExperiencePreferencesStore
                 val simpleChars = values[4]
                 val leftOverride = values[5]
                 val rightOverride = values[6]
+                val longSmsMode = values[7]
+                val longSmsThreshold = values[8]
                 SettingsExperiencePreferences(
                     hideNotificationPreviews = resolveHideNotificationPreviews(privacyMode, legacyHidePreviews),
                     chatFontSize = resolveChatFontSize(fontSize, fontScale),
@@ -123,6 +162,13 @@ class SettingsExperiencePreferencesStore
                         SwipeActionUiOption.fromStorageValueOrNull(leftOverride?.metadataValue),
                     rightSwipeOverride =
                         SwipeActionUiOption.fromStorageValueOrNull(rightOverride?.metadataValue),
+                    longSmsToMmsMode =
+                        LongSmsToMmsModeOption.fromStorageValue(longSmsMode?.metadataValue),
+                    longSmsToMmsCustomThreshold =
+                        normalizeCustomThreshold(
+                            longSmsThreshold?.metadataValue?.toIntOrNull()
+                                ?: DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
+                        ),
                 )
             }
 
@@ -162,6 +208,21 @@ class SettingsExperiencePreferencesStore
             upsert(KEY_SIMPLE_CHARACTERS_ENABLED, enabled.toString(), nowMillis)
         }
 
+        suspend fun setLongSmsToMmsMode(
+            mode: LongSmsToMmsModeOption,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            upsert(KEY_LONG_SMS_TO_MMS_MODE, mode.storageValue, nowMillis)
+        }
+
+        suspend fun setLongSmsToMmsCustomThreshold(
+            threshold: Int,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            val normalized = normalizeCustomThreshold(threshold)
+            upsert(KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD, normalized.toString(), nowMillis)
+        }
+
         suspend fun setLeftSwipeOverride(
             option: SwipeActionUiOption?,
             nowMillis: Long = System.currentTimeMillis(),
@@ -184,30 +245,6 @@ class SettingsExperiencePreferencesStore
             }
         }
 
-        private fun resolveHideNotificationPreviews(
-            privacyMode: AppMetadataEntity?,
-            legacyHidePreviews: AppMetadataEntity?,
-        ): Boolean =
-            if (privacyMode != null) {
-                privacyMode.metadataValue.equals(PRIVACY_MODE_HIDE_SENDER_AND_CONTENT, ignoreCase = true)
-            } else {
-                legacyHidePreviews?.metadataValue?.toBooleanStrictOrNull() ?: false
-            }
-
-        private fun resolveChatFontSize(
-            fontSize: AppMetadataEntity?,
-            fontScale: AppMetadataEntity?,
-        ): ChatFontSizeOption {
-            val parsedScale = fontScale?.metadataValue?.toFloatOrNull()
-            return when {
-                fontSize != null && parsedScale != null && fontScale.updatedAtEpochMillis > fontSize.updatedAtEpochMillis ->
-                    ChatFontSizeOption.fromScaleFactor(parsedScale)
-                fontSize != null -> ChatFontSizeOption.fromStorageValue(fontSize.metadataValue)
-                parsedScale != null -> ChatFontSizeOption.fromScaleFactor(parsedScale)
-                else -> ChatFontSizeOption.NORMAL
-            }
-        }
-
         private suspend fun upsert(
             key: String,
             value: String,
@@ -226,9 +263,48 @@ class SettingsExperiencePreferencesStore
             const val KEY_CHAT_FONT_SIZE = "chat_font_size_option"
             const val KEY_CHAT_FONT_SCALE = "chat_font_scale"
             const val KEY_SIMPLE_CHARACTERS_ENABLED = "sms_simple_characters_enabled"
+            const val KEY_LONG_SMS_TO_MMS_MODE = "long_sms_to_mms_mode"
+            const val KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = "long_sms_to_mms_custom_threshold"
             const val KEY_SWIPE_LEFT_OVERRIDE = "inbox_swipe_left_override"
             const val KEY_SWIPE_RIGHT_OVERRIDE = "inbox_swipe_right_override"
             const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
             const val PRIVACY_MODE_HIDE_OTP_CODES = "HIDE_OTP_CODES"
+            const val MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = 2
+            const val MAX_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = 10
+            const val DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD = 4
+            val LONG_SMS_TO_MMS_PRESET_THRESHOLDS: List<Int> = listOf(3, 4, 5, 7)
+
+            fun normalizeCustomThreshold(raw: Int): Int =
+                raw.coerceIn(
+                    MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
+                    MAX_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
+                )
         }
     }
+
+private fun resolveHideNotificationPreviews(
+    privacyMode: AppMetadataEntity?,
+    legacyHidePreviews: AppMetadataEntity?,
+): Boolean =
+    if (privacyMode != null) {
+        privacyMode.metadataValue.equals(
+            SettingsExperiencePreferencesStore.PRIVACY_MODE_HIDE_SENDER_AND_CONTENT,
+            ignoreCase = true,
+        )
+    } else {
+        legacyHidePreviews?.metadataValue?.toBooleanStrictOrNull() ?: false
+    }
+
+private fun resolveChatFontSize(
+    fontSize: AppMetadataEntity?,
+    fontScale: AppMetadataEntity?,
+): ChatFontSizeOption {
+    val parsedScale = fontScale?.metadataValue?.toFloatOrNull()
+    return when {
+        fontSize != null && parsedScale != null && fontScale.updatedAtEpochMillis > fontSize.updatedAtEpochMillis ->
+            ChatFontSizeOption.fromScaleFactor(parsedScale)
+        fontSize != null -> ChatFontSizeOption.fromStorageValue(fontSize.metadataValue)
+        parsedScale != null -> ChatFontSizeOption.fromScaleFactor(parsedScale)
+        else -> ChatFontSizeOption.NORMAL
+    }
+}

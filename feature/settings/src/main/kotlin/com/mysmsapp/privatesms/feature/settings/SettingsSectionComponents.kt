@@ -218,6 +218,7 @@ internal data class SettingsSearchVisibility(
     val showInboxExperience: Boolean,
     val showDeliveryReports: Boolean,
     val showSimpleCharacters: Boolean,
+    val showLongSmsToMms: Boolean,
     val showMmsAutoDownload: Boolean,
     val showSmsSignature: Boolean,
     val showQuickReplies: Boolean,
@@ -248,6 +249,7 @@ internal data class SettingsSearchVisibility(
                 showInboxExperience ||
                 showDeliveryReports ||
                 showSimpleCharacters ||
+                showLongSmsToMms ||
                 showMmsAutoDownload ||
                 showSmsSignature ||
                 showQuickReplies
@@ -356,6 +358,16 @@ internal fun evaluateSettingsSearchVisibility(
             stringResource(R.string.settings_simple_characters_title),
             stringResource(R.string.settings_simple_characters_subtitle),
             stringResource(R.string.settings_simple_characters_switch_label),
+        )
+    val showLongSmsToMms =
+        matchesSettingsSearch(
+            searchQuery,
+            "long text sms mms convert carrier limit always sms",
+            stringResource(R.string.settings_long_sms_to_mms_title),
+            stringResource(R.string.settings_long_sms_to_mms_subtitle),
+            stringResource(R.string.settings_long_sms_to_mms_mode_carrier_default),
+            stringResource(R.string.settings_long_sms_to_mms_mode_custom_threshold),
+            stringResource(R.string.settings_long_sms_to_mms_mode_always_sms),
         )
     val showMmsAutoDownload =
         matchesSettingsSearch(
@@ -521,6 +533,7 @@ internal fun evaluateSettingsSearchVisibility(
         showInboxExperience = showInboxExperience,
         showDeliveryReports = showDeliveryReports,
         showSimpleCharacters = showSimpleCharacters,
+        showLongSmsToMms = showLongSmsToMms,
         showMmsAutoDownload = showMmsAutoDownload,
         showSmsSignature = showSmsSignature,
         showQuickReplies = showQuickReplies,

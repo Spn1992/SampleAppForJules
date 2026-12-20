@@ -19,6 +19,8 @@ data class MmsCarrierConfig(
     val supportContentDisposition: Boolean = true,
     val deliveryReportsEnabled: Boolean = false,
     val readReportsEnabled: Boolean = false,
+    val smsToMmsTextThreshold: Int = DISABLED_SMS_TO_MMS_THRESHOLD,
+    val smsToMmsTextLengthThreshold: Int = DISABLED_SMS_TO_MMS_THRESHOLD,
 ) {
     companion object {
         // Conservative 300 KiB fallback matching Indian legacy MMSC ceilings (BSNL/Vi) when carrier bundle omits cap
@@ -28,6 +30,7 @@ data class MmsCarrierConfig(
         const val DEFAULT_MAX_IMAGE_WIDTH: Int = 1600
         const val DEFAULT_MAX_IMAGE_HEIGHT: Int = 1200
         const val DEFAULT_RECIPIENT_LIMIT: Int = 20
+        const val DISABLED_SMS_TO_MMS_THRESHOLD: Int = -1
 
         fun fromCarrierBundle(
             subscriptionId: Int,
@@ -47,6 +50,16 @@ data class MmsCarrierConfig(
             val rawWidth = bundle.getInt(SmsManager.MMS_CONFIG_MAX_IMAGE_WIDTH, DEFAULT_MAX_IMAGE_WIDTH)
             val rawHeight = bundle.getInt(SmsManager.MMS_CONFIG_MAX_IMAGE_HEIGHT, DEFAULT_MAX_IMAGE_HEIGHT)
             val rawRecipients = bundle.getInt(SmsManager.MMS_CONFIG_RECIPIENT_LIMIT, DEFAULT_RECIPIENT_LIMIT)
+            val rawSmsToMmsTextThreshold =
+                bundle.getInt(
+                    SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD,
+                    DISABLED_SMS_TO_MMS_THRESHOLD,
+                )
+            val rawSmsToMmsTextLengthThreshold =
+                bundle.getInt(
+                    SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_LENGTH_THRESHOLD,
+                    DISABLED_SMS_TO_MMS_THRESHOLD,
+                )
 
             return MmsCarrierConfig(
                 subscriptionId = subscriptionId,
@@ -75,8 +88,12 @@ data class MmsCarrierConfig(
                         SmsManager.MMS_CONFIG_MMS_READ_REPORT_ENABLED,
                         false,
                     ),
+                smsToMmsTextThreshold = normalizePositiveThreshold(rawSmsToMmsTextThreshold),
+                smsToMmsTextLengthThreshold = normalizePositiveThreshold(rawSmsToMmsTextLengthThreshold),
             )
         }
+
+        private fun normalizePositiveThreshold(rawValue: Int): Int = if (rawValue > 0) rawValue else DISABLED_SMS_TO_MMS_THRESHOLD
     }
 }
 
