@@ -111,29 +111,20 @@ class EpochMillisAndRetentionTest {
         // Provider query cutoff in whole seconds matches normalized cutoff / 1000L
         assertEquals(
             (now.value - thirtyDaysMillis) / 1_000L,
-            RetentionPolicy.computeMmsProviderCutoffSeconds(now, thirtyDaysMillis),
+            RetentionPolicy.computeCutoff(now, thirtyDaysMillis)?.toMmsProviderSeconds(),
         )
     }
 
     @Test
-    fun `sortInboxDescending orders mixed SMS and normalized MMS chronologically`() {
-        val olderSms =
-            TimestampedMessageRef(
-                id = "sms-1",
-                timestamp = EpochMillis.fromSmsProvider(1_796_485_100_500L),
-            )
-        val middleMms =
-            TimestampedMessageRef(
-                id = "mms-2",
-                timestamp = EpochMillis.fromMmsProvider(1_796_485_200L),
-            )
-        val newestSms =
-            TimestampedMessageRef(
-                id = "sms-3",
-                timestamp = EpochMillis.fromSmsProvider(1_796_485_300_250L),
-            )
+    fun `INBOX_DESCENDING_COMPARATOR orders mixed SMS and normalized MMS chronologically`() {
+        val olderSms = "sms-1" to EpochMillis.fromSmsProvider(1_796_485_100_500L)
+        val middleMms = "mms-2" to EpochMillis.fromMmsProvider(1_796_485_200L)
+        val newestSms = "sms-3" to EpochMillis.fromSmsProvider(1_796_485_300_250L)
 
-        val sorted = RetentionPolicy.sortInboxDescending(listOf(olderSms, newestSms, middleMms))
-        assertEquals(listOf("sms-3", "mms-2", "sms-1"), sorted.map { it.id })
+        val sorted =
+            listOf(olderSms, newestSms, middleMms).sortedWith(
+                compareBy(RetentionPolicy.INBOX_DESCENDING_COMPARATOR) { it.second },
+            )
+        assertEquals(listOf("sms-3", "mms-2", "sms-1"), sorted.map { it.first })
     }
 }

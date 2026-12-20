@@ -506,7 +506,7 @@ class HeadlessSmsSendService(
         lastSendJob =
             serviceScope.launch {
                 try {
-                    outboundHandler.sendAndPersistSms(
+                    outboundHandler.sendAndPersistSmsSuspend(
                         recipients = recipients,
                         body = draft.body,
                         subId = subId,
@@ -636,7 +636,7 @@ class QuickReplySendStatusReceiver(
                     if (!guard.canAcceptInboundCustody()) return@launch
 
                     val handler = outboundHandlerOverride ?: resolved!!.outboundSmsHandler
-                    handler.onSendStatusResult(
+                    handler.onSendStatusResultSuspend(
                         smsUri = smsUri,
                         recipient = recipient,
                         partIndex = partIndex,

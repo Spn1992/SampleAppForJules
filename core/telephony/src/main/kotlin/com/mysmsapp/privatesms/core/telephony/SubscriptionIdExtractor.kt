@@ -48,15 +48,6 @@ object SubscriptionIdExtractor {
     }
 
     /**
-     * Resolves the 1-based physical SIM slot number (`simSlotIndex + 1`) for [subId] from
-     * [activeSims], returning `null` when [subId] is invalid or no longer active.
-     */
-    fun resolveActiveSimSlotNumber(
-        subId: Int,
-        activeSims: Collection<ActiveSimSlot>,
-    ): Int? = resolveActiveSimSlot(subId, activeSims)?.slotNumber
-
-    /**
      * Formats a SIM badge label (`"SIM 1"`, `"SIM 2"`, or `"SIM 1 · Carrier"` when [includeCarrier]
      * is `true`) strictly from [activeSims] metadata. Returns `null` instead of guessing a slot
      * number when [subId] is invalid or absent from [activeSims].

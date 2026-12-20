@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.notifications
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -120,7 +121,10 @@ internal object NotificationPreviewPrivacyModeResolver {
         if (preferencesStore != null) {
             return runCatching {
                 preferencesStore.getMode()
-            }.getOrElse { NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT }
+            }.getOrElse { throwable ->
+                if (throwable is CancellationException) throw throwable
+                NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+            }
         }
         val dao = stores?.appMetadataDaoOrNull() ?: return NotificationPreviewPrivacyMode.DEFAULT
         return runCatching {
@@ -136,7 +140,10 @@ internal object NotificationPreviewPrivacyModeResolver {
                     .getByKey(NotificationActionContract.METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)
                     ?.metadataValue
             NotificationPreviewPrivacyMode.fromPersistedValue(raw)
-        }.getOrElse { NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT }
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+        }
     }
 
     fun resolve(

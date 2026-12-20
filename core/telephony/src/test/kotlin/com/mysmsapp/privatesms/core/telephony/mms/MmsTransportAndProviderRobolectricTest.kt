@@ -267,7 +267,7 @@ class MmsTransportAndProviderRobolectricTest {
         val sentRecord = persistenceAdapter.readPersistedMessage(inFlight.mmsId)!!
         assertEquals(Telephony.Mms.MESSAGE_BOX_SENT, sentRecord.messageBox)
         assertEquals("airtel-srv-msg-777", sentRecord.messageId)
-        assertFalse(AndroidMmsProviderPersistenceAdapter.isConfirmedDelivered(sentRecord))
+        assertFalse(sentRecord.deliveryStatus == MmsDeliveryStatus.RETRIEVED.wireOctet)
 
         // Now deliver authentic M-Delivery.ind via WapPushDeliverReceiver on SIM 2
         val deliveryPduBytes =
@@ -293,7 +293,7 @@ class MmsTransportAndProviderRobolectricTest {
         wapReceiver.onReceive(context, wapDeliveryIntent)
 
         val deliveredRecord = persistenceAdapter.readPersistedMessage(inFlight.mmsId)!!
-        assertTrue(AndroidMmsProviderPersistenceAdapter.isConfirmedDelivered(deliveredRecord))
+        assertTrue(deliveredRecord.deliveryStatus == MmsDeliveryStatus.RETRIEVED.wireOctet)
 
         // Verify zero PII in all captured diagnostic logs
         capturingLogger.assertZeroPii(
@@ -320,7 +320,7 @@ class MmsTransportAndProviderRobolectricTest {
                 NotificationIndPdu(
                     transactionId = "jio-inbound-tx-55",
                     from = MmsAddress(senderNumber),
-                    subject = MmsEncodedText.utf8("फ़ोटो प्राप्त हुई"),
+                    subject = MmsEncodedText("फ़ोटो प्राप्त हुई"),
                     messageSizeBytes = 2048L,
                     expirySeconds = 86_400L,
                     contentLocation = "http://10.40.1.9/mms/dl/55",
@@ -361,7 +361,7 @@ class MmsTransportAndProviderRobolectricTest {
                 dateEpochSeconds = 1_796_800_100L,
                 from = MmsAddress(senderNumber),
                 to = listOf(MmsAddress("+919899001122")),
-                subject = MmsEncodedText.utf8("फ़ोटो प्राप्त हुई"),
+                subject = MmsEncodedText("फ़ोटो प्राप्त हुई"),
                 contentType =
                     WspContentType(
                         mimeType = WspContentTypeCodec.MIME_MULTIPART_RELATED,
@@ -751,7 +751,7 @@ class MmsTransportAndProviderRobolectricTest {
             NotificationIndPdu(
                 transactionId = txId,
                 from = MmsAddress("+919910055443"),
-                subject = MmsEncodedText.utf8("Cold custody test"),
+                subject = MmsEncodedText("Cold custody test"),
                 messageSizeBytes = 1024L,
                 expirySeconds = 86_400L,
                 contentLocation = "http://10.40.1.9/mms/dl/$txId",

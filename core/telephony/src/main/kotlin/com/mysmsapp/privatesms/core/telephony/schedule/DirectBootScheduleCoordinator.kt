@@ -587,46 +587,6 @@ class DirectBootScheduleCoordinator(
     }
 
     /**
-     * Persists an extracted smart-card reminder as either [ReminderStatus.ACTIVE] (with multi-alert
-     * Direct Boot triggers armed) or [ReminderStatus.SUGGESTED] (saved without arming alarms until
-     * user confirmation). Existing reminders whose status has already been changed by the user are
-     * preserved idempotently.
-     */
-    @Suppress("LongParameterList")
-    suspend fun scheduleExtractedReminder(
-        reminderId: String,
-        sourceMessageId: Long?,
-        reminderType: ReminderType,
-        title: String,
-        providerName: String?,
-        eventEpochMillis: Long,
-        triggerEpochMillisList: List<Long>,
-        amountPaise: Long? = null,
-        referenceCode: String? = null,
-        status: ReminderStatus = ReminderStatus.ACTIVE,
-        nowEpochMillis: Long = System.currentTimeMillis(),
-    ) {
-        scheduleExtractedReminders(
-            requests =
-                listOf(
-                    ExtractedReminderRequest(
-                        reminderId = reminderId,
-                        sourceMessageId = sourceMessageId,
-                        reminderType = reminderType,
-                        title = title,
-                        providerName = providerName,
-                        eventEpochMillis = eventEpochMillis,
-                        triggerEpochMillisList = triggerEpochMillisList,
-                        amountPaise = amountPaise,
-                        referenceCode = referenceCode,
-                        status = status,
-                    ),
-                ),
-            nowEpochMillis = nowEpochMillis,
-        )
-    }
-
-    /**
      * Permanently removes reminders derived from vaulted, trashed, or deleted SMS rows and
      * cancels all associated OS alarms, WorkManager fallback jobs, Direct Boot trigger entries,
      * and posted notifications.

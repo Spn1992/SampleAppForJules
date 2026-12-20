@@ -61,7 +61,11 @@ class SmsRolePlatformHelperTest {
         assertEquals(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT, androidIntent.action)
         assertEquals(context.packageName, androidIntent.getStringExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME))
 
-        val defaultIntent = defaultController.createBecomeDefaultSmsAppIntent()
+        val defaultIntent =
+            SmsRolePlatformHelper.createRequestSmsRoleIntent(
+                context = context,
+                policy = SmsRolePlatformHelper.RequestRoleIntentPolicy.FALLBACK_TO_ACTION_CHANGE_DEFAULT,
+            )
         assertEquals(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT, defaultIntent.action)
         assertEquals(context.packageName, defaultIntent.getStringExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME))
     }
@@ -117,13 +121,21 @@ class SmsRolePlatformHelperTest {
         val androidIntentWhenUnavailable = androidController.createRequestSmsRoleIntent()
         assertNotEquals(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT, androidIntentWhenUnavailable.action)
 
-        val defaultFallbackIntent = defaultController.createBecomeDefaultSmsAppIntent()
+        val defaultFallbackIntent =
+            SmsRolePlatformHelper.createRequestSmsRoleIntent(
+                context = context,
+                policy = SmsRolePlatformHelper.RequestRoleIntentPolicy.FALLBACK_TO_ACTION_CHANGE_DEFAULT,
+            )
         assertEquals(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT, defaultFallbackIntent.action)
         assertEquals(context.packageName, defaultFallbackIntent.getStringExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME))
 
         // Role available: both delegate to RoleManager.createRequestRoleIntent
         shadowRoleManager.addAvailableRole(RoleManager.ROLE_SMS)
-        val defaultRoleIntent = defaultController.createBecomeDefaultSmsAppIntent()
+        val defaultRoleIntent =
+            SmsRolePlatformHelper.createRequestSmsRoleIntent(
+                context = context,
+                policy = SmsRolePlatformHelper.RequestRoleIntentPolicy.FALLBACK_TO_ACTION_CHANGE_DEFAULT,
+            )
         assertNotEquals(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT, defaultRoleIntent.action)
     }
 
@@ -152,7 +164,11 @@ class SmsRolePlatformHelperTest {
         assertEquals(baseContext.packageName, snapshot.currentDefaultPackage)
         assertEquals(DefaultSmsRoleState.HELD, defaultController.currentRoleState())
 
-        val fallbackIntent = defaultController.createBecomeDefaultSmsAppIntent()
+        val fallbackIntent =
+            SmsRolePlatformHelper.createRequestSmsRoleIntent(
+                context = nullRoleManagerContext,
+                policy = SmsRolePlatformHelper.RequestRoleIntentPolicy.FALLBACK_TO_ACTION_CHANGE_DEFAULT,
+            )
         assertEquals(Telephony.Sms.Intents.ACTION_CHANGE_DEFAULT, fallbackIntent.action)
         assertEquals(baseContext.packageName, fallbackIntent.getStringExtra(Telephony.Sms.Intents.EXTRA_PACKAGE_NAME))
 

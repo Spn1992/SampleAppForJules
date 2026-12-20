@@ -221,7 +221,7 @@ class MmsPduCodecFuzzTest {
                     SendReqPdu(
                         transactionId = "fuzz-tx-send",
                         to = listOf(MmsAddress("+91$secretPhone")),
-                        subject = MmsEncodedText.utf8("हिंदी फ़ज़ परीक्षण"),
+                        subject = MmsEncodedText("हिंदी फ़ज़ परीक्षण"),
                         parts =
                             SmilDocumentBuilder.assembleMultipartRelatedParts(
                                 textBody = "Body secret $secretPhone",
@@ -236,7 +236,7 @@ class MmsPduCodecFuzzTest {
                     NotificationIndPdu(
                         transactionId = "fuzz-tx-notif",
                         from = MmsAddress("+91$secretPhone"),
-                        subject = MmsEncodedText.utf16("नोटिफिकेशन"),
+                        subject = MmsEncodedText("नोटिफिकेशन", MmsCharset.MIB_UTF_16),
                         messageSizeBytes = 12_345L,
                         expirySeconds = 3_600L,
                         contentLocation = "http://mmsc.carrier.in/$secretPhone",

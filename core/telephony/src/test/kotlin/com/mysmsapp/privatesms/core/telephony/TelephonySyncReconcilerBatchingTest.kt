@@ -542,96 +542,10 @@ class TelephonySyncReconcilerBatchingTest {
         }
 
     @Test
-    fun `backfillSimMetadataIfNeeded pages missing SIM projections and uses targeted updates without getMessagesByState`() =
-        runTest {
-            val resolvableCount = SimMetadataBackfillHelper.BACKFILL_CHUNK_SIZE + 15
-            val insertedResolvableIds =
-                seedMissingSimSmsRows(
-                    count = resolvableCount,
-                    subId = 1,
-                    threadBase = 900L,
-                    addressPrefix = "+91987777000",
-                    bodyPrefix = "Backfill SMS",
-                )
-            seedMissingSimSmsRows(
-                count = 10,
-                subId = -1,
-                threadBase = 950L,
-                addressPrefix = "+91988888000",
-                bodyPrefix = "Unknown SIM",
-                timestampOffset = 10_000L,
-            )
-
-            val simCalls = AtomicInteger(0)
-            val reconciler =
-                TelephonySyncReconciler(
-                    dao = countingDao,
-                    providerGateway = provider,
-                    stateMachine = stateMachine,
-                    activeSimProvider = countingSimProvider(simCalls),
-                    clockMillis = { clock },
-                )
-            countingDao.resetCounters()
-
-            val updatedCount = reconciler.backfillSimMetadataIfNeeded()
-
-            assertEquals(resolvableCount, updatedCount)
-            assertEquals(0, countingDao.getMessagesByStateCalls.get())
-            assertEquals(0, countingDao.getProviderBackedMessagesByStateCalls.get())
-            assertEquals(0, countingDao.updateMessageMetaCalls.get())
-            assertEquals(resolvableCount, countingDao.updateProviderBackedSimMetadataCalls.get())
-            assertTrue(
-                "Expected >= 2 backfill pages, got ${countingDao.getProviderBackedMissingSimMetadataPageCalls.get()}",
-                countingDao.getProviderBackedMissingSimMetadataPageCalls.get() >= 2,
-            )
-            assertEquals(1, simCalls.get())
-            assertEquals(1, countingDao.getMessageMetaById(insertedResolvableIds.first())?.simSlot)
-            assertEquals(1, countingDao.getMessageMetaById(insertedResolvableIds.last())?.simSlot)
-
-            // Second pass terminates cleanly over the remaining unresolvable rows with zero updates
-            countingDao.resetCounters()
-            assertEquals(0, reconciler.backfillSimMetadataIfNeeded())
-            assertEquals(0, countingDao.getMessagesByStateCalls.get())
-            assertEquals(1, countingDao.getProviderBackedMissingSimMetadataPageCalls.get())
-        }
-
-    @Suppress("LongParameterList")
-    private suspend fun seedMissingSimSmsRows(
-        count: Int,
-        subId: Int,
-        threadBase: Long,
-        addressPrefix: String,
-        bodyPrefix: String,
-        timestampOffset: Long = 0L,
-    ): List<Long> =
-        (1..count).map { i ->
-            val address = "$addressPrefix${i % 5}"
-            val smsId = provider.seedSms(address = address, body = "$bodyPrefix #$i", subId = subId)
-            countingDao.insertMessageMeta(
-                MessageMetaEntity(
-                    threadId = threadBase + (i % 5),
-                    address = address,
-                    protocol = MessageProtocol.SMS,
-                    providerMessageId = smsId,
-                    storageState = MessageStorageState.PROVIDER_BACKED,
-                    timestampMillis = clock + timestampOffset + i,
-                    isRead = true,
-                    displayTitle = address,
-                    previewSummary = "$bodyPrefix #$i",
-                    createdAtMillis = clock,
-                    updatedAtMillis = clock,
-                    subscriptionId = null,
-                    simSlot = null,
-                ),
-            )
-        }
-
-    @Test
-    fun `paged sync, title refresh, and SIM backfill terminate cleanly on non-advancing cursor`() =
+    fun `paged sync and title refresh terminate cleanly on non-advancing cursor`() =
         runTest {
             val syncPageCalls = AtomicInteger(0)
             val titlePageCalls = AtomicInteger(0)
-            val simPageCalls = AtomicInteger(0)
             val nonAdvancingDao =
                 object : VaultTrashDao by countingDao {
                     override suspend fun getProviderBackedSyncKeysPage(
@@ -663,22 +577,6 @@ class TelephonySyncReconcilerBatchingTest {
                             )
                         }
                     }
-
-                    override suspend fun getProviderBackedMissingSimMetadataPage(
-                        afterMessageMetaId: Long,
-                        limit: Int,
-                    ): List<ProviderBackedSimBackfillProjection> {
-                        simPageCalls.incrementAndGet()
-                        return List(limit) {
-                            ProviderBackedSimBackfillProjection(
-                                messageMetaId = afterMessageMetaId,
-                                protocol = MessageProtocol.SMS,
-                                providerMessageId = 1L,
-                                subscriptionId = null,
-                                simSlot = null,
-                            )
-                        }
-                    }
                 }
 
             val reconciler =
@@ -691,11 +589,9 @@ class TelephonySyncReconcilerBatchingTest {
 
             reconciler.reconcileWithProvider()
             reconciler.refreshContactDisplayTitlesIfNeeded(force = true)
-            reconciler.backfillSimMetadataIfNeeded()
 
             assertEquals(1, syncPageCalls.get())
             assertEquals(1, titlePageCalls.get())
-            assertEquals(1, simPageCalls.get())
         }
 
     private suspend fun seedHiddenRows(count: Int) {

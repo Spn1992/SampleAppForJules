@@ -28,17 +28,30 @@ interface ScopedMoveRuleDao {
     @Query("SELECT * FROM scoped_move_rules WHERE normalizedSender = :normalizedSender ORDER BY updatedAtEpochMs DESC")
     suspend fun getRulesForSender(normalizedSender: String): List<ScopedMoveRuleEntity>
 
+    suspend fun getRulesForSendersRaw(normalizedSenders: List<String>): List<ScopedMoveRuleEntity> {
+        if (normalizedSenders.isEmpty()) return emptyList()
+        val senderSet = normalizedSenders.toHashSet()
+        return getAllRules()
+            .filter { it.normalizedSender in senderSet }
+            .sortedByDescending { it.updatedAtEpochMs }
+    }
+
     suspend fun getRulesForSenders(normalizedSenders: List<String>): List<ScopedMoveRuleEntity> {
         if (normalizedSenders.isEmpty()) return emptyList()
         val distinctSenders = normalizedSenders.distinct()
         if (distinctSenders.size == 1) {
             return getRulesForSender(distinctSenders.first())
         }
-        val senderSet = distinctSenders.toHashSet()
-        return getAllRules()
-            .filter { it.normalizedSender in senderSet }
+        if (distinctSenders.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getRulesForSendersRaw(distinctSenders)
+        }
+        return distinctSenders
+            .chunked(SQLITE_IN_CHUNK_SIZE)
+            .flatMap { chunk -> getRulesForSendersRaw(chunk) }
             .sortedByDescending { it.updatedAtEpochMs }
     }
+
+    suspend fun getRuleById(ruleId: String): ScopedMoveRuleEntity? = getAllRules().firstOrNull { it.ruleId == ruleId }
 
     @Query("SELECT * FROM scoped_move_rules ORDER BY updatedAtEpochMs DESC")
     suspend fun getAllRules(): List<ScopedMoveRuleEntity>
@@ -1159,6 +1172,16 @@ interface ExtractedOfferDao {
         const val DEFAULT_OFFERS_LIMIT = 500
         private const val DELETE_CHUNK_SIZE = 250
     }
+}
+
+@Dao
+@Suppress("OptionalAbstractKeyword")
+internal interface RoomScopedMoveRuleDao : ScopedMoveRuleDao {
+    @Query("SELECT * FROM scoped_move_rules WHERE normalizedSender IN (:normalizedSenders) ORDER BY updatedAtEpochMs DESC")
+    abstract override suspend fun getRulesForSendersRaw(normalizedSenders: List<String>): List<ScopedMoveRuleEntity>
+
+    @Query("SELECT * FROM scoped_move_rules WHERE ruleId = :ruleId LIMIT 1")
+    abstract override suspend fun getRuleById(ruleId: String): ScopedMoveRuleEntity?
 }
 
 @Dao

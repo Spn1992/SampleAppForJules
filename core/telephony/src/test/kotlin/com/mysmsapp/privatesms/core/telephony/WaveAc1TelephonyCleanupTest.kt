@@ -8,7 +8,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
-import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
@@ -199,99 +198,6 @@ class WaveAc1TelephonyCleanupTest {
         assertEquals(0, outboundCount.get())
         assertEquals(0, coordinatorCount.get())
     }
-
-    @Test
-    fun `SimMetadataBackfillHelper uses bounded ID lookups with zero full provider scans`() =
-        runTest {
-            val dao = database.vaultTrashDao()
-            val now = 1_740_000_000_000L
-            for (i in 1L..5L) {
-                dao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 100L,
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = i,
-                        address = "+1555000$i",
-                        displayTitle = "+1555000$i",
-                        timestampMillis = now + i,
-                        isRead = true,
-                        previewSummary = "Backfill test $i",
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        subscriptionId = null,
-                        simSlot = null,
-                        createdAtMillis = now,
-                        updatedAtMillis = now,
-                    ),
-                )
-            }
-
-            val fullScanCalls = AtomicInteger(0)
-            val idLookupCalls = AtomicInteger(0)
-            val delegate = AospSimulatingTelephonyProvider(tempFolder.newFolder("backfill_mms"))
-            val gateway =
-                object : TelephonyProviderGateway by delegate {
-                    override fun listSmsMetadata(): List<ProviderMessageMetadata> {
-                        fullScanCalls.incrementAndGet()
-                        error("Full SMS metadata scan must not be called by SimMetadataBackfillHelper")
-                    }
-
-                    override fun listMmsMetadata(): List<ProviderMessageMetadata> {
-                        fullScanCalls.incrementAndGet()
-                        error("Full MMS metadata scan must not be called by SimMetadataBackfillHelper")
-                    }
-
-                    override fun listSmsMetadataByIds(providerSmsIds: Collection<Long>): List<ProviderMessageMetadata> {
-                        idLookupCalls.incrementAndGet()
-                        return providerSmsIds.map { id ->
-                            ProviderMessageMetadata(
-                                providerId = id,
-                                dateEpochMillis = now + id,
-                                isRead = true,
-                                status = null,
-                                subId = 7,
-                            )
-                        }
-                    }
-
-                    override fun listMmsMetadataByIds(providerPduIds: Collection<Long>): List<ProviderMessageMetadata> {
-                        idLookupCalls.incrementAndGet()
-                        return emptyList()
-                    }
-                }
-
-            val helper =
-                SimMetadataBackfillHelper(
-                    dao = dao,
-                    providerGateway = gateway,
-                    activeSimProvider =
-                        object : ActiveSimProvider {
-                            override fun hasReadPhoneStatePermission(): Boolean = true
-
-                            override fun getActiveSims(): List<ActiveSimSlot> =
-                                listOf(
-                                    ActiveSimSlot(
-                                        subscriptionId = 7,
-                                        simSlotIndex = 1,
-                                        carrierName = "Carrier",
-                                        displayName = "SIM 2",
-                                    ),
-                                )
-
-                            override fun getDefaultSmsSubscriptionId(): Int = 7
-                        },
-                    clockMillis = { now + 1000L },
-                )
-
-            val updated = helper.backfillMissingMetadata()
-            assertEquals(5, updated)
-            assertEquals(0, fullScanCalls.get())
-            assertEquals(1, idLookupCalls.get())
-            val remaining =
-                dao
-                    .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
-                    .filter { it.subscriptionId == null || it.simSlot == null }
-            assertTrue(remaining.isEmpty())
-        }
 
     @Test
     fun `TelephonySyncReconciler never calls getMessagesByState during collection reconciliation`() =

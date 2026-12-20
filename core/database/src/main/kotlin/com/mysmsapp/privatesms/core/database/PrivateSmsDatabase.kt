@@ -1539,7 +1539,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     open fun appMetadataDao(): AppMetadataDao = roomAppMetadataDao()
 
-    abstract fun scopedMoveRuleDao(): ScopedMoveRuleDao
+    internal abstract fun roomScopedMoveRuleDao(): RoomScopedMoveRuleDao
+
+    open fun scopedMoveRuleDao(): ScopedMoveRuleDao = roomScopedMoveRuleDao()
 
     abstract fun singleMessageOverrideDao(): SingleMessageOverrideDao
 

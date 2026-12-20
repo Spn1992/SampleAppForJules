@@ -105,21 +105,21 @@ class TelephonyErasureAndLocalizationTest {
         assertFalse(corrupt.userMessage.contains("TRUNCATED_INPUT"))
         assertFalse(corrupt.title.contains("PDU", ignoreCase = true))
 
-        val localizedCorrupt = corrupt.resolveLocalized(context)
+        val localizedCorrupt = MmsErrorMapper.localize(context, corrupt)
         assertEquals(MmsErrorCode.CORRUPT_PDU_PAYLOAD, localizedCorrupt.code)
         assertEquals(context.getString(R.string.mms_error_corrupt_payload_title), localizedCorrupt.title)
         assertEquals(context.getString(R.string.mms_error_corrupt_payload_retryable_message), localizedCorrupt.userMessage)
 
         val httpError = MmsErrorMapper.mapSmsManagerError(MmsErrorMapper.MMS_ERROR_HTTP_FAILURE, httpStatusCode = 502)
         assertFalse(httpError.title.contains("MMSC"))
-        val localizedHttp = httpError.resolveLocalized(context)
+        val localizedHttp = MmsErrorMapper.localize(context, httpError)
         assertTrue(localizedHttp.userMessage.contains("502"))
 
         val defaultRole = MmsErrorMapper.defaultSmsRoleRequired()
         assertFalse(defaultRole.userMessage.contains("persist", ignoreCase = true))
         assertEquals(
             context.getString(R.string.mms_error_default_sms_role_message),
-            defaultRole.resolveLocalized(context).userMessage,
+            MmsErrorMapper.localize(context, defaultRole).userMessage,
         )
     }
 }

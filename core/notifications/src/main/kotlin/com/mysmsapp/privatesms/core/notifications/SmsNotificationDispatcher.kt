@@ -289,6 +289,23 @@ interface SmsNotificationDispatcher {
         recipientDisplayName: String? = null,
     ) = notifyFailedMessage(messageUri, recipient)
 
+    suspend fun notifyFailedMessageSuspend(
+        messageUri: Uri?,
+        recipient: String,
+    ) = notifyFailedMessage(messageUri, recipient)
+
+    suspend fun notifyFailedMessageSuspend(
+        messageUri: Uri?,
+        recipient: String,
+        threadId: Long?,
+        recipientDisplayName: String? = null,
+    ) = notifyFailedMessage(
+        messageUri = messageUri,
+        recipient = recipient,
+        threadId = threadId,
+        recipientDisplayName = recipientDisplayName,
+    )
+
     @Suppress("LongParameterList")
     fun appendInlineReply(
         notificationId: Int,
@@ -1226,10 +1243,57 @@ class AndroidSmsNotificationDispatcher private constructor(
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
 
-        val channelId = NotificationChannelRouter.CHANNEL_FAILED
         val isRedacted =
             isWholeAppLocked() ||
                 resolvePreviewPrivacyMode() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+        postFailedMessageNotification(
+            messageUri = messageUri,
+            recipient = recipient,
+            threadId = threadId,
+            recipientDisplayName = recipientDisplayName,
+            isRedacted = isRedacted,
+        )
+    }
+
+    override suspend fun notifyFailedMessageSuspend(
+        messageUri: Uri?,
+        recipient: String,
+    ) = notifyFailedMessageSuspend(
+        messageUri = messageUri,
+        recipient = recipient,
+        threadId = null,
+        recipientDisplayName = null,
+    )
+
+    override suspend fun notifyFailedMessageSuspend(
+        messageUri: Uri?,
+        recipient: String,
+        threadId: Long?,
+        recipientDisplayName: String?,
+    ) {
+        ensureChannelsRegistered()
+        if (!NotificationChannelSupport.canPostNotifications(context)) return
+
+        val isRedacted =
+            isWholeAppLocked() ||
+                resolvePreviewPrivacyModeSuspend() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+        postFailedMessageNotification(
+            messageUri = messageUri,
+            recipient = recipient,
+            threadId = threadId,
+            recipientDisplayName = recipientDisplayName,
+            isRedacted = isRedacted,
+        )
+    }
+
+    private fun postFailedMessageNotification(
+        messageUri: Uri?,
+        recipient: String,
+        threadId: Long?,
+        recipientDisplayName: String?,
+        isRedacted: Boolean,
+    ) {
+        val channelId = NotificationChannelRouter.CHANNEL_FAILED
         val displayRecipient =
             recipientDisplayName?.trim()?.takeIf { it.isNotEmpty() }
                 ?: recipient.trim()

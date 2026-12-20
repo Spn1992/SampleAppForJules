@@ -135,7 +135,10 @@ class InboundCategoryNotificationWiringTest {
                 ),
             )
 
-        val result = handler.persistAndDownloadInboundMms(wapPushPduBytes = pduBytes, subId = 2)
+        val result =
+            kotlinx.coroutines.runBlocking {
+                handler.persistAndDownloadInboundMmsSuspend(wapPushPduBytes = pduBytes, subId = 2)
+            }
         assertNotNull(result)
         assertEquals(1, dispatcher.mmsCalls.size)
         assertEquals(SmsCategory.PERSONAL, dispatcher.mmsCalls[0].category)
@@ -173,7 +176,11 @@ class InboundCategoryNotificationWiringTest {
                     subject = MmsEncodedText("OTP MMS"),
                 ),
             )
-        assertNotNull(mmsHandler.persistAndDownloadInboundMms(wapPushPduBytes = pduBytes, subId = 1))
+        assertNotNull(
+            kotlinx.coroutines.runBlocking {
+                mmsHandler.persistAndDownloadInboundMmsSuspend(wapPushPduBytes = pduBytes, subId = 1)
+            },
+        )
 
         assertEquals(1, dispatcher.smsCalls.size)
         assertEquals(
@@ -203,11 +210,13 @@ class InboundCategoryNotificationWiringTest {
         body: String,
         receivedAtEpochMs: Long,
     ) {
-        handler.persistInboundSms(
-            messages = arrayOf(build3gppSmsMessage(sender = sender, body = body)),
-            subId = 1,
-            receivedAtEpochMs = receivedAtEpochMs,
-        )
+        kotlinx.coroutines.runBlocking {
+            handler.persistInboundSmsSuspend(
+                messages = arrayOf(build3gppSmsMessage(sender = sender, body = body)),
+                subId = 1,
+                receivedAtEpochMs = receivedAtEpochMs,
+            )
+        }
     }
 
     private fun singleContactResolver(

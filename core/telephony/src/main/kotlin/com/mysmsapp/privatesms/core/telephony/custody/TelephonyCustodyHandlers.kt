@@ -55,20 +55,16 @@ import com.mysmsapp.privatesms.core.telephony.manifest.QuickReplySendStatusRecei
 import com.mysmsapp.privatesms.core.telephony.manifest.SmsDeliveryStatusReceiver
 import com.mysmsapp.privatesms.core.telephony.mms.MmsNotificationIndParser
 import com.mysmsapp.privatesms.core.telephony.mms.MmsStagingProvider
-import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
-import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsCharset
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecodeResult
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDecoderLimits
-import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsMessageType
-import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPduCodec
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.Wap209Headers
-import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentTypeCodec
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceHelper
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceHelper.putRetrieveConfCommonMetadata
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.resolveActiveSimSelfNumbers
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.resolveInboundMmsGroupParticipants
 import com.mysmsapp.privatesms.core.telephony.mms.transport.isGroupMmsParticipantSet
-import com.mysmsapp.privatesms.core.telephony.putMmsDateSent
 import com.mysmsapp.privatesms.core.telephony.putSmsTimestamps
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
@@ -362,19 +358,6 @@ class InboundSmsPersistenceHandler
                 ),
         )
 
-        fun persistInboundSms(
-            messages: Array<SmsMessage>,
-            subId: Int,
-            receivedAtEpochMs: Long = System.currentTimeMillis(),
-        ): Uri? =
-            runBlocking(Dispatchers.IO) {
-                persistInboundSmsSuspend(
-                    messages = messages,
-                    subId = subId,
-                    receivedAtEpochMs = receivedAtEpochMs,
-                )
-            }
-
         @Suppress("LongMethod")
         suspend fun persistInboundSmsSuspend(
             messages: Array<SmsMessage>,
@@ -534,22 +517,6 @@ class InboundMmsPersistenceHandler
         private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     ) {
         @Suppress("LongMethod", "CyclomaticComplexMethod")
-        fun persistAndDownloadInboundMms(
-            wapPushPduBytes: ByteArray,
-            subId: Int,
-            receivedAtEpochMs: Long = System.currentTimeMillis(),
-            autoDownload: Boolean = true,
-        ): PersistedInboundMmsResult? =
-            runBlocking(Dispatchers.IO) {
-                persistAndDownloadInboundMmsSuspend(
-                    wapPushPduBytes = wapPushPduBytes,
-                    subId = subId,
-                    receivedAtEpochMs = receivedAtEpochMs,
-                    autoDownload = autoDownload,
-                )
-            }
-
-        @Suppress("LongMethod", "CyclomaticComplexMethod")
         suspend fun persistAndDownloadInboundMmsSuspend(
             wapPushPduBytes: ByteArray,
             subId: Int,
@@ -697,18 +664,6 @@ class InboundMmsPersistenceHandler
                     put(Telephony.Mms.STATUS, TelephonyCustodyContract.MMS_STATUS_TRANSIENT_FAILURE)
                 }
             runCatching { context.contentResolver.update(rowUri, update, null, null) }
-        }
-
-        internal fun markMmsDownloadCompleted(
-            mmsId: Long,
-            stagingUri: Uri?,
-        ) {
-            runBlocking(Dispatchers.IO) {
-                markMmsDownloadCompletedSuspend(
-                    mmsId = mmsId,
-                    stagingUri = stagingUri,
-                )
-            }
         }
 
         internal suspend fun markMmsDownloadCompletedSuspend(
@@ -866,7 +821,7 @@ class InboundMmsPersistenceHandler
             runCatching {
                 persistFallbackAddresses(mmsId, pdu)
                 pdu.parts.forEachIndexed { index, part ->
-                    persistFallbackPart(mmsId, index, part)
+                    MmsProviderPersistenceHelper.insertPartRow(context.contentResolver, mmsId, index, part)
                 }
                 val participants =
                     resolveInboundMmsGroupParticipants(
@@ -940,20 +895,21 @@ class InboundMmsPersistenceHandler
             mmsId: Long,
             pdu: RetrieveConfPdu,
         ) {
+            val resolver = context.contentResolver
             val existingFrom = readExistingFromAddresses(mmsId)
             pdu.from?.let { fromAddr ->
                 if (fromAddr.address.isNotBlank() && fromAddr.address !in existingFrom) {
-                    insertFallbackAddress(mmsId, fromAddr, Wap209Headers.FROM)
+                    MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, fromAddr, Wap209Headers.FROM)
                 }
             }
             pdu.to.forEach { addr ->
                 if (addr.address.isNotBlank()) {
-                    insertFallbackAddress(mmsId, addr, Wap209Headers.TO)
+                    MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, addr, Wap209Headers.TO)
                 }
             }
             pdu.cc.forEach { addr ->
                 if (addr.address.isNotBlank()) {
-                    insertFallbackAddress(mmsId, addr, Wap209Headers.CC)
+                    MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, addr, Wap209Headers.CC)
                 }
             }
         }
@@ -982,97 +938,17 @@ class InboundMmsPersistenceHandler
                     }.orEmpty()
             }.getOrDefault(emptySet())
 
-        private fun insertFallbackAddress(
-            mmsId: Long,
-            address: MmsAddress,
-            addrType: Int,
-        ) {
-            val values =
-                ContentValues().apply {
-                    put(Telephony.Mms.Addr.MSG_ID, mmsId)
-                    put(Telephony.Mms.Addr.ADDRESS, address.address)
-                    put(Telephony.Mms.Addr.TYPE, addrType)
-                    put(Telephony.Mms.Addr.CHARSET, address.charsetMibEnum)
-                }
-            context.contentResolver.insert(MmsUris.addrUriForMessage(mmsId), values)
-                ?: throw IOException("Failed to insert fallback MMS addr row")
-        }
-
-        private fun persistFallbackPart(
-            mmsId: Long,
-            seqOrder: Int,
-            part: MmsPart,
-        ) {
-            val normalizedMime = part.contentType.lowercase(Locale.ROOT)
-            val isInlineText = isInlineTextMime(normalizedMime)
-            val partValues = buildFallbackPartValues(mmsId, seqOrder, part, normalizedMime, isInlineText)
-            val insertedPartUri =
-                context.contentResolver.insert(MmsUris.partUriForMessage(mmsId), partValues)
-                    ?: throw IOException("Failed to insert fallback MMS part row")
-            if (!isInlineText && part.payload.isNotEmpty()) {
-                writeFallbackBinaryPart(insertedPartUri, part.payload)
-            }
-        }
-
-        private fun isInlineTextMime(normalizedMime: String): Boolean =
-            normalizedMime == "text/plain" ||
-                normalizedMime == "text/html" ||
-                normalizedMime == WspContentTypeCodec.MIME_SMIL
-
-        private fun buildFallbackPartValues(
-            mmsId: Long,
-            seqOrder: Int,
-            part: MmsPart,
-            normalizedMime: String,
-            isInlineText: Boolean,
-        ): ContentValues =
-            ContentValues().apply {
-                put(Telephony.Mms.Part.MSG_ID, mmsId)
-                put(Telephony.Mms.Part.SEQ, if (normalizedMime == WspContentTypeCodec.MIME_SMIL) -1 else seqOrder)
-                put(Telephony.Mms.Part.CONTENT_TYPE, normalizedMime)
-                val effectiveCharset = part.charsetMibEnum ?: if (isInlineText) MmsCharset.MIB_UTF_8 else null
-                effectiveCharset?.let { put(Telephony.Mms.Part.CHARSET, it) }
-                part.contentId?.let { put(Telephony.Mms.Part.CONTENT_ID, it) }
-                part.contentLocation?.let { put(Telephony.Mms.Part.CONTENT_LOCATION, it) }
-                part.name?.let { put(Telephony.Mms.Part.NAME, it) }
-                part.filename?.let { put(Telephony.Mms.Part.FILENAME, it) }
-                if (isInlineText) {
-                    put(Telephony.Mms.Part.TEXT, part.decodeTextPayload().orEmpty())
-                }
-            }
-
-        private fun writeFallbackBinaryPart(
-            partUri: Uri,
-            payload: ByteArray,
-        ) {
-            context.contentResolver.openOutputStream(partUri)?.use { output ->
-                output.write(payload)
-                output.flush()
-            } ?: throw IOException("Failed to open output stream for fallback MMS binary part")
-        }
-
         private fun buildFallbackRetrieveConfUpdateValues(
             pdu: RetrieveConfPdu,
             threadId: Long? = null,
         ): ContentValues =
             ContentValues().apply {
                 put(Telephony.Mms.STATUS, TelephonyCustodyContract.MMS_STATUS_UNSTARTED)
-                put(Telephony.Mms.MESSAGE_TYPE, MmsMessageType.RETRIEVE_CONF.wireOctet)
-                put(Telephony.Mms.CONTENT_TYPE, pdu.contentType.normalizedMimeType)
-                put(Telephony.Mms.RETRIEVE_STATUS, pdu.retrieveStatus.wireOctet)
-                put(Telephony.Mms.MESSAGE_SIZE, pdu.parts.sumOf { it.payload.size })
-                if (threadId != null && threadId > 0L) {
-                    put(Telephony.Mms.THREAD_ID, threadId)
-                }
-                pdu.messageId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.MESSAGE_ID, it) }
-                pdu.transactionId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.TRANSACTION_ID, it) }
-                pdu.subject?.text?.takeIf { it.isNotBlank() }?.let { subjectText ->
-                    put(Telephony.Mms.SUBJECT, subjectText)
-                    put(Telephony.Mms.SUBJECT_CHARSET, pdu.subject.charsetMibEnum)
-                }
-                if (pdu.dateEpochSeconds > 0L) {
-                    putMmsDateSent(EpochMillis.fromMmsProvider(pdu.dateEpochSeconds))
-                }
+                putRetrieveConfCommonMetadata(
+                    pdu = pdu,
+                    threadId = threadId,
+                    writeZeroDateSent = false,
+                )
             }
 
         companion object {
@@ -1124,7 +1000,7 @@ sealed interface OutboundSmsResult {
  * `MESSAGE_TYPE_FAILED` with a `failed_messages` alert on error.
  */
 @Singleton
-@Suppress("LongParameterList", "TooManyFunctions")
+@Suppress("LongParameterList", "TooManyFunctions", "LargeClass")
 class OutboundSmsCustodyHandler(
     private val context: Context,
     private val smsTransportGateway: SmsTransportGateway,
@@ -1260,6 +1136,56 @@ class OutboundSmsCustodyHandler(
         body: String,
         subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
         timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult =
+        dispatchOutboundSmsBatch(
+            recipients = recipients,
+            body = body,
+            subId = subId,
+            timestampEpochMs = timestampEpochMs,
+            requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabled(),
+            useSimpleCharacters = preferenceReader.isSmsSimpleCharactersEnabled(),
+            notifyFailed = { failedUri, recipient, displayName ->
+                notificationDispatcher.notifyFailedMessage(
+                    messageUri = failedUri,
+                    recipient = recipient,
+                    threadId = null,
+                    recipientDisplayName = displayName,
+                )
+            },
+        )
+
+    suspend fun sendAndPersistSmsSuspend(
+        recipients: List<String>,
+        body: String,
+        subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult =
+        dispatchOutboundSmsBatch(
+            recipients = recipients,
+            body = body,
+            subId = subId,
+            timestampEpochMs = timestampEpochMs,
+            requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend(),
+            useSimpleCharacters = preferenceReader.isSmsSimpleCharactersEnabledSuspend(),
+            notifyFailed = { failedUri, recipient, displayName ->
+                notificationDispatcher.notifyFailedMessageSuspend(
+                    messageUri = failedUri,
+                    recipient = recipient,
+                    threadId = null,
+                    recipientDisplayName = displayName,
+                )
+            },
+        )
+
+    @Suppress("LongParameterList", "LongMethod")
+    private inline fun dispatchOutboundSmsBatch(
+        recipients: List<String>,
+        body: String,
+        subId: Int,
+        timestampEpochMs: Long,
+        requestDeliveryReport: Boolean,
+        useSimpleCharacters: Boolean,
+        notifyFailed: (failedUri: Uri?, recipient: String, displayName: String?) -> Unit,
     ): OutboundSmsResult {
         if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
             return OutboundSmsResult.Failed(emptyList(), "Default SMS role required")
@@ -1268,14 +1194,8 @@ class OutboundSmsCustodyHandler(
         if (cleanedRecipients.isEmpty() || body.isBlank()) {
             return OutboundSmsResult.Failed(emptyList(), "Missing recipient or message text")
         }
-
-        val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabled()
         val effectiveBody =
-            if (preferenceReader.isSmsSimpleCharactersEnabled()) {
-                SmsSimpleCharacterTransliterator.transliterate(body)
-            } else {
-                body
-            }
+            if (useSimpleCharacters) SmsSimpleCharacterTransliterator.transliterate(body) else body
         val dispatchedUris = ArrayList<Uri>()
         val failedUris = ArrayList<Uri>()
 
@@ -1291,41 +1211,39 @@ class OutboundSmsCustodyHandler(
             if (outboxUri != null) {
                 clearTrackers(outboxUri.toString())
             }
-            try {
-                dispatchSmsWithStatusIntents(
-                    subId = subId,
-                    recipient = recipient,
-                    body = effectiveBody,
-                    smsUri = outboxUri,
-                    timestampEpochMs = timestampEpochMs,
-                    requestDeliveryReport = requestDeliveryReport,
-                )
+            val dispatchAttempt =
+                runCatchingNonCancellation {
+                    dispatchSmsWithStatusIntents(
+                        subId = subId,
+                        recipient = recipient,
+                        body = effectiveBody,
+                        smsUri = outboxUri,
+                        timestampEpochMs = timestampEpochMs,
+                        requestDeliveryReport = requestDeliveryReport,
+                    )
+                }
+            if (dispatchAttempt.isSuccess) {
                 if (outboxUri != null) {
                     dispatchedUris += outboxUri
                 }
                 logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
-            } catch (e: Exception) {
+            } else {
                 val failedUri =
-                    if (outboxUri != null) {
-                        providerStore.markRowFailed(outboxUri)
-                        outboxUri
-                    } else {
-                        providerStore.insertFailedRow(
-                            recipient = recipient,
-                            body = effectiveBody,
-                            subId = subId,
-                            timestampEpochMs = timestampEpochMs,
-                        )
-                    }
+                    recordFailedSendAttempt(
+                        outboxUri = outboxUri,
+                        recipient = recipient,
+                        effectiveBody = effectiveBody,
+                        subId = subId,
+                        timestampEpochMs = timestampEpochMs,
+                        failure = dispatchAttempt.exceptionOrNull(),
+                    )
                 if (failedUri != null) {
                     failedUris += failedUri
                 }
-                logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = e)
-                notificationDispatcher.notifyFailedMessage(
-                    messageUri = failedUri,
-                    recipient = recipient,
-                    threadId = null,
-                    recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, recipient),
+                notifyFailed(
+                    failedUri,
+                    recipient,
+                    resolveContactDisplayNameSafely(context, contactsResolver, recipient),
                 )
             }
         }
@@ -1337,6 +1255,31 @@ class OutboundSmsCustodyHandler(
         } else {
             OutboundSmsResult.Failed(failedUris, "One or more messages failed to send")
         }
+    }
+
+    @Suppress("LongParameterList")
+    private fun recordFailedSendAttempt(
+        outboxUri: Uri?,
+        recipient: String,
+        effectiveBody: String,
+        subId: Int,
+        timestampEpochMs: Long,
+        failure: Throwable?,
+    ): Uri? {
+        val failedUri =
+            if (outboxUri != null) {
+                providerStore.markRowFailed(outboxUri)
+                outboxUri
+            } else {
+                providerStore.insertFailedRow(
+                    recipient = recipient,
+                    body = effectiveBody,
+                    subId = subId,
+                    timestampEpochMs = timestampEpochMs,
+                )
+            }
+        logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = failure)
+        return failedUri
     }
 
     /**
@@ -1400,6 +1343,66 @@ class OutboundSmsCustodyHandler(
         }
     }
 
+    suspend fun retryFailedSmsSuspend(
+        smsUri: Uri,
+        subIdOverride: Int? = null,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult {
+        if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
+            return OutboundSmsResult.Failed(listOf(smsUri), "Default SMS role required")
+        }
+        val row =
+            providerStore.readSmsRowForRetry(smsUri)
+                ?: return OutboundSmsResult.Failed(listOf(smsUri), "Failed message not found")
+        val recipient = row.recipient.trim()
+        val body = row.body
+        if (recipient.isEmpty() || body.isBlank()) {
+            return OutboundSmsResult.Failed(listOf(smsUri), "Missing recipient or message text")
+        }
+
+        val effectiveSubId =
+            subIdOverride
+                ?.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+                ?: row.subId
+
+        val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+        clearTrackers(smsUri.toString())
+        providerStore.resetRowToOutbox(
+            smsUri = smsUri,
+            subId = effectiveSubId,
+            timestampEpochMs = timestampEpochMs,
+            requestDeliveryReport = requestDeliveryReport,
+        )
+
+        val attempt =
+            runCatchingNonCancellation {
+                dispatchSmsWithStatusIntents(
+                    subId = effectiveSubId,
+                    recipient = recipient,
+                    body = body,
+                    smsUri = smsUri,
+                    timestampEpochMs = timestampEpochMs,
+                    requestDeliveryReport = requestDeliveryReport,
+                )
+            }
+        return if (attempt.isSuccess) {
+            logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
+            providerStore.refreshInboxIfAuthorized()
+            OutboundSmsResult.Sent(listOf(smsUri))
+        } else {
+            providerStore.markRowFailed(smsUri)
+            logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = attempt.exceptionOrNull())
+            notificationDispatcher.notifyFailedMessageSuspend(
+                messageUri = smsUri,
+                recipient = recipient,
+                threadId = null,
+                recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, recipient),
+            )
+            providerStore.refreshInboxIfAuthorized()
+            OutboundSmsResult.Failed(listOf(smsUri), "Retry dispatch failed")
+        }
+    }
+
     @Suppress("LongParameterList")
     private fun dispatchSmsWithStatusIntents(
         subId: Int,
@@ -1450,7 +1453,7 @@ class OutboundSmsCustodyHandler(
         )
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth")
+    @Suppress("LongParameterList")
     internal fun onSendStatusResult(
         smsUri: Uri?,
         recipient: String,
@@ -1459,6 +1462,62 @@ class OutboundSmsCustodyHandler(
         resultCode: Int,
         timestampEpochMs: Long = System.currentTimeMillis(),
     ) {
+        val failureRecipientToNotify =
+            processSendStatusOutcome(
+                smsUri = smsUri,
+                recipient = recipient,
+                partIndex = partIndex,
+                totalParts = totalParts,
+                resultCode = resultCode,
+                timestampEpochMs = timestampEpochMs,
+            )
+        if (failureRecipientToNotify != null) {
+            notificationDispatcher.notifyFailedMessage(
+                messageUri = smsUri,
+                recipient = failureRecipientToNotify,
+                threadId = null,
+                recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, failureRecipientToNotify),
+            )
+        }
+    }
+
+    @Suppress("LongParameterList")
+    internal suspend fun onSendStatusResultSuspend(
+        smsUri: Uri?,
+        recipient: String,
+        partIndex: Int,
+        totalParts: Int,
+        resultCode: Int,
+        timestampEpochMs: Long = System.currentTimeMillis(),
+    ) {
+        val failureRecipientToNotify =
+            processSendStatusOutcome(
+                smsUri = smsUri,
+                recipient = recipient,
+                partIndex = partIndex,
+                totalParts = totalParts,
+                resultCode = resultCode,
+                timestampEpochMs = timestampEpochMs,
+            )
+        if (failureRecipientToNotify != null) {
+            notificationDispatcher.notifyFailedMessageSuspend(
+                messageUri = smsUri,
+                recipient = failureRecipientToNotify,
+                threadId = null,
+                recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, failureRecipientToNotify),
+            )
+        }
+    }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList", "NestedBlockDepth")
+    private fun processSendStatusOutcome(
+        smsUri: Uri?,
+        recipient: String,
+        partIndex: Int,
+        totalParts: Int,
+        resultCode: Int,
+        timestampEpochMs: Long,
+    ): String? {
         ensureTrackersRestored()
         val effectiveTotalParts = totalParts.coerceAtLeast(1)
         val effectivePartIndex = partIndex.coerceIn(0, effectiveTotalParts - 1)
@@ -1500,18 +1559,14 @@ class OutboundSmsCustodyHandler(
             if (smsUri != null) {
                 providerStore.markRowFailed(smsUri)
             }
-            if (shouldNotify) {
-                val resolvedRecipient =
+            val resolvedRecipient =
+                if (shouldNotify) {
                     recipient.trim().ifEmpty {
                         smsUri?.let { providerStore.readSmsRowForRetry(it)?.recipient.orEmpty() }.orEmpty()
                     }
-                notificationDispatcher.notifyFailedMessage(
-                    messageUri = smsUri,
-                    recipient = resolvedRecipient,
-                    threadId = null,
-                    recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, resolvedRecipient),
-                )
-            }
+                } else {
+                    null
+                }
             logger.warn(
                 "OutboundSmsCustody",
                 LogEvent.OUTBOUND_SMS_FAILED,
@@ -1522,7 +1577,7 @@ class OutboundSmsCustodyHandler(
                 ),
             )
             providerStore.refreshInboxIfAuthorized()
-            return
+            return resolvedRecipient
         }
 
         var allPartsSucceeded = false
@@ -1562,6 +1617,7 @@ class OutboundSmsCustodyHandler(
             }
             providerStore.refreshInboxIfAuthorized()
         }
+        return null
     }
 
     @Suppress("CyclomaticComplexMethod", "LongMethod")
@@ -1786,28 +1842,6 @@ internal suspend fun evaluateInboundSmsSafetySuspend(
         categoryOverride = if (matchedUserRule) decision?.category else null,
     )
 }
-
-@Suppress("LongParameterList")
-internal fun evaluateInboundSmsSafety(
-    scorer: JointSmsScorer,
-    scamDetector: ScamSignalBoundary,
-    sms: IncomingSms,
-    scopedMoveRuleDaoProvider: (() -> ScopedMoveRuleDao?)? = null,
-    keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)? = null,
-    singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)? = null,
-    isUserUnlocked: () -> Boolean = { true },
-): InboundSmsSafetyEvaluation =
-    runBlocking(Dispatchers.IO) {
-        evaluateInboundSmsSafetySuspend(
-            scorer = scorer,
-            scamDetector = scamDetector,
-            sms = sms,
-            scopedMoveRuleDaoProvider = scopedMoveRuleDaoProvider,
-            keywordSortingRuleDaoProvider = keywordSortingRuleDaoProvider,
-            singleMessageOverrideDaoProvider = singleMessageOverrideDaoProvider,
-            isUserUnlocked = isUserUnlocked,
-        )
-    }
 
 private suspend fun loadSingleMessageOverridesForMessageSuspend(
     singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,

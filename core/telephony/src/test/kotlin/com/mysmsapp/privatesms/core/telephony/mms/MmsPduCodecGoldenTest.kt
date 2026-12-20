@@ -71,7 +71,7 @@ class MmsPduCodecGoldenTest {
                 to = listOf(MmsAddress("+91 98765-43210"), MmsAddress("9822011122")),
                 cc = listOf(MmsAddress("+919900112233")),
                 bcc = listOf(MmsAddress("family@example.in")),
-                subject = MmsEncodedText.utf8("दिवाली फोटो / Diwali"),
+                subject = MmsEncodedText("दिवाली फोटो / Diwali"),
                 messageClass = MmsMessageClass.PERSONAL,
                 expirySeconds = 86_400L,
                 expiryIsRelative = true,
@@ -138,7 +138,7 @@ class MmsPduCodecGoldenTest {
                 dateEpochSeconds = 1_796_610_555L,
                 from = MmsAddress("+919840012345"),
                 to = listOf(MmsAddress("+919840099999")),
-                subject = MmsEncodedText.utf16(multilingual),
+                subject = MmsEncodedText(multilingual, MmsCharset.MIB_UTF_16),
                 contentType =
                     WspContentType(
                         mimeType = WspContentTypeCodec.MIME_MULTIPART_RELATED,
@@ -165,7 +165,7 @@ class MmsPduCodecGoldenTest {
                 mmsVersion = MmsVersion.V1_2,
                 responseStatus = MmsResponseStatus.OK,
                 messageId = "mmsc-id-998877",
-                responseText = MmsEncodedText.utf8("Accepted"),
+                responseText = MmsEncodedText("Accepted"),
             )
         val decodedSendConf = (MmsPduCodec.decode(MmsPduCodec.encode(sendConf)) as MmsDecodeResult.Success).pdu as SendConfPdu
         assertEquals(sendConf.transactionId, decodedSendConf.transactionId)
@@ -178,7 +178,7 @@ class MmsPduCodecGoldenTest {
                 transactionId = "tx-notif-09",
                 mmsVersion = MmsVersion.V1_2,
                 from = MmsAddress("+919810012345"),
-                subject = MmsEncodedText.utf8("नया संदेश"),
+                subject = MmsEncodedText("नया संदेश"),
                 messageClass = MmsMessageClass.PERSONAL,
                 messageSizeBytes = 154_320L,
                 expirySeconds = 172_800L,

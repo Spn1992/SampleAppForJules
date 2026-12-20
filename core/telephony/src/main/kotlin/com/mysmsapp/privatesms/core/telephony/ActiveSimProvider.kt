@@ -128,12 +128,6 @@ interface ActiveSimProvider {
         )
     }
 
-    /**
-     * Resolves the per-SIM ARGB highlight color for [subscriptionId] from active SIM metadata,
-     * returning `null` when permission is missing, the SIM is inactive/removed, or the ID is invalid.
-     */
-    fun resolveSimHighlightColorArgb(subscriptionId: Int): Int? = findSimBySubscriptionId(subscriptionId)?.highlightColorArgb
-
     companion object {
         fun normalizePhoneKey(address: String): String {
             val trimmed = address.trim()

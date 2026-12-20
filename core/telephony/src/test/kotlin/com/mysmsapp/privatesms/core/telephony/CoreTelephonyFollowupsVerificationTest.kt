@@ -660,9 +660,9 @@ class CoreTelephonyFollowupsVerificationTest {
         assertEquals(ActiveSimSlot.DEFAULT_SIM_2_COLOR_ARGB, sims[1].highlightColorArgb)
         assertEquals("US", sims[1].countryIso)
 
-        assertEquals(customTint, provider.resolveSimHighlightColorArgb(101))
-        assertEquals(ActiveSimSlot.DEFAULT_SIM_2_COLOR_ARGB, provider.resolveSimHighlightColorArgb(202))
-        assertNull(provider.resolveSimHighlightColorArgb(999))
+        assertEquals(customTint, provider.findSimBySubscriptionId(101)?.highlightColorArgb)
+        assertEquals(ActiveSimSlot.DEFAULT_SIM_2_COLOR_ARGB, provider.findSimBySubscriptionId(202)?.highlightColorArgb)
+        assertNull(provider.findSimBySubscriptionId(999)?.highlightColorArgb)
 
         // Backward-compatible constructor defaults
         val legacySlot = ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Jio", displayName = "Jio")

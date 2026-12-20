@@ -305,7 +305,7 @@ class MmsAutoDownloadAndRoamingGatingTest {
                 NotificationIndPdu(
                     transactionId = txId,
                     from = MmsAddress("+919820144120"),
-                    subject = MmsEncodedText.utf8("Photo"),
+                    subject = MmsEncodedText("Photo"),
                     messageSizeBytes = 1024L,
                     expirySeconds = 3600L,
                     contentLocation = "http://10.0.0.1/mms/$txId",

@@ -1,11 +1,7 @@
 package com.mysmsapp.privatesms.core.telephony
 
-import android.content.ContentResolver
-import android.content.ContentUris
 import android.content.ContentValues
 import android.database.Cursor
-import android.net.Uri
-import android.provider.BaseColumns
 import android.provider.Telephony
 
 /**
@@ -95,31 +91,6 @@ private fun Cursor.readLongOrZero(columnName: String): Long {
  * [Telephony.Mms.CONTENT_URI] provider.
  */
 object MmsTimestampStore {
-    private val TIMESTAMP_PROJECTION =
-        arrayOf(
-            BaseColumns._ID,
-            Telephony.Mms.DATE,
-            Telephony.Mms.DATE_SENT,
-        )
-
-    /**
-     * Queries a single MMS row by [mmsId] from `content://mms/<id>` and normalizes its timestamps.
-     */
-    fun readTimestamps(
-        contentResolver: ContentResolver,
-        mmsId: Long,
-        baseUri: Uri = Telephony.Mms.CONTENT_URI,
-    ): NormalizedMessageTimestamps? {
-        val rowUri = ContentUris.withAppendedId(baseUri, mmsId)
-        return contentResolver.query(rowUri, TIMESTAMP_PROJECTION, null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                cursor.readMmsTimestamps()
-            } else {
-                null
-            }
-        }
-    }
-
     /**
      * Builds [ContentValues] suitable for inserting or updating an MMS row in `content://mms`,
      * converting [EpochMillis] back to whole seconds (`value / 1000L`).
