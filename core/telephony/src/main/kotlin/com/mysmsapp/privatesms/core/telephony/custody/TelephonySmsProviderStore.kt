@@ -26,6 +26,7 @@ data class SmsProviderRow(
  * carrier outcome, and refreshes [BackgroundInboxSorter] to appear in All Messages.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class TelephonySmsProviderStore
     @Inject
     constructor(
@@ -49,11 +50,13 @@ class TelephonySmsProviderStore
                 requestDeliveryReport = requestDeliveryReport,
             )
 
+        @JvmOverloads
         fun insertFailedRow(
             recipient: String,
             body: String,
             subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
             timestampEpochMs: Long = System.currentTimeMillis(),
+            errorCode: Int = 0,
         ): Uri? =
             insertProviderSmsRow(
                 targetUri = TelephonyCustodyContract.SMS_FAILED_CONTENT_URI,
@@ -62,6 +65,7 @@ class TelephonySmsProviderStore
                 body = body,
                 subId = subId,
                 timestampEpochMs = timestampEpochMs,
+                errorCode = errorCode,
             )
 
         fun resetRowToOutbox(
@@ -75,6 +79,7 @@ class TelephonySmsProviderStore
                     put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_OUTBOX)
                     put(Telephony.Sms.DATE, timestampEpochMs)
                     put(Telephony.Sms.DATE_SENT, 0L)
+                    put(Telephony.Sms.ERROR_CODE, 0)
                     put(
                         Telephony.Sms.STATUS,
                         if (requestDeliveryReport) {
@@ -98,14 +103,36 @@ class TelephonySmsProviderStore
                 smsUri = smsUri,
                 messageType = Telephony.Sms.MESSAGE_TYPE_SENT,
                 dateSentEpochMs = dateSentEpochMs,
+                errorCode = 0,
             )
 
-        fun markRowFailed(smsUri: Uri): Int =
+        @JvmOverloads
+        fun markRowFailed(
+            smsUri: Uri,
+            errorCode: Int = 0,
+        ): Int =
             updateSmsRowType(
                 smsUri = smsUri,
                 messageType = Telephony.Sms.MESSAGE_TYPE_FAILED,
                 dateSentEpochMs = null,
+                errorCode = errorCode,
             )
+
+        fun readSmsErrorCode(smsUri: Uri): Int =
+            runCatching {
+                context.contentResolver
+                    .query(
+                        smsUri,
+                        arrayOf(Telephony.Sms.ERROR_CODE),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (!cursor.moveToFirst()) return@use 0
+                        val idx = cursor.getColumnIndex(Telephony.Sms.ERROR_CODE)
+                        if (idx >= 0 && !cursor.isNull(idx)) cursor.getInt(idx) else 0
+                    } ?: 0
+            }.getOrDefault(0)
 
         fun markRowDeliveryStatus(
             smsUri: Uri,
@@ -162,12 +189,16 @@ class TelephonySmsProviderStore
             smsUri: Uri,
             messageType: Int,
             dateSentEpochMs: Long?,
+            errorCode: Int? = null,
         ): Int {
             val values =
                 ContentValues().apply {
                     put(Telephony.Sms.TYPE, messageType)
                     if (dateSentEpochMs != null) {
                         put(Telephony.Sms.DATE_SENT, dateSentEpochMs)
+                    }
+                    if (errorCode != null) {
+                        put(Telephony.Sms.ERROR_CODE, errorCode)
                     }
                 }
             return runCatching {
@@ -184,6 +215,7 @@ class TelephonySmsProviderStore
             subId: Int,
             timestampEpochMs: Long,
             requestDeliveryReport: Boolean = false,
+            errorCode: Int = 0,
         ): Uri? {
             val values =
                 ContentValues().apply {
@@ -203,6 +235,7 @@ class TelephonySmsProviderStore
                     put(Telephony.Sms.READ, 1)
                     put(Telephony.Sms.SEEN, 1)
                     put(Telephony.Sms.TYPE, messageType)
+                    put(Telephony.Sms.ERROR_CODE, errorCode)
                     put(
                         Telephony.Sms.STATUS,
                         if (messageType == Telephony.Sms.MESSAGE_TYPE_OUTBOX && requestDeliveryReport) {

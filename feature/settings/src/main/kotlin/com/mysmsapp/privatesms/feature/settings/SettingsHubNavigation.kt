@@ -154,12 +154,13 @@ internal fun SettingsSubScreenDrillDownCard(
     modifier: Modifier = Modifier,
 ) {
     val openCd = stringResource(R.string.settings_hub_open_chevron_cd, title)
+    val cardCd = stringResource(R.string.settings_subscreen_drilldown_cd_format, title, summary)
     Surface(
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag(testTag)
-                .semantics { contentDescription = "$title. $summary" }
+                .semantics { contentDescription = cardCd }
                 .clickable(
                     role = Role.Button,
                     onClickLabel = openCd,
@@ -301,6 +302,16 @@ internal fun buildSettingsSearchResults(
                 SettingsSearchResultItem(
                     key = "long_sms_to_mms",
                     title = stringResource(R.string.settings_long_sms_to_mms_title),
+                    categoryTitle = messagingCat,
+                    targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                ),
+            )
+        }
+        if (visibility.showSmsSendDelay) {
+            add(
+                SettingsSearchResultItem(
+                    key = "sms_send_delay",
+                    title = stringResource(R.string.settings_sms_send_delay_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
                 ),
@@ -537,6 +548,13 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
             stringResource(R.string.settings_summary_version_unknown)
         }
     val totalRules = uiState.savedMoveRules.size + uiState.savedKeywordRules.size
+    val rulesCountLabel = pluralStringResource(R.plurals.settings_rules_count, totalRules, totalRules)
+    val customFoldersCountLabel =
+        pluralStringResource(
+            R.plurals.settings_custom_folders_count,
+            uiState.customFolders.size,
+            uiState.customFolders.size,
+        )
 
     return SettingsHubSummaryTexts(
         messaging =
@@ -554,9 +572,9 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
             ),
         backupStorage =
             stringResource(
-                R.string.settings_hub_backup_summary_format,
+                R.string.settings_hub_backup_summary_plural_format,
                 uiState.retentionPreferences.otp.label,
-                totalRules,
+                rulesCountLabel,
             ),
         advanced = stringResource(R.string.settings_hub_advanced_summary),
         aboutSupport = stringResource(R.string.settings_hub_about_summary_format, versionDisplay),
@@ -580,9 +598,9 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
             ),
         smartSorting =
             stringResource(
-                R.string.settings_subscreen_smart_sorting_summary_format,
-                totalRules,
-                uiState.customFolders.size,
+                R.string.settings_subscreen_smart_sorting_summary_plural_format,
+                rulesCountLabel,
+                customFoldersCountLabel,
             ),
     )
 }

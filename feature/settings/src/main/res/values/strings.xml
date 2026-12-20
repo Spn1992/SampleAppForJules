@@ -79,6 +79,10 @@
     <string name="vault_pin_error_mismatch">PINs do not match. Try again.</string>
     <string name="vault_pin_error_invalid">Incorrect Vault PIN. Try again.</string>
     <string name="vault_pin_error_throttled_format">Too many failed attempts. Try again in %1$d seconds.</string>
+    <plurals name="vault_pin_error_throttled_seconds">
+        <item quantity="one">Too many failed attempts. Try again in %1$d second.</item>
+        <item quantity="other">Too many failed attempts. Try again in %1$d seconds.</item>
+    </plurals>
     <string name="vault_pin_setup_requires_auth">Authenticate with biometrics or device lock before setting a Vault PIN.</string>
     <string name="vault_pin_storage_read_error">Vault PIN storage could not be read. Verify with biometrics or device lock to recover access and set a new PIN.</string>
 
@@ -197,7 +201,7 @@
     <string name="settings_help_faq_notifications_title">Missing or silent notifications</string>
     <string name="settings_help_faq_notifications_body">Check Notifications permission and per-category channels (Personal, Transactions, OTP, Promotions) under the Notifications card to ensure alerts are enabled.</string>
     <string name="settings_help_faq_backup_title">Encrypted backups &amp; restore</string>
-    <string name="settings_help_faq_backup_body">Local encrypted .psmsbak archives work completely offline using your chosen backup folder. Keep your backup passphrase or 256-bit recovery key safe so you can restore on a new phone.</string>
+    <string name="settings_help_faq_backup_body">Local encrypted .psmsbak archives work completely offline using your chosen backup folder. Keep your backup passphrase or recovery key safe so you can restore on a new phone.</string>
 
     <string name="settings_default_tab_title">Default Inbox Tab</string>
     <string name="settings_default_tab_subtitle">Choose which tab opens first when you launch the app.</string>
@@ -576,8 +580,8 @@
     <string name="settings_db_encryption_recovery_required_format">Recovery required: %1$s</string>
     <string name="settings_db_encryption_reset_complete_format">Database reset complete (Key v%1$d) — restart required</string>
     <string name="settings_db_encryption_restart_to_initialize">Restart the app to initialize the new encrypted database.</string>
-    <string name="settings_db_encryption_active_format">AES-256 encryption active (Key v%1$d)</string>
-    <string name="settings_db_encryption_active_update_pending_format">AES-256 encryption active (Key v%1$d, update pending)</string>
+    <string name="settings_db_encryption_active_format">Device encryption active (Key v%1$d)</string>
+    <string name="settings_db_encryption_active_update_pending_format">Device encryption active (Key v%1$d, update pending)</string>
     <string name="settings_db_encryption_not_initialized">Database encryption key not initialized yet</string>
     <string name="settings_db_encryption_key_error_format">Encryption key error: %1$s</string>
     <string name="settings_db_encryption_rotating_progress">Rotating device protection key…</string>
@@ -803,7 +807,7 @@
     <string name="settings_hub_messaging_summary_format">%1$s • %2$s • Default tab: %3$s</string>
     <string name="settings_hub_notifications_summary_format">Notifications %1$s • Screen block %2$s</string>
     <string name="settings_hub_backup_summary_format">OTP cleanup: %1$s • %2$d rules</string>
-    <string name="settings_hub_advanced_summary">SQLCipher encryption, key rotation, and storage maintenance</string>
+    <string name="settings_hub_advanced_summary">Database encryption, key rotation, and storage maintenance</string>
     <string name="settings_hub_about_summary_format">Version %1$s • Privacy policy, FAQ &amp; diagnostics</string>
     <string name="settings_hub_status_on">On</string>
     <string name="settings_hub_status_off">Off</string>
@@ -862,5 +866,43 @@
     <plurals name="settings_status_long_sms_to_mms_custom_threshold">
         <item quantity="one">Long text messages will switch to MMS at %1$d message.</item>
         <item quantity="other">Long text messages will switch to MMS at %1$d messages.</item>
+    </plurals>
+
+    <!-- Wave V13: Localized pluralized counts, accessibility formats & SMS send delay -->
+    <string name="settings_subscreen_drilldown_cd_format">%1$s. %2$s</string>
+    <string name="settings_open_source_license_fallback">Open-Source License</string>
+    <plurals name="settings_rules_count">
+        <item quantity="one">%1$d rule</item>
+        <item quantity="other">%1$d rules</item>
+    </plurals>
+    <plurals name="settings_saved_rules_count">
+        <item quantity="one">%1$d saved rule</item>
+        <item quantity="other">%1$d saved rules</item>
+    </plurals>
+    <plurals name="settings_custom_folders_count">
+        <item quantity="one">%1$d custom folder</item>
+        <item quantity="other">%1$d custom folders</item>
+    </plurals>
+    <string name="settings_hub_backup_summary_plural_format">OTP cleanup: %1$s • %2$s</string>
+    <string name="settings_subscreen_smart_sorting_summary_plural_format">%1$s • %2$s</string>
+    <string name="settings_smart_sorting_counts_plural_format">%1$s · %2$s</string>
+
+    <string name="settings_sms_send_delay_title">Delay before sending</string>
+    <string name="settings_sms_send_delay_subtitle">Wait briefly before sending an SMS so you can cancel a message sent by mistake.</string>
+    <string name="settings_sms_send_delay_group_cd">Delay before sending options</string>
+    <string name="settings_sms_send_delay_off">Off</string>
+    <plurals name="settings_sms_send_delay_seconds_option">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
+    <string name="settings_sms_send_delay_desc_off">Messages send immediately when you tap Send.</string>
+    <plurals name="settings_sms_send_delay_desc_seconds">
+        <item quantity="one">Gives you %1$d second to cancel an outgoing SMS before it is sent.</item>
+        <item quantity="other">Gives you %1$d seconds to cancel an outgoing SMS before it is sent.</item>
+    </plurals>
+    <string name="settings_status_sms_send_delay_off">Send delay turned off. Messages will send immediately.</string>
+    <plurals name="settings_status_sms_send_delay_seconds">
+        <item quantity="one">Send delay set to %1$d second.</item>
+        <item quantity="other">Send delay set to %1$d seconds.</item>
     </plurals>
 </resources>
