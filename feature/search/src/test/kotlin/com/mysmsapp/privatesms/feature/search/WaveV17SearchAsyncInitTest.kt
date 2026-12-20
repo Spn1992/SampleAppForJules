@@ -3,7 +3,11 @@ package com.mysmsapp.privatesms.feature.search
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import kotlinx.coroutines.Dispatchers
@@ -246,4 +250,142 @@ class WaveV17SearchAsyncInitTest {
                 Dispatchers.resetMain()
             }
         }
+
+    @Test
+    fun `OfflineSearchViewModel refreshes results without SIM filter when pending single-SIM detection clears active filter`() =
+        runTest {
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(mainDispatcher)
+            val ioExecutor = Executors.newFixedThreadPool(2)
+            val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+            val simQueryStarted = CountDownLatch(1)
+            val releaseSimQuery = CountDownLatch(1)
+            try {
+                seedDualSimInvoiceMessages()
+                val repo =
+                    MessageSearchRepository(
+                        dao = db.vaultTrashDao(),
+                        recentSearchQueryDao = db.recentSearchQueryDao(),
+                        classificationAuditDao = db.classificationAuditDao(),
+                        activeSimProvider = singleSimProvider(),
+                    )
+                val vm =
+                    OfflineSearchViewModel(
+                        repository = repo,
+                        activeSimProvider =
+                            singleSimProvider {
+                                simQueryStarted.countDown()
+                                releaseSimQuery.await(5, TimeUnit.SECONDS)
+                            },
+                        ioDispatcher = ioDispatcher,
+                        debounceMillis = 0L,
+                    )
+
+                advanceUntilIdle()
+                assertTrue("Timed out waiting for pending SIM query to start", simQueryStarted.await(5, TimeUnit.SECONDS))
+                assertTrue(vm.uiState.value.isDualSimAvailable)
+
+                // Apply query + SIM_2 filter while async SIM detection is still pending
+                vm.onQueryChange("Invoice")
+                vm.setSimFilter(SearchSimFilter.SIM_2)
+                awaitState(vm) { !it.isLoading && it.results.size == 1 }
+                assertEquals(SearchSimFilter.SIM_2, vm.uiState.value.filters.simFilter)
+                assertEquals(
+                    listOf(102L),
+                    vm.uiState.value.results
+                        .map { it.providerMessageId },
+                )
+
+                // Complete pending single-SIM detection; simFilter should clear and results should refresh
+                releaseSimQuery.countDown()
+                awaitState(vm) { !it.isDualSimAvailable && !it.isLoading && it.results.size == 2 }
+
+                val finalState = vm.uiState.value
+                assertFalse(finalState.isDualSimAvailable)
+                assertEquals(SearchSimFilter.ANY, finalState.filters.simFilter)
+                assertFalse(finalState.isLoading)
+                assertEquals(setOf(101L, 102L), finalState.results.map { it.providerMessageId }.toSet())
+            } finally {
+                releaseSimQuery.countDown()
+                ioDispatcher.close()
+                ioExecutor.shutdownNow()
+                Dispatchers.resetMain()
+            }
+        }
+
+    private fun kotlinx.coroutines.test.TestScope.awaitState(
+        vm: OfflineSearchViewModel,
+        predicate: (OfflineSearchUiState) -> Boolean,
+    ) {
+        repeat(50) {
+            advanceUntilIdle()
+            if (predicate(vm.uiState.value)) return
+            Thread.sleep(10L)
+        }
+    }
+
+    private fun singleSimProvider(beforeReturn: () -> Unit = {}): ActiveSimProvider =
+        object : ActiveSimProvider {
+            override fun hasReadPhoneStatePermission(): Boolean = true
+
+            override fun getActiveSims(): List<ActiveSimSlot> {
+                beforeReturn()
+                return listOf(ActiveSimSlot(1, 0, "Jio", "SIM 1"))
+            }
+
+            override fun getDefaultSmsSubscriptionId(): Int = 1
+        }
+
+    private suspend fun seedDualSimInvoiceMessages() {
+        insertIndexedMessage(
+            providerId = 101L,
+            address = "+15550001001",
+            body = "Invoice alpha on SIM 1",
+            simSlot = 1,
+            subscriptionId = 1,
+        )
+        insertIndexedMessage(
+            providerId = 102L,
+            address = "+15550001002",
+            body = "Invoice beta on SIM 2",
+            simSlot = 2,
+            subscriptionId = 2,
+        )
+    }
+
+    private suspend fun insertIndexedMessage(
+        providerId: Long,
+        address: String,
+        body: String,
+        simSlot: Int?,
+        subscriptionId: Int?,
+    ) {
+        val now = 1_765_200_000_000L
+        val metaId =
+            db.vaultTrashDao().insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = providerId,
+                    address = address,
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = providerId,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = now,
+                    isRead = true,
+                    displayTitle = address,
+                    previewSummary = body,
+                    createdAtMillis = now,
+                    updatedAtMillis = now,
+                    subscriptionId = subscriptionId,
+                    simSlot = simSlot,
+                ),
+            )
+        db.vaultTrashDao().upsertFtsEntry(
+            MessageSearchFtsEntity(
+                rowId = metaId,
+                senderAddress = address,
+                displayTitle = address,
+                searchableBody = body,
+            ),
+        )
+    }
 }

@@ -107,8 +107,10 @@ class OfflineSearchViewModel(
                 }.onFailure { error ->
                     if (error is CancellationException) throw error
                 }.getOrDefault(true)
+            var clearedSimFilter = false
             _uiState.update { current ->
-                if (!isDualSim && current.filters.simFilter != SearchSimFilter.ANY) {
+                clearedSimFilter = !isDualSim && current.filters.simFilter != SearchSimFilter.ANY
+                if (clearedSimFilter) {
                     current.copy(
                         isDualSimAvailable = false,
                         filters = current.filters.copy(simFilter = SearchSimFilter.ANY),
@@ -116,6 +118,9 @@ class OfflineSearchViewModel(
                 } else {
                     current.copy(isDualSimAvailable = isDualSim)
                 }
+            }
+            if (clearedSimFilter) {
+                scheduleSearch(debounce = false, recordRecent = false)
             }
         }
         viewModelScope.launch {
