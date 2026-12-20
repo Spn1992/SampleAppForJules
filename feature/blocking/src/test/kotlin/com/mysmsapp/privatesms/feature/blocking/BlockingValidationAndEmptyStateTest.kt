@@ -17,6 +17,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +90,15 @@ class BlockingValidationAndEmptyStateTest {
         }
     }
 
+    private fun createRepository(dao: BlockRuleDao = InMemoryBlockRuleDao()): BlockingRepository =
+        BlockingRepository(
+            blockRuleDao = dao,
+            passbookDao = null,
+            singleMessageOverrideDao = null,
+            blockRuleMatcher = BlockRuleMatcher(dao),
+            scanConfig = QuarantinedScanConfig(computeDispatcher = testDispatcher),
+        )
+
     @Test
     fun viewModel_distinguishesFilteredEmptyFromTrulyEmptyAndClearsFilter() =
         runTest(testDispatcher) {
@@ -104,7 +114,7 @@ class BlockingValidationAndEmptyStateTest {
             val dao = InMemoryBlockRuleDao(listOf(senderRule))
             val viewModel =
                 BlockingViewModel(
-                    repository = BlockingRepository(dao),
+                    repository = createRepository(dao),
                     report1909Dispatcher = { Report1909DispatchResult.Queued },
                     ioDispatcher = testDispatcher,
                 )
@@ -133,7 +143,7 @@ class BlockingValidationAndEmptyStateTest {
             val dao = InMemoryBlockRuleDao(emptyList())
             val viewModel =
                 BlockingViewModel(
-                    repository = BlockingRepository(dao),
+                    repository = createRepository(dao),
                     report1909Dispatcher = { Report1909DispatchResult.Queued },
                     ioDispatcher = testDispatcher,
                 )
@@ -151,7 +161,7 @@ class BlockingValidationAndEmptyStateTest {
             val queuedPayloads = mutableListOf<String>()
             val viewModel =
                 BlockingViewModel(
-                    repository = BlockingRepository(InMemoryBlockRuleDao()),
+                    repository = createRepository(),
                     report1909Dispatcher = { payload ->
                         queuedPayloads += payload
                         Report1909DispatchResult.Queued
@@ -197,7 +207,7 @@ class BlockingValidationAndEmptyStateTest {
     fun report1909Dialog_opensCleanlyWithoutPrematureErrorsAndShowsFieldErrorAfterClear() {
         val viewModel =
             BlockingViewModel(
-                repository = BlockingRepository(InMemoryBlockRuleDao()),
+                repository = createRepository(),
                 report1909Dispatcher = { Report1909DispatchResult.Queued },
                 ioDispatcher = testDispatcher,
             )
@@ -240,7 +250,7 @@ class BlockingValidationAndEmptyStateTest {
         val queuedPayloads = mutableListOf<String>()
         val viewModel =
             BlockingViewModel(
-                repository = BlockingRepository(InMemoryBlockRuleDao()),
+                repository = createRepository(),
                 report1909Dispatcher = { payload ->
                     queuedPayloads += payload
                     Report1909DispatchResult.Queued
@@ -305,7 +315,7 @@ class BlockingValidationAndEmptyStateTest {
             )
         val viewModel =
             BlockingViewModel(
-                repository = BlockingRepository(InMemoryBlockRuleDao(listOf(senderRule))),
+                repository = createRepository(InMemoryBlockRuleDao(listOf(senderRule))),
                 report1909Dispatcher = { Report1909DispatchResult.Queued },
                 ioDispatcher = testDispatcher,
             )
