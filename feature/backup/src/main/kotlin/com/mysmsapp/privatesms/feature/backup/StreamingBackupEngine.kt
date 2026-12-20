@@ -535,31 +535,30 @@ class StreamingBackupEngine(
                     plaintextSha256Hex = pass1Sha256Hex,
                 )
 
-            // Pass 2: Re-open ciphertext on the caller's IO dispatcher, confirm constant-time header byte
-            // equality, reuse the unlocked Pass 1 envelope, and execute BackupArchiveRestorer + final
-            // AEAD/SHA-256 verification atomically inside a reversible transaction.
-            return openCiphertextStream().use { pass2CiphertextStream ->
-                val pass2Header = BackupEnvelopeHeader.readFrom(pass2CiphertextStream)
-                if (!SecretMemory.constantTimeEquals(pass1Header.rawHeaderBytes, pass2Header.rawHeaderBytes)) {
-                    throw GeneralSecurityException(
-                        "Pass 2 restore aborted: backup envelope header mutated between Pass 1 and Pass 2",
-                    )
-                }
-                pass1Opened.streamingAead
-                    .newDecryptingStream(pass2CiphertextStream, pass1Opened.associatedData)
-                    .use { pass2DecryptingStream ->
-                        val verifyingStream =
-                            Pass2VerifyingInputStream(
-                                delegate = pass2DecryptingStream,
-                                expectedPlaintextBytes = pass1PlaintextBytes,
-                                expectedPlaintextSha256 = pass1Sha256,
-                            )
-                        transactionRunner.runInTransaction {
+            // Pass 2: Re-open ciphertext, confirm constant-time header byte equality, reuse the unlocked
+            // Pass 1 envelope, and stream directly into BackupArchiveRestorer inside a reversible transaction.
+            return transactionRunner.runInTransaction {
+                openCiphertextStream().use { pass2CiphertextStream ->
+                    val pass2Header = BackupEnvelopeHeader.readFrom(pass2CiphertextStream)
+                    if (!SecretMemory.constantTimeEquals(pass1Header.rawHeaderBytes, pass2Header.rawHeaderBytes)) {
+                        throw GeneralSecurityException(
+                            "Pass 2 restore aborted: backup envelope header mutated between Pass 1 and Pass 2",
+                        )
+                    }
+                    pass1Opened.streamingAead
+                        .newDecryptingStream(pass2CiphertextStream, pass1Opened.associatedData)
+                        .use { pass2DecryptingStream ->
+                            val verifyingStream =
+                                Pass2VerifyingInputStream(
+                                    delegate = pass2DecryptingStream,
+                                    expectedPlaintextBytes = pass1PlaintextBytes,
+                                    expectedPlaintextSha256 = pass1Sha256,
+                                )
                             val result = restorer.applyVerifiedArchive(verifyingStream, metadata)
                             verifyingStream.finishAndVerify()
                             result
                         }
-                    }
+                }
             }
         } finally {
             zeroizeCredentialIfPassphrase(credential)
