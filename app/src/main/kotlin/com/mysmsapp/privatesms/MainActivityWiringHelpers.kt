@@ -11,7 +11,6 @@ import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
-import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
@@ -179,30 +178,33 @@ internal fun copyConversationMessageToClipboard(
         autoClearDelaySeconds = if (isOtp) otpClipboardAutoClearSeconds.coerceAtLeast(0) else 0,
     )
 
+private const val VAULTED_THREAD_DELETE_CHUNK_SIZE = 500
+
 /**
  * Reconciles `vaulted_thread_rule` rows against remaining `VAULT_OWNED` messages after leaving
  * Vault & Recycle Bin so any thread that was unvaulted (even if Android assigned a new thread ID
- * on restore) has its stale vaulted-thread rule removed via [InboxMessagesRepository].
+ * on restore) has its stale vaulted-thread rule removed in batched queries.
  */
+@Suppress("UNUSED_PARAMETER", "CyclomaticComplexMethod")
 internal suspend fun cleanupOrphanedVaultedThreadRules(
     vaultTrashDao: VaultTrashDao,
     inboxMessagesRepository: InboxMessagesRepository,
 ): Int {
     val vaultedRules = vaultTrashDao.getAllVaultedThreads()
     if (vaultedRules.isEmpty()) return 0
+    val activeVaultThreadIds = vaultTrashDao.getDistinctVaultOwnedThreadIds().toHashSet()
+    val candidateRules = vaultedRules.filter { rule -> rule.threadId !in activeVaultThreadIds }
+    if (candidateRules.isEmpty()) return 0
+
     var activeVaultAddresses: Set<String>? = null
-    var cleanedCount = 0
-    for (rule in vaultedRules) {
-        if (vaultTrashDao.existsMessageInThreadWithState(rule.threadId, MessageStorageState.VAULT_OWNED)) {
-            continue
-        }
+    val orphanedThreadIds = HashSet<Long>()
+    val orphanedTrimmedKeysLower = HashSet<String>()
+    val orphanedNormalizedKeys = HashSet<String>()
+
+    for (rule in candidateRules) {
         val ruleKey = rule.normalizedAddressKey.trim()
         val normalizedRuleKey =
-            if (ruleKey.isNotEmpty()) {
-                SenderAddressNormalizer.DEFAULT.normalize(ruleKey)
-            } else {
-                ""
-            }
+            if (ruleKey.isNotEmpty()) SenderAddressNormalizer.DEFAULT.normalize(ruleKey) else ""
         val stillHasVaultedAddress =
             if (normalizedRuleKey.isNotEmpty()) {
                 val addresses =
@@ -210,21 +212,56 @@ internal suspend fun cleanupOrphanedVaultedThreadRules(
                         ?: vaultTrashDao
                             .getDistinctVaultedAddresses()
                             .mapNotNull { address ->
-                                val trimmed = address.trim()
-                                trimmed.takeIf { it.isNotEmpty() }?.let(SenderAddressNormalizer.DEFAULT::normalize)
-                            }.toSet()
+                                address.trim().takeIf { it.isNotEmpty() }?.let(SenderAddressNormalizer.DEFAULT::normalize)
+                            }.toHashSet()
                             .also { activeVaultAddresses = it }
                 normalizedRuleKey in addresses
             } else {
                 false
             }
         if (!stillHasVaultedAddress) {
-            cleanedCount +=
-                inboxMessagesRepository.cleanupVaultedThreadRulesForUnvaultedThread(
-                    originalThreadId = rule.threadId,
-                    senderAddress = ruleKey.ifEmpty { null },
-                )
+            orphanedThreadIds += rule.threadId
+            if (ruleKey.isNotEmpty()) {
+                orphanedTrimmedKeysLower += ruleKey.lowercase()
+            }
+            if (normalizedRuleKey.isNotEmpty()) {
+                orphanedNormalizedKeys += normalizedRuleKey
+            }
         }
     }
-    return cleanedCount
+
+    if (orphanedThreadIds.isEmpty()) return 0
+
+    val idsToDelete =
+        vaultedRules
+            .filter { rule ->
+                rule.threadId in orphanedThreadIds ||
+                    matchesOrphanedSenderKey(
+                        rawAddressKey = rule.normalizedAddressKey,
+                        orphanedTrimmedKeysLower = orphanedTrimmedKeysLower,
+                        orphanedNormalizedKeys = orphanedNormalizedKeys,
+                    )
+            }.map { it.threadId }
+            .distinct()
+
+    if (idsToDelete.isEmpty()) return 0
+    for (chunk in idsToDelete.chunked(VAULTED_THREAD_DELETE_CHUNK_SIZE)) {
+        vaultTrashDao.deleteVaultedThreadsByIds(chunk)
+    }
+    return idsToDelete.size
+}
+
+private fun matchesOrphanedSenderKey(
+    rawAddressKey: String,
+    orphanedTrimmedKeysLower: Set<String>,
+    orphanedNormalizedKeys: Set<String>,
+): Boolean {
+    val trimmed = rawAddressKey.trim()
+    if (trimmed.isEmpty()) return false
+    val lowered = trimmed.lowercase()
+    if (lowered in orphanedTrimmedKeysLower) return true
+    if (orphanedNormalizedKeys.isEmpty()) return false
+    val normalized = SenderAddressNormalizer.DEFAULT.normalize(trimmed)
+    return normalized.isNotEmpty() &&
+        (normalized.lowercase() in orphanedTrimmedKeysLower || normalized in orphanedNormalizedKeys)
 }

@@ -86,6 +86,19 @@ interface ThreadTriageStateDao {
     @Query("DELETE FROM thread_triage_state WHERE thread_key = :threadKey")
     suspend fun deleteByThreadKey(threadKey: String)
 
+    @Query("DELETE FROM thread_triage_state WHERE thread_key IN (:threadKeys)")
+    suspend fun deleteByThreadKeysChunk(threadKeys: List<String>): Int
+
+    @Transaction
+    suspend fun deleteByThreadKeys(threadKeys: List<String>): Int {
+        if (threadKeys.isEmpty()) return 0
+        var deletedRows = 0
+        for (chunk in threadKeys.distinct().chunked(BATCH_CHUNK_SIZE)) {
+            deletedRows += deleteByThreadKeysChunk(chunk)
+        }
+        return deletedRows
+    }
+
     @Query(
         """
         UPDATE thread_triage_state
