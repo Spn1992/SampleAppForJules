@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -71,7 +72,17 @@ class WaveD4BlockingErrorSemanticsTest {
             }
         }
 
+        val hasNoError = SemanticsMatcher.keyNotDefined(SemanticsProperties.Error)
         val hasError = SemanticsMatcher.keyIsDefined(SemanticsProperties.Error)
+        composeRule.onNodeWithTag("report_1909_sender_input").assert(hasNoError)
+        composeRule.onNodeWithTag("report_1909_excerpt_input").assert(hasNoError)
+        composeRule.onNodeWithTag("report_1909_validation_hint").assertDoesNotExist()
+
+        composeRule
+            .onNodeWithTag("report_1909_confirm_send_button")
+            .performScrollTo()
+            .performClick()
+
         composeRule.onNodeWithTag("report_1909_sender_input").assert(hasError)
         composeRule
             .onNodeWithTag("report_1909_sender_error", useUnmergedTree = true)
