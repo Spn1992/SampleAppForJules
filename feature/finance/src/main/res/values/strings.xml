@@ -162,8 +162,10 @@
     <string name="passbook_insights_merchants_title">Top Merchants</string>
     <string name="passbook_insights_merchants_empty">No merchant expenses recorded in this period.</string>
     <string name="passbook_insights_merchant_row_cd">%1$s: %2$s, %3$d percent of spend, %4$d transactions</string>
-    <string name="passbook_insights_txn_count_one">1 txn</string>
-    <string name="passbook_insights_txn_count_many">%1$d txns</string>
+    <plurals name="passbook_insights_txn_count">
+        <item quantity="one">%1$d txn</item>
+        <item quantity="other">%1$d txns</item>
+    </plurals>
     <string name="passbook_insights_trends_title">Monthly Spend Trend</string>
     <string name="passbook_insights_trends_empty">Add more monthly activity to compare spend trends over time.</string>
     <string name="passbook_insights_trends_single_month">Only one month of spend data is available so far.</string>
@@ -173,7 +175,10 @@
     <string name="passbook_insights_trends_up_no_pct">Up %1$s vs %2$s</string>
     <string name="passbook_insights_trends_bar_cd">%1$s: %2$s spent</string>
     <string name="passbook_accounts_manage_button">Manage</string>
-    <string name="passbook_accounts_hidden_banner">%1$d hidden account(s) excluded · Manage</string>
+    <plurals name="passbook_accounts_hidden_banner">
+        <item quantity="one">%1$d hidden account excluded · Manage</item>
+        <item quantity="other">%1$d hidden accounts excluded · Manage</item>
+    </plurals>
     <string name="passbook_accounts_all_hidden_title">All accounts are hidden</string>
     <string name="passbook_accounts_manage_title">Manage Accounts</string>
     <string name="passbook_accounts_manage_subtitle">Hidden accounts are excluded from Passbook cards, Net Spend, budgets, and activity.</string>

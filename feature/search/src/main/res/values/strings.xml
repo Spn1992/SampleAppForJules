@@ -103,6 +103,8 @@
     <string name="offline_search_save_dialog_cancel">Cancel</string>
     <string name="offline_search_apply_saved_cd">Apply saved search %1$s</string>
     <string name="offline_search_delete_saved_cd">Delete saved search %1$s</string>
+    <string name="offline_search_saved_default_name">Saved search</string>
+    <string name="offline_search_filter_custom_dates">Custom dates</string>
     <plurals name="offline_search_match_summary">
         <item quantity="one">Showing %1$d match across full inbox history</item>
         <item quantity="other">Showing %1$d matches across full inbox history</item>

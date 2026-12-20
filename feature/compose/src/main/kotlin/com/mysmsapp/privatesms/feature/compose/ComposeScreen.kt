@@ -1776,11 +1776,7 @@ class ComposeViewModel(
                 customScheduledEpochMillis = validated.customScheduledEpochMillis,
                 scheduleValidationError = null,
                 scheduleValidationErrorText =
-                    if (validated.validationError != null) {
-                        ComposeUiText.Resource(R.string.compose_schedule_future_time_error)
-                    } else {
-                        null
-                    },
+                    validated.validationErrorRes?.let { ComposeUiText.Resource(it) },
             )
         }
     }
@@ -1810,11 +1806,7 @@ class ComposeViewModel(
                 customScheduledEpochMillis = validated.customScheduledEpochMillis,
                 scheduleValidationError = null,
                 scheduleValidationErrorText =
-                    if (validated.validationError != null) {
-                        ComposeUiText.Resource(R.string.compose_schedule_future_time_error)
-                    } else {
-                        null
-                    },
+                    validated.validationErrorRes?.let { ComposeUiText.Resource(it) },
             )
         }
     }
@@ -2094,11 +2086,7 @@ private object ComposeViewModelHelpers {
             customScheduledEpochMillis = validated.customScheduledEpochMillis,
             scheduleValidationError = null,
             scheduleValidationErrorText =
-                if (validated.validationError != null) {
-                    ComposeUiText.Resource(R.string.compose_schedule_future_time_error)
-                } else {
-                    null
-                },
+                validated.validationErrorRes?.let { ComposeUiText.Resource(it) },
         )
     }
 
@@ -2230,7 +2218,7 @@ private object ComposeViewModelHelpers {
             when (val loadResult = loadMmsAttachmentsStrict(snapshot.pendingAttachments, loader)) {
                 is StrictMmsAttachmentLoadResult.Unreadable ->
                     return ComposeMmsDispatchOutcome.UnreadableAttachments(
-                        unreadableAttachmentsToUiText(loadResult.unreadableAttachments),
+                        loadResult.toUiText(),
                     )
                 is StrictMmsAttachmentLoadResult.Loaded -> loadResult.inputs
             }
@@ -2251,29 +2239,6 @@ private object ComposeViewModelHelpers {
                 ),
             )
         return ComposeMmsDispatchOutcome.Submitted(result)
-    }
-
-    private fun unreadableAttachmentsToUiText(attachments: List<DraftMmsAttachment>): ComposeUiText {
-        val names =
-            attachments
-                .map { item ->
-                    val trimmed = item.displayName.trim()
-                    val lower = trimmed.lowercase(Locale.ROOT)
-                    if (trimmed.isEmpty() || lower.startsWith("content://") || lower.startsWith("file://")) {
-                        ComposeUiText.Resource(R.string.compose_attachment_default_name)
-                    } else {
-                        ComposeUiText.Plain(trimmed)
-                    }
-                }.distinct()
-        return if (names.isEmpty()) {
-            ComposeUiText.Resource(R.string.compose_attachment_unreadable_generic_error)
-        } else {
-            ComposeUiText.PluralResource(
-                resId = R.plurals.compose_attachment_unreadable_named_error,
-                quantity = names.size,
-                args = listOf(names.size, ComposeUiText.Combined(names, separator = ", ")),
-            )
-        }
     }
 
     fun applyMmsDispatchOutcome(

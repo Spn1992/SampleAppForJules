@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.search
 
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.flow.Flow
@@ -284,6 +285,24 @@ internal fun isCurrentSearchSaved(
 }
 
 internal fun buildDefaultSavedSearchName(
+    resources: Resources,
+    query: String,
+    filters: SearchFilterCriteria,
+): String {
+    val trimmedQuery = query.trim()
+    val filterTokens = collectSavedSearchFilterTokens(resources, filters)
+    val raw =
+        when {
+            trimmedQuery.isNotEmpty() && filterTokens.isNotEmpty() ->
+                "$trimmedQuery · ${filterTokens.take(2).joinToString(", ")}"
+            trimmedQuery.isNotEmpty() -> trimmedQuery
+            filterTokens.isNotEmpty() -> filterTokens.take(3).joinToString(" · ")
+            else -> resources.getString(R.string.offline_search_saved_default_name)
+        }
+    return raw.take(SearchPreferencesAndSavedSearchStore.MAX_PRESET_NAME_LENGTH)
+}
+
+internal fun buildDefaultSavedSearchName(
     query: String,
     filters: SearchFilterCriteria,
 ): String {
@@ -300,6 +319,18 @@ internal fun buildDefaultSavedSearchName(
     return raw.take(SearchPreferencesAndSavedSearchStore.MAX_PRESET_NAME_LENGTH)
 }
 
+internal fun formatSavedSearchSubtitle(
+    resources: Resources,
+    preset: SavedSearchPreset,
+): String {
+    val parts = mutableListOf<String>()
+    if (preset.query.isNotBlank()) {
+        parts += "\"${preset.query.trim()}\""
+    }
+    parts += collectSavedSearchFilterTokens(resources, preset.filters)
+    return parts.joinToString(" · ")
+}
+
 internal fun formatSavedSearchSubtitle(preset: SavedSearchPreset): String {
     val parts = mutableListOf<String>()
     if (preset.query.isNotBlank()) {
@@ -308,6 +339,75 @@ internal fun formatSavedSearchSubtitle(preset: SavedSearchPreset): String {
     parts += collectSavedSearchFilterTokens(preset.filters)
     return parts.joinToString(" · ")
 }
+
+@Suppress("CyclomaticComplexMethod")
+private fun collectSavedSearchFilterTokens(
+    resources: Resources,
+    filters: SearchFilterCriteria,
+): List<String> {
+    val tokens = mutableListOf<String>()
+    if (filters.starredOnly) tokens += resources.getString(R.string.offline_search_filter_starred)
+    if (filters.unreadOnly) tokens += resources.getString(R.string.offline_search_filter_unread)
+    if (filters.linksOnly) tokens += resources.getString(R.string.offline_search_filter_links)
+    resolveMediaFilterToken(resources, filters)?.let { tokens += it }
+    when (filters.senderTypeFilter) {
+        SearchSenderTypeFilter.KNOWN -> tokens += resources.getString(R.string.offline_search_filter_sender_type_known)
+        SearchSenderTypeFilter.UNKNOWN -> tokens += resources.getString(R.string.offline_search_filter_sender_type_unknown)
+        SearchSenderTypeFilter.ANY -> Unit
+    }
+    filters.category?.let { category ->
+        tokens += resources.getString(categoryLabelRes(category))
+    }
+    if (filters.amountOnly) tokens += resources.getString(R.string.offline_search_filter_amounts)
+    when (filters.simFilter) {
+        SearchSimFilter.SIM_1 -> tokens += resources.getString(R.string.offline_search_filter_sim_1)
+        SearchSimFilter.SIM_2 -> tokens += resources.getString(R.string.offline_search_filter_sim_2)
+        SearchSimFilter.ANY -> Unit
+    }
+    resolveDateFilterToken(resources, filters)?.let { tokens += it }
+    if (filters.contactFilter.isNotBlank()) {
+        tokens += resources.getString(R.string.offline_search_filter_sender_value, filters.contactFilter.trim())
+    }
+    return tokens
+}
+
+private fun resolveMediaFilterToken(
+    resources: Resources,
+    filters: SearchFilterCriteria,
+): String? =
+    when (filters.mediaFilter) {
+        SearchMediaFilter.IMAGES -> resources.getString(R.string.offline_search_filter_media_images)
+        SearchMediaFilter.VIDEOS -> resources.getString(R.string.offline_search_filter_media_videos)
+        SearchMediaFilter.ATTACHMENTS -> resources.getString(R.string.offline_search_filter_media_files)
+        SearchMediaFilter.ANY ->
+            if (filters.attachmentsOnly) {
+                resources.getString(R.string.offline_search_filter_media_files)
+            } else {
+                null
+            }
+    }
+
+private fun categoryLabelRes(category: SmsCategory): Int =
+    when (category) {
+        SmsCategory.TRANSACTIONS -> R.string.offline_search_category_transactions
+        SmsCategory.PROMOTIONS -> R.string.offline_search_category_promotions
+        SmsCategory.PERSONAL -> R.string.offline_search_category_personal
+        SmsCategory.SPAM -> R.string.offline_search_category_spam
+        SmsCategory.GENERAL -> R.string.offline_search_category_general
+        SmsCategory.CUSTOM_FOLDER -> R.string.offline_search_category_custom
+    }
+
+private fun resolveDateFilterToken(
+    resources: Resources,
+    filters: SearchFilterCriteria,
+): String? =
+    when {
+        filters.hasCustomDateRange -> resources.getString(R.string.offline_search_filter_custom_dates)
+        filters.dateRange == SearchDateRange.LAST_7_DAYS -> resources.getString(R.string.offline_search_filter_date_7d)
+        filters.dateRange == SearchDateRange.LAST_30_DAYS -> resources.getString(R.string.offline_search_filter_date_30d)
+        filters.dateRange == SearchDateRange.LAST_90_DAYS -> resources.getString(R.string.offline_search_filter_date_90d)
+        else -> null
+    }
 
 @Suppress("CyclomaticComplexMethod")
 private fun collectSavedSearchFilterTokens(filters: SearchFilterCriteria): List<String> {

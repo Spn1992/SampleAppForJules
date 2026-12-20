@@ -415,11 +415,12 @@ private fun OfflineSearchDialogs(
     }
 
     if (showSaveSearchDialog && onSaveCurrentSearch != null && showSearchResultsMode) {
-        val defaultName = buildDefaultSavedSearchName(query, filters)
+        val resources = LocalResources.current
+        val defaultName = buildDefaultSavedSearchName(resources, query, filters)
         val previewPreset = SavedSearchPreset(id = "", name = defaultName, query = query.trim(), filters = filters)
         SaveSearchPresetDialog(
             initialName = defaultName,
-            summaryText = formatSavedSearchSubtitle(previewPreset),
+            summaryText = formatSavedSearchSubtitle(resources, previewPreset),
             onConfirm = { chosenName ->
                 onSaveCurrentSearch(chosenName)
                 onDismissSaveDialog()

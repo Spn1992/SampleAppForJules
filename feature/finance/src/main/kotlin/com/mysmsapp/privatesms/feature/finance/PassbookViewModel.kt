@@ -2172,7 +2172,7 @@ class PassbookViewModel(
                         it.copy(
                             isExportingCsv = false,
                             csvExportFeedbackMessage =
-                                "Exported $exportedCount settled transaction(s) to unencrypted CSV (${scope.label}).",
+                                "Exported $exportedCount settled entries to unencrypted CSV (${scope.label}).",
                             csvExportFeedback = PassbookCsvExportFeedback.Success(exportedCount, scope),
                         )
                     }
