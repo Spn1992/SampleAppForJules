@@ -86,16 +86,26 @@ class InMemoryFinancePinStore(
  * in `context.noBackupFilesDir`.
  */
 @Singleton
-class KeystoreFinancePinStore(
-    noBackupDir: File,
-    wrappingKeyProvider: () -> SecretKey,
+class KeystoreFinancePinStore private constructor(
+    private val noBackupDirProvider: () -> File,
+    private val wrappingKeyProvider: () -> SecretKey,
     override val policy: FinancePinKeyPolicy = FinancePinKeyPolicy(),
 ) : FinancePinStore {
+    constructor(
+        noBackupDir: File,
+        wrappingKeyProvider: () -> SecretKey,
+        policy: FinancePinKeyPolicy = FinancePinKeyPolicy(),
+    ) : this(
+        noBackupDirProvider = { noBackupDir },
+        wrappingKeyProvider = wrappingKeyProvider,
+        policy = policy,
+    )
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
     ) : this(
-        noBackupDir = context.noBackupFilesDir,
+        noBackupDirProvider = { context.noBackupFilesDir },
         wrappingKeyProvider =
             FinancePinKeyPolicy().let { defaultPolicy ->
                 keystoreWrappingKeyProvider(
@@ -108,7 +118,8 @@ class KeystoreFinancePinStore(
         policy = FinancePinKeyPolicy(),
     )
 
-    private val encryptedStore =
+    private val encryptedStore by lazy {
+        val noBackupDir = noBackupDirProvider()
         EncryptedJsonFileStore(
             keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
             stateFile = File(noBackupDir, ENCRYPTED_STATE_FILE_NAME),
@@ -117,12 +128,13 @@ class KeystoreFinancePinStore(
             aad = FINANCE_PIN_AAD,
             defaultValue = { FinancePinRecord() },
         )
+    }
 
     override fun read(): FinancePinRecord = encryptedStore.read()
 
     override fun write(record: FinancePinRecord) = encryptedStore.write(record)
 
-    override fun clear() = encryptedStore.clear()
+    override fun clear() = encryptedStore.clear(deleteKeyset = true)
 
     companion object {
         const val WRAPPED_KEYSET_FILE_NAME = "finance_pin_keyset.enc"

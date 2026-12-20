@@ -11,6 +11,7 @@ import androidx.work.Configuration
 import androidx.work.DelegatingWorkerFactory
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
@@ -63,6 +64,9 @@ class PrivateSmsApplication :
     lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
 
     @Inject
+    lateinit var financeAuthSessionManager: Lazy<FinanceAuthSessionManager>
+
+    @Inject
     lateinit var backgroundInboxSorter: Lazy<BackgroundInboxSorter>
 
     @Inject
@@ -98,12 +102,12 @@ class PrivateSmsApplication :
                 intent: Intent?,
             ) {
                 if (intent?.action == Intent.ACTION_USER_UNLOCKED) {
-                    if (::onboardingStateStoreProvider.isInitialized) {
-                        runCatching { onboardingStateStoreProvider.get() }
-                    }
                     startAppLockWidgetObserverIfNeeded()
                     startInboxThreadsWidgetObserverIfNeeded()
-                    applicationScope.launch {
+                    applicationScope.launch(Dispatchers.IO) {
+                        if (::onboardingStateStoreProvider.isInitialized) {
+                            runCatching { onboardingStateStoreProvider.get() }
+                        }
                         runCatching {
                             scheduleCoordinator.reconcileAll(ReconcileReason.USER_UNLOCKED)
                         }
@@ -130,16 +134,15 @@ class PrivateSmsApplication :
             registerActivityLifecycleCallbacks(foregroundActivityTracker)
         }
         if (::notificationDispatcher.isInitialized) {
-            runCatching { notificationDispatcher.ensureChannelsRegistered() }
+            applicationScope.launch(Dispatchers.IO) {
+                runCatching { notificationDispatcher.ensureChannelsRegistered() }
+            }
         }
         val userUnlocked =
             runCatching {
                 getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
             }.getOrDefault(true)
         if (userUnlocked) {
-            if (::onboardingStateStoreProvider.isInitialized) {
-                runCatching { onboardingStateStoreProvider.get() }
-            }
             val dirsToSweep = runCatching { listOfNotNull(cacheDir, filesDir) }.getOrDefault(emptyList())
             if (dirsToSweep.isNotEmpty()) {
                 startupCleanupExecutor.execute {
@@ -147,6 +150,9 @@ class PrivateSmsApplication :
                 }
             }
             applicationScope.launch(Dispatchers.IO) {
+                if (::onboardingStateStoreProvider.isInitialized) {
+                    runCatching { onboardingStateStoreProvider.get() }
+                }
                 runCatching { TrashPurgeWorker.scheduleDailyPurge(this@PrivateSmsApplication) }
                 runCatching { RetentionCleanupWorker.scheduleDailyCleanup(this@PrivateSmsApplication) }
                 if (::mmsColdStartRecoveryCoordinator.isInitialized) {
@@ -159,16 +165,35 @@ class PrivateSmsApplication :
             startInboxThreadsWidgetObserverIfNeeded()
         }
         registerUserUnlockedHydrationReceiver()
-        DatabaseDataErasureNotifier.registerListener {
-            InboxUnreadWidgetProvider.clearWidgetsForErasure(this)
-            ConversationShortcutManager.clearAllShortcuts(this)
-        }
+        registerDataErasureCleanupListener()
         if (::scheduleCoordinator.isInitialized) {
             applicationScope.launch {
                 runCatching {
                     scheduleCoordinator.reconcileAll(ReconcileReason.APP_STARTUP)
                 }
             }
+        }
+    }
+
+    private fun registerDataErasureCleanupListener() {
+        DatabaseDataErasureNotifier.registerListener {
+            AppDataErasureCleaner.eraseAppManagedSecurityAndBackupState(
+                context = this,
+                vaultAuthSessionManager =
+                    if (::vaultAuthSessionManager.isInitialized) {
+                        runCatching { vaultAuthSessionManager.get() }.getOrNull()
+                    } else {
+                        null
+                    },
+                financeAuthSessionManager =
+                    if (::financeAuthSessionManager.isInitialized) {
+                        runCatching { financeAuthSessionManager.get() }.getOrNull()
+                    } else {
+                        null
+                    },
+            )
+            InboxUnreadWidgetProvider.clearWidgetsForErasure(this)
+            ConversationShortcutManager.clearAllShortcuts(this)
         }
     }
 

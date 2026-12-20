@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,7 @@ object RecentOtpsTestTags {
     fun codeTarget(threadKey: String): String = "recent_otp_code_$threadKey"
 }
 
+@Immutable
 data class RecentOtpItem(
     val threadKey: String,
     val senderTitle: String,
@@ -291,13 +293,26 @@ internal fun RecentOtpsStrip(
                 items = items,
                 key = { "${it.threadKey}_${it.receivedEpochMs}" },
             ) { item ->
+                val onCopyClick = remember(item, onCopyOtp) { { onCopyOtp(item) } }
+                val onMarkReadClick =
+                    remember(item, onMarkOtpRead) {
+                        onMarkOtpRead?.let { handler -> { handler(item) } }
+                    }
+                val onDeleteClick =
+                    remember(item, onDeleteOtp) {
+                        onDeleteOtp?.let { handler -> { handler(item) } }
+                    }
+                val onOpenThreadClick =
+                    remember(item, onOpenOtpThread) {
+                        onOpenOtpThread?.let { handler -> { handler(item) } }
+                    }
                 RecentOtpCard(
                     item = item,
                     ageLabel = formatOtpAgeLabel(item.receivedEpochMs, nowEpochMs),
-                    onCopyClick = { onCopyOtp(item) },
-                    onMarkReadClick = onMarkOtpRead?.let { handler -> { handler(item) } },
-                    onDeleteClick = onDeleteOtp?.let { handler -> { handler(item) } },
-                    onOpenThreadClick = onOpenOtpThread?.let { handler -> { handler(item) } },
+                    onCopyClick = onCopyClick,
+                    onMarkReadClick = onMarkReadClick,
+                    onDeleteClick = onDeleteClick,
+                    onOpenThreadClick = onOpenThreadClick,
                 )
             }
         }

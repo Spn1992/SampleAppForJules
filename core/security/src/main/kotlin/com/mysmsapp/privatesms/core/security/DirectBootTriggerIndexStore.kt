@@ -91,8 +91,9 @@ class DirectBootTriggerIndexStore
         @ApplicationContext context: Context,
         private val wrappingKeyProvider: DirectBootWrappingKeyProvider,
     ) {
-        private val deviceProtectedContext: Context =
+        private val deviceProtectedContext: Context by lazy {
             context.createDeviceProtectedStorageContext() ?: context
+        }
 
         private val lock = Any()
 
@@ -106,10 +107,6 @@ class DirectBootTriggerIndexStore
                 encodeDefaults = true
                 ignoreUnknownKeys = true
             }
-
-        init {
-            TinkInitializer.ensureRegistered()
-        }
 
         fun storageDirectory(): File = deviceProtectedContext.noBackupFilesDir.apply { mkdirs() }
 
