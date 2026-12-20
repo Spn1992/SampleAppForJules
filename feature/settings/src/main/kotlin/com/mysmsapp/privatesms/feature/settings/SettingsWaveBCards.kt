@@ -55,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
@@ -536,6 +537,8 @@ internal fun SettingsAutoDeleteCard(
     onRunCleanupNow: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var showRunCleanupConfirm by remember { mutableStateOf(false) }
+
     Surface(
         modifier =
             modifier
@@ -603,7 +606,7 @@ internal fun SettingsAutoDeleteCard(
             )
 
             OutlinedButton(
-                onClick = onRunCleanupNow,
+                onClick = { showRunCleanupConfirm = true },
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -617,6 +620,23 @@ internal fun SettingsAutoDeleteCard(
                 )
             }
         }
+    }
+
+    if (showRunCleanupConfirm) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.settings_auto_delete_run_now_confirm_title),
+            impactSummary = stringResource(R.string.settings_auto_delete_run_now_confirm_body),
+            confirmLabel = stringResource(R.string.settings_auto_delete_run_now_confirm_cta),
+            cancelLabel = stringResource(R.string.settings_dialog_cancel),
+            dialogTestTag = SettingsTestTags.SETTINGS_AUTO_DELETE_RUN_NOW_CONFIRM_DIALOG,
+            confirmTestTag = SettingsTestTags.SETTINGS_AUTO_DELETE_RUN_NOW_CONFIRM_BUTTON,
+            dismissTestTag = SettingsTestTags.SETTINGS_AUTO_DELETE_RUN_NOW_DISMISS_BUTTON,
+            onConfirm = {
+                showRunCleanupConfirm = false
+                onRunCleanupNow()
+            },
+            onDismiss = { showRunCleanupConfirm = false },
+        )
     }
 }
 
@@ -656,6 +676,9 @@ internal fun SettingsSmartSortingCard(
     var editingMoveRule by remember { mutableStateOf<SavedMoveRuleSummary?>(null) }
     var showKeywordRuleEditor by remember { mutableStateOf(false) }
     var editingKeywordRule by remember { mutableStateOf<SavedKeywordRuleSummary?>(null) }
+    var pendingDeleteMoveRule by remember { mutableStateOf<SavedMoveRuleSummary?>(null) }
+    var pendingDeleteKeywordRule by remember { mutableStateOf<SavedKeywordRuleSummary?>(null) }
+    var pendingDeleteFolder by remember { mutableStateOf<CustomFolderSummary?>(null) }
 
     Surface(
         modifier =
@@ -779,7 +802,7 @@ internal fun SettingsSmartSortingCard(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onDeleteMoveRule(rule.ruleId) },
+                                    onClick = { pendingDeleteMoveRule = rule },
                                     modifier =
                                         Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -910,7 +933,7 @@ internal fun SettingsSmartSortingCard(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onDeleteKeywordRule(kwRule.ruleId) },
+                                    onClick = { pendingDeleteKeywordRule = kwRule },
                                     modifier =
                                         Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -997,7 +1020,7 @@ internal fun SettingsSmartSortingCard(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onDeleteCustomFolder(folder.folderId, folder.displayName) },
+                                    onClick = { pendingDeleteFolder = folder },
                                     modifier =
                                         Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -1202,6 +1225,95 @@ internal fun SettingsSmartSortingCard(
                 editingKeywordRule = null
                 onSaveKeywordRule(ruleId, keyword, strategy, category, customFolder)
             },
+        )
+    }
+
+    SmartSortingDeleteConfirmDialogs(
+        pendingDeleteMoveRule = pendingDeleteMoveRule,
+        pendingDeleteKeywordRule = pendingDeleteKeywordRule,
+        pendingDeleteFolder = pendingDeleteFolder,
+        onDismissMoveRule = { pendingDeleteMoveRule = null },
+        onConfirmDeleteMoveRule = { rule ->
+            pendingDeleteMoveRule = null
+            onDeleteMoveRule(rule.ruleId)
+        },
+        onDismissKeywordRule = { pendingDeleteKeywordRule = null },
+        onConfirmDeleteKeywordRule = { kwRule ->
+            pendingDeleteKeywordRule = null
+            onDeleteKeywordRule(kwRule.ruleId)
+        },
+        onDismissFolder = { pendingDeleteFolder = null },
+        onConfirmDeleteFolder = { folder ->
+            pendingDeleteFolder = null
+            onDeleteCustomFolder(folder.folderId, folder.displayName)
+        },
+    )
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun SmartSortingDeleteConfirmDialogs(
+    pendingDeleteMoveRule: SavedMoveRuleSummary?,
+    pendingDeleteKeywordRule: SavedKeywordRuleSummary?,
+    pendingDeleteFolder: CustomFolderSummary?,
+    onDismissMoveRule: () -> Unit,
+    onConfirmDeleteMoveRule: (SavedMoveRuleSummary) -> Unit,
+    onDismissKeywordRule: () -> Unit,
+    onConfirmDeleteKeywordRule: (SavedKeywordRuleSummary) -> Unit,
+    onDismissFolder: () -> Unit,
+    onConfirmDeleteFolder: (CustomFolderSummary) -> Unit,
+) {
+    if (pendingDeleteMoveRule != null) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.settings_smart_sorting_delete_rule_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.settings_smart_sorting_delete_rule_confirm_body,
+                    pendingDeleteMoveRule.sender,
+                ),
+            confirmLabel = stringResource(R.string.settings_smart_sorting_delete_rule_confirm_cta),
+            cancelLabel = stringResource(R.string.settings_dialog_cancel),
+            dialogTestTag = SettingsTestTags.SETTINGS_DELETE_MOVE_RULE_CONFIRM_DIALOG,
+            confirmTestTag = SettingsTestTags.SETTINGS_DELETE_MOVE_RULE_CONFIRM_BUTTON,
+            dismissTestTag = SettingsTestTags.SETTINGS_DELETE_MOVE_RULE_DISMISS_BUTTON,
+            onConfirm = { onConfirmDeleteMoveRule(pendingDeleteMoveRule) },
+            onDismiss = onDismissMoveRule,
+        )
+    }
+
+    if (pendingDeleteKeywordRule != null) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.settings_smart_sorting_delete_keyword_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.settings_smart_sorting_delete_keyword_confirm_body,
+                    pendingDeleteKeywordRule.keyword,
+                ),
+            confirmLabel = stringResource(R.string.settings_smart_sorting_delete_keyword_confirm_cta),
+            cancelLabel = stringResource(R.string.settings_dialog_cancel),
+            dialogTestTag = SettingsTestTags.SETTINGS_DELETE_KEYWORD_RULE_CONFIRM_DIALOG,
+            confirmTestTag = SettingsTestTags.SETTINGS_DELETE_KEYWORD_RULE_CONFIRM_BUTTON,
+            dismissTestTag = SettingsTestTags.SETTINGS_DELETE_KEYWORD_RULE_DISMISS_BUTTON,
+            onConfirm = { onConfirmDeleteKeywordRule(pendingDeleteKeywordRule) },
+            onDismiss = onDismissKeywordRule,
+        )
+    }
+
+    if (pendingDeleteFolder != null) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.settings_smart_sorting_delete_folder_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.settings_smart_sorting_delete_folder_confirm_body,
+                    pendingDeleteFolder.displayName,
+                ),
+            confirmLabel = stringResource(R.string.settings_smart_sorting_delete_folder_confirm_cta),
+            cancelLabel = stringResource(R.string.settings_dialog_cancel),
+            dialogTestTag = SettingsTestTags.SETTINGS_DELETE_FOLDER_CONFIRM_DIALOG,
+            confirmTestTag = SettingsTestTags.SETTINGS_DELETE_FOLDER_CONFIRM_BUTTON,
+            dismissTestTag = SettingsTestTags.SETTINGS_DELETE_FOLDER_DISMISS_BUTTON,
+            onConfirm = { onConfirmDeleteFolder(pendingDeleteFolder) },
+            onDismiss = onDismissFolder,
         )
     }
 }

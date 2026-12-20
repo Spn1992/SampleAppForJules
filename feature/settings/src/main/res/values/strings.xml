@@ -429,7 +429,7 @@
     <!-- Wave AJ1: Database encryption, OTP clipboard auto-clear, and SMS signatures -->
     <string name="settings_db_encryption_title">Database encryption &amp; key rotation</string>
     <string name="settings_db_encryption_key_id_format">Protection key ID: %1$s</string>
-    <string name="settings_db_encryption_body">Your local encrypted database uses a 256-bit key protected by your device\'s secure hardware so biometric changes never lock you out. You can rotate the protection key or re-key your encrypted database on demand.</string>
+    <string name="settings_db_encryption_body">Your local encrypted database is protected by your device\'s secure hardware so biometric changes never lock you out. You can rotate the device protection key or refresh your encryption key on demand.</string>
     <string name="settings_db_encryption_rotate_cta">Rotate protection key</string>
     <string name="settings_db_encryption_rotating_cta">Rotating protection key…</string>
     <string name="settings_db_encryption_rekey_cta">Refresh encryption key</string>
@@ -569,7 +569,7 @@
     <string name="settings_selective_clear_result_format">Cleared %1$s. Android system SMS/MMS messages remain intact.</string>
     <string name="settings_erase_all_result">Erased all app-managed data, vault attachments, and caches. Android system SMS/MMS messages remain intact.</string>
 
-    <!-- Database encryption status, rotation & re-key -->
+    <!-- Database encryption status, rotation & key refresh -->
     <string name="settings_db_encryption_status_checking">Checking encryption status…</string>
     <string name="settings_db_encryption_status_inspect_error">Unable to inspect database key status.</string>
     <string name="settings_db_encryption_operation_inspect_error">Could not inspect device encryption key status.</string>
@@ -585,8 +585,8 @@
     <string name="settings_db_encryption_rotated_retired_format">Rotated device protection key from v%1$d to v%2$d. Previous key retired.</string>
     <string name="settings_db_encryption_rotate_failed_format">Could not rotate the device protection key: %1$s. Try again after restarting the app.</string>
     <string name="settings_db_encryption_rotate_failed_unexpected">Device protection key rotation failed. Please try again.</string>
-    <string name="settings_db_encryption_rekeying_progress">Refreshing encrypted database with a fresh 256-bit key…</string>
-    <string name="settings_db_encryption_rekeyed_format">Encrypted database re-keyed with a fresh 256-bit key (Key v%1$d).</string>
+    <string name="settings_db_encryption_rekeying_progress">Refreshing your encryption key…</string>
+    <string name="settings_db_encryption_rekeyed_format">Encryption key refreshed (Key v%1$d).</string>
     <string name="settings_db_encryption_rekey_failed_recovery">Could not refresh the encrypted database key. Your existing data is safe and the pending key update will be recovered automatically on next launch.</string>
     <string name="settings_db_encryption_rekey_failed_unchanged">Could not refresh the encrypted database key. Your existing encrypted database was not changed.</string>
     <string name="settings_db_encryption_rekey_failed_unexpected">Encrypted database key refresh failed. Please try again.</string>
@@ -813,4 +813,28 @@
     <string name="settings_subscreen_auto_delete_summary_format">OTP: %1$s • Promotions: %2$s</string>
     <string name="settings_subscreen_smart_sorting_summary_format">%1$d rules • %2$d custom folders</string>
     <string name="settings_search_result_category_format">In %1$s</string>
+
+    <!-- Wave U9: Destructive action & unsaved edit discard confirmations -->
+    <string name="settings_auto_delete_run_now_confirm_title">Run cleanup now?</string>
+    <string name="settings_auto_delete_run_now_confirm_body">This will immediately clean up expired OTPs, promotions, blocked, and spam messages that are past your selected auto-delete windows.</string>
+    <string name="settings_auto_delete_run_now_confirm_cta">Run cleanup</string>
+    <string name="settings_smart_sorting_delete_rule_confirm_title">Delete sorting rule?</string>
+    <string name="settings_smart_sorting_delete_rule_confirm_body">Delete the sorting rule for \"%1$s\"? Future messages from this sender will no longer be sorted automatically by this rule.</string>
+    <string name="settings_smart_sorting_delete_rule_confirm_cta">Delete rule</string>
+    <string name="settings_smart_sorting_delete_keyword_confirm_title">Delete keyword rule?</string>
+    <string name="settings_smart_sorting_delete_keyword_confirm_body">Delete the keyword rule for \"%1$s\"? Future messages matching this keyword will no longer be sorted automatically.</string>
+    <string name="settings_smart_sorting_delete_keyword_confirm_cta">Delete rule</string>
+    <string name="settings_smart_sorting_delete_folder_confirm_title">Delete custom folder?</string>
+    <string name="settings_smart_sorting_delete_folder_confirm_body">Delete \"%1$s\"? Deleting this custom folder also deletes its associated sorting rules. Your messages remain in your inbox.</string>
+    <string name="settings_smart_sorting_delete_folder_confirm_cta">Delete folder</string>
+    <string name="settings_quick_replies_delete_confirm_title">Delete quick reply?</string>
+    <string name="settings_quick_replies_delete_confirm_body">Delete \"%1$s\" from your quick reply templates?</string>
+    <string name="settings_quick_replies_delete_confirm_cta">Delete</string>
+    <string name="settings_quick_replies_reset_confirm_title">Reset quick replies?</string>
+    <string name="settings_quick_replies_reset_confirm_body">Resetting restores the default quick reply templates and replaces your custom quick replies.</string>
+    <string name="settings_quick_replies_reset_confirm_cta">Reset to defaults</string>
+    <string name="settings_discard_changes_title">Discard unsaved changes?</string>
+    <string name="settings_discard_changes_body">Your unsaved edits will be lost if you leave now.</string>
+    <string name="settings_discard_changes_confirm_cta">Discard</string>
+    <string name="settings_discard_changes_keep_cta">Keep editing</string>
 </resources>

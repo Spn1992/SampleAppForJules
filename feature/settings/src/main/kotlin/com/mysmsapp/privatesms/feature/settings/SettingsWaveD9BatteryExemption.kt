@@ -62,6 +62,12 @@ object SettingsWaveD9TestTags {
     const val QUICK_REPLIES_DIALOG_INPUT = "settings_quick_replies_dialog_input"
     const val QUICK_REPLIES_DIALOG_SAVE_BUTTON = "settings_quick_replies_dialog_save_button"
     const val QUICK_REPLIES_DIALOG_CANCEL_BUTTON = "settings_quick_replies_dialog_cancel_button"
+    const val QUICK_REPLIES_DELETE_CONFIRM_DIALOG = "settings_quick_replies_delete_confirm_dialog"
+    const val QUICK_REPLIES_DELETE_CONFIRM_BUTTON = "settings_quick_replies_delete_confirm_button"
+    const val QUICK_REPLIES_DELETE_DISMISS_BUTTON = "settings_quick_replies_delete_dismiss_button"
+    const val QUICK_REPLIES_RESET_CONFIRM_DIALOG = "settings_quick_replies_reset_confirm_dialog"
+    const val QUICK_REPLIES_RESET_CONFIRM_BUTTON = "settings_quick_replies_reset_confirm_button"
+    const val QUICK_REPLIES_RESET_DISMISS_BUTTON = "settings_quick_replies_reset_dismiss_button"
 
     fun batteryOemOption(skin: OemSkin): String = "settings_battery_oem_${skin.name.lowercase()}"
 

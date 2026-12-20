@@ -145,7 +145,10 @@ class WaveAj1SettingsWiringTest {
             val rekeyOutcome = controller.rekeyDatabase()
             assertTrue(rekeyOutcome.success)
             assertEquals(1, rekeyCalls)
-            assertTrue(rekeyOutcome.message.contains("re-keyed", ignoreCase = true))
+            assertTrue(rekeyOutcome.message.contains("Encryption key refreshed", ignoreCase = true))
+            assertTrue(rekeyOutcome.message.contains("Key v2"))
+            assertFalse(rekeyOutcome.message.contains("re-key", ignoreCase = true))
+            assertFalse(rekeyOutcome.message.contains("256-bit key", ignoreCase = true))
 
             // Recovery mode disables rotation/rekeying and surfaces clear reason
             recoveryController.recordKeyUnwrapFailure(
@@ -203,7 +206,11 @@ class WaveAj1SettingsWiringTest {
             assertEquals(DatabaseKeyOperationStatus.SUCCESS, viewModel.uiState.value.databaseEncryptionState.operationStatus)
             assertTrue(
                 viewModel.uiState.value.databaseEncryptionState.operationMessage
-                    .contains("re-keyed", ignoreCase = true),
+                    .contains("refreshed", ignoreCase = true),
+            )
+            assertFalse(
+                viewModel.uiState.value.databaseEncryptionState.operationMessage
+                    .contains("re-key", ignoreCase = true),
             )
 
             // 2. OTP clipboard auto-clear delay
@@ -548,14 +555,14 @@ private class FakeEncryptionGateway : SettingsDatabaseEncryptionGateway {
         version += 1
         return DatabaseEncryptionOperationOutcome(
             success = true,
-            message = "Rotated Keystore wrapping key from v$prev to v$version.",
+            message = "Rotated device protection key from v$prev to v$version.",
         )
     }
 
     override suspend fun rekeyDatabase(): DatabaseEncryptionOperationOutcome =
         DatabaseEncryptionOperationOutcome(
             success = true,
-            message = "SQLCipher database re-keyed (Keystore v$version).",
+            message = "Encryption key refreshed (Key v$version).",
         )
 }
 

@@ -125,4 +125,8 @@
     <string name="reminders_share_bill_due_line">Due: %1$s</string>
     <string name="reminders_share_bill_ref_line">Ref: %1$s</string>
     <string name="reminder_repeat_custom">Repeats</string>
+    <string name="reminder_editor_discard_title">Discard unsaved changes?</string>
+    <string name="reminder_editor_discard_body">Your unsaved reminder edits will be lost if you leave now.</string>
+    <string name="reminder_editor_discard_confirm_cta">Discard</string>
+    <string name="reminder_editor_discard_keep_cta">Keep editing</string>
 </resources>

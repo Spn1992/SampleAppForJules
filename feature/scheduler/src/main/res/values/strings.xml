@@ -70,4 +70,8 @@
         <item quantity="one">%1$s · Sent (%2$d SMS part)</item>
         <item quantity="other">%1$s · Sent (%2$d SMS parts)</item>
     </plurals>
+    <string name="scheduler_edit_discard_title">Discard unsaved changes?</string>
+    <string name="scheduler_edit_discard_body">Your unsaved edits to this scheduled message will be lost if you leave now.</string>
+    <string name="scheduler_edit_discard_confirm_cta">Discard</string>
+    <string name="scheduler_edit_discard_keep_cta">Keep editing</string>
 </resources>

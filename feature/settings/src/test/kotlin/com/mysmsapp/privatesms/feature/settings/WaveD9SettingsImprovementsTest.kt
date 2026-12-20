@@ -480,11 +480,13 @@ class WaveD9SettingsImprovementsTest {
         composeRule.onNodeWithTag(SettingsWaveD9TestTags.QUICK_REPLIES_DIALOG_SAVE_BUTTON).performClick()
         assertEquals(listOf(0 to "Almost there"), edited)
 
-        // Delete second item and reset
+        // Delete second item and reset (guarded by confirmation dialogs)
         composeRule.onNodeWithTag(SettingsWaveD9TestTags.quickReplyDeleteButton(1)).performClick()
+        composeRule.onNodeWithTag(SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_CONFIRM_BUTTON).performClick()
         assertEquals(listOf(1), deleted)
 
         composeRule.onNodeWithTag(SettingsWaveD9TestTags.QUICK_REPLIES_RESET_BUTTON).performClick()
+        composeRule.onNodeWithTag(SettingsWaveD9TestTags.QUICK_REPLIES_RESET_CONFIRM_BUTTON).performClick()
         assertEquals(1, resetCount)
     }
 
