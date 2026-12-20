@@ -930,8 +930,8 @@ class BackupSettingsViewModel
                         _uiState.update {
                             it.copy(
                                 isExportingPlaintext = false,
-                                plaintextExportProgressLabel = "Plaintext export cancelled.",
-                                statusMessage = "Plaintext export cancelled.",
+                                plaintextExportProgressLabel = "Unencrypted export cancelled.",
+                                statusMessage = "Unencrypted export cancelled.",
                                 statusKind = BackupStatusKind.ERROR,
                                 failedOperation = BackupRetryOperation.PlaintextExport,
                             )
@@ -944,7 +944,7 @@ class BackupSettingsViewModel
                                 statusMessage =
                                     sanitizeBackupErrorMessage(
                                         e.message,
-                                        "Plaintext export could not be completed. Please try again.",
+                                        "Unencrypted export could not be completed. Please try again.",
                                     ),
                                 statusKind = BackupStatusKind.ERROR,
                                 failedOperation = BackupRetryOperation.PlaintextExport,

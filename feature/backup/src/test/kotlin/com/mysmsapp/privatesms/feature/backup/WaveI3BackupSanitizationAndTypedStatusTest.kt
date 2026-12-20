@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthTokenTracker
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
+import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
@@ -87,6 +88,90 @@ class WaveI3BackupSanitizationAndTypedStatusTest {
         val title = appContext().getString(R.string.backup_export_plaintext_dialog_title)
         assertEquals("Export unencrypted backup?", title)
         assertFalse("Title must not contain technical jargon 'plaintext'", title.contains("plaintext", ignoreCase = true))
+    }
+
+    @Test
+    fun exportStrings_useUnencryptedPlainLanguageWithoutPlaintextJargon() {
+        val ctx = appContext()
+        val exportStrings =
+            listOf(
+                R.string.backup_import_export_title,
+                R.string.backup_import_export_subtitle,
+                R.string.backup_export_plaintext_btn,
+                R.string.backup_exporting_plaintext_btn,
+                R.string.backup_export_plaintext_dialog_title,
+                R.string.backup_export_plaintext_dialog_warning,
+                R.string.backup_export_plaintext_confirm_btn,
+                R.string.backup_auth_export_plaintext_title,
+                R.string.backup_auth_export_plaintext_subtitle,
+                R.string.backup_auth_export_plaintext_action,
+            )
+        for (resId in exportStrings) {
+            val value = ctx.getString(resId)
+            assertFalse(
+                "Export string resource ${ctx.resources.getResourceEntryName(resId)} must not contain 'plaintext': $value",
+                value.contains("plaintext", ignoreCase = true),
+            )
+            assertTrue(
+                "Export string resource ${ctx.resources.getResourceEntryName(resId)} should mention 'unencrypted': $value",
+                value.contains("unencrypted", ignoreCase = true),
+            )
+        }
+    }
+
+    @Test
+    fun viewModel_unencryptedExportFailureAndCancellation_usePlainLanguageCopy() {
+        val logger = PrivacySafeLogger()
+        val repo = FakeBackupConfigRepository()
+        val safStorage = SafBackupStorage(DirectoryBackedSafTreeGateway(tempFolder.newFolder("export_copy_check")), logger)
+        val viewModel =
+            BackupSettingsViewModel(
+                configRepository = repo,
+                orchestrator = BackupOrchestrator(repo, safStorage, NoOpDriveSyncClient, logger, argon2Config = testArgon2),
+                restoreManager = BackupRestoreManager(InMemorySmsRestoreStore(), logger),
+                options =
+                    BackupSettingsViewModelOptions(
+                        isDriveSupportedOverride = false,
+                        ioDispatcher = Dispatchers.Unconfined,
+                    ),
+                safStorage = safStorage,
+                resources = appContext().resources,
+            )
+
+        // Technical error during unencrypted export falls back to plain-language "Unencrypted export" copy
+        viewModel.onPlaintextExportAuthenticated(financeVerified = true)
+        viewModel.onExportPlaintextToStream(
+            format = PlaintextExportFormat.TXT,
+            includeVaultAndTrash = false,
+            openOutputStream = { throw IOException("DocumentsProvider failed to open SAF output stream") },
+        )
+        waitUntilIdle { !viewModel.uiState.value.isExportingPlaintext && viewModel.uiState.value.statusMessage != null }
+        assertEquals(
+            "Unencrypted export could not be completed. Please try again.",
+            viewModel.uiState.value.statusMessage,
+        )
+        assertEquals(BackupStatusKind.ERROR, viewModel.uiState.value.statusKind)
+        assertEquals(BackupRetryOperation.PlaintextExport, viewModel.uiState.value.failedOperation)
+        assertFalse(
+            viewModel.uiState.value.statusMessage
+                .orEmpty()
+                .contains("plaintext", ignoreCase = true),
+        )
+
+        // Cancellation during unencrypted export uses plain-language "Unencrypted export cancelled." copy
+        viewModel.onPlaintextExportAuthenticated(financeVerified = true)
+        viewModel.onExportPlaintextToStream(
+            format = PlaintextExportFormat.TXT,
+            includeVaultAndTrash = false,
+            openOutputStream = { throw kotlinx.coroutines.CancellationException("cancelled") },
+        )
+        waitUntilIdle {
+            !viewModel.uiState.value.isExportingPlaintext &&
+                viewModel.uiState.value.statusMessage == "Unencrypted export cancelled."
+        }
+        assertEquals("Unencrypted export cancelled.", viewModel.uiState.value.plaintextExportProgressLabel)
+        assertEquals(BackupStatusKind.ERROR, viewModel.uiState.value.statusKind)
+        assertEquals(BackupRetryOperation.PlaintextExport, viewModel.uiState.value.failedOperation)
     }
 
     @Test

@@ -4,6 +4,7 @@ package com.mysmsapp.privatesms.feature.backup.worker
 
 import android.content.Context
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
@@ -62,6 +63,7 @@ import com.mysmsapp.privatesms.feature.backup.toKeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -85,24 +87,36 @@ internal class StreamingDeviceBackupDataSource(
     private val addressNormalizer = SenderAddressNormalizer()
     private var cachedHiddenMetasByProtocol: Pair<List<MessageMetaEntity>, List<MessageMetaEntity>>? = null
     private var cachedSettings: Map<String, String>? = null
+    private var cachedNormalizedAddressByThreadId: Map<Long, String>? = null
 
     private suspend fun getHiddenMetasByProtocol(): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> =
         cachedHiddenMetasByProtocol ?: loadHiddenMetasPartitioned(database, HIDDEN_PAGE_SIZE).also {
             cachedHiddenMetasByProtocol = it
         }
 
+    private fun getOrLoadNormalizedAddressByThreadId(): Map<Long, String> =
+        cachedNormalizedAddressByThreadId ?: loadSourceNormalizedAddressByThreadId(context, addressNormalizer).also {
+            cachedNormalizedAddressByThreadId = it
+        }
+
     override suspend fun loadSettings(): Map<String, String> {
         cachedSettings?.let { return it }
+        currentCoroutineContext().ensureActive()
         val dao = database.appMetadataDao()
         val collected = LinkedHashMap<String, String>()
+        val byKey =
+            dao
+                .observeByKeys(BackupSettingsAllowlist.ALLOWED_KEYS.toList())
+                .first()
+                .associateBy { it.metadataKey }
         for (key in BackupSettingsAllowlist.ALLOWED_KEYS) {
-            currentCoroutineContext().ensureActive()
-            val value = dao.getByKey(key)?.metadataValue
+            val value = byKey[key]?.metadataValue
             if (value != null) {
                 collected[key] = value
             }
         }
-        collectDynamicSimSignatureSettings(database, collected)
+        currentCoroutineContext().ensureActive()
+        collectDynamicSimSignatureSettings(dao, collected)
         return BackupSettingsAllowlist.filterAllowed(collected).also { cachedSettings = it }
     }
 
@@ -110,6 +124,9 @@ internal class StreamingDeviceBackupDataSource(
         currentBatchSmsCustomFolders.clear()
         currentBatchSmsThreadIds.clear()
         reminderSourceMessageIds.clear()
+        cachedNormalizedAddressByThreadId = null
+        cachedHiddenMetasByProtocol = null
+        cachedSettings = null
         while (true) {
             val resource = openResources.poll() ?: break
             runCatching { resource.close() }
@@ -122,9 +139,17 @@ internal class StreamingDeviceBackupDataSource(
                 BackupDeviceDataReader.openTelephonySmsStreamWithThreadId(context.contentResolver).also {
                     openResources.add(it)
                 }
+            val capturedAddressesByThreadId = HashMap<Long, String>()
             val batch = ArrayList<SmsRecordWithThread>(SMS_AUDIT_BATCH_SIZE)
             for (item in stream.asSequence()) {
                 currentCoroutineContext().ensureActive()
+                val threadId = item.threadId
+                if (threadId != null && threadId !in capturedAddressesByThreadId) {
+                    val normalized = addressNormalizer.normalize(item.record.address)
+                    if (normalized.isNotEmpty()) {
+                        capturedAddressesByThreadId[threadId] = normalized
+                    }
+                }
                 batch.add(item)
                 if (batch.size >= SMS_AUDIT_BATCH_SIZE) {
                     for (enriched in enrichSmsBatchWithAudits(
@@ -152,6 +177,7 @@ internal class StreamingDeviceBackupDataSource(
                 }
                 batch.clear()
             }
+            cachedNormalizedAddressByThreadId = capturedAddressesByThreadId
         }
 
     override fun smsCustomFolderName(providerMessageId: Long): String? = currentBatchSmsCustomFolders[providerMessageId]
@@ -260,7 +286,7 @@ internal class StreamingDeviceBackupDataSource(
             val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
             val addressByThreadId =
                 if (hasThreadIdKeys) {
-                    loadSourceNormalizedAddressByThreadId(context)
+                    getOrLoadNormalizedAddressByThreadId()
                 } else {
                     emptyMap()
                 }
@@ -300,7 +326,7 @@ internal class StreamingDeviceBackupDataSource(
             val hasThreadIdKeys = entities.any { it.threadKey.startsWith(THREAD_KEY_PREFIX) }
             val addressByThreadId =
                 if (hasThreadIdKeys) {
-                    loadSourceNormalizedAddressByThreadId(context)
+                    getOrLoadNormalizedAddressByThreadId()
                 } else {
                     emptyMap()
                 }
@@ -336,8 +362,8 @@ internal class StreamingDeviceBackupDataSource(
             val scheduled =
                 database
                     .scheduledMessageLedgerDao()
-                    .getAllWithParts()
-                    .filter { it.message.state == ScheduledMessageState.SCHEDULED.name }
+                    .observeWithPartsByStates(listOf(ScheduledMessageState.SCHEDULED.name))
+                    .first()
             for (withParts in scheduled) {
                 currentCoroutineContext().ensureActive()
                 val entity = withParts.message
@@ -640,8 +666,10 @@ internal class StreamingDeviceBackupDataSource(
     }
 }
 
-private fun loadSourceNormalizedAddressByThreadId(context: Context): Map<Long, String> {
-    val normalizer = SenderAddressNormalizer()
+private fun loadSourceNormalizedAddressByThreadId(
+    context: Context,
+    normalizer: SenderAddressNormalizer,
+): Map<Long, String> {
     val result = HashMap<Long, String>()
     runCatching {
         context.contentResolver
@@ -669,24 +697,20 @@ private fun loadSourceNormalizedAddressByThreadId(context: Context): Map<Long, S
     return result
 }
 
-private fun collectDynamicSimSignatureSettings(
-    database: PrivateSmsDatabase,
+private suspend fun collectDynamicSimSignatureSettings(
+    dao: AppMetadataDao,
     destination: MutableMap<String, String>,
 ) {
-    runCatching {
-        database.openHelper.readableDatabase
-            .query(
-                "SELECT metadata_key, metadata_value FROM app_metadata WHERE metadata_key LIKE ?",
-                arrayOf("${BackupSettingsAllowlist.SIM_SIGNATURE_KEY_PREFIX}%"),
-            ).use { cursor ->
-                while (cursor.moveToNext()) {
-                    val key = cursor.getString(0) ?: continue
-                    val value = cursor.getString(1) ?: continue
-                    if (BackupSettingsAllowlist.isAllowedKey(key)) {
-                        destination[key] = value
-                    }
-                }
+    try {
+        for (entity in dao.getByKeyPrefix(BackupSettingsAllowlist.SIM_SIGNATURE_KEY_PREFIX)) {
+            if (BackupSettingsAllowlist.isAllowedKey(entity.metadataKey)) {
+                destination[entity.metadataKey] = entity.metadataValue
             }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        // Best-effort collection of dynamic per-SIM signature settings.
     }
 }
 
