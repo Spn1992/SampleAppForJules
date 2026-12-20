@@ -395,8 +395,6 @@ internal fun ConversationThreadGalleryDialog(
                             text = stringResource(R.string.inbox_menu_media_links_files),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = colors.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.semantics { heading() },
                         )
                         if (threadTitle.isNotBlank()) {
@@ -404,8 +402,6 @@ internal fun ConversationThreadGalleryDialog(
                                 text = threadTitle,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
