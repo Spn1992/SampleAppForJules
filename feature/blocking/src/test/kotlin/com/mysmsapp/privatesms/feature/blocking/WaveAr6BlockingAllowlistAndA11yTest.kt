@@ -116,7 +116,7 @@ class WaveAr6BlockingAllowlistAndA11yTest {
     }
 
     @Test
-    fun report1909Overlay_showsProgrammaticFieldValidationErrorsWhenBlank() {
+    fun report1909Overlay_defersValidationErrorsUntilInteractionOrSubmitAttempt() {
         composeRule.setContent {
             MySmsTheme {
                 BlockingScreen(
@@ -133,6 +133,8 @@ class WaveAr6BlockingAllowlistAndA11yTest {
         }
         composeRule.onNodeWithTag("report_1909_sender_input").assertIsDisplayed()
         composeRule.onNodeWithTag("report_1909_excerpt_input").assertIsDisplayed()
+        composeRule.onNodeWithTag("report_1909_validation_hint").assertDoesNotExist()
+        composeRule.onNodeWithTag("report_1909_confirm_send_button").performClick()
         composeRule.onNodeWithTag("report_1909_validation_hint").assertIsDisplayed()
     }
 

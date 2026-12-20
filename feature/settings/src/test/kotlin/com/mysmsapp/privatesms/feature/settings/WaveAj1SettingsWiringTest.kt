@@ -314,9 +314,15 @@ class WaveAj1SettingsWiringTest {
             .assertIsEnabled()
             .performClick()
         composeRule
+            .onNodeWithTag(SettingsWaveAj1TestTags.ROTATE_WRAPPING_KEY_CONFIRM_BUTTON)
+            .performClick()
+        composeRule
             .onNodeWithTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_BUTTON)
             .performScrollTo()
             .assertIsEnabled()
+            .performClick()
+        composeRule
+            .onNodeWithTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_CONFIRM_BUTTON)
             .performClick()
         assertTrue(rotated)
         assertTrue(rekeyed)

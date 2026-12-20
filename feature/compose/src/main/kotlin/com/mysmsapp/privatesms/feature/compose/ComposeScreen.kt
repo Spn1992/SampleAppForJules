@@ -133,8 +133,10 @@ import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatch
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -149,6 +151,7 @@ import java.time.ZoneId
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 private const val COMPOSE_DRAFT_DEBOUNCE_MS = 400L
@@ -647,9 +650,7 @@ class ComposeViewModel(
         )
     private var draftPersistJob: Job? = null
     private var pendingSmsSendJob: Job? = null
-
-    @Volatile
-    private var pendingSmsSendSnapshot: PendingSmsSendSnapshot? = null
+    private val pendingSmsSendSnapshot = AtomicReference<PendingSmsSendSnapshot?>(null)
 
     @Volatile
     private var hasLoadedSmsSendDelay: Boolean = false
@@ -1544,9 +1545,10 @@ class ComposeViewModel(
         if (snapshot.sentSuccessfully || snapshot.scheduledSuccessfully || snapshot.isEditingScheduledSms) {
             return
         }
-        viewModelScope.launch {
-            persistDraftSnapshot(snapshot)
-        }
+        draftPersistJob =
+            viewModelScope.launch {
+                persistDraftSnapshot(snapshot)
+            }
     }
 
     private fun scheduleDraftPersist() {
@@ -2026,6 +2028,7 @@ class ComposeViewModel(
         val isBusy =
             snapshot.isSending ||
                 snapshot.isSendCountdownActive ||
+                pendingSmsSendSnapshot.get() != null ||
                 pendingSmsSendJob?.isActive == true
         return recipientList.isEmpty() || !hasPayload || isBusy
     }
@@ -2072,41 +2075,28 @@ class ComposeViewModel(
             dispatchSmsNow(payload)
             return
         }
-        pendingSmsSendSnapshot = payload
+        pendingSmsSendSnapshot.set(payload)
         pendingSmsSendJob?.cancel()
         pendingSmsSendJob =
             viewModelScope.launch {
-                val (resolvedDelaySeconds, immediateResult) =
+                val resolvedDelaySeconds =
                     withContext(ioDispatcher) {
-                        val delaySeconds =
-                            runCatching { dao.getByKey(KEY_SMS_SEND_DELAY_SECONDS)?.metadataValue }
-                                .onFailure { if (it is CancellationException) throw it }
-                                .getOrNull()
-                                ?.let(::parseSmsSendDelaySeconds)
-                                ?: 0
-                        hasLoadedSmsSendDelay = true
-                        if (delaySeconds > 0 || pendingSmsSendSnapshot !== payload) {
-                            delaySeconds to null
-                        } else {
-                            0 to
-                                outboundSmsCustodyHandler.sendAndPersistSms(
-                                    recipients = payload.recipients,
-                                    body = payload.body,
-                                    subId = payload.subId,
-                                )
-                        }
+                        runCatching { dao.getByKey(KEY_SMS_SEND_DELAY_SECONDS)?.metadataValue }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrNull()
+                            ?.let(::parseSmsSendDelaySeconds)
+                            ?: 0
                     }
+                hasLoadedSmsSendDelay = true
                 if (resolvedDelaySeconds > 0) {
+                    if (pendingSmsSendSnapshot.get() !== payload) return@launch
                     _uiState.update { it.copy(smsSendDelaySeconds = resolvedDelaySeconds) }
+                    persistDraftImmediately()
                     runSmsSendCountdownLoop(payload, resolvedDelaySeconds)
                 } else {
-                    if (pendingSmsSendSnapshot !== payload || immediateResult == null) return@launch
-                    pendingSmsSendSnapshot = null
+                    if (!pendingSmsSendSnapshot.compareAndSet(payload, null)) return@launch
                     pendingSmsSendJob = null
-                    if (immediateResult is OutboundSmsResult.Sent) {
-                        clearPersistedDraft(payload.recipients)
-                    }
-                    _uiState.update { ComposeViewModelHelpers.applySmsSubmissionResult(it, immediateResult) }
+                    dispatchSmsNow(payload)
                 }
             }
     }
@@ -2115,7 +2105,8 @@ class ComposeViewModel(
         payload: PendingSmsSendSnapshot,
         delaySeconds: Int,
     ) {
-        pendingSmsSendSnapshot = payload
+        pendingSmsSendSnapshot.set(payload)
+        persistDraftImmediately()
         _uiState.update {
             it.copy(
                 pendingSmsSendCountdownSeconds = delaySeconds,
@@ -2137,7 +2128,7 @@ class ComposeViewModel(
         delaySeconds: Int,
     ) {
         for (remaining in delaySeconds downTo 1) {
-            if (pendingSmsSendSnapshot !== payload) return
+            if (pendingSmsSendSnapshot.get() !== payload) return
             _uiState.update {
                 it.copy(
                     pendingSmsSendCountdownSeconds = remaining,
@@ -2149,19 +2140,18 @@ class ComposeViewModel(
             }
             delay(sendDelayTickMillis)
         }
-        if (pendingSmsSendSnapshot !== payload) return
-        pendingSmsSendSnapshot = null
+        if (!pendingSmsSendSnapshot.compareAndSet(payload, null)) return
         pendingSmsSendJob = null
-        dispatchSmsPayload(payload)
+        dispatchSmsNow(payload)
     }
 
     fun onCancelPendingSmsSend() {
+        val claimed = pendingSmsSendSnapshot.getAndSet(null)
         val hasPending =
-            _uiState.value.isSendCountdownActive ||
-                pendingSmsSendJob?.isActive == true ||
-                pendingSmsSendSnapshot != null
+            claimed != null ||
+                _uiState.value.isSendCountdownActive ||
+                pendingSmsSendJob?.isActive == true
         if (!hasPending) return
-        pendingSmsSendSnapshot = null
         pendingSmsSendJob?.cancel()
         pendingSmsSendJob = null
         _uiState.update {
@@ -2177,11 +2167,40 @@ class ComposeViewModel(
     }
 
     fun onSendPendingSmsNow() {
-        val pending = pendingSmsSendSnapshot ?: return
-        pendingSmsSendSnapshot = null
+        val pending = pendingSmsSendSnapshot.getAndSet(null) ?: return
         pendingSmsSendJob?.cancel()
         pendingSmsSendJob = null
         dispatchSmsNow(pending)
+    }
+
+    /**
+     * Flushes any active send-delay countdown immediately when leaving Compose (back navigation or
+     * ViewModel disposal) so the user's message is never silently dropped. Atomic claiming prevents
+     * double-send across back click, countdown expiry, Send Now, and [onCleared].
+     */
+    fun flushPendingSmsSendOnExit() {
+        val pending = pendingSmsSendSnapshot.getAndSet(null) ?: return
+        pendingSmsSendJob?.cancel()
+        pendingSmsSendJob = null
+        _uiState.update {
+            it.copy(
+                pendingSmsSendCountdownSeconds = null,
+                isSending = false,
+            )
+        }
+        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
+            val result =
+                runCatching {
+                    outboundSmsCustodyHandler.sendAndPersistSms(
+                        recipients = pending.recipients,
+                        body = pending.body,
+                        subId = pending.subId,
+                    )
+                }.getOrNull()
+            if (result is OutboundSmsResult.Sent) {
+                runCatching { clearPersistedDraft(pending.recipients) }
+            }
+        }
     }
 
     private fun dispatchSmsNow(payload: PendingSmsSendSnapshot) {
@@ -2200,20 +2219,6 @@ class ComposeViewModel(
         }
     }
 
-    private suspend fun dispatchSmsPayload(payload: PendingSmsSendSnapshot) {
-        _uiState.update {
-            it.copy(
-                pendingSmsSendCountdownSeconds = null,
-                isSending = true,
-                statusMessage = null,
-                statusText = null,
-                isStatusError = false,
-                lastFailedAction = null,
-            )
-        }
-        executeOutboundSmsDispatch(payload)
-    }
-
     private suspend fun executeOutboundSmsDispatch(payload: PendingSmsSendSnapshot) {
         val result =
             withContext(ioDispatcher) {
@@ -2230,9 +2235,7 @@ class ComposeViewModel(
     }
 
     override fun onCleared() {
-        pendingSmsSendSnapshot = null
-        pendingSmsSendJob?.cancel()
-        pendingSmsSendJob = null
+        flushPendingSmsSendOnExit()
         super.onCleared()
     }
 
@@ -2767,7 +2770,7 @@ fun ComposeRoute(
         },
         onRetryStatusActionClick = viewModel::onRetryStatusAction,
         onBackClick = {
-            viewModel.onCancelPendingSmsSend()
+            viewModel.flushPendingSmsSendOnExit()
             onBackClick()
         },
         onDismissAttachmentValidationError = viewModel::dismissAttachmentValidationError,

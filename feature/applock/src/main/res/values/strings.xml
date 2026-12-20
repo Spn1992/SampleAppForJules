@@ -59,4 +59,15 @@
     <string name="applock_gate_biometrics_unavailable_enter_pin">Biometrics unavailable. Enter your Vault PIN.</string>
     <string name="applock_gate_biometrics_cancelled">Biometric verification cancelled. Try again or use your Vault PIN.</string>
     <string name="applock_gate_biometrics_failed">Biometric verification failed. Try again or use your Vault PIN.</string>
+    <string name="applock_pin_sheet_disable_title">Disable App Lock</string>
+    <string name="applock_pin_sheet_disable_subtitle">Enter your Vault PIN to turn off whole-app lock.</string>
+    <string name="applock_pin_sheet_disable_submit">Disable App Lock</string>
+    <string name="applock_pin_sheet_verify_current_title">Verify Current Vault PIN</string>
+    <string name="applock_pin_sheet_verify_current_subtitle">Enter your current Vault PIN before setting a new one.</string>
+    <string name="applock_pin_sheet_verify_current_submit">Verify PIN</string>
+    <string name="applock_pin_sheet_create_new_title">Create New Vault PIN</string>
+    <string name="applock_pin_sheet_confirm_new_title">Confirm New Vault PIN</string>
+    <string name="applock_pin_sheet_update_submit">Update Vault PIN</string>
+    <string name="applock_feedback_dismiss_cd">Dismiss message</string>
+    <string name="applock_feedback_error_cd">Error</string>
 </resources>

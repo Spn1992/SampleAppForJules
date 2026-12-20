@@ -37,6 +37,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -48,12 +49,23 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import javax.inject.Inject
+
+sealed interface RemindersUiEvent {
+    data class CompletedRemindersCleared(
+        val count: Int,
+    ) : RemindersUiEvent
+
+    data class ClearCompletedFailed(
+        @StringRes val messageRes: Int,
+    ) : RemindersUiEvent
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
@@ -85,6 +97,7 @@ class RemindersViewModel
         private data class RemindersErrorState(
             @StringRes val messageRes: Int,
             val retryAction: (suspend () -> Unit)? = null,
+            val onFailure: (() -> Unit)? = null,
             val isStreamLoadError: Boolean = false,
         )
 
@@ -123,6 +136,8 @@ class RemindersViewModel
         private val contactsRefreshTrigger = MutableStateFlow(0)
         private val searchQueryFlow = MutableStateFlow("")
         private val isClearingCompletedFlow = MutableStateFlow(false)
+        private val uiEventsChannel = Channel<RemindersUiEvent>(Channel.BUFFERED)
+        val uiEvents: Flow<RemindersUiEvent> = uiEventsChannel.receiveAsFlow()
 
         private val errorAndLoadStateFlow: Flow<ErrorAndLoadState> =
             combine(errorFlow, failedLoadStreamsFlow) { error, failedStreams ->
@@ -566,13 +581,47 @@ class RemindersViewModel
 
         fun onClearCompletedReminders() {
             if (!isClearingCompletedFlow.compareAndSet(false, true)) return
-            runMutation(R.string.reminders_error_clear_completed) {
+            val querySnapshot = searchQueryFlow.value.trim()
+            runMutation(
+                failureMessageRes = R.string.reminders_error_clear_completed,
+                onFailure = {
+                    uiEventsChannel.trySend(
+                        RemindersUiEvent.ClearCompletedFailed(R.string.reminders_error_clear_completed),
+                    )
+                },
+            ) {
+                isClearingCompletedFlow.value = true
                 try {
-                    coordinator.dismissCompletedReminders()
+                    val clearedCount =
+                        if (querySnapshot.isEmpty()) {
+                            coordinator.dismissCompletedReminders()
+                        } else {
+                            dismissMatchingCompletedReminders(querySnapshot)
+                        }
+                    if (clearedCount > 0) {
+                        uiEventsChannel.trySend(RemindersUiEvent.CompletedRemindersCleared(clearedCount))
+                    }
                 } finally {
                     isClearingCompletedFlow.value = false
                 }
             }
+        }
+
+        private suspend fun dismissMatchingCompletedReminders(query: String): Int {
+            val matchingIds =
+                withContext(dispatcherProvider.io) {
+                    reminderDao
+                        .getCompletedRemindersWithSchedules()
+                        .filter { bundle -> mapCompletedReminderCard(bundle).matchesSearchQuery(query) }
+                        .map { bundle -> bundle.reminder.reminderId }
+                }
+            for (reminderId in matchingIds) {
+                coordinator.dismissReminder(reminderId)
+                withContext(dispatcherProvider.io) {
+                    reminderDao.deleteSchedulesForReminder(reminderId)
+                }
+            }
+            return matchingIds.size
         }
 
         fun onSnoozeReminder(
@@ -699,7 +748,7 @@ class RemindersViewModel
                         action()
                     }
                 } else {
-                    runMutation(pending.messageRes, action)
+                    runMutation(pending.messageRes, pending.onFailure, action)
                 }
                 return
             }
@@ -744,6 +793,7 @@ class RemindersViewModel
 
         private fun runMutation(
             @StringRes failureMessageRes: Int,
+            onFailure: (() -> Unit)? = null,
             action: suspend () -> Unit,
         ) {
             viewModelScope.launch {
@@ -753,10 +803,12 @@ class RemindersViewModel
                     errorFlow.value = null
                 }.onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
+                    onFailure?.invoke()
                     errorFlow.value =
                         RemindersErrorState(
                             messageRes = failureMessageRes,
                             retryAction = action,
+                            onFailure = onFailure,
                         )
                 }
             }

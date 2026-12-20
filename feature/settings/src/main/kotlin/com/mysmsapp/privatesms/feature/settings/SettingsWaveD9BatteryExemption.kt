@@ -28,7 +28,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -68,6 +67,9 @@ object SettingsWaveD9TestTags {
     const val QUICK_REPLIES_RESET_CONFIRM_DIALOG = "settings_quick_replies_reset_confirm_dialog"
     const val QUICK_REPLIES_RESET_CONFIRM_BUTTON = "settings_quick_replies_reset_confirm_button"
     const val QUICK_REPLIES_RESET_DISMISS_BUTTON = "settings_quick_replies_reset_dismiss_button"
+    const val QUICK_REPLIES_DISCARD_DIALOG = "settings_quick_replies_discard_dialog"
+    const val QUICK_REPLIES_DISCARD_CONFIRM_BUTTON = "settings_quick_replies_discard_confirm_button"
+    const val QUICK_REPLIES_DISCARD_KEEP_BUTTON = "settings_quick_replies_discard_keep_button"
 
     fun batteryOemOption(skin: OemSkin): String = "settings_battery_oem_${skin.name.lowercase()}"
 
@@ -210,13 +212,8 @@ internal fun SettingsBatteryExemptionCard(
     val context = LocalContext.current
     val guidanceSteps = OemBatteryGuidance.stepsFor(context, selectedOemSkin)
 
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveD9TestTags.BATTERY_EXEMPTION_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveD9TestTags.BATTERY_EXEMPTION_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

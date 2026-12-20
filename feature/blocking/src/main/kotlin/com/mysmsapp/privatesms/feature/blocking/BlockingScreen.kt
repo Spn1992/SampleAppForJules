@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -52,7 +56,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +68,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -152,6 +159,18 @@ fun BlockingRoute(
         onTrustedSenderInputChanged = viewModel::updateTrustedSenderInput,
         onAddTrustedSender = viewModel::addTrustedSender,
         onRemoveTrustedSender = viewModel::removeTrustedSender,
+        onQuarantineSearchQueryChange = viewModel::updateQuarantineSearchQuery,
+        onSelectQuarantineReasonFilter = viewModel::selectQuarantineReasonFilter,
+        onClearQuarantineFilters = viewModel::clearQuarantineFilters,
+        onToggleQuarantinedSelection = viewModel::toggleQuarantinedSelection,
+        onSelectAllVisibleQuarantined = viewModel::selectAllVisibleQuarantined,
+        onClearQuarantinedSelection = viewModel::clearQuarantinedSelection,
+        onRestoreSelectedQuarantined = viewModel::restoreSelectedQuarantinedMessages,
+        onRequestDeleteSelectedQuarantined = viewModel::requestDeleteSelectedQuarantined,
+        onRequestEmptyQuarantine = viewModel::requestEmptyQuarantine,
+        onRequestPermanentBulkDeleteQuarantined = viewModel::requestPermanentBulkDeleteQuarantined,
+        onDismissBulkDeleteQuarantined = viewModel::dismissBulkDeleteQuarantinedConfirmation,
+        onConfirmBulkDeleteQuarantined = viewModel::confirmBulkDeleteQuarantined,
         modifier = modifier,
     )
 }
@@ -195,9 +214,24 @@ fun BlockingScreen(
     onDraftRuleKindSelected: ((BlockingRuleKind) -> Unit)? = null,
     onRequestContactsPermission: () -> Unit = {},
     onRetryDraftPreview: () -> Unit = {},
+    onQuarantineSearchQueryChange: (String) -> Unit = {},
+    onSelectQuarantineReasonFilter: (QuarantineReasonFilter) -> Unit = {},
+    onClearQuarantineFilters: () -> Unit = {},
+    onToggleQuarantinedSelection: (String) -> Unit = {},
+    onSelectAllVisibleQuarantined: () -> Unit = {},
+    onClearQuarantinedSelection: () -> Unit = {},
+    onRestoreSelectedQuarantined: () -> Unit = {},
+    onRequestDeleteSelectedQuarantined: () -> Unit = {},
+    onRequestEmptyQuarantine: () -> Unit = {},
+    onRequestPermanentBulkDeleteQuarantined: () -> Unit = {},
+    onDismissBulkDeleteQuarantined: () -> Unit = {},
+    onConfirmBulkDeleteQuarantined: (QuarantineBatchDeleteMode) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    val quarantinedCount = (state.quarantinedState as? QuarantinedContentState.Populated)?.messages?.size ?: 0
+    val quarantinedCount =
+        state.totalQuarantinedCount
+            ?: (state.quarantinedState as? QuarantinedContentState.Populated)?.messages?.size
+            ?: 0
     val handleSelectRuleKindFilter: (BlockingRuleKind?) -> Unit = { kind ->
         if (onSelectRuleKindFilter != null) {
             onSelectRuleKindFilter(kind)
@@ -378,6 +412,19 @@ fun BlockingScreen(
                     BlockingTab.QUARANTINED -> {
                         QuarantinedMessagesTabContent(
                             quarantinedState = state.quarantinedState,
+                            searchQuery = state.quarantineSearchQuery,
+                            selectedReasonFilter = state.selectedQuarantineReasonFilter,
+                            selectedQuarantinedIds = state.selectedQuarantinedIds,
+                            hasActiveFilters = state.hasActiveQuarantineFilters,
+                            onSearchQueryChange = onQuarantineSearchQueryChange,
+                            onSelectReasonFilter = onSelectQuarantineReasonFilter,
+                            onClearFilters = onClearQuarantineFilters,
+                            onToggleSelection = onToggleQuarantinedSelection,
+                            onSelectAllVisible = onSelectAllVisibleQuarantined,
+                            onClearSelection = onClearQuarantinedSelection,
+                            onRestoreSelected = onRestoreSelectedQuarantined,
+                            onDeleteSelected = onRequestDeleteSelectedQuarantined,
+                            onEmptyQuarantine = onRequestEmptyQuarantine,
                             onReviewMessage = onReviewQuarantinedMessage,
                             onRestoreMessage = onRestoreQuarantinedMessage,
                             onDeleteMessage = onRequestDeleteQuarantinedMessage,
@@ -422,6 +469,9 @@ fun BlockingScreen(
             onDismissDeleteRule = onDismissRemoveRule,
             onConfirmDeleteQuarantined = onDeleteQuarantinedMessage,
             onDismissDeleteQuarantined = onDismissDeleteQuarantinedMessage,
+            onRequestPermanentBulkDeleteQuarantined = onRequestPermanentBulkDeleteQuarantined,
+            onConfirmBulkDeleteQuarantined = onConfirmBulkDeleteQuarantined,
+            onDismissBulkDeleteQuarantined = onDismissBulkDeleteQuarantined,
         )
     }
 }
@@ -447,6 +497,9 @@ private fun BlockingOverlays(
     onDismissDeleteRule: () -> Unit,
     onConfirmDeleteQuarantined: (QuarantinedMessageItem) -> Unit,
     onDismissDeleteQuarantined: () -> Unit,
+    onRequestPermanentBulkDeleteQuarantined: () -> Unit,
+    onConfirmBulkDeleteQuarantined: (QuarantineBatchDeleteMode) -> Unit,
+    onDismissBulkDeleteQuarantined: () -> Unit,
 ) {
     when (activeOverlay) {
         BlockingOverlayState.None -> Unit
@@ -470,6 +523,9 @@ private fun BlockingOverlays(
                 draft = activeOverlay.draft,
                 isSubmitting = activeOverlay.isSubmitting,
                 errorMessage = activeOverlay.errorMessageRes?.resolve() ?: activeOverlay.errorMessage,
+                senderTouched = activeOverlay.senderTouched,
+                excerptTouched = activeOverlay.excerptTouched,
+                submitAttempted = activeOverlay.submitAttempted,
                 onSenderChanged = onUpdateReport1909Sender,
                 onExcerptChanged = onUpdateReport1909Excerpt,
                 onConfirmSend = onConfirmSendReport1909,
@@ -505,12 +561,49 @@ private fun BlockingOverlays(
                 onDismiss = onDismissDeleteQuarantined,
             )
         }
+
+        is BlockingOverlayState.ConfirmBulkDeleteQuarantined -> {
+            ConfirmBulkDeleteQuarantinedDialog(
+                itemCount = activeOverlay.smsIds.size,
+                isEmptyQuarantine = activeOverlay.isEmptyQuarantine,
+                isFilteredScope = activeOverlay.isFilteredScope,
+                onMoveToRecycleBin = {
+                    onConfirmBulkDeleteQuarantined(QuarantineBatchDeleteMode.MOVE_TO_RECYCLE_BIN)
+                },
+                onRequestPermanentDelete = onRequestPermanentBulkDeleteQuarantined,
+                onDismiss = onDismissBulkDeleteQuarantined,
+            )
+        }
+
+        is BlockingOverlayState.ConfirmPermanentBulkDeleteQuarantined -> {
+            ConfirmPermanentBulkDeleteQuarantinedDialog(
+                itemCount = activeOverlay.smsIds.size,
+                onConfirmPermanentDelete = {
+                    onConfirmBulkDeleteQuarantined(QuarantineBatchDeleteMode.DELETE_PERMANENTLY)
+                },
+                onDismiss = onDismissBulkDeleteQuarantined,
+            )
+        }
     }
 }
 
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun QuarantinedMessagesTabContent(
     quarantinedState: QuarantinedContentState,
+    searchQuery: String,
+    selectedReasonFilter: QuarantineReasonFilter,
+    selectedQuarantinedIds: Set<String>,
+    hasActiveFilters: Boolean,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectReasonFilter: (QuarantineReasonFilter) -> Unit,
+    onClearFilters: () -> Unit,
+    onToggleSelection: (String) -> Unit,
+    onSelectAllVisible: () -> Unit,
+    onClearSelection: () -> Unit,
+    onRestoreSelected: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    onEmptyQuarantine: () -> Unit,
     onReviewMessage: (QuarantinedMessageItem) -> Unit,
     onRestoreMessage: (QuarantinedMessageItem) -> Unit,
     onDeleteMessage: (QuarantinedMessageItem) -> Unit,
@@ -585,37 +678,84 @@ private fun QuarantinedMessagesTabContent(
             }
         }
 
+        is QuarantinedContentState.FilteredEmpty -> {
+            Column(modifier = Modifier.fillMaxSize()) {
+                QuarantineSearchAndFilterBar(
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = onSearchQueryChange,
+                    selectedReasonFilter = selectedReasonFilter,
+                    onSelectReasonFilter = onSelectReasonFilter,
+                    showEmptyQuarantineAction = false,
+                    isFilteredScope = hasActiveFilters,
+                    onEmptyQuarantineClick = onEmptyQuarantine,
+                )
+                QuarantineFilteredEmptyContent(
+                    onClearFilters = onClearFilters,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
         is QuarantinedContentState.Populated -> {
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .testTag("blocking_quarantined_list"),
-                contentPadding =
-                    PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 12.dp,
-                        bottom = 24.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(quarantinedState.messages, key = { it.smsId }) { item ->
-                    QuarantinedMessageCard(
-                        item = item,
-                        onReviewClick = { onReviewMessage(item) },
-                        onRestoreClick = { onRestoreMessage(item) },
-                        onDeleteClick = { onDeleteMessage(item) },
+            val isSelectionMode = selectedQuarantinedIds.isNotEmpty()
+            Column(modifier = Modifier.fillMaxSize()) {
+                QuarantineSearchAndFilterBar(
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = onSearchQueryChange,
+                    selectedReasonFilter = selectedReasonFilter,
+                    onSelectReasonFilter = onSelectReasonFilter,
+                    showEmptyQuarantineAction = quarantinedState.messages.isNotEmpty(),
+                    isFilteredScope = hasActiveFilters,
+                    onEmptyQuarantineClick = onEmptyQuarantine,
+                )
+                if (isSelectionMode) {
+                    QuarantineSelectionBar(
+                        selectedCount = selectedQuarantinedIds.size,
+                        onSelectAllVisible = onSelectAllVisible,
+                        onClearSelection = onClearSelection,
+                        onRestoreSelected = onRestoreSelected,
+                        onDeleteSelected = onDeleteSelected,
                     )
+                }
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("blocking_quarantined_list"),
+                    contentPadding =
+                        PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 8.dp,
+                            bottom = 24.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(quarantinedState.messages, key = { it.smsId }) { item ->
+                        QuarantinedMessageCard(
+                            item = item,
+                            isSelected = item.smsId in selectedQuarantinedIds,
+                            isSelectionMode = isSelectionMode,
+                            onToggleSelect = { onToggleSelection(item.smsId) },
+                            onReviewClick = { onReviewMessage(item) },
+                            onRestoreClick = { onRestoreMessage(item) },
+                            onDeleteClick = { onDeleteMessage(item) },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuarantinedMessageCard(
     item: QuarantinedMessageItem,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    onToggleSelect: () -> Unit,
     onReviewClick: () -> Unit,
     onRestoreClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -627,6 +767,8 @@ private fun QuarantinedMessageCard(
         remember(item.timestampEpochMillis, locale) {
             formatQuarantineTimestamp(item.timestampEpochMillis, locale = locale)
         }
+    val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
+    val selectCd = stringResource(R.string.blocking_quarantine_select_message_cd_format, senderDisplay)
     val reasonLabel =
         when (val reason = item.reason) {
             QuarantineReason.Spam -> stringResource(R.string.blocking_reason_spam)
@@ -652,13 +794,27 @@ private fun QuarantinedMessageCard(
         }
 
     Surface(
-        color = colors.surfaceContainerLow,
+        color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, controlBorder),
+        border =
+            if (isSelected) {
+                BorderStroke(1.5.dp, colors.primary)
+            } else {
+                BorderStroke(1.dp, controlBorder)
+            },
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag("quarantined_message_${item.smsId}"),
+                .combinedClickable(
+                    onClick = {
+                        if (isSelectionMode) {
+                            onToggleSelect()
+                        } else {
+                            onReviewClick()
+                        }
+                    },
+                    onLongClick = onToggleSelect,
+                ).testTag("quarantined_message_${item.smsId}"),
     ) {
         Column(
             modifier =
@@ -667,22 +823,37 @@ private fun QuarantinedMessageCard(
                     .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) },
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onToggleSelect() },
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics { contentDescription = selectCd }
+                            .testTag("quarantined_select_${item.smsId}"),
                 )
-                Text(
-                    text = formattedTime,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = senderDisplay,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = formattedTime,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             }
 
             Surface(
@@ -1019,6 +1190,21 @@ private fun BlockRulesTabContent(
             }
         }
 
+        is BlockingContentState.FilteredEmpty -> {
+            BlockRulesFilteredEmptyContent(
+                state = state,
+                activeFilter = content.activeFilter,
+                resolvedTrustedSenderError = resolvedTrustedSenderError,
+                onSelectRuleKindFilter = onSelectRuleKindFilter,
+                onOpenAddRule = onOpenAddRule,
+                onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                onRequestContactsPermission = onRequestContactsPermission,
+                onTrustedSenderInputChanged = onTrustedSenderInputChanged,
+                onAddTrustedSender = onAddTrustedSender,
+                onRemoveTrustedSender = onRemoveTrustedSender,
+            )
+        }
+
         is BlockingContentState.Populated -> {
             LazyColumn(
                 modifier =
@@ -1304,12 +1490,27 @@ private fun Report1909ConfirmationOverlay(
     draft: Report1909Draft,
     isSubmitting: Boolean,
     errorMessage: String?,
+    senderTouched: Boolean,
+    excerptTouched: Boolean,
+    submitAttempted: Boolean,
     onSenderChanged: (String) -> Unit,
     onExcerptChanged: (String) -> Unit,
     onConfirmSend: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    var localSenderTouched by remember { mutableStateOf(false) }
+    var localExcerptTouched by remember { mutableStateOf(false) }
+    var localSubmitAttempted by remember { mutableStateOf(false) }
+    val validation =
+        draft.resolveValidationUiState(
+            isSubmitting = isSubmitting,
+            hasErrorMessage = errorMessage != null,
+            senderTouched = senderTouched || localSenderTouched,
+            excerptTouched = excerptTouched || localExcerptTouched,
+            submitAttempted = submitAttempted || localSubmitAttempted,
+        )
+
     MySmsModalBottomSheet(
         onDismissRequest = {
             if (!isSubmitting) {
@@ -1352,14 +1553,15 @@ private fun Report1909ConfirmationOverlay(
                             .testTag("report_1909_error_banner"),
                 )
             }
-            val senderMissing = draft.senderAddress.isBlank()
-            val excerptMissing = draft.messageExcerpt.isBlank()
             PrivateSmsLabeledTextField(
                 value = draft.senderAddress,
-                onValueChange = onSenderChanged,
+                onValueChange = { value ->
+                    localSenderTouched = true
+                    onSenderChanged(value)
+                },
                 label = stringResource(R.string.blocking_report_1909_sender_label),
                 errorMessage =
-                    if (senderMissing) {
+                    if (validation.showSenderError) {
                         stringResource(R.string.blocking_report_1909_sender_required)
                     } else {
                         null
@@ -1373,10 +1575,13 @@ private fun Report1909ConfirmationOverlay(
             )
             PrivateSmsLabeledTextField(
                 value = draft.messageExcerpt,
-                onValueChange = onExcerptChanged,
+                onValueChange = { value ->
+                    localExcerptTouched = true
+                    onExcerptChanged(value)
+                },
                 label = stringResource(R.string.blocking_report_1909_excerpt_label),
                 errorMessage =
-                    if (excerptMissing) {
+                    if (validation.showExcerptError) {
                         stringResource(R.string.blocking_report_1909_excerpt_required)
                     } else {
                         null
@@ -1388,7 +1593,7 @@ private fun Report1909ConfirmationOverlay(
                         .fillMaxWidth()
                         .testTag("report_1909_excerpt_input"),
             )
-            if (!draft.isValid && errorMessage == null) {
+            if (validation.showValidationHint) {
                 Text(
                     text = stringResource(R.string.blocking_report_1909_validation_hint),
                     style = MaterialTheme.typography.bodySmall,
@@ -1415,8 +1620,11 @@ private fun Report1909ConfirmationOverlay(
                     Text(stringResource(R.string.blocking_cancel))
                 }
                 Button(
-                    onClick = onConfirmSend,
-                    enabled = !isSubmitting && draft.isValid,
+                    onClick = {
+                        localSubmitAttempted = true
+                        onConfirmSend()
+                    },
+                    enabled = validation.canAttemptSubmit,
                     shape = CircleShape,
                     colors =
                         ButtonDefaults.buttonColors(

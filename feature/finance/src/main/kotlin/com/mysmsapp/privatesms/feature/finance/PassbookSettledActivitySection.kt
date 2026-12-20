@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,6 @@ import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
@@ -51,7 +49,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
@@ -67,6 +64,7 @@ import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
+import java.time.YearMonth
 
 @Suppress("LongMethod", "LongParameterList")
 internal fun LazyListScope.settledActivityItems(
@@ -79,6 +77,12 @@ internal fun LazyListScope.settledActivityItems(
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     selectedCategory: PassbookExpenseCategory? = null,
     selectedCategoryKey: PassbookCategoryKey? = selectedCategory?.let(PassbookCategoryKey::of),
+    selectedMerchantKey: String? = null,
+    selectedMerchantLabel: String? = null,
+    selectedTrendYearMonth: YearMonth? = null,
+    selectedRecurringMerchantKey: String? = null,
+    selectedRecurringMerchantLabel: String? = null,
+    periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
     customCategories: List<PassbookCustomCategory> = emptyList(),
     categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
     categoryKeyOverrides: Map<String, PassbookCategoryKey> =
@@ -92,6 +96,11 @@ internal fun LazyListScope.settledActivityItems(
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onToggleCategoryKeyFilter: ((PassbookCategoryKey) -> Unit)? = null,
+    onClearMerchantFilter: () -> Unit = {},
+    onClearTrendMonthFilter: () -> Unit = {},
+    onClearRecurringBillFilter: () -> Unit = {},
+    onClearAmountFilter: () -> Unit = {},
+    onClearDateRangeFilter: () -> Unit = {},
     onOpenAmountFilterClick: (() -> Unit)? = null,
     onClearAccountFilter: () -> Unit,
     onClearAllFilters: () -> Unit = onClearAccountFilter,
@@ -99,14 +108,51 @@ internal fun LazyListScope.settledActivityItems(
     onExportCsvClick: (() -> Unit)? = null,
     onRowClick: (FinancialTransaction) -> Unit,
 ) {
+    val toggleCategoryKey: (PassbookCategoryKey) -> Unit = { key ->
+        if (onToggleCategoryKeyFilter != null) {
+            onToggleCategoryKeyFilter(key)
+        } else {
+            key.builtInOrNull?.let(onToggleCategoryFilter)
+        }
+    }
+
     item(key = "settled_activity_header") {
         SettledActivityHeaderRow(
-            selectedAccountLabel = selectedAccountDisplayName,
             topPadding = topPadding,
-            onClearAccountFilter = onClearAccountFilter,
             onAddManualCashClick = onAddManualCashClick,
             onExportCsvClick = onExportCsvClick,
         )
+    }
+
+    if (hasActiveFilters) {
+        item(key = "settled_activity_active_filters") {
+            ActiveFiltersSummaryRow(
+                selectedAccountLabel = selectedAccountDisplayName,
+                selectedCategoryKey = selectedCategoryKey,
+                customCategories = customCategories,
+                selectedMerchantKey = selectedMerchantKey,
+                selectedMerchantLabel = selectedMerchantLabel,
+                selectedTrendYearMonth = selectedTrendYearMonth,
+                selectedRecurringMerchantKey = selectedRecurringMerchantKey,
+                selectedRecurringMerchantLabel = selectedRecurringMerchantLabel,
+                searchQuery = searchQuery,
+                directionFilter = directionFilter,
+                minAmountPaise = minAmountPaise,
+                maxAmountPaise = maxAmountPaise,
+                periodScope = periodScope,
+                hideBalances = hideBalances,
+                onClearAccountFilter = onClearAccountFilter,
+                onClearCategoryFilter = { selectedCategoryKey?.let(toggleCategoryKey) },
+                onClearMerchantFilter = onClearMerchantFilter,
+                onClearTrendMonthFilter = onClearTrendMonthFilter,
+                onClearRecurringBillFilter = onClearRecurringBillFilter,
+                onClearSearchQuery = { onSearchQueryChange("") },
+                onClearDirectionFilter = { onSelectDirectionFilter(PassbookDirectionFilter.ALL) },
+                onClearAmountFilter = onClearAmountFilter,
+                onClearDateRangeFilter = onClearDateRangeFilter,
+                onClearAllFilters = onClearAllFilters,
+            )
+        }
     }
 
     item(key = "settled_activity_filters") {
@@ -120,13 +166,7 @@ internal fun LazyListScope.settledActivityItems(
             hideBalances = hideBalances,
             onSearchQueryChange = onSearchQueryChange,
             onSelectDirectionFilter = onSelectDirectionFilter,
-            onToggleCategoryKeyFilter = { key ->
-                if (onToggleCategoryKeyFilter != null) {
-                    onToggleCategoryKeyFilter(key)
-                } else {
-                    key.builtInOrNull?.let(onToggleCategoryFilter)
-                }
-            },
+            onToggleCategoryKeyFilter = toggleCategoryKey,
             onOpenAmountFilterClick = onOpenAmountFilterClick,
         )
     }
@@ -446,9 +486,7 @@ private data class AmountFilterValidationResult(
 
 @Composable
 private fun SettledActivityHeaderRow(
-    selectedAccountLabel: String?,
     topPadding: Dp,
-    onClearAccountFilter: () -> Unit,
     onAddManualCashClick: (() -> Unit)? = null,
     onExportCsvClick: (() -> Unit)? = null,
 ) {
@@ -509,39 +547,6 @@ private fun SettledActivityHeaderRow(
                         style = MaterialTheme.typography.labelMedium,
                         modifier = Modifier.padding(start = 4.dp),
                     )
-                }
-            }
-            if (selectedAccountLabel != null) {
-                val clearFilterCd = stringResource(R.string.passbook_clear_account_filter_cd, selectedAccountLabel)
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .clickable(onClick = onClearAccountFilter)
-                            .semantics(mergeDescendants = true) {
-                                role = Role.Button
-                                contentDescription = clearFilterCd
-                            }.testTag("clear_account_filter_chip"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = selectedAccountLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
                 }
             }
         }

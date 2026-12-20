@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSet
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
@@ -146,7 +147,7 @@ class WaveY4BlockingOffloadAndCacheTest {
                     )
                 val spyMatcher = spyk(BlockRuleMatcher(ruleDao))
                 io.mockk.every {
-                    spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+                    spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
                 } answers {
                     matchingThreadName.set(Thread.currentThread().name)
                     callOriginal()
@@ -213,6 +214,9 @@ class WaveY4BlockingOffloadAndCacheTest {
             assertEquals(5, items.size)
             assertEquals(listOf("sms-1", "sms-2", "sms-3", "sms-4", "sms-5"), items.map { it.smsId })
             verify(exactly = 5) {
+                spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
+            }
+            verify(exactly = 0) {
                 spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
             }
         }
@@ -234,7 +238,7 @@ class WaveY4BlockingOffloadAndCacheTest {
         assertEquals(listOf("sms-1", "sms-2"), firstPass.map { it.smsId })
         // Sender-level cache deduplicates sms-1 and sms-2 (same sender, no keyword rules) -> 2 calls total
         verify(exactly = 2) {
-            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+            spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
         }
 
         // Adding a new message from an unseen sender only evaluates the new message
@@ -243,13 +247,16 @@ class WaveY4BlockingOffloadAndCacheTest {
         val secondPass = cache.evaluate(updatedMessages, listOf(senderRule), spyMatcher)
         assertEquals(listOf("sms-1", "sms-2"), secondPass.map { it.smsId })
         verify(exactly = 3) {
-            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+            spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
         }
 
         // Adding a keyword rule invalidates the cache and matches sms-4 by body
         val keywordRule = sampleRule("r2", BlockRuleType.KEYWORD, "body sms-4")
         val thirdPass = cache.evaluate(updatedMessages, listOf(senderRule, keywordRule), spyMatcher)
         assertEquals(listOf("sms-4", "sms-1", "sms-2"), thirdPass.map { it.smsId })
+        verify(exactly = 0) {
+            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+        }
     }
 
     @Test
@@ -268,7 +275,13 @@ class WaveY4BlockingOffloadAndCacheTest {
         assertEquals(listOf("sms-spam"), items.map { it.smsId })
         assertEquals(QuarantineReason.Spam, items.first().reason)
         verify(exactly = 0) {
+            spyMatcher.findMatchingRule(any<CompiledBlockRuleSet>(), any(), any())
+        }
+        verify(exactly = 0) {
             spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+        }
+        verify(exactly = 0) {
+            spyMatcher.compile(any())
         }
     }
 
@@ -482,4 +495,185 @@ class WaveY4BlockingOffloadAndCacheTest {
             assertEquals(0, overrideTracker.getAllOverridesCalls)
             assertEquals(2, overrideTracker.queriedIdBatches.size)
         }
+
+    private fun sampleCandidate(
+        id: String,
+        sender: String,
+        body: String = "Message body $id",
+        timestamp: Long = 1_740_000_000_000L,
+        category: String = SmsCategory.PERSONAL.name,
+    ): QuarantineCandidateMessageProjection =
+        QuarantineCandidateMessageProjection(
+            smsId = id,
+            senderAddress = sender,
+            previewBody = body,
+            timestampEpochMillis = timestamp,
+            category = category,
+        )
+
+    private fun expectedQuarantinedItems(
+        candidates: List<QuarantineCandidateMessageProjection>,
+        rules: List<BlockRuleEntity>,
+        matcher: BlockRuleMatcher,
+        isUnknownSender: (String) -> Boolean = { false },
+    ): List<QuarantinedMessageItem> =
+        candidates
+            .mapNotNull { candidate ->
+                val matchedRule =
+                    if (rules.isEmpty()) {
+                        null
+                    } else {
+                        matcher.findMatchingRule(rules, candidate.senderAddress, candidate.previewBody)
+                    }
+                val reason =
+                    when {
+                        matchedRule != null -> {
+                            val parsedKind =
+                                BlockingRuleKind.fromStorageType(matchedRule.ruleType)
+                                    ?: BlockingRuleKind.SENDER
+                            QuarantineReason.BlockedRule(
+                                ruleId = matchedRule.ruleId,
+                                ruleType = parsedKind.legacyType,
+                                pattern = matchedRule.pattern,
+                                ruleKind = parsedKind,
+                            )
+                        }
+
+                        candidate.category.equals(SmsCategory.SPAM.name, ignoreCase = true) -> {
+                            QuarantineReason.Spam
+                        }
+
+                        isUnknownSender(candidate.senderAddress) -> {
+                            QuarantineReason.UnknownSender
+                        }
+
+                        else -> null
+                    } ?: return@mapNotNull null
+
+                QuarantinedMessageItem(
+                    smsId = candidate.smsId,
+                    senderAddress = candidate.senderAddress,
+                    body = candidate.previewBody,
+                    timestampEpochMillis = candidate.timestampEpochMillis,
+                    reason = reason,
+                )
+            }.sortedByDescending { it.timestampEpochMillis }
+
+    @Test
+    fun evaluateCandidates_compilesRulesAtMostOncePerRuleVersionChange() {
+        val ruleDao = InMemoryBlockRuleDao()
+        val spyMatcher = spyk(BlockRuleMatcher(ruleDao))
+        val cache = QuarantinedRuleMatchCache()
+
+        val senderRule = sampleRule("r-sender", BlockRuleType.SENDER, "+919999000111")
+        val headerRule = sampleRule("r-header", BlockRuleType.HEADER, "AX-SPAMCO")
+        val rulesV1 = listOf(senderRule, headerRule)
+
+        val batch1 =
+            listOf(
+                sampleCandidate("sms-1", "+919999000111", timestamp = 4_000L),
+                sampleCandidate("sms-2", "AX-SPAMCO", timestamp = 3_000L),
+                sampleCandidate("sms-3", "+919876543210", timestamp = 2_000L),
+            )
+        val batch2 =
+            listOf(
+                sampleCandidate("sms-4", "+919999000111", timestamp = 5_000L),
+                sampleCandidate("sms-5", "+918888777766", timestamp = 1_000L),
+            ) + batch1
+
+        // Version 1, first evaluation -> compiles once
+        cache.evaluateCandidates(batch1, rulesV1, spyMatcher)
+        verify(exactly = 1) { spyMatcher.compile(any()) }
+
+        // Version 1, repeated evaluations with same list instance and fresh list copy -> still 1 compile
+        cache.evaluateCandidates(batch2, rulesV1, spyMatcher)
+        cache.evaluateCandidates(batch2, rulesV1.map { it.copy() }, spyMatcher)
+        verify(exactly = 1) { spyMatcher.compile(any()) }
+
+        // Transition to empty rules -> short-circuits without compiling
+        cache.evaluateCandidates(batch2, emptyList(), spyMatcher)
+        verify(exactly = 1) { spyMatcher.compile(any()) }
+
+        // Version 2 (adding keyword rule) -> compiles once more (total 2)
+        val rulesV2 = rulesV1 + sampleRule("r-kw", BlockRuleType.KEYWORD, "lottery")
+        cache.evaluateCandidates(batch2, rulesV2, spyMatcher)
+        cache.evaluateCandidates(batch1, rulesV2.toList(), spyMatcher)
+        verify(exactly = 2) { spyMatcher.compile(any()) }
+
+        // Version 3 (updating pattern) -> compiles once more (total 3)
+        val rulesV3 =
+            listOf(
+                sampleRule("r-sender", BlockRuleType.SENDER, "+918888777766"),
+                headerRule,
+            )
+        cache.evaluateCandidates(batch2, rulesV3, spyMatcher)
+        verify(exactly = 3) { spyMatcher.compile(any()) }
+
+        // Raw List<BlockRuleEntity> overload is never called by QuarantinedRuleMatchCache
+        verify(exactly = 0) {
+            spyMatcher.findMatchingRule(any<List<BlockRuleEntity>>(), any(), any())
+        }
+    }
+
+    @Test
+    fun evaluateCandidates_preservesExactRuleMatchingParityAcrossCacheHitsMissesAndRuleUpdates() {
+        val ruleDao = InMemoryBlockRuleDao()
+        val matcher = BlockRuleMatcher(ruleDao)
+        val cache = QuarantinedRuleMatchCache()
+        val unknownSenders = setOf("+917000000099", "UNKNOWN-ID")
+        val isUnknownSender: (String) -> Boolean = { it in unknownSenders }
+
+        val senderRule = sampleRule("r-sender", BlockRuleType.SENDER, "+919999000111")
+        val headerRule = sampleRule("r-header", BlockRuleType.HEADER, "VM-LOANAD")
+        val prefixRule = sampleRule("r-prefix", BlockRuleType.PREFIX, "140")
+        val keywordRule = sampleRule("r-kw", BlockRuleType.KEYWORD, "win prize")
+
+        val initialCandidates =
+            listOf(
+                sampleCandidate("sms-1", "+919999000111", body = "First blocked msg", timestamp = 6_000L),
+                sampleCandidate("sms-2", "+919999000111", body = "Second from same sender", timestamp = 5_000L),
+                sampleCandidate("sms-3", "VM-LOANAD", body = "Instant loan", timestamp = 4_000L),
+                sampleCandidate("sms-4", "1409876543", body = "Telemarketing", timestamp = 3_000L),
+                sampleCandidate("sms-5", "+917000000099", body = "Win prize today", timestamp = 2_000L),
+                sampleCandidate("sms-6", "+919876543210", body = "Regular spam", timestamp = 1_000L, category = SmsCategory.SPAM.name),
+                sampleCandidate("sms-7", "+919111222333", body = "Hello friend", timestamp = 500L),
+            )
+
+        // Pass 1 (cache misses + sender-level cache hit for sms-2)
+        val rulesV1 = listOf(senderRule, headerRule, prefixRule)
+        val pass1Actual = cache.evaluateCandidates(initialCandidates, rulesV1, matcher, isUnknownSender)
+        val pass1Expected = expectedQuarantinedItems(initialCandidates, rulesV1, matcher, isUnknownSender)
+        assertEquals(pass1Expected, pass1Actual)
+
+        // Pass 2 (message cache hits + new misses with same rules)
+        val expandedCandidates =
+            listOf(
+                sampleCandidate("sms-8", "UNKNOWN-ID", body = "Who is this", timestamp = 7_000L),
+                sampleCandidate("sms-9", "+919111222333", body = "Win prize now", timestamp = 6_500L),
+            ) + initialCandidates
+        val pass2Actual = cache.evaluateCandidates(expandedCandidates, rulesV1, matcher, isUnknownSender)
+        val pass2Expected = expectedQuarantinedItems(expandedCandidates, rulesV1, matcher, isUnknownSender)
+        assertEquals(pass2Expected, pass2Actual)
+
+        // Pass 3 (rule update adding a KEYWORD rule -> invalidates cache and matches sms-5 & sms-9 by body)
+        val rulesV2 = rulesV1 + keywordRule
+        val pass3Actual = cache.evaluateCandidates(expandedCandidates, rulesV2, matcher, isUnknownSender)
+        val pass3Expected = expectedQuarantinedItems(expandedCandidates, rulesV2, matcher, isUnknownSender)
+        assertEquals(pass3Expected, pass3Actual)
+
+        // Pass 4 (cache hit under KEYWORD rules)
+        val pass4Actual = cache.evaluateCandidates(expandedCandidates, rulesV2, matcher, isUnknownSender)
+        assertEquals(pass3Expected, pass4Actual)
+
+        // Pass 5 (rule update removing senderRule and changing precedence)
+        val rulesV3 = listOf(keywordRule, headerRule)
+        val pass5Actual = cache.evaluateCandidates(expandedCandidates, rulesV3, matcher, isUnknownSender)
+        val pass5Expected = expectedQuarantinedItems(expandedCandidates, rulesV3, matcher, isUnknownSender)
+        assertEquals(pass5Expected, pass5Actual)
+
+        // Pass 6 (clearing all rules -> preserves Spam and UnknownSender parity)
+        val pass6Actual = cache.evaluateCandidates(expandedCandidates, emptyList(), matcher, isUnknownSender)
+        val pass6Expected = expectedQuarantinedItems(expandedCandidates, emptyList(), matcher, isUnknownSender)
+        assertEquals(pass6Expected, pass6Actual)
+    }
 }

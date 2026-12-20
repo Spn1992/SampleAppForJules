@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -41,13 +40,8 @@ internal fun SettingsInboxExperienceCard(
 ) {
     val previewDensityGroupCd = stringResource(R.string.settings_inbox_preview_density_group_cd)
 
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

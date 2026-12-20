@@ -48,6 +48,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -67,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -127,6 +129,7 @@ object OffersTestTags {
     const val SHEET_REMINDER_ERROR = "offer_sheet_reminder_error"
     const val SHEET_OPEN_DEAL_BUTTON = "offer_sheet_open_deal"
     const val SHEET_DEAL_LINK_ERROR = "offer_sheet_deal_link_error"
+    const val SHEET_EXPIRED_NOTICE = "offer_sheet_expired_notice"
     const val DEAL_LINK_CONFIRM_DIALOG = "offer_deal_link_confirm_dialog"
     const val DEAL_LINK_CONFIRM_URL = "offer_deal_link_confirm_url"
     const val DEAL_LINK_CONFIRM_OPEN = "offer_deal_link_confirm_open"
@@ -452,7 +455,9 @@ private fun OfferDetailSheetHost(
         },
         onToggleUsed = {
             if (selectedOffer.isUsed) {
-                onMarkAsActive(selectedOffer.offerId)
+                if (selectedOffer.canRestoreToActive) {
+                    onMarkAsActive(selectedOffer.offerId)
+                }
             } else {
                 onMarkAsUsed(selectedOffer.offerId)
             }
@@ -645,7 +650,14 @@ private fun OffersFilterRow(
                                 Icon(
                                     imageVector = Icons.Outlined.Schedule,
                                     contentDescription = null,
-                                    tint = extendedColors.onAutoPayBadgeContainer,
+                                    tint =
+                                        resolveOfferFilterChipLeadingIconTint(
+                                            tab = tab,
+                                            isSelected = isSelected,
+                                            selectedContentColor = LocalContentColor.current,
+                                            expiringSoonUnselectedColor = extendedColors.onAutoPayBadgeContainer,
+                                            savedUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -656,7 +668,14 @@ private fun OffersFilterRow(
                                 Icon(
                                     imageVector = Icons.Outlined.BookmarkBorder,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint =
+                                        resolveOfferFilterChipLeadingIconTint(
+                                            tab = tab,
+                                            isSelected = isSelected,
+                                            selectedContentColor = LocalContentColor.current,
+                                            expiringSoonUnselectedColor = extendedColors.onAutoPayBadgeContainer,
+                                            savedUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -766,7 +785,9 @@ private fun OffersContentGrid(
                 onCopyCode = onCopyCode,
                 onToggleUsed = {
                     if (offer.isUsed) {
-                        onMarkAsActive(offer.offerId)
+                        if (offer.canRestoreToActive) {
+                            onMarkAsActive(offer.offerId)
+                        }
                     } else {
                         onMarkAsUsed(offer.offerId)
                     }
@@ -1081,24 +1102,26 @@ private fun CouponGridCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.Center,
             ) {
-                TextButton(
-                    onClick = onToggleUsed,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(OffersTestTags.markUsedButton(offer.offerId)),
-                ) {
-                    Text(
-                        text =
-                            if (offer.isUsed) {
-                                stringResource(R.string.offers_restore)
-                            } else {
-                                stringResource(R.string.offers_mark_used)
-                            },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = extendedColors.subtleText,
-                    )
+                if (!offer.isUsed || offer.canRestoreToActive) {
+                    TextButton(
+                        onClick = onToggleUsed,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(OffersTestTags.markUsedButton(offer.offerId)),
+                    ) {
+                        Text(
+                            text =
+                                if (offer.isUsed) {
+                                    stringResource(R.string.offers_restore)
+                                } else {
+                                    stringResource(R.string.offers_mark_used)
+                                },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = extendedColors.subtleText,
+                        )
+                    }
                 }
                 TextButton(
                     onClick = onOpenSourceSms,
@@ -1200,6 +1223,23 @@ internal fun DashedCouponCodePill(
         }
     }
 }
+
+internal fun resolveOfferFilterChipLeadingIconTint(
+    tab: OfferFilterTab,
+    isSelected: Boolean,
+    selectedContentColor: Color,
+    expiringSoonUnselectedColor: Color,
+    savedUnselectedColor: Color,
+): Color =
+    if (isSelected) {
+        selectedContentColor
+    } else {
+        when (tab) {
+            OfferFilterTab.EXPIRING_SOON -> expiringSoonUnselectedColor
+            OfferFilterTab.SAVED -> savedUnselectedColor
+            else -> selectedContentColor
+        }
+    }
 
 private fun copyCouponCodeToClipboard(
     context: Context,

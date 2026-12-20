@@ -218,14 +218,9 @@ class WaveBSettingsUiAndViewModelTest {
                 assertEquals(FolderRetentionWindow.DAYS_30, persistedRetention.promotions)
                 assertEquals(1, cleanupTriggers.get())
 
-                // 4. Smart Sorting & Rules sub-screen expands and deletes saved rule + custom folder
+                // 4. Smart Sorting & Rules sub-screen expands by default and deletes saved rule + custom folder
                 composeRule.navigateBackSettingsSubScreen()
                 composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_DRILLDOWN_SMART_SORTING).performClick()
-                composeRule.waitForIdle()
-                composeRule
-                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_SMART_SORTING_MANAGE_BUTTON)
-                    .assertHeightIsAtLeast(48.dp)
-                    .performClick()
                 composeRule.waitForIdle()
 
                 composeRule

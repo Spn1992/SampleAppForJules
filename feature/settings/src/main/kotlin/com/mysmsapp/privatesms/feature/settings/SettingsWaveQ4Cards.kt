@@ -9,7 +9,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -24,13 +23,8 @@ internal fun SettingsSmsDeliveryReportsCard(
     onToggleEnabled: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsTestTags.SETTINGS_DELIVERY_REPORTS_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsTestTags.SETTINGS_DELIVERY_REPORTS_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -62,13 +56,8 @@ internal fun SettingsSimpleCharactersCard(
     onToggleEnabled: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsTestTags.SETTINGS_SIMPLE_CHARACTERS_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsTestTags.SETTINGS_SIMPLE_CHARACTERS_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -95,13 +84,8 @@ internal fun SettingsSpamAndBlockedCard(
     onOpenSpamAndBlockedClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsTestTags.SETTINGS_SPAM_AND_BLOCKED_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
