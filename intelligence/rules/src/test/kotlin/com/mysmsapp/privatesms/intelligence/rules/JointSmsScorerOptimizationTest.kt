@@ -295,8 +295,21 @@ class JointSmsScorerOptimizationTest {
                     decision.phishingBanner != null
             assertEquals("No-logger mismatch for ${sms.messageId}", expectedExcluded, scorerNoLogger.shouldExcludeFromPassbook(sms))
             assertEquals("With-logger mismatch for ${sms.messageId}", expectedExcluded, scorerWithLogger.shouldExcludeFromPassbook(sms))
+
+            val header = TraiHeaderParser.parse(sms.sender)
+            val lowerBody = sms.body.trim().lowercase(Locale.ROOT)
+            assertEquals(
+                "Pre-normalized no-logger mismatch for ${sms.messageId}",
+                expectedExcluded,
+                scorerNoLogger.shouldExcludeFromPassbook(sms, header, lowerBody),
+            )
+            assertEquals(
+                "Pre-normalized with-logger mismatch for ${sms.messageId}",
+                expectedExcluded,
+                scorerWithLogger.shouldExcludeFromPassbook(sms, header, lowerBody),
+            )
         }
-        assertEquals(samples.size, logger.entries().size)
+        assertEquals(samples.size * 2, logger.entries().size)
     }
 
     private fun referenceEightPassNormalizeStructure(rawBody: String): String {

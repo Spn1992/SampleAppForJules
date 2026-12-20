@@ -50,8 +50,10 @@ internal object IndianInstitutionResolver {
 
     fun resolveCounterpartyCardIssuer(lower: String): String? {
         matchFirstToken(lower, CARD_ISSUER_VPA_TOKENS)?.let { return it }
-        CARD_TARGET_ISSUER_REGEX.find(lower)?.groupValues?.getOrNull(1)?.let { phrase ->
-            resolveCardIssuerByText(phrase)?.let { return it }
+        if (lower.contains("card")) {
+            CARD_TARGET_ISSUER_REGEX.find(lower)?.groupValues?.getOrNull(1)?.let { phrase ->
+                resolveCardIssuerByText(phrase)?.let { return it }
+            }
         }
         return null
     }
@@ -104,14 +106,14 @@ internal object IndianInstitutionResolver {
             lower.contains("axis") && !lower.contains("cred.club@axis") -> "Axis Bank"
             lower.contains("state bank") ||
                 (lower.contains("sbi") && !lower.contains("sbicard@") && !lower.contains("sbi card")) -> "SBI Bank"
-            lower.contains("punjab national") || PNB_WORD_REGEX.containsMatchIn(lower) -> "PNB Bank"
-            lower.contains("bank of baroda") || BOB_WORD_REGEX.containsMatchIn(lower) -> "Bank of Baroda"
+            lower.contains("punjab national") || (lower.contains("pnb") && PNB_WORD_REGEX.containsMatchIn(lower)) -> "PNB Bank"
+            lower.contains("bank of baroda") || (lower.contains("bob") && BOB_WORD_REGEX.containsMatchIn(lower)) -> "Bank of Baroda"
             lower.contains("canara") -> "Canara Bank"
             lower.contains("union bank") -> "Union Bank of India"
             lower.contains("bank of india") -> "Bank of India"
             lower.contains("indian bank") -> "Indian Bank"
             lower.contains("central bank") -> "Central Bank of India"
-            lower.contains("indian overseas") || IOB_WORD_REGEX.containsMatchIn(lower) -> "Indian Overseas Bank"
+            lower.contains("indian overseas") || (lower.contains("iob") && IOB_WORD_REGEX.containsMatchIn(lower)) -> "Indian Overseas Bank"
             lower.contains("uco bank") -> "UCO Bank"
             lower.contains("bank of maharashtra") -> "Bank of Maharashtra"
             lower.contains("indusind") -> "IndusInd Bank"
@@ -122,7 +124,7 @@ internal object IndianInstitutionResolver {
             lower.contains("bandhan") -> "Bandhan Bank"
             lower.contains("south indian bank") -> "South Indian Bank"
             lower.contains("karnataka bank") -> "Karnataka Bank"
-            lower.contains("karur vysya") || KVB_WORD_REGEX.containsMatchIn(lower) -> "Karur Vysya Bank"
+            lower.contains("karur vysya") || (lower.contains("kvb") && KVB_WORD_REGEX.containsMatchIn(lower)) -> "Karur Vysya Bank"
             lower.contains("city union bank") -> "City Union Bank"
             lower.contains("idbi") -> "IDBI Bank"
             lower.contains("au small finance") || lower.contains("au bank") -> "AU Small Finance Bank"
@@ -154,7 +156,7 @@ internal object IndianInstitutionResolver {
             lower.contains("rbl") -> "RBL"
             lower.contains("federal") -> "Federal Bank"
             lower.contains("pnb") || lower.contains("punjab national") -> "PNB"
-            lower.contains("bank of baroda") || BOB_WORD_REGEX.containsMatchIn(lower) -> "Bank of Baroda"
+            lower.contains("bank of baroda") || (lower.contains("bob") && BOB_WORD_REGEX.containsMatchIn(lower)) -> "Bank of Baroda"
             lower.contains("canara") -> "Canara Bank"
             lower.contains("union bank") -> "Union Bank"
             lower.contains("au bank") || lower.contains("au small finance") -> "AU Bank"

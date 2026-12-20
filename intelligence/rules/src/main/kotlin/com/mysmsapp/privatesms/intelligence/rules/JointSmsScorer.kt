@@ -190,8 +190,48 @@ class JointSmsScorer(
         if (priorRule.hardCapCategory == SmsCategory.PROMOTIONS) return true
 
         val lowerBody = sms.body.lowercase(Locale.ROOT)
-        val anchorEval = evaluatePositiveAnchor(lowerBody, isPromotionalCapped = false, detectedLabels = null)
-        if (anchorEval.anchorLocked) return false
+        return shouldExcludeWithPreNormalizedContext(
+            sms = sms,
+            header = header,
+            priorRule = priorRule,
+            lowerBody = lowerBody,
+        )
+    }
+
+    /**
+     * Overload of [shouldExcludeFromPassbook] reusing a caller-supplied pre-parsed [header] and
+     * pre-lowercased [lowerBody] to avoid duplicate TRAI parsing and body lowercasing across
+     * gating and extraction.
+     */
+    fun shouldExcludeFromPassbook(
+        sms: IncomingSms,
+        header: TraiHeaderInfo,
+        lowerBody: String,
+    ): Boolean {
+        if (diagnosticLogger != null) {
+            val decision = classify(sms, includeTemplateHash = false)
+            return decision.category == SmsCategory.PROMOTIONS ||
+                decision.category == SmsCategory.SPAM ||
+                decision.phishingBanner != null
+        }
+        val priorRule = rulePack.config.suffixPriors[header.suffix] ?: DEFAULT_PRIOR_RULE
+        if (priorRule.hardCapCategory == SmsCategory.PROMOTIONS) return true
+
+        return shouldExcludeWithPreNormalizedContext(
+            sms = sms,
+            header = header,
+            priorRule = priorRule,
+            lowerBody = lowerBody,
+        )
+    }
+
+    private fun shouldExcludeWithPreNormalizedContext(
+        sms: IncomingSms,
+        header: TraiHeaderInfo,
+        priorRule: SuffixPriorRule,
+        lowerBody: String,
+    ): Boolean {
+        if (hasAnyPositiveAnchor(lowerBody)) return false
 
         val contentEval =
             evaluateNonAnchoredContent(
@@ -200,10 +240,22 @@ class JointSmsScorer(
                 isPromotionalCapped = false,
                 detectedLabels = null,
             )
-        val clampedTxScore = (priorRule.transactionPrior + anchorEval.txScoreDelta + contentEval.txScoreDelta).coerceIn(0.0, 1.0)
+        val clampedTxScore = (priorRule.transactionPrior + contentEval.txScoreDelta).coerceIn(0.0, 1.0)
         val clampedPromoScore = (priorRule.promotionPrior + contentEval.promoScoreDelta).coerceIn(0.0, 1.0)
         val baselineCategory = resolveBaselineCategory(sms, header, clampedTxScore, clampedPromoScore)
         return baselineCategory == SmsCategory.PROMOTIONS || baselineCategory == SmsCategory.SPAM
+    }
+
+    private fun hasAnyPositiveAnchor(lowerBody: String): Boolean {
+        val isConditionalOffer = rulePack.conditionalOfferExclusionMatcher.matchesLower(lowerBody)
+        for (candidate in rulePack.compiledPositiveAnchors) {
+            val anchorType = candidate.rule.anchorType
+            val isFinancial = anchorType == VerifiedAnchorType.DEBIT || anchorType == VerifiedAnchorType.CREDIT
+            if (!(isConditionalOffer && isFinancial) && candidate.matcher.matchesLower(lowerBody)) {
+                return true
+            }
+        }
+        return false
     }
 
     @Suppress("LongParameterList")
