@@ -3,12 +3,10 @@ package com.mysmsapp.privatesms.feature.compose
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -17,7 +15,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -48,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
-import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenu
 import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenuTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -109,67 +106,35 @@ internal fun ComposeControlsAndCounterRow(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         ) {
+            val controlsLocked = uiState.isSendCountdownActive
             DualSimSelectorChip(
                 selectedSimLabel = uiState.selectedSimChipLabel,
-                availableSims = simOptions,
+                availableSims = if (controlsLocked) emptyList() else simOptions,
                 hasReadPhoneStatePermission = uiState.hasReadPhoneStatePermission,
-                onSelectSim = onSelectSim,
-                onRequestSimPermissionRationale = onRequestSimPermissionRationale,
+                onSelectSim = { subId -> if (!controlsLocked) onSelectSim(subId) },
+                onRequestSimPermissionRationale = {
+                    if (!controlsLocked) onRequestSimPermissionRationale()
+                },
                 chipTestTag = ComposeTestTags.SIM_CHIP,
                 borderColor = simChipColors.borderColor,
                 contentColor = simChipColors.contentColor,
                 labelStyle = MaterialTheme.typography.labelMedium,
             )
 
-            Box {
-                val hasSplitPickers =
-                    onAttachVisualMediaClick != null ||
-                        onAttachDocumentClick != null ||
-                        onAttachContactClick != null
-                OutlinedButton(
-                    onClick = {
-                        if (hasSplitPickers) {
-                            attachMenuExpanded = true
-                        } else {
-                            onAttachClick()
-                        }
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(ComposeTestTags.ATTACH_BUTTON),
-                    shape = CircleShape,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AttachFile,
-                        contentDescription = stringResource(R.string.compose_attach_media_cd),
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text(
-                        text = stringResource(R.string.compose_attach_cta),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                }
-
-                if (hasSplitPickers) {
-                    AttachmentPickerMenu(
-                        expanded = attachMenuExpanded,
-                        onDismissRequest = { attachMenuExpanded = false },
-                        onFallbackAttachClick = onAttachClick,
-                        onAttachVisualMediaClick = onAttachVisualMediaClick,
-                        onAttachContactClick = onAttachContactClick,
-                        onAttachDocumentClick = onAttachDocumentClick,
-                        testTags = ComposeAttachPickerMenuTestTags,
-                    )
-                }
-            }
+            ComposeAttachControlButton(
+                enabled = !controlsLocked,
+                attachMenuExpanded = attachMenuExpanded && !controlsLocked,
+                onExpandChange = { attachMenuExpanded = it },
+                onAttachClick = onAttachClick,
+                onAttachVisualMediaClick = onAttachVisualMediaClick,
+                onAttachContactClick = onAttachContactClick,
+                onAttachDocumentClick = onAttachDocumentClick,
+            )
 
             if (onToggleQuickReplyTemplates != null && uiState.quickReplyTemplates.isNotEmpty()) {
                 IconButton(
                     onClick = onToggleQuickReplyTemplates,
+                    enabled = !controlsLocked,
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -195,6 +160,7 @@ internal fun ComposeControlsAndCounterRow(
                 val simpleCharsCd = stringResource(R.string.compose_simple_chars_cd)
                 PrivateSmsFilterChip(
                     selected = uiState.simpleCharactersEnabled,
+                    enabled = !controlsLocked,
                     onClick = { onToggleSimpleCharacters.invoke(!uiState.simpleCharactersEnabled) },
                     label = {
                         Text(
@@ -448,7 +414,7 @@ internal fun ComposeMultiRecipientModeRow(
         ) {
             PrivateSmsFilterChip(
                 selected = effectiveMode == MultiRecipientSendMode.GROUP_MMS,
-                enabled = uiState.isCarrierGroupMmsEnabled,
+                enabled = uiState.isCarrierGroupMmsEnabled && !uiState.isSendCountdownActive,
                 onClick = { onSelectMode?.invoke(MultiRecipientSendMode.GROUP_MMS) },
                 role = Role.RadioButton,
                 label = {
@@ -461,7 +427,7 @@ internal fun ComposeMultiRecipientModeRow(
             )
             PrivateSmsFilterChip(
                 selected = effectiveMode == MultiRecipientSendMode.MASS_SMS,
-                enabled = massSmsEnabled,
+                enabled = massSmsEnabled && !uiState.isSendCountdownActive,
                 onClick = { onSelectMode?.invoke(MultiRecipientSendMode.MASS_SMS) },
                 role = Role.RadioButton,
                 label = {
@@ -555,6 +521,17 @@ internal fun ComposeSendActionButton(
                 )
                 Text(
                     text = stringResource(R.string.compose_sending_label),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            } else if (uiState.isSendCountdownActive) {
+                val remaining = (uiState.pendingSmsSendCountdownSeconds ?: 1).coerceAtLeast(1)
+                Text(
+                    text =
+                        pluralStringResource(
+                            R.plurals.compose_send_delay_button_label,
+                            remaining,
+                            remaining,
+                        ),
                     style = MaterialTheme.typography.labelLarge,
                 )
             } else {

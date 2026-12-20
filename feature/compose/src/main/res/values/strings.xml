@@ -72,6 +72,18 @@
     <string name="compose_mms_error_invalid_content">This multimedia message couldn\'t be prepared. Try re-attaching your files and sending again.</string>
     <string name="compose_mms_error_not_available">This multimedia message is no longer available to send. Please try again.</string>
     <string name="compose_mms_error_generic">Couldn\'t send this multimedia message. Please try again.</string>
+    <string name="compose_send_delay_undo_cta">Undo</string>
+    <string name="compose_send_delay_cancel_cd">Cancel sending SMS</string>
+    <string name="compose_send_delay_send_now_cta">Send now</string>
+    <string name="compose_send_delay_cancelled_status">Send cancelled. Your message is still ready to edit.</string>
+    <plurals name="compose_send_delay_countdown_message">
+        <item quantity="one">Sending SMS in %1$d second…</item>
+        <item quantity="other">Sending SMS in %1$d seconds…</item>
+    </plurals>
+    <plurals name="compose_send_delay_button_label">
+        <item quantity="one">Sending in %1$ds…</item>
+        <item quantity="other">Sending in %1$ds…</item>
+    </plurals>
     <plurals name="compose_schedule_sms_parts">
         <item quantity="one">%1$d SMS part</item>
         <item quantity="other">%1$d SMS parts</item>

@@ -192,6 +192,7 @@ internal fun ComposeRecipientChipsField(
     onPickContactClick: () -> Unit,
     modifier: Modifier = Modifier,
     errorMessage: String? = null,
+    isLocked: Boolean = isEditingScheduledSms,
 ) {
     val colors = MaterialTheme.colorScheme
     val borderColor = if (isError) colors.error else colors.outline
@@ -233,7 +234,7 @@ internal fun ComposeRecipientChipsField(
                         ComposeRecipientInputChip(
                             chip = chip,
                             index = index,
-                            removable = !isEditingScheduledSms,
+                            removable = !isLocked,
                             onRemove = { onRemoveRecipient(chip.phoneNumber) },
                         )
                     }
@@ -251,7 +252,7 @@ internal fun ComposeRecipientChipsField(
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = colors.onSurfaceVariant,
                             )
-                        } else if (queryText.isEmpty() && !isEditingScheduledSms) {
+                        } else if (queryText.isEmpty() && !isLocked) {
                             Text(
                                 text = stringResource(R.string.compose_add_another_recipient_placeholder),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -261,11 +262,11 @@ internal fun ComposeRecipientChipsField(
                         BasicTextField(
                             value = queryText,
                             onValueChange = { next ->
-                                if (!isEditingScheduledSms) {
+                                if (!isLocked) {
                                     onQueryChange(next)
                                 }
                             },
-                            readOnly = isEditingScheduledSms,
+                            readOnly = isLocked,
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
                             cursorBrush = SolidColor(colors.primary),
@@ -294,7 +295,7 @@ internal fun ComposeRecipientChipsField(
                     }
                 }
 
-                if (!isEditingScheduledSms) {
+                if (!isLocked) {
                     IconButton(
                         onClick = onPickContactClick,
                         modifier =
