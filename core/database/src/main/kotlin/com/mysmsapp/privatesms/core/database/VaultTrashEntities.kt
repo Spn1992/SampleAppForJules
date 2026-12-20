@@ -60,7 +60,7 @@ data class MessageMetaEntity(
     val messageMetaId: Long = 0L,
     @ColumnInfo(name = "thread_id")
     val threadId: Long,
-    @ColumnInfo(name = "address")
+    @ColumnInfo(name = "address", collate = ColumnInfo.NOCASE)
     val address: String,
     @ColumnInfo(name = "protocol")
     val protocol: MessageProtocol,

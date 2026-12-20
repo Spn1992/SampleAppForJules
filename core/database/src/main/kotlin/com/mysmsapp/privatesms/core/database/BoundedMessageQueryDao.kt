@@ -108,15 +108,7 @@ interface BoundedMessageQueryDao {
     @Query("SELECT message_id FROM starred_messages ORDER BY starred_at_epoch_millis DESC")
     suspend fun getStarredCanonicalMessageIds(): List<String>
 
-    @Query(
-        """
-        SELECT * FROM message_meta
-        WHERE storage_state = 'PROVIDER_BACKED'
-          AND protocol = :protocol
-          AND provider_message_id IN (:providerIds)
-        ORDER BY timestamp_millis DESC, message_meta_id DESC
-        """,
-    )
+    @Query(GET_PROVIDER_BACKED_BY_PROTOCOL_AND_PROVIDER_IDS_SQL)
     suspend fun getProviderBackedByProtocolAndProviderIdsChunk(
         protocol: MessageProtocol,
         providerIds: List<Long>,
@@ -137,17 +129,7 @@ interface BoundedMessageQueryDao {
             .sortedWith(compareByDescending<MessageMetaEntity> { it.timestampMillis }.thenByDescending { it.messageMetaId })
     }
 
-    @Query(
-        """
-        SELECT m.*, fts.searchable_body AS searchable_body
-        FROM message_meta AS m
-        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
-        WHERE m.storage_state = 'PROVIDER_BACKED'
-          AND m.protocol = :protocol
-          AND m.provider_message_id IN (:providerIds)
-        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
-        """,
-    )
+    @Query(GET_PROVIDER_BACKED_WITH_BODY_BY_PROTOCOL_AND_PROVIDER_IDS_SQL)
     suspend fun getProviderBackedWithBodyByProtocolAndProviderIdsChunk(
         protocol: MessageProtocol,
         providerIds: List<Long>,
@@ -185,24 +167,10 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<MessageMetaEntity>
 
-    @Query(
-        """
-        SELECT * FROM message_meta
-        WHERE storage_state = 'PROVIDER_BACKED'
-          AND thread_id IN (:threadIds)
-        ORDER BY timestamp_millis DESC, message_meta_id DESC
-        """,
-    )
+    @Query(GET_PROVIDER_BACKED_BY_THREAD_IDS_SQL)
     suspend fun getProviderBackedByThreadIds(threadIds: List<Long>): List<MessageMetaEntity>
 
-    @Query(
-        """
-        SELECT * FROM message_meta
-        WHERE storage_state = 'PROVIDER_BACKED'
-          AND address = :address COLLATE NOCASE
-        ORDER BY timestamp_millis DESC, message_meta_id DESC
-        """,
-    )
+    @Query(GET_PROVIDER_BACKED_BY_ADDRESS_SQL)
     suspend fun getProviderBackedByAddress(address: String): List<MessageMetaEntity>
 
     @Query(
@@ -227,6 +195,42 @@ interface BoundedMessageQueryDao {
         const val DEFAULT_PAGE_LIMIT = 200
         private const val SQLITE_IN_CHUNK_SIZE = 500
         val EMPTY_SUB_ID_SENTINEL: List<Int> = listOf(-1)
+
+        internal const val GET_PROVIDER_BACKED_BY_PROTOCOL_AND_PROVIDER_IDS_SQL =
+            """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND protocol = :protocol
+          AND provider_message_id IN (:providerIds)
+        ORDER BY +timestamp_millis DESC, message_meta_id DESC
+        """
+
+        internal const val GET_PROVIDER_BACKED_WITH_BODY_BY_PROTOCOL_AND_PROVIDER_IDS_SQL =
+            """
+        SELECT m.*, fts.searchable_body AS searchable_body
+        FROM message_meta AS m
+        LEFT JOIN message_search_fts AS fts ON fts.rowid = m.message_meta_id
+        WHERE m.storage_state = 'PROVIDER_BACKED'
+          AND m.protocol = :protocol
+          AND m.provider_message_id IN (:providerIds)
+        ORDER BY +m.timestamp_millis DESC, m.message_meta_id DESC
+        """
+
+        internal const val GET_PROVIDER_BACKED_BY_THREAD_IDS_SQL =
+            """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND thread_id IN (:threadIds)
+        ORDER BY +timestamp_millis DESC, message_meta_id DESC
+        """
+
+        internal const val GET_PROVIDER_BACKED_BY_ADDRESS_SQL =
+            """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'PROVIDER_BACKED'
+          AND address = :address COLLATE NOCASE
+        ORDER BY +timestamp_millis DESC, message_meta_id DESC
+        """
 
         internal const val SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL =
             """
