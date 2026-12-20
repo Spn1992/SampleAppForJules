@@ -1149,9 +1149,11 @@ class ScheduledSmsRadioDispatcher(
             ScheduledMessageState.NEEDS_ATTENTION,
             ScheduledMessageState.FAILED,
             -> {
-                val failedCount = parts.count { it.state == ScheduledMessagePartState.FAILED.name }
+                val failedParts = parts.filter { it.state == ScheduledMessagePartState.FAILED.name }
+                val failedCount = failedParts.size
+                val failedErrorCode = failedParts.firstNotNullOfOrNull { it.radioResultCode } ?: 0
                 if (providerUri != null && smsRoleController.isSmsRoleHeld()) {
-                    providerStore.markRowFailed(providerUri)
+                    providerStore.markRowFailed(providerUri, errorCode = failedErrorCode)
                     providerStore.refreshInboxIfAuthorized()
                 }
                 notificationHelper.postScheduledSmsOutcomeAlert(
@@ -1249,9 +1251,12 @@ class ScheduledSmsRadioDispatcher(
         return outboxUri
     }
 
-    internal fun markOutboxRowFailedIfAuthorized(providerUri: Uri) {
+    internal fun markOutboxRowFailedIfAuthorized(
+        providerUri: Uri,
+        errorCode: Int = 0,
+    ) {
         if (!smsRoleController.isSmsRoleHeld()) return
-        providerStore.markRowFailed(providerUri)
+        providerStore.markRowFailed(providerUri, errorCode = errorCode)
         providerStore.refreshInboxIfAuthorized()
     }
 
@@ -1316,7 +1321,10 @@ class ScheduledSmsRadioDispatcher(
             )
         }
         current.message.providerMessageUri?.let { rawUri ->
-            markOutboxRowFailedIfAuthorized(Uri.parse(rawUri))
+            markOutboxRowFailedIfAuthorized(
+                providerUri = Uri.parse(rawUri),
+                errorCode = SmsManager.RESULT_ERROR_NO_SERVICE,
+            )
         }
         val previousState = current.message.state
         val aggregate = recomputeAggregateMessageStateLocked(canonicalUuid, nowEpochMillis)

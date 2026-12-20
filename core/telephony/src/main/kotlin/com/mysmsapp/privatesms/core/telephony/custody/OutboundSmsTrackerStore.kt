@@ -16,6 +16,9 @@ data class PersistedSendTrackerState(
     val failedParts: Set<Int> = emptySet(),
     val hasFailed: Boolean = false,
     val notifiedFailure: Boolean = false,
+    val lastErrorCode: Int = 0,
+    val carrierErrorCode: Int = 0,
+    val failureReason: SmsSendFailureReason = SmsSendFailureReason.NONE,
 )
 
 /**
@@ -51,6 +54,15 @@ interface OutboundSmsTrackerStore {
 
     fun removeDeliveryTracker(trackerKey: String)
 
+    fun saveSendFailure(
+        trackerKey: String,
+        details: SmsSendFailureDetails,
+    ) = Unit
+
+    fun loadSendFailure(trackerKey: String): SmsSendFailureDetails? = null
+
+    fun removeSendFailure(trackerKey: String) = Unit
+
     fun clearAll() = Unit
 }
 
@@ -65,6 +77,8 @@ class SharedPreferencesOutboundSmsTrackerStore(
     private val appContext: Context = context.applicationContext ?: context
     private val prefs: SharedPreferences?
         get() = runCatching { appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
+    private val failurePrefs: SharedPreferences?
+        get() = runCatching { appContext.getSharedPreferences(FAILURE_PREFS_NAME, Context.MODE_PRIVATE) }.getOrNull()
 
     init {
         val weakSelf = WeakReference(this)
@@ -143,20 +157,55 @@ class SharedPreferencesOutboundSmsTrackerStore(
         }
     }
 
+    override fun saveSendFailure(
+        trackerKey: String,
+        details: SmsSendFailureDetails,
+    ) {
+        if (trackerKey.isBlank()) return
+        runCatching {
+            failurePrefs
+                ?.edit()
+                ?.putString("$FAILURE_KEY_PREFIX$trackerKey", encodeFailureDetails(details))
+                ?.commit()
+        }
+    }
+
+    override fun loadSendFailure(trackerKey: String): SmsSendFailureDetails? {
+        if (trackerKey.isBlank()) return null
+        val raw = runCatching { failurePrefs?.getString("$FAILURE_KEY_PREFIX$trackerKey", null) }.getOrNull() ?: return null
+        return decodeFailureDetails(raw)
+    }
+
+    override fun removeSendFailure(trackerKey: String) {
+        if (trackerKey.isBlank()) return
+        runCatching {
+            failurePrefs
+                ?.edit()
+                ?.remove("$FAILURE_KEY_PREFIX$trackerKey")
+                ?.commit()
+        }
+    }
+
     override fun clearAll() {
         runCatching {
             prefs?.edit()?.clear()?.commit()
+        }
+        runCatching {
+            failurePrefs?.edit()?.clear()?.commit()
         }
     }
 
     companion object {
         const val PREFS_NAME: String = "privatesms_outbound_sms_trackers"
+        const val FAILURE_PREFS_NAME: String = "privatesms_outbound_sms_failures"
         private const val SEND_KEY_PREFIX: String = "send_"
         private const val DELIVERY_KEY_PREFIX: String = "deliv_"
+        private const val FAILURE_KEY_PREFIX: String = "fail_"
         private const val FIELD_DELIMITER: String = "|"
         private const val ITEM_DELIMITER: String = ","
         private const val SEND_FIELD_COUNT: Int = 5
         private const val DELIVERY_FIELD_COUNT: Int = 4
+        private const val FAILURE_FIELD_COUNT: Int = 3
 
         private fun encodeSendState(state: PersistedSendTrackerState): String =
             listOf(
@@ -165,6 +214,9 @@ class SharedPreferencesOutboundSmsTrackerStore(
                 encodeIntSet(state.failedParts),
                 if (state.hasFailed) "1" else "0",
                 if (state.notifiedFailure) "1" else "0",
+                state.lastErrorCode.toString(),
+                state.carrierErrorCode.toString(),
+                state.failureReason.name,
             ).joinToString(FIELD_DELIMITER)
 
         private fun decodeSendState(raw: String): PersistedSendTrackerState? {
@@ -177,6 +229,32 @@ class SharedPreferencesOutboundSmsTrackerStore(
                 failedParts = decodeIntSet(parts[2]),
                 hasFailed = parts[3] == "1",
                 notifiedFailure = parts[4] == "1",
+                lastErrorCode = parts.getOrNull(5)?.toIntOrNull() ?: 0,
+                carrierErrorCode = parts.getOrNull(6)?.toIntOrNull() ?: 0,
+                failureReason = SmsSendFailureReason.fromStorageName(parts.getOrNull(7)),
+            )
+        }
+
+        private fun encodeFailureDetails(details: SmsSendFailureDetails): String =
+            listOf(
+                details.reason.name,
+                details.resultCode.toString(),
+                details.carrierErrorCode.coerceAtLeast(0).toString(),
+            ).joinToString(FIELD_DELIMITER)
+
+        private fun decodeFailureDetails(raw: String): SmsSendFailureDetails? {
+            val parts = raw.split(FIELD_DELIMITER)
+            if (parts.size < FAILURE_FIELD_COUNT) return null
+            val reason = SmsSendFailureReason.fromStorageName(parts[0])
+            if (reason == SmsSendFailureReason.NONE) return null
+            val resultCode = parts[1].toIntOrNull() ?: 0
+            val carrierErrorCode = parts[2].toIntOrNull()?.coerceAtLeast(0) ?: 0
+            return SmsSendFailureDetails(
+                reason = reason,
+                resultCode = resultCode,
+                carrierErrorCode = carrierErrorCode,
+                suggestsAlternateSim = reason.suggestsAlternateSim,
+                messageResId = reason.messageResId,
             )
         }
 

@@ -989,6 +989,7 @@ sealed interface OutboundSmsResult {
     data class Failed(
         val failedUris: List<Uri>,
         val reason: String,
+        val failureDetails: SmsSendFailureDetails? = null,
     ) : OutboundSmsResult
 }
 
@@ -1057,6 +1058,9 @@ class OutboundSmsCustodyHandler(
         val failedParts: MutableSet<Int> = mutableSetOf(),
         var hasFailed: Boolean = false,
         var notifiedFailure: Boolean = false,
+        var lastErrorCode: Int = 0,
+        var carrierErrorCode: Int = 0,
+        var failureReason: SmsSendFailureReason = SmsSendFailureReason.NONE,
     ) {
         fun toPersistedState(): PersistedSendTrackerState =
             PersistedSendTrackerState(
@@ -1065,6 +1069,9 @@ class OutboundSmsCustodyHandler(
                 failedParts = failedParts.toSet(),
                 hasFailed = hasFailed,
                 notifiedFailure = notifiedFailure,
+                lastErrorCode = lastErrorCode,
+                carrierErrorCode = carrierErrorCode,
+                failureReason = failureReason,
             )
 
         fun isComplete(): Boolean = (succeededParts.size + failedParts.size) >= totalParts
@@ -1105,6 +1112,9 @@ class OutboundSmsCustodyHandler(
                         failedParts = state.failedParts.toMutableSet(),
                         hasFailed = state.hasFailed,
                         notifiedFailure = state.notifiedFailure,
+                        lastErrorCode = state.lastErrorCode,
+                        carrierErrorCode = state.carrierErrorCode,
+                        failureReason = state.failureReason,
                     ),
                 )
             }
@@ -1129,6 +1139,29 @@ class OutboundSmsCustodyHandler(
         deliveryTrackers.remove(trackerKey)
         trackerStore.removeSendTracker(trackerKey)
         trackerStore.removeDeliveryTracker(trackerKey)
+        trackerStore.removeSendFailure(trackerKey)
+    }
+
+    /**
+     * Returns the persisted, PII-free [SmsSendFailureDetails] for a failed outbound SMS URI,
+     * preferring the durable failure store and falling back to `Telephony.Sms.ERROR_CODE`.
+     */
+    fun getRecordedSendFailure(smsUri: Uri): SmsSendFailureDetails? {
+        ensureTrackersRestored()
+        val trackerKey = smsUri.toString()
+        trackerStore.loadSendFailure(trackerKey)?.let { return it }
+        partTrackers[trackerKey]?.let { tracker ->
+            synchronized(tracker) {
+                if (tracker.hasFailed && tracker.failureReason != SmsSendFailureReason.NONE) {
+                    return SmsSendFailureDetails(
+                        reason = tracker.failureReason,
+                        resultCode = tracker.lastErrorCode,
+                        carrierErrorCode = tracker.carrierErrorCode,
+                    )
+                }
+            }
+        }
+        return SmsSendFailureMapper.fromPersistedErrorCode(providerStore.readSmsErrorCode(smsUri))
     }
 
     fun sendAndPersistSms(
@@ -1198,6 +1231,7 @@ class OutboundSmsCustodyHandler(
             if (useSimpleCharacters) SmsSimpleCharacterTransliterator.transliterate(body) else body
         val dispatchedUris = ArrayList<Uri>()
         val failedUris = ArrayList<Uri>()
+        var lastFailureDetails: SmsSendFailureDetails? = null
 
         for (recipient in cleanedRecipients) {
             val outboxUri =
@@ -1228,6 +1262,8 @@ class OutboundSmsCustodyHandler(
                 }
                 logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
             } else {
+                val failureDetails = SmsSendFailureMapper.fromDispatchException(dispatchAttempt.exceptionOrNull())
+                lastFailureDetails = failureDetails
                 val failedUri =
                     recordFailedSendAttempt(
                         outboxUri = outboxUri,
@@ -1236,6 +1272,7 @@ class OutboundSmsCustodyHandler(
                         subId = subId,
                         timestampEpochMs = timestampEpochMs,
                         failure = dispatchAttempt.exceptionOrNull(),
+                        failureDetails = failureDetails,
                     )
                 if (failedUri != null) {
                     failedUris += failedUri
@@ -1253,7 +1290,11 @@ class OutboundSmsCustodyHandler(
         return if (failedUris.isEmpty() && dispatchedUris.isNotEmpty()) {
             OutboundSmsResult.Sent(dispatchedUris)
         } else {
-            OutboundSmsResult.Failed(failedUris, "One or more messages failed to send")
+            OutboundSmsResult.Failed(
+                failedUris = failedUris,
+                reason = "One or more messages failed to send",
+                failureDetails = lastFailureDetails,
+            )
         }
     }
 
@@ -1265,10 +1306,11 @@ class OutboundSmsCustodyHandler(
         subId: Int,
         timestampEpochMs: Long,
         failure: Throwable?,
+        failureDetails: SmsSendFailureDetails = SmsSendFailureMapper.fromDispatchException(failure),
     ): Uri? {
         val failedUri =
             if (outboxUri != null) {
-                providerStore.markRowFailed(outboxUri)
+                providerStore.markRowFailed(outboxUri, errorCode = failureDetails.resultCode)
                 outboxUri
             } else {
                 providerStore.insertFailedRow(
@@ -1276,8 +1318,12 @@ class OutboundSmsCustodyHandler(
                     body = effectiveBody,
                     subId = subId,
                     timestampEpochMs = timestampEpochMs,
+                    errorCode = failureDetails.resultCode,
                 )
             }
+        if (failedUri != null) {
+            trackerStore.saveSendFailure(failedUri.toString(), failureDetails)
+        }
         logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = failure)
         return failedUri
     }
@@ -1330,7 +1376,9 @@ class OutboundSmsCustodyHandler(
             providerStore.refreshInboxIfAuthorized()
             OutboundSmsResult.Sent(listOf(smsUri))
         } catch (e: Exception) {
-            providerStore.markRowFailed(smsUri)
+            val failureDetails = SmsSendFailureMapper.fromDispatchException(e)
+            providerStore.markRowFailed(smsUri, errorCode = failureDetails.resultCode)
+            trackerStore.saveSendFailure(smsUri.toString(), failureDetails)
             logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = e)
             notificationDispatcher.notifyFailedMessage(
                 messageUri = smsUri,
@@ -1339,7 +1387,11 @@ class OutboundSmsCustodyHandler(
                 recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, recipient),
             )
             providerStore.refreshInboxIfAuthorized()
-            OutboundSmsResult.Failed(listOf(smsUri), "Retry dispatch failed")
+            OutboundSmsResult.Failed(
+                failedUris = listOf(smsUri),
+                reason = "Retry dispatch failed",
+                failureDetails = failureDetails,
+            )
         }
     }
 
@@ -1390,7 +1442,9 @@ class OutboundSmsCustodyHandler(
             providerStore.refreshInboxIfAuthorized()
             OutboundSmsResult.Sent(listOf(smsUri))
         } else {
-            providerStore.markRowFailed(smsUri)
+            val failureDetails = SmsSendFailureMapper.fromDispatchException(attempt.exceptionOrNull())
+            providerStore.markRowFailed(smsUri, errorCode = failureDetails.resultCode)
+            trackerStore.saveSendFailure(smsUri.toString(), failureDetails)
             logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = attempt.exceptionOrNull())
             notificationDispatcher.notifyFailedMessageSuspend(
                 messageUri = smsUri,
@@ -1399,7 +1453,11 @@ class OutboundSmsCustodyHandler(
                 recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, recipient),
             )
             providerStore.refreshInboxIfAuthorized()
-            OutboundSmsResult.Failed(listOf(smsUri), "Retry dispatch failed")
+            OutboundSmsResult.Failed(
+                failedUris = listOf(smsUri),
+                reason = "Retry dispatch failed",
+                failureDetails = failureDetails,
+            )
         }
     }
 
@@ -1461,6 +1519,7 @@ class OutboundSmsCustodyHandler(
         totalParts: Int,
         resultCode: Int,
         timestampEpochMs: Long = System.currentTimeMillis(),
+        carrierErrorCode: Int = 0,
     ) {
         val failureRecipientToNotify =
             processSendStatusOutcome(
@@ -1470,6 +1529,7 @@ class OutboundSmsCustodyHandler(
                 totalParts = totalParts,
                 resultCode = resultCode,
                 timestampEpochMs = timestampEpochMs,
+                carrierErrorCode = carrierErrorCode,
             )
         if (failureRecipientToNotify != null) {
             notificationDispatcher.notifyFailedMessage(
@@ -1489,6 +1549,7 @@ class OutboundSmsCustodyHandler(
         totalParts: Int,
         resultCode: Int,
         timestampEpochMs: Long = System.currentTimeMillis(),
+        carrierErrorCode: Int = 0,
     ) {
         val failureRecipientToNotify =
             processSendStatusOutcome(
@@ -1498,6 +1559,7 @@ class OutboundSmsCustodyHandler(
                 totalParts = totalParts,
                 resultCode = resultCode,
                 timestampEpochMs = timestampEpochMs,
+                carrierErrorCode = carrierErrorCode,
             )
         if (failureRecipientToNotify != null) {
             notificationDispatcher.notifyFailedMessageSuspend(
@@ -1517,6 +1579,7 @@ class OutboundSmsCustodyHandler(
         totalParts: Int,
         resultCode: Int,
         timestampEpochMs: Long,
+        carrierErrorCode: Int = 0,
     ): String? {
         ensureTrackersRestored()
         val effectiveTotalParts = totalParts.coerceAtLeast(1)
@@ -1532,11 +1595,19 @@ class OutboundSmsCustodyHandler(
             }
 
         if (resultCode != Activity.RESULT_OK) {
+            val failureDetails =
+                SmsSendFailureMapper.fromSmsManagerResult(
+                    resultCode = resultCode,
+                    carrierErrorCode = carrierErrorCode,
+                )
             var shouldNotify = false
             var finalized = false
             var persistedSnapshot: PersistedSendTrackerState? = null
             synchronized(tracker) {
                 tracker.hasFailed = true
+                tracker.lastErrorCode = failureDetails.resultCode
+                tracker.carrierErrorCode = failureDetails.carrierErrorCode
+                tracker.failureReason = failureDetails.reason
                 tracker.succeededParts.remove(effectivePartIndex)
                 tracker.failedParts.add(effectivePartIndex)
                 if (!tracker.notifiedFailure) {
@@ -1549,6 +1620,7 @@ class OutboundSmsCustodyHandler(
                 }
             }
             if (trackerKey != null) {
+                trackerStore.saveSendFailure(trackerKey, failureDetails)
                 if (finalized) {
                     partTrackers.remove(trackerKey)
                     trackerStore.removeSendTracker(trackerKey)
@@ -1557,7 +1629,7 @@ class OutboundSmsCustodyHandler(
                 }
             }
             if (smsUri != null) {
-                providerStore.markRowFailed(smsUri)
+                providerStore.markRowFailed(smsUri, errorCode = failureDetails.resultCode)
             }
             val resolvedRecipient =
                 if (shouldNotify) {
@@ -1574,6 +1646,8 @@ class OutboundSmsCustodyHandler(
                     "partIndex" to LogAttributeValue.of(partIndex),
                     "totalParts" to LogAttributeValue.of(effectiveTotalParts),
                     "resultCode" to LogAttributeValue.of(resultCode),
+                    "carrierErrorCode" to LogAttributeValue.of(failureDetails.carrierErrorCode),
+                    "failureReason" to LogAttributeValue.of(failureDetails.reason),
                 ),
             )
             providerStore.refreshInboxIfAuthorized()
@@ -1609,6 +1683,9 @@ class OutboundSmsCustodyHandler(
         }
 
         if (allPartsSucceeded) {
+            if (trackerKey != null) {
+                trackerStore.removeSendFailure(trackerKey)
+            }
             if (smsUri != null) {
                 providerStore.markRowSent(
                     smsUri = smsUri,

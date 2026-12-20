@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import com.mysmsapp.privatesms.core.designsystem.component.SharedVaultPinSheet
@@ -27,6 +28,7 @@ fun VaultPinSheet(
     scrollable: Boolean = true,
     handleBackPress: Boolean = true,
 ) {
+    val context = LocalContext.current
     val locale = LocalLocale.current.platformLocale
     val titleEnter = stringResource(R.string.vault_pin_sheet_title_enter)
     val titleCreate = stringResource(R.string.vault_pin_sheet_title_create)
@@ -44,7 +46,6 @@ fun VaultPinSheet(
     val minLengthError = stringResource(R.string.vault_pin_error_min_length)
     val mismatchError = stringResource(R.string.vault_pin_error_mismatch)
     val dotsFormat = stringResource(R.string.vault_pin_dots_cd)
-    val throttledFormat = stringResource(R.string.vault_pin_error_throttled_format)
 
     SharedVaultPinSheet(
         isPinConfigured = isPinConfigured,
@@ -78,7 +79,14 @@ fun VaultPinSheet(
                 forgotPinCta = forgotCta,
                 minLengthError = minLengthError,
                 mismatchError = mismatchError,
-                throttledFormat = { seconds -> String.format(locale, throttledFormat, seconds) },
+                throttledFormat = { seconds ->
+                    val quantity = seconds.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                    context.resources.getQuantityString(
+                        R.plurals.vault_pin_error_throttled_seconds,
+                        quantity,
+                        seconds,
+                    )
+                },
             ),
     )
 }

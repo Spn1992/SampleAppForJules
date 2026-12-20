@@ -620,6 +620,7 @@ class QuickReplySendStatusReceiver(
         val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, 0)
         val totalParts = intent.getIntExtra(EXTRA_TOTAL_PARTS, 1)
         val capturedResultCode = resultCode
+        val capturedErrorCode = runCatching { intent.getIntExtra(EXTRA_CARRIER_ERROR_CODE, 0) }.getOrDefault(0)
         val appContext = context.applicationContext ?: context
         val pendingResult = goAsync()
 
@@ -642,6 +643,7 @@ class QuickReplySendStatusReceiver(
                         partIndex = partIndex,
                         totalParts = totalParts,
                         resultCode = capturedResultCode,
+                        carrierErrorCode = capturedErrorCode,
                     )
                 } finally {
                     pendingResult?.finish()
@@ -653,6 +655,7 @@ class QuickReplySendStatusReceiver(
         const val EXTRA_RECIPIENT = "com.mysmsapp.privatesms.extra.SMS_RECIPIENT"
         const val EXTRA_PART_INDEX = "com.mysmsapp.privatesms.extra.SMS_PART_INDEX"
         const val EXTRA_TOTAL_PARTS = "com.mysmsapp.privatesms.extra.SMS_TOTAL_PARTS"
+        const val EXTRA_CARRIER_ERROR_CODE = "errorCode"
     }
 }
 

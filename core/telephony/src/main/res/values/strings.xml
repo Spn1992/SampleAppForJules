@@ -25,6 +25,10 @@
     <string name="mms_error_default_sms_role_title">Default messaging app required</string>
     <string name="mms_error_corrupt_payload_title">Could not read multimedia message</string>
     <string name="mms_error_unspecified_title">Could not complete multimedia message</string>
+    <string name="mms_error_send_rejected_title">Attachment rejected by carrier</string>
+    <string name="mms_error_send_failed_title">Could not send multimedia message</string>
+    <string name="mms_error_retrieve_failed_title">Could not download multimedia message</string>
+    <string name="mms_error_retry_unavailable_title">Unable to retry message</string>
 
     <!-- Plain-language MMS error messages -->
     <string name="mms_error_no_cellular_data_message">Turn on mobile data for the selected SIM (carrier multimedia messages cannot be sent over Wi-Fi alone) and tap Retry.</string>
@@ -34,14 +38,33 @@
     <string name="mms_error_sim_inactive_message">The selected SIM card is inactive or removed. Switch to an active SIM and try again.</string>
     <string name="mms_error_disabled_by_carrier_message">Your mobile carrier has disabled multimedia messaging on this plan. Send a regular text or share the file directly instead.</string>
     <string name="mms_error_payload_too_large_message">This attachment is larger than your carrier allows. Choose a smaller file and try again.</string>
+    <string name="mms_error_payload_too_large_http_message">Your carrier rejected this multimedia message because it is too large. Remove or shrink attachments and try again.</string>
+    <string name="mms_error_payload_too_large_sized_message">This message is %1$d KB, which exceeds your carrier limit of %2$d KB. Remove or shrink an attachment and try again.</string>
+    <string name="mms_error_recipient_limit_message">This message has %1$d recipients, exceeding your carrier limit of %2$d.</string>
     <string name="mms_error_http_gateway_message">Your carrier messaging service returned an error. Tap Retry when your mobile data connection is stable.</string>
     <string name="mms_error_http_gateway_code_message">Your carrier messaging service returned an error (code %1$d). Tap Retry when your mobile data connection is stable.</string>
     <string name="mms_error_transient_retry_message">The transfer was interrupted. Check your signal and mobile data, then tap Retry.</string>
     <string name="mms_error_message_expired_message">This multimedia message expired or was removed by your carrier before it finished downloading.</string>
     <string name="mms_error_service_denied_message">Your carrier did not allow this multimedia message. Check your SIM settings or plan support.</string>
+    <string name="mms_error_send_rejected_message">Your carrier did not accept the attachment format or size. Try a smaller image or regular text.</string>
+    <string name="mms_error_send_denied_message">Your carrier did not allow multimedia messaging on this plan.</string>
+    <string name="mms_error_send_transient_message">Temporary carrier issue while sending. Tap Retry.</string>
+    <string name="mms_error_send_permanent_message">Your carrier could not send this multimedia message. Check the recipient number and SIM settings.</string>
+    <string name="mms_error_retrieve_not_found_message">Your carrier no longer holds this multimedia message.</string>
+    <string name="mms_error_retrieve_denied_message">Your carrier denied downloading this message. Check mobile data and SIM settings.</string>
+    <string name="mms_error_retrieve_failed_message">Could not download this multimedia message from your carrier. Make sure mobile data is on and tap Retry.</string>
     <string name="mms_error_group_unsupported_message">Your carrier does not support group multimedia threads. Send individual messages instead.</string>
     <string name="mms_error_default_sms_role_message">Set this app as your default SMS app to send, receive, and save multimedia messages.</string>
     <string name="mms_error_corrupt_payload_retryable_message">The downloaded multimedia message was incomplete or damaged. Tap Retry to download it again.</string>
     <string name="mms_error_corrupt_payload_permanent_message">This multimedia message could not be opened because the data from the carrier was damaged.</string>
     <string name="mms_error_unspecified_message">Could not finish sending or downloading this multimedia message. Make sure mobile data is on and tap Retry.</string>
+
+    <!-- Plain-language outbound SMS send failure messages -->
+    <string name="sms_send_failure_no_service">No mobile signal on this SIM. Try again when signal returns or retry with another SIM.</string>
+    <string name="sms_send_failure_radio_off">Mobile network is turned off or Airplane mode is on. Turn off Airplane mode and try again.</string>
+    <string name="sms_send_failure_rate_limit">Your carrier temporarily limited outgoing texts on this SIM. Wait a moment or retry with another SIM.</string>
+    <string name="sms_send_failure_short_code">This SIM or plan does not allow sending messages to short-code numbers.</string>
+    <string name="sms_send_failure_carrier_format">Your carrier could not process this message format. Try editing the message and sending again.</string>
+    <string name="sms_send_failure_permission">SMS sending permission or default messaging app access is required.</string>
+    <string name="sms_send_failure_generic">Could not send this text message. Check your signal or retry with another SIM.</string>
 </resources>

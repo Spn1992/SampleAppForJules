@@ -33,11 +33,15 @@ object SettingsLegalContent {
         context: Context,
         offlineOnly: Boolean = BuildConfig.OFFLINE_ONLY,
     ): List<OpenSourceLicenseEntry> {
+        val fallbackLicenseLabel = context.getString(R.string.settings_open_source_license_fallback)
         for (assetPath in CANDIDATE_LICENSEE_ASSET_PATHS) {
             val parsed =
                 runCatching {
                     context.assets.open(assetPath).bufferedReader().use { reader ->
-                        parseLicenseeArtifactsJson(reader.readText())
+                        parseLicenseeArtifactsJson(
+                            rawJson = reader.readText(),
+                            fallbackLicenseLabel = fallbackLicenseLabel,
+                        )
                     }
                 }.getOrNull()
             if (!parsed.isNullOrEmpty()) {
@@ -47,7 +51,10 @@ object SettingsLegalContent {
         return fallbackOpenSourceLicenses(offlineOnly = offlineOnly)
     }
 
-    internal fun parseLicenseeArtifactsJson(rawJson: String): List<OpenSourceLicenseEntry> {
+    internal fun parseLicenseeArtifactsJson(
+        rawJson: String,
+        fallbackLicenseLabel: String = "Open-Source License",
+    ): List<OpenSourceLicenseEntry> {
         val trimmed = rawJson.trim()
         if (trimmed.isEmpty()) return emptyList()
         val array = runCatching { JSONArray(trimmed) }.getOrNull() ?: return emptyList()
@@ -64,7 +71,7 @@ object SettingsLegalContent {
             val licenseName =
                 extractFirstLicenseName(spdxLicenses)
                     ?: extractFirstLicenseName(unknownLicenses)
-                    ?: "Open-Source License"
+                    ?: fallbackLicenseLabel
             if (name.isNotEmpty()) {
                 entries +=
                     OpenSourceLicenseEntry(
