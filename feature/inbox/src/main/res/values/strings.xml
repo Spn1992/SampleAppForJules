@@ -212,6 +212,12 @@
     <string name="inbox_send_mms_badge">MMS</string>
     <string name="inbox_menu_notification_settings">Notification settings</string>
     <string name="inbox_menu_notification_settings_muted">Notification settings (Muted)</string>
+    <string name="inbox_menu_media_links_starred">Media, links &amp; starred</string>
+    <string name="inbox_menu_conversation_options">Conversation options</string>
+    <string name="inbox_options_sheet_title">Conversation options</string>
+    <string name="inbox_options_sheet_subtitle">Thread details, appearance, and composer controls</string>
+    <string name="inbox_options_section_thread">Thread &amp; contact</string>
+    <string name="inbox_options_section_appearance">Appearance &amp; composer</string>
     <string name="inbox_notif_sheet_title">Chat notifications</string>
     <string name="inbox_notif_sheet_subtitle">Customize alerts for this conversation on this device.</string>
     <string name="inbox_notif_mute_title">Mute notifications</string>

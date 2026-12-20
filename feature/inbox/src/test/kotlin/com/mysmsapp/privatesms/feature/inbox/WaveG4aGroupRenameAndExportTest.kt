@@ -150,6 +150,8 @@ class WaveG4aGroupRenameAndExportTest {
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_menu_rename_group").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
@@ -162,6 +164,8 @@ class WaveG4aGroupRenameAndExportTest {
 
         // Reopen and reset back to default participant title
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_menu_rename_group").performClick()
         composeRule.waitForIdle()
@@ -284,6 +288,8 @@ class WaveG4aGroupRenameAndExportTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_menu_export_chat").assertIsDisplayed().performClick()
         composeRule.waitForIdle()

@@ -1,0 +1,243 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import android.content.Context
+import android.content.pm.ActivityInfo
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.IncomingSms
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class WaveN2InboxOverflowAndSendDelayTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    private fun sampleEvaluatedMessage(id: String = "m1"): EvaluatedSmsMessage {
+        val header = TraiHeaderParser.parse("+919820144120")
+        return EvaluatedSmsMessage(
+            sms =
+                IncomingSms(
+                    messageId = id,
+                    sender = "+919820144120",
+                    body = "Hello there",
+                    timestampEpochMs = 1_765_000_000_000L,
+                    formattedTime = "10:00 AM",
+                ),
+            decision =
+                ClassificationDecision(
+                    messageId = id,
+                    category = SmsCategory.PERSONAL,
+                    labels = emptySet(),
+                    transactionScore = 0.0,
+                    promotionScore = 0.0,
+                    confidence = 1.0,
+                    traiHeader = header,
+                    normalizedTemplateHash = "hash-$id",
+                    winningRuleId = "personal_default",
+                    rulePackVersion = "1.0",
+                    whyIsThisHere =
+                        WhyIsThisHereInfo(
+                            traiSuffix = header.suffix,
+                            traiSignalSummary = "Personal chat",
+                            traiPriorWeight = 0.0,
+                            winningRuleId = "personal_default",
+                            winningSignalSummary = "Personal chat",
+                            compactCardSummary = "Personal chat",
+                            passbookNote = "",
+                        ),
+                ),
+            financialTransaction = null,
+        )
+    }
+
+    private fun createTestBridge(
+        onToggleSubjectField: () -> Unit = {},
+        onSendDelayedNow: () -> Unit = {},
+        onFlushDelayedSendOnExit: () -> Unit = {},
+    ): ConversationActionBridge =
+        ConversationActionBridge(
+            onToggleMuteChat = {},
+            onSelectNotificationMode = {},
+            onSnoozeChat = {},
+            onClearChatSnooze = {},
+            onScheduleRemindMe = { _, _ -> },
+            onReportNotSpam = {},
+            onEmptySpam = {},
+            onSetCustomScheduleEpochMillis = {},
+            onEditScheduledMessage = { _, _, _ -> },
+            onSendScheduledMessageNow = {},
+            onCancelScheduledMessage = {},
+            onSelectChatThemeColor = {},
+            onToggleSubjectField = onToggleSubjectField,
+            onSendDelayedNow = onSendDelayedNow,
+            onFlushDelayedSendOnExit = onFlushDelayedSendOnExit,
+        )
+
+    private fun createTestState(
+        bridge: ConversationActionBridge,
+        pendingDelayedSend: PendingDelayedSmsSend? = null,
+    ): ConversationMoveUiState =
+        ConversationMoveUiState(
+            threadHeader = TraiHeaderParser.parse("+919820144120"),
+            messages = listOf(sampleEvaluatedMessage()),
+            selectedMessageId = null,
+            activeSheetMode = ActiveSheetMode.NONE,
+            pendingDelayedSend = pendingDelayedSend,
+            actionBridge = bridge,
+        )
+
+    @Test
+    fun overflowMenu_isCompactAndConsolidatedAndSecondaryControlsLiveInOptionsSheet() {
+        var subjectToggled = false
+        var exportClicked = false
+        val state = createTestState(createTestBridge(onToggleSubjectField = { subjectToggled = true }))
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = state, onExportChat = { exportClicked = true })
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+
+        listOf(
+            "conversation_menu_notification_settings",
+            "conversation_menu_remind_me",
+            "conversation_menu_media_links_files",
+            "conversation_menu_more_options",
+            "conversation_menu_lock_to_vault",
+            "conversation_menu_block_sender",
+            "conversation_menu_report_1909",
+            "conversation_menu_move_to_trash",
+        ).forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed() }
+
+        listOf(
+            "conversation_menu_starred_messages",
+            "conversation_menu_text_size",
+            "conversation_menu_chat_theme",
+            "conversation_menu_toggle_subject",
+            "conversation_menu_export_chat",
+            "conversation_menu_select_messages",
+            "conversation_menu_contact_action",
+        ).forEach { tag -> composeRule.onNodeWithTag(tag).assertDoesNotExist() }
+
+        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_options_sheet").assertIsDisplayed()
+
+        listOf(
+            "conversation_menu_contact_action",
+            "conversation_menu_select_messages",
+            "conversation_menu_text_size",
+            "conversation_menu_chat_theme",
+            "conversation_menu_toggle_subject",
+            "conversation_menu_export_chat",
+        ).forEach { tag -> composeRule.onNodeWithTag(tag).assertIsDisplayed().assertHeightIsAtLeast(48.dp) }
+
+        composeRule.onNodeWithTag("conversation_menu_export_chat").performClick()
+        composeRule.waitForIdle()
+        assertTrue(exportClicked)
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
+        composeRule.onNodeWithTag("conversation_menu_toggle_subject").performClick()
+        assertTrue(subjectToggled)
+    }
+
+    @Test
+    fun conversationScreen_backButtonFlushesPendingDelayedSendAndBannerExposesSendNow() {
+        var flushCalls = 0
+        var sendNowCalls = 0
+        var backCalls = 0
+        val pendingSend =
+            PendingDelayedSmsSend(
+                recipient = "+919820144120",
+                draft = "On my way",
+                bodyToSend = "On my way",
+                subscriptionId = 1,
+                totalSeconds = 5,
+                remainingSeconds = 3,
+            )
+        val state =
+            createTestState(
+                bridge =
+                    createTestBridge(
+                        onSendDelayedNow = { sendNowCalls += 1 },
+                        onFlushDelayedSendOnExit = { flushCalls += 1 },
+                    ),
+                pendingDelayedSend = pendingSend,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = state, onBackClick = { backCalls += 1 })
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("conversation_delayed_send_banner")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule
+            .onNodeWithTag("conversation_delayed_send_cancel_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag("conversation_delayed_send_now_button")
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        assertEquals(1, sendNowCalls)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule
+            .onNodeWithContentDescription(context.getString(R.string.inbox_action_back_cd))
+            .performClick()
+        assertEquals(1, flushCalls)
+        assertEquals(1, backCalls)
+    }
+}
