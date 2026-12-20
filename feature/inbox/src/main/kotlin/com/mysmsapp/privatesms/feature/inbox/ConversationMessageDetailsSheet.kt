@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.Context
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +19,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -41,6 +45,10 @@ internal data class MessageDetailsUiModel(
     val payloadSizeLabel: String?,
     val bodyText: String? = null,
     val subject: String? = null,
+    @StringRes val messageTypeLabelRes: Int? = null,
+    @StringRes val directionAddressLabelRes: Int? = null,
+    @StringRes val deliveryStatusLabelRes: Int? = null,
+    val payloadSizeBytes: Long? = null,
 )
 
 internal data class MessageDetailsMetadata(
@@ -64,6 +72,7 @@ internal object MessageDetailsFormatter {
         item: EvaluatedSmsMessage,
         metadata: MessageDetailsMetadata = MessageDetailsMetadata(),
         formatConfig: MessageDetailsFormatConfig = MessageDetailsFormatConfig(),
+        context: Context? = null,
     ): MessageDetailsUiModel {
         val isOutbound = metadata.outboundMeta != null
         val isMms = metadata.mmsMeta != null || item.sms.messageId.startsWith("mms:")
@@ -79,16 +88,31 @@ internal object MessageDetailsFormatter {
         val displayBody =
             stripDuplicatedMmsSubjectFromBody(item.sms.body, resolvedSubject)
                 .takeIf { it.isNotBlank() }
+        val messageTypeRes =
+            if (isMms) R.string.inbox_message_details_type_mms else R.string.inbox_message_details_type_sms
+        val directionRes =
+            if (isOutbound) R.string.inbox_message_details_direction_to else R.string.inbox_message_details_direction_from
+        val deliveryStatusRes = resolveDeliveryStatusRes(metadata.outboundMeta)
+        val payloadSizeBytes = metadata.mmsMeta?.messageSizeBytes?.takeIf { isMms && it > 0L }
         return MessageDetailsUiModel(
-            messageTypeLabel = if (isMms) "MMS" else "SMS",
-            directionAddressLabel = if (isOutbound) "To" else "From",
+            messageTypeLabel =
+                context?.getString(messageTypeRes) ?: if (isMms) "MMS" else "SMS",
+            directionAddressLabel =
+                context?.getString(directionRes) ?: if (isOutbound) "To" else "From",
             addressValue = resolveEffectiveAddress(item.sms.sender, metadata.fallbackAddress),
             formattedTimestamp = formatFullTimestamp(item.sms.timestampEpochMs, formatConfig.zoneId, formatConfig.locale),
             simLabel = resolveSimLabel(metadata.outboundMeta, metadata.mmsMeta, metadata.resolvedSimLabel),
-            deliveryStatusLabel = resolveDeliveryStatus(metadata.outboundMeta),
-            payloadSizeLabel = resolvePayloadSize(isMms, metadata.mmsMeta, formatConfig.locale),
+            deliveryStatusLabel =
+                deliveryStatusRes?.let { resId -> context?.getString(resId) }
+                    ?: resolveDeliveryStatus(metadata.outboundMeta),
+            payloadSizeLabel =
+                payloadSizeBytes?.let { formatPayloadSize(it, formatConfig.locale, context) },
             bodyText = displayBody,
             subject = resolvedSubject,
+            messageTypeLabelRes = messageTypeRes,
+            directionAddressLabelRes = directionRes,
+            deliveryStatusLabelRes = deliveryStatusRes,
+            payloadSizeBytes = payloadSizeBytes,
         )
     }
 
@@ -110,6 +134,19 @@ internal object MessageDetailsFormatter {
             ?: mmsMeta?.simLabel?.takeIf { it.isNotBlank() }
             ?: resolvedSimLabel?.takeIf { it.isNotBlank() }
 
+    @StringRes
+    private fun resolveDeliveryStatusRes(outboundMeta: OutboundMessageMeta?): Int? {
+        val meta = outboundMeta ?: return null
+        return when {
+            meta.status == OutboundMessageStatus.SENDING -> R.string.inbox_message_details_status_sending
+            meta.status == OutboundMessageStatus.FAILED -> R.string.inbox_message_details_status_failed
+            meta.deliveryReportStatus == SmsDeliveryReportStatus.DELIVERED -> R.string.inbox_message_details_status_delivered
+            meta.deliveryReportStatus == SmsDeliveryReportStatus.FAILED -> R.string.inbox_message_details_status_delivery_failed
+            meta.deliveryReportStatus == SmsDeliveryReportStatus.PENDING -> R.string.inbox_message_details_status_pending
+            else -> R.string.inbox_message_details_status_sent
+        }
+    }
+
     private fun resolveDeliveryStatus(outboundMeta: OutboundMessageMeta?): String? {
         val meta = outboundMeta ?: return null
         return when {
@@ -120,15 +157,6 @@ internal object MessageDetailsFormatter {
             meta.deliveryReportStatus == SmsDeliveryReportStatus.PENDING -> "Sent (delivery pending)"
             else -> "Sent"
         }
-    }
-
-    private fun resolvePayloadSize(
-        isMms: Boolean,
-        mmsMeta: MmsMessageMeta?,
-        locale: Locale,
-    ): String? {
-        val sizeBytes = mmsMeta?.messageSizeBytes ?: 0L
-        return if (isMms && sizeBytes > 0L) formatPayloadSize(sizeBytes, locale) else null
     }
 
     fun formatFullTimestamp(
@@ -148,12 +176,21 @@ internal object MessageDetailsFormatter {
     fun formatPayloadSize(
         bytes: Long,
         locale: Locale = Locale.getDefault(),
+        context: Context? = null,
     ): String? {
         if (bytes <= 0L) return null
         return when {
-            bytes >= BYTES_PER_MB -> String.format(locale, "%.1f MB", bytes.toDouble() / BYTES_PER_MB)
-            bytes >= BYTES_PER_KB -> String.format(locale, "%.1f KB", bytes.toDouble() / BYTES_PER_KB)
-            else -> "$bytes B"
+            bytes >= BYTES_PER_MB -> {
+                val formatted = String.format(locale, "%.1f", bytes.toDouble() / BYTES_PER_MB)
+                context?.getString(R.string.inbox_file_size_mb, formatted) ?: "$formatted MB"
+            }
+
+            bytes >= BYTES_PER_KB -> {
+                val formatted = String.format(locale, "%.1f", bytes.toDouble() / BYTES_PER_KB)
+                context?.getString(R.string.inbox_file_size_kb, formatted) ?: "$formatted KB"
+            }
+
+            else -> context?.getString(R.string.inbox_file_size_bytes, bytes) ?: "$bytes B"
         }
     }
 }
@@ -192,7 +229,7 @@ internal fun MessageDetailsBottomSheetContent(
 
         MessageDetailRow(
             label = stringResource(R.string.inbox_message_details_type),
-            value = details.messageTypeLabel,
+            value = resolveLabel(details.messageTypeLabelRes, details.messageTypeLabel),
             testTag = "message_details_type",
         )
 
@@ -206,7 +243,7 @@ internal fun MessageDetailsBottomSheetContent(
 
         details.addressValue?.let { address ->
             MessageDetailRow(
-                label = details.directionAddressLabel,
+                label = resolveLabel(details.directionAddressLabelRes, details.directionAddressLabel),
                 value = address,
                 testTag = "message_details_address",
             )
@@ -228,7 +265,7 @@ internal fun MessageDetailsBottomSheetContent(
             )
         }
 
-        details.deliveryStatusLabel?.let { status ->
+        resolveOptionalLabel(details.deliveryStatusLabelRes, details.deliveryStatusLabel)?.let { status ->
             MessageDetailRow(
                 label = stringResource(R.string.inbox_message_details_status),
                 value = status,
@@ -236,7 +273,7 @@ internal fun MessageDetailsBottomSheetContent(
             )
         }
 
-        details.payloadSizeLabel?.let { size ->
+        resolvePayloadSizeText(details)?.let { size ->
             MessageDetailRow(
                 label = stringResource(R.string.inbox_message_details_size),
                 value = size,
@@ -312,4 +349,25 @@ private fun MessageDetailRow(
             color = colors.onSurface,
         )
     }
+}
+
+@Composable
+private fun resolveLabel(
+    @StringRes resId: Int?,
+    fallback: String,
+): String = resId?.let { stringResource(it) } ?: fallback
+
+@Composable
+private fun resolveOptionalLabel(
+    @StringRes resId: Int?,
+    fallback: String?,
+): String? = resId?.let { stringResource(it) } ?: fallback
+
+@Composable
+private fun resolvePayloadSizeText(details: MessageDetailsUiModel): String? {
+    val context = LocalContext.current
+    val locale = LocalLocale.current.platformLocale
+    return details.payloadSizeBytes?.let {
+        MessageDetailsFormatter.formatPayloadSize(bytes = it, locale = locale, context = context)
+    } ?: details.payloadSizeLabel
 }

@@ -145,6 +145,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -1759,10 +1760,20 @@ fun ConversationMoveRuleScreen(
                     )
                 }
                 else -> {
+                    val effectiveHeaderDisplaySubtitle =
+                        if (state.isGroupMmsThread) {
+                            pluralStringResource(
+                                R.plurals.inbox_group_mms_header_subtitle,
+                                state.groupTotalPeopleCount,
+                                state.groupTotalPeopleCount,
+                            )
+                        } else {
+                            state.headerDisplaySubtitle
+                        }
                     ConversationTopBar(
                         header = state.threadHeader,
                         displayTitle = effectiveHeaderDisplayTitle,
-                        displaySubtitle = state.headerDisplaySubtitle,
+                        displaySubtitle = effectiveHeaderDisplaySubtitle,
                         contactPhotoUri = state.contactPhotoUri,
                         isGroupMmsThread = state.isGroupMmsThread,
                         groupParticipants = state.groupParticipants,
@@ -2702,6 +2713,8 @@ private fun ConversationModalSheetOverlay(
 
             ActiveSheetMode.MESSAGE_DETAILS -> {
                 val item = checkNotNull(selectedItem)
+                val detailsContext = LocalContext.current
+                val detailsLocale = LocalLocale.current.platformLocale
                 val details =
                     remember(
                         item,
@@ -2709,6 +2722,8 @@ private fun ConversationModalSheetOverlay(
                         state.mmsMetaByMessageId,
                         state.messageSimLabelByMessageId,
                         state.threadHeader.rawSender,
+                        detailsContext,
+                        detailsLocale,
                     ) {
                         MessageDetailsFormatter.build(
                             item = item,
@@ -2719,6 +2734,8 @@ private fun ConversationModalSheetOverlay(
                                     resolvedSimLabel = state.messageSimLabelByMessageId[item.sms.messageId],
                                     fallbackAddress = state.threadHeader.rawSender,
                                 ),
+                            formatConfig = MessageDetailsFormatConfig(locale = detailsLocale),
+                            context = detailsContext,
                         )
                     }
                 MessageDetailsBottomSheetContent(details = details)

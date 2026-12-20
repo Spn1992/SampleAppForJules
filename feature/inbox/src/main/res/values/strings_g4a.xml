@@ -42,6 +42,11 @@
 
     <!-- Feature 3: Tab unread badges & preview density -->
     <string name="inbox_unread_badge_overflow">99+</string>
+    <string name="inbox_tab_unread_overflow_cd">%1$s, more than %2$d unread conversations</string>
+    <plurals name="inbox_tab_unread_count_cd">
+        <item quantity="one">%1$s, %2$d unread conversation</item>
+        <item quantity="other">%1$s, %2$d unread conversations</item>
+    </plurals>
 
     <!-- Feature 4: Group chat rename -->
     <string name="inbox_menu_rename_group">Rename group</string>

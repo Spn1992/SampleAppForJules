@@ -338,4 +338,23 @@
         <item quantity="one">Cleared 1 spam message</item>
         <item quantity="other">Cleared %1$d spam messages</item>
     </plurals>
+    <string name="inbox_unknown_sender">Unknown sender</string>
+    <plurals name="inbox_group_mms_header_subtitle">
+        <item quantity="one">%1$d person · Group MMS · Tap for details</item>
+        <item quantity="other">%1$d people · Group MMS · Tap for details</item>
+    </plurals>
+    <string name="inbox_gallery_attachment_fallback">Attachment (%1$s)</string>
+    <string name="inbox_message_details_type_sms">SMS</string>
+    <string name="inbox_message_details_type_mms">MMS</string>
+    <string name="inbox_message_details_direction_to">To</string>
+    <string name="inbox_message_details_direction_from">From</string>
+    <string name="inbox_message_details_status_sending">Sending…</string>
+    <string name="inbox_message_details_status_failed">Failed to send</string>
+    <string name="inbox_message_details_status_delivered">Delivered</string>
+    <string name="inbox_message_details_status_delivery_failed">Delivery failed</string>
+    <string name="inbox_message_details_status_pending">Sent (delivery pending)</string>
+    <string name="inbox_message_details_status_sent">Sent</string>
+    <string name="inbox_file_size_bytes">%1$d B</string>
+    <string name="inbox_file_size_kb">%1$s KB</string>
+    <string name="inbox_file_size_mb">%1$s MB</string>
 </resources>

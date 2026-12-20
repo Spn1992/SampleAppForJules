@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.res.Resources
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -9,6 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -17,6 +20,7 @@ import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
 const val PREF_INBOX_PREVIEW_LINES = "pref_inbox_preview_lines"
@@ -59,9 +63,11 @@ class InboxPreviewDensityStore(
     private val appMetadataDao: AppMetadataDao,
 ) {
     fun observePreviewDensity(): Flow<InboxPreviewDensity> =
-        appMetadataDao.observeByKey(PREF_INBOX_PREVIEW_LINES).map { entity ->
-            InboxPreviewDensity.fromStorageValue(entity?.metadataValue)
-        }
+        appMetadataDao
+            .observeByKey(PREF_INBOX_PREVIEW_LINES)
+            .map { entity ->
+                InboxPreviewDensity.fromStorageValue(entity?.metadataValue)
+            }.distinctUntilChanged()
 
     suspend fun getPreviewDensity(): InboxPreviewDensity {
         val raw =
@@ -227,17 +233,68 @@ object InboxUnreadBadgeCalculator {
     /**
      * Builds a pluralized TalkBack `contentDescription` for an inbox filter tab or folder chip.
      */
+    @JvmOverloads
     fun buildTabUnreadContentDescription(
         tabLabel: String,
         unreadCount: Int,
+        resources: Resources? = null,
     ): String =
         when {
             unreadCount <= 0 -> tabLabel
-            unreadCount > BADGE_OVERFLOW_CAP -> "$tabLabel, more than $BADGE_OVERFLOW_CAP unread conversations"
-            unreadCount == 1 -> "$tabLabel, 1 unread conversation"
-            else -> "$tabLabel, $unreadCount unread conversations"
+            unreadCount > BADGE_OVERFLOW_CAP ->
+                resources?.let { res ->
+                    runCatching {
+                        res.getString(
+                            R.string.inbox_tab_unread_overflow_cd,
+                            tabLabel,
+                            BADGE_OVERFLOW_CAP,
+                        )
+                    }.getOrNull()
+                } ?: "$tabLabel, more than $BADGE_OVERFLOW_CAP unread conversations"
+
+            else ->
+                resources?.let { res ->
+                    runCatching {
+                        res.getQuantityString(
+                            R.plurals.inbox_tab_unread_count_cd,
+                            unreadCount,
+                            tabLabel,
+                            unreadCount,
+                        )
+                    }.getOrNull()
+                } ?: if (unreadCount == 1) {
+                    "$tabLabel, 1 unread conversation"
+                } else {
+                    "$tabLabel, $unreadCount unread conversations"
+                }
         }
 }
+
+/**
+ * Localized Compose helper for inbox filter tab / folder chip unread TalkBack descriptions.
+ */
+@Composable
+fun tabUnreadContentDescription(
+    tabLabel: String,
+    unreadCount: Int,
+): String =
+    when {
+        unreadCount <= 0 -> tabLabel
+        unreadCount > InboxUnreadBadgeCalculator.BADGE_OVERFLOW_CAP ->
+            stringResource(
+                R.string.inbox_tab_unread_overflow_cd,
+                tabLabel,
+                InboxUnreadBadgeCalculator.BADGE_OVERFLOW_CAP,
+            )
+
+        else ->
+            pluralStringResource(
+                R.plurals.inbox_tab_unread_count_cd,
+                unreadCount,
+                tabLabel,
+                unreadCount,
+            )
+    }
 
 /**
  * Compact unread count pill badge that hides completely when [count] <= 0 and caps at `99+`.

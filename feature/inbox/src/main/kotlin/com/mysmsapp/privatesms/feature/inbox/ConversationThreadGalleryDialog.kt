@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.inbox
 
+import android.content.Context
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -138,11 +140,18 @@ internal object ThreadGalleryExtractor {
         val hasPhishingBanner: Boolean,
     )
 
+    private data class PartExtractionTarget(
+        val outMedia: MutableList<ThreadGalleryMediaItem>,
+        val outFiles: MutableList<ThreadGalleryFileItem>,
+        val context: Context?,
+    )
+
     fun extractFromRecords(
         records: List<ThreadSmsRecord>,
         isSavedContact: Boolean,
         hasPhishingBanner: Boolean,
         starredMessageIds: Set<String> = emptySet(),
+        context: Context? = null,
     ): ThreadGalleryContent {
         val sortedNewestFirst =
             records.sortedWith(
@@ -154,6 +163,9 @@ internal object ThreadGalleryExtractor {
         val files = ArrayList<ThreadGalleryFileItem>()
         val starred = ArrayList<ThreadGalleryStarredItem>()
         val safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner)
+        val selfLabel = context?.getString(R.string.inbox_group_participants_you) ?: "You"
+
+        val partTarget = PartExtractionTarget(outMedia = media, outFiles = files, context = context)
 
         for (record in sortedNewestFirst) {
             val isOtp = otpExtractor.extract(record.body) != null
@@ -169,15 +181,14 @@ internal object ThreadGalleryExtractor {
                 messageId = record.stableMessageId,
                 parts = record.mmsParts,
                 timestampEpochMs = record.timestampEpochMs,
-                outMedia = media,
-                outFiles = files,
+                target = partTarget,
             )
             if (record.stableMessageId in starredMessageIds) {
                 starred +=
                     ThreadGalleryStarredItem(
                         messageId = record.stableMessageId,
                         body = record.body,
-                        senderLabel = if (record.isOutbound) "You" else record.address,
+                        senderLabel = if (record.isOutbound) selfLabel else record.address,
                         timestampEpochMs = record.timestampEpochMs,
                         isOutbound = record.isOutbound,
                     )
@@ -186,7 +197,10 @@ internal object ThreadGalleryExtractor {
         return ThreadGalleryContent(media = media, links = links, files = files, starred = starred)
     }
 
-    fun extractFromUiState(state: ConversationMoveUiState): ThreadGalleryContent {
+    fun extractFromUiState(
+        state: ConversationMoveUiState,
+        context: Context? = null,
+    ): ThreadGalleryContent {
         val safetyFlags =
             LinkSafetyFlags(
                 isSavedContact = !state.contactDisplayName.isNullOrBlank() || !state.contactLookupKey.isNullOrBlank(),
@@ -197,6 +211,9 @@ internal object ThreadGalleryExtractor {
         val links = ArrayList<ThreadGalleryLinkItem>()
         val files = ArrayList<ThreadGalleryFileItem>()
         val starred = ArrayList<ThreadGalleryStarredItem>()
+        val selfLabel = context?.getString(R.string.inbox_group_participants_you) ?: "You"
+
+        val partTarget = PartExtractionTarget(outMedia = media, outFiles = files, context = context)
 
         for (item in sortedNewestFirst) {
             val messageId = item.sms.messageId
@@ -214,8 +231,7 @@ internal object ThreadGalleryExtractor {
                 messageId = messageId,
                 parts = parts,
                 timestampEpochMs = item.sms.timestampEpochMs,
-                outMedia = media,
-                outFiles = files,
+                target = partTarget,
             )
             if (messageId in state.starredMessageIds) {
                 val isOutbound = messageId in state.outboundMetaByMessageId
@@ -225,7 +241,7 @@ internal object ThreadGalleryExtractor {
                         body = item.sms.body,
                         senderLabel =
                             if (isOutbound) {
-                                "You"
+                                selfLabel
                             } else {
                                 state.contactDisplayName?.takeIf { it.isNotBlank() } ?: item.sms.sender
                             },
@@ -274,14 +290,13 @@ internal object ThreadGalleryExtractor {
         messageId: String,
         parts: List<ThreadMmsPart>,
         timestampEpochMs: Long,
-        outMedia: MutableList<ThreadGalleryMediaItem>,
-        outFiles: MutableList<ThreadGalleryFileItem>,
+        target: PartExtractionTarget,
     ) {
         for (part in parts) {
             val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(part.contentType)
             when {
                 normalizedMime.startsWith("image/") -> {
-                    outMedia +=
+                    target.outMedia +=
                         ThreadGalleryMediaItem(
                             messageId = messageId,
                             part = part,
@@ -291,7 +306,7 @@ internal object ThreadGalleryExtractor {
                 }
 
                 normalizedMime.startsWith("video/") -> {
-                    outMedia +=
+                    target.outMedia +=
                         ThreadGalleryMediaItem(
                             messageId = messageId,
                             part = part,
@@ -301,13 +316,16 @@ internal object ThreadGalleryExtractor {
                 }
 
                 normalizedMime !in ignoredFileMimeTypes && normalizedMime.isNotBlank() -> {
-                    val label = friendlyMediaTypeLabel(normalizedMime)
-                    outFiles +=
+                    val label = friendlyMediaTypeLabel(normalizedMime, target.context)
+                    val fallbackName =
+                        target.context?.getString(R.string.inbox_gallery_attachment_fallback, label)
+                            ?: "Attachment ($label)"
+                    target.outFiles +=
                         ThreadGalleryFileItem(
                             messageId = messageId,
                             part = part,
                             timestampEpochMs = timestampEpochMs,
-                            displayName = part.filename?.takeIf { it.isNotBlank() } ?: "Attachment ($label)",
+                            displayName = part.filename?.takeIf { it.isNotBlank() } ?: fallbackName,
                             typeLabel = label.replaceFirstChar { it.titlecase(Locale.getDefault()) },
                         )
                 }
@@ -725,6 +743,7 @@ private fun ThreadGalleryLinksTab(
         return
     }
     val colors = MaterialTheme.colorScheme
+    val locale = LocalLocale.current.platformLocale
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -781,7 +800,7 @@ private fun ThreadGalleryLinksTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs)
+                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
                         Text(
                             text =
                                 if (item.requiresConfirmation && dateText.isNotEmpty()) {
@@ -837,6 +856,15 @@ private fun ThreadGalleryFilesTab(
             items = items,
             key = { index, item -> "${item.messageId}:${item.part.partUri}:$index" },
         ) { index, item ->
+            val context = LocalContext.current
+            val locale = LocalLocale.current.platformLocale
+            val normalizedMime = MmsPduStagingStore.normalizeBaseMimeType(item.part.contentType)
+            val localizedMediaLabel = friendlyMediaTypeLabel(normalizedMime, context)
+            val resolvedTypeLabel =
+                localizedMediaLabel.replaceFirstChar { it.titlecase(locale) }
+            val resolvedDisplayName =
+                item.part.filename?.takeIf { it.isNotBlank() }
+                    ?: stringResource(R.string.inbox_gallery_attachment_fallback, localizedMediaLabel)
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = colors.surfaceContainerLow,
@@ -852,7 +880,7 @@ private fun ThreadGalleryFilesTab(
                             .fillMaxWidth()
                             .clickable(
                                 role = Role.Button,
-                                onClickLabel = stringResource(R.string.inbox_gallery_open_file_action, item.displayName),
+                                onClickLabel = stringResource(R.string.inbox_gallery_open_file_action, resolvedDisplayName),
                                 onClick = { onFileClick(item) },
                             ).padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -866,15 +894,15 @@ private fun ThreadGalleryFilesTab(
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = item.displayName,
+                            text = resolvedDisplayName,
                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                             color = colors.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs)
+                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
                         val subtitle =
-                            if (dateText.isNotEmpty()) "${item.typeLabel} · $dateText" else item.typeLabel
+                            if (dateText.isNotEmpty()) "$resolvedTypeLabel · $dateText" else resolvedTypeLabel
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
@@ -914,6 +942,7 @@ private fun ThreadGalleryStarredTab(
     }
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
+    val locale = LocalLocale.current.platformLocale
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -963,14 +992,19 @@ private fun ThreadGalleryStarredTab(
                                 modifier = Modifier.size(16.dp),
                             )
                             Text(
-                                text = item.senderLabel,
+                                text =
+                                    if (item.isOutbound) {
+                                        stringResource(R.string.inbox_group_participants_you)
+                                    } else {
+                                        item.senderLabel
+                                    },
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = colors.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs)
+                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
                         if (dateText.isNotEmpty()) {
                             Text(
                                 text = dateText,
