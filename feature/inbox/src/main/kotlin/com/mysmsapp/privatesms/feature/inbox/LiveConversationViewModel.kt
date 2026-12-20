@@ -2328,7 +2328,11 @@ class LiveConversationViewModel(
                 it.copy(
                     showScheduleSheet = false,
                     scheduleValidationError = null,
-                    mmsStatusMessage = GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE,
+                    mmsStatusMessage =
+                        resolveText(
+                            R.string.inbox_schedule_group_mms_unsupported,
+                            GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE,
+                        ),
                 )
             }
             return
@@ -2941,7 +2945,11 @@ class LiveConversationViewModel(
         if (attachments.isEmpty()) {
             if (draft.isBlank()) {
                 reportMmsAttachmentLoadError(
-                    message = "Add a message or attachment before sending.",
+                    message =
+                        resolveText(
+                            R.string.inbox_mms_empty_payload_error,
+                            "Add a message or attachment before sending.",
+                        ),
                     canRetry = false,
                 )
                 return null
@@ -4017,7 +4025,8 @@ class LiveConversationViewModel(
             current.copy(
                 isMarkedNotSpam = true,
                 isSpamThread = false,
-                actionFeedbackMessage = "Marked as not spam",
+                actionFeedbackMessage =
+                    resolveText(R.string.inbox_feedback_marked_not_spam, "Marked as not spam"),
             )
         }
         val dao = blockRuleDao ?: return
@@ -4531,7 +4540,21 @@ class LiveConversationViewModel(
                 ?.trim()
                 ?.take(80)
                 .orEmpty()
-        val title = if (snippet.isNotEmpty()) "Follow up with $sender: $snippet" else "Follow up with $sender"
+        val title =
+            if (snippet.isNotEmpty()) {
+                resolveText(
+                    R.string.inbox_reminder_follow_up_with_snippet_format,
+                    "Follow up with $sender: $snippet",
+                    sender,
+                    snippet,
+                )
+            } else {
+                resolveText(
+                    R.string.inbox_reminder_follow_up_format,
+                    "Follow up with $sender",
+                    sender,
+                )
+            }
         _uiState.update {
             it.copy(
                 actionFeedbackMessage =

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -50,13 +52,24 @@ internal data class DetectedLinkSpan(
 )
 
 internal enum class UrlRiskSignal(
-    val label: String,
+    @StringRes val labelResId: Int,
 ) {
-    INSECURE_HTTP("Not HTTPS (http://)"),
-    IP_HOST("IP address host"),
-    PUNYCODE_HOST("Internationalized domain (xn--)"),
-    URL_SHORTENER("Shortened URL"),
-    APK_DOWNLOAD("Android app download (.apk)"),
+    INSECURE_HTTP(R.string.inbox_url_risk_insecure_http),
+    IP_HOST(R.string.inbox_url_risk_ip_host),
+    PUNYCODE_HOST(R.string.inbox_url_risk_punycode_host),
+    HOMOGLYPH_HOST(R.string.inbox_url_risk_homoglyph_host),
+    USERINFO_SPOOF(R.string.inbox_url_risk_userinfo_spoof),
+    URL_SHORTENER(R.string.inbox_url_risk_shortener),
+    APK_DOWNLOAD(R.string.inbox_url_risk_apk_download),
+}
+
+internal enum class UrlContextReason(
+    @StringRes val labelResId: Int,
+) {
+    UNSAVED_SENDER(R.string.inbox_url_context_unsaved_sender),
+    OTP_MESSAGE(R.string.inbox_url_context_otp_message),
+    PHISHING_ALERT(R.string.inbox_url_context_phishing_alert),
+    MALFORMED_URL(R.string.inbox_url_context_malformed_url),
 }
 
 internal data class UrlSafetyAssessment(
@@ -64,7 +77,8 @@ internal data class UrlSafetyAssessment(
     val displayUrl: String,
     val riskSignals: List<UrlRiskSignal>,
     val requiresConfirmation: Boolean,
-    val contextReasons: List<String>,
+    val contextReasons: List<UrlContextReason>,
+    val destinationHost: String = "",
 )
 
 internal object ConversationLinkDetector {
@@ -224,6 +238,7 @@ internal object ConversationLinkDetector {
             riskSignals = signals,
             requiresConfirmation = contextReasons.isNotEmpty() || signals.isNotEmpty(),
             contextReasons = contextReasons,
+            destinationHost = parsedUrl.host,
         )
     }
 
@@ -240,11 +255,17 @@ internal object ConversationLinkDetector {
             if (scheme == "http" || lowerNormalized.startsWith("http://")) {
                 add(UrlRiskSignal.INSECURE_HTTP)
             }
+            if (parsedUrl.hasUserinfo) {
+                add(UrlRiskSignal.USERINFO_SPOOF)
+            }
             if (isIpAddressHost(host)) {
                 add(UrlRiskSignal.IP_HOST)
             }
             if (host.split('.').any { it.startsWith("xn--") }) {
                 add(UrlRiskSignal.PUNYCODE_HOST)
+            }
+            if (host.any { it.code > MAX_ASCII_CODE }) {
+                add(UrlRiskSignal.HOMOGLYPH_HOST)
             }
             if (ParsedUrlComponents.isShortenerHost(host, urlShortenerHosts)) {
                 add(UrlRiskSignal.URL_SHORTENER)
@@ -260,19 +281,19 @@ internal object ConversationLinkDetector {
         isOtpMessage: Boolean,
         hasPhishingBanner: Boolean,
         isStrictlyValidUrl: Boolean,
-    ): List<String> =
+    ): List<UrlContextReason> =
         buildList {
             if (!isSavedContact) {
-                add("Sender is not in your contacts")
+                add(UrlContextReason.UNSAVED_SENDER)
             }
             if (isOtpMessage) {
-                add("Link inside an OTP message")
+                add(UrlContextReason.OTP_MESSAGE)
             }
             if (hasPhishingBanner) {
-                add("Conversation has a phishing alert")
+                add(UrlContextReason.PHISHING_ALERT)
             }
             if (!isStrictlyValidUrl) {
-                add("URL contains unusual or malformed characters")
+                add(UrlContextReason.MALFORMED_URL)
             }
         }
 
@@ -293,22 +314,29 @@ internal object ConversationLinkDetector {
     }
 }
 
+private const val MAX_ASCII_CODE = 0x7F
+
 private data class ParsedUrlComponents(
     val scheme: String,
     val host: String,
     val path: String,
     val isStrictlyValid: Boolean,
+    val hasUserinfo: Boolean,
 ) {
     companion object {
         fun parse(normalized: String): ParsedUrlComponents {
             val strictUri = runCatching { URI(normalized) }.getOrNull()
             val strictHost = strictUri?.host
             if (strictUri != null && !strictHost.isNullOrBlank()) {
+                val hasUserinfo =
+                    !strictUri.rawUserInfo.isNullOrEmpty() ||
+                        strictUri.rawAuthority?.contains('@') == true
                 return ParsedUrlComponents(
                     scheme = strictUri.scheme?.lowercase(Locale.ROOT).orEmpty(),
                     host = strictHost.lowercase(Locale.ROOT),
                     path = strictUri.path?.lowercase(Locale.ROOT).orEmpty(),
                     isStrictlyValid = true,
+                    hasUserinfo = hasUserinfo,
                 )
             }
             return parseFallback(normalized)
@@ -355,6 +383,7 @@ private data class ParsedUrlComponents(
                 host = extractHostFromAuthority(rawAuthority),
                 path = path,
                 isStrictlyValid = false,
+                hasUserinfo = '@' in rawAuthority,
             )
         }
 
@@ -397,12 +426,14 @@ private fun overlapsAny(
     end: Int,
 ): Boolean = existing.any { span -> start < span.end && end > span.start }
 
+@Immutable
 internal data class MessageBodyHighlightColors(
     val linkColor: Color,
     val searchHighlightBackground: Color,
     val searchHighlightContent: Color,
 )
 
+@Immutable
 internal data class MessageLinkCallbacks(
     val onUrlClick: (String) -> Unit,
     val onPhoneClick: (String) -> Unit,
@@ -521,6 +552,40 @@ internal fun UrlSafetyConfirmationDialog(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
+            if (assessment.destinationHost.isNotBlank()) {
+                val isSpoofedHost =
+                    UrlRiskSignal.USERINFO_SPOOF in assessment.riskSignals ||
+                        UrlRiskSignal.HOMOGLYPH_HOST in assessment.riskSignals ||
+                        UrlRiskSignal.PUNYCODE_HOST in assessment.riskSignals
+                Surface(
+                    color = if (isSpoofedHost) colors.errorContainer else colors.secondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("conversation_url_safety_destination_host"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.inbox_url_safety_destination_host_label),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSpoofedHost) colors.onErrorContainer else colors.onSecondaryContainer,
+                        )
+                        Text(
+                            text = assessment.destinationHost,
+                            style =
+                                MaterialTheme.typography.titleSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                ),
+                            color = if (isSpoofedHost) colors.onErrorContainer else colors.onSecondaryContainer,
+                        )
+                    }
+                }
+            }
             Surface(
                 color = colors.surfaceContainerHigh,
                 shape = MaterialTheme.shapes.small,
@@ -536,19 +601,20 @@ internal fun UrlSafetyConfirmationDialog(
                             .testTag("conversation_url_safety_full_url"),
                 )
             }
-            val allWarnings = assessment.riskSignals.map { it.label } + assessment.contextReasons
-            if (allWarnings.isNotEmpty()) {
+            val warningResIds =
+                assessment.riskSignals.map { it.labelResId } + assessment.contextReasons.map { it.labelResId }
+            if (warningResIds.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    for (warning in allWarnings) {
+                    for (warningResId in warningResIds) {
                         Surface(
                             color = colors.errorContainer,
                             shape = MaterialTheme.shapes.small,
                         ) {
                             Text(
-                                text = warning,
+                                text = stringResource(warningResId),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colors.onErrorContainer,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -569,7 +635,11 @@ internal fun launchDialerIntent(
         Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", phoneNumber.trim(), null)).apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-    return startExternalIntentSafely(context, intent, "No dialer app available on this device.")
+    return startExternalIntentSafely(
+        context,
+        intent,
+        context.getString(R.string.inbox_intent_error_no_dialer),
+    )
 }
 
 internal fun launchOpenUrlIntent(
@@ -587,7 +657,11 @@ internal fun launchOpenUrlIntent(
         Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-    return startExternalIntentSafely(context, intent, "No browser app available to open this link.")
+    return startExternalIntentSafely(
+        context,
+        intent,
+        context.getString(R.string.inbox_intent_error_no_browser),
+    )
 }
 
 internal fun launchSendEmailIntent(
@@ -598,7 +672,11 @@ internal fun launchSendEmailIntent(
         Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", emailAddress.trim(), null)).apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-    return startExternalIntentSafely(context, intent, "No email app available on this device.")
+    return startExternalIntentSafely(
+        context,
+        intent,
+        context.getString(R.string.inbox_intent_error_no_email),
+    )
 }
 
 internal fun launchOpenOrAddContactIntent(
@@ -620,7 +698,11 @@ internal fun launchOpenOrAddContactIntent(
         }.apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-    return startExternalIntentSafely(context, intent, "No Contacts app available on this device.")
+    return startExternalIntentSafely(
+        context,
+        intent,
+        context.getString(R.string.inbox_intent_error_no_contacts),
+    )
 }
 
 private fun startExternalIntentSafely(
