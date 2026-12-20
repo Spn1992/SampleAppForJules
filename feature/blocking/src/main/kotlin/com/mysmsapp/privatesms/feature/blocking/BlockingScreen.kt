@@ -55,8 +55,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -769,7 +770,12 @@ private fun QuarantinedMessageReviewModal(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val maxDialogHeight = (LocalConfiguration.current.screenHeightDp - 112).coerceAtLeast(160).dp
+    val windowHeight =
+        with(LocalDensity.current) {
+            LocalWindowInfo.current.containerSize.height
+                .toDp()
+        }
+    val maxDialogHeight = (windowHeight - 112.dp).coerceAtLeast(160.dp)
     val locale = LocalLocale.current.platformLocale
     val formattedTime =
         remember(item.timestampEpochMillis, locale) {

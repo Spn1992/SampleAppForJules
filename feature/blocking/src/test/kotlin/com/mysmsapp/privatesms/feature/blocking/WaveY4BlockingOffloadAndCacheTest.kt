@@ -6,6 +6,8 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import io.mockk.spyk
@@ -29,6 +31,7 @@ import java.lang.reflect.Proxy
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 
+@Suppress("TooManyFunctions")
 class WaveY4BlockingOffloadAndCacheTest {
     private class InMemoryBlockRuleDao(
         initialRules: List<BlockRuleEntity> = emptyList(),
@@ -84,6 +87,8 @@ class WaveY4BlockingOffloadAndCacheTest {
                         }
                     }
                 }
+                "getSmsById" -> null
+                "upsertSmsMessages" -> Unit
                 else -> throw UnsupportedOperationException("Unexpected PassbookDao call: ${method.name}")
             }
         } as PassbookDao
@@ -299,5 +304,182 @@ class WaveY4BlockingOffloadAndCacheTest {
 
             assertEquals(2, emissions.size)
             assertEquals(listOf("sms-1"), emissions[1].map { it.smsId })
+        }
+
+    private class TrackingOverrideDaoState(
+        initialOverrides: List<SingleMessageOverrideEntity>,
+    ) {
+        val overridesById = initialOverrides.associateBy { it.messageId }.toMutableMap()
+        var getAllOverridesCalls = 0
+        val queriedIdBatches = mutableListOf<List<String>>()
+        var returnedRowCount = 0
+
+        fun createProxy(): SingleMessageOverrideDao =
+            Proxy.newProxyInstance(
+                SingleMessageOverrideDao::class.java.classLoader,
+                arrayOf(SingleMessageOverrideDao::class.java),
+            ) { _, method, args ->
+                when (method.name) {
+                    "getAllOverrides" -> {
+                        getAllOverridesCalls += 1
+                        overridesById.values.toList()
+                    }
+
+                    "getByMessageIds", "getByMessageIdsChunked" -> {
+                        val ids = (args?.firstOrNull() as? List<*>)?.filterIsInstance<String>().orEmpty()
+                        queriedIdBatches += ids
+                        val matched = ids.distinct().mapNotNull { overridesById[it] }
+                        returnedRowCount += matched.size
+                        matched
+                    }
+
+                    "upsertOverride" -> {
+                        val entity = args?.firstOrNull() as SingleMessageOverrideEntity
+                        overridesById[entity.messageId] = entity
+                        Unit
+                    }
+
+                    else -> throw UnsupportedOperationException("Unexpected SingleMessageOverrideDao call: ${method.name}")
+                }
+            } as SingleMessageOverrideDao
+    }
+
+    @Test
+    fun observeQuarantinedMessages_shortCircuitsOverrideLookupWhenNoCandidatesMatch() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val ruleDao =
+                InMemoryBlockRuleDao(
+                    listOf(sampleRule("r1", BlockRuleType.SENDER, "+919999000111")),
+                )
+            val unrelatedOverrides =
+                (1..2_000).map { index ->
+                    SingleMessageOverrideEntity(
+                        messageId = "unrelated-$index",
+                        targetCategory = SmsCategory.PERSONAL.name,
+                        customFolderName = null,
+                        updatedAtEpochMs = 1_740_000_000_000L,
+                    )
+                }
+            val overrideTracker = TrackingOverrideDaoState(unrelatedOverrides)
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = ruleDao,
+                    passbookDao = fakePassbookDao(MutableStateFlow(listOf(sampleMessage("sms-ok", "+918888777766")))),
+                    singleMessageOverrideDao = overrideTracker.createProxy(),
+                    blockRuleMatcher = BlockRuleMatcher(ruleDao),
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = dispatcher),
+                )
+
+            val items = repository.observeQuarantinedMessages().first()
+
+            assertTrue(items.isEmpty())
+            assertEquals(0, overrideTracker.getAllOverridesCalls)
+            assertTrue(overrideTracker.queriedIdBatches.isEmpty())
+            assertEquals(0, overrideTracker.returnedRowCount)
+        }
+
+    @Test
+    fun observeQuarantinedMessages_queriesOnlyMatchedIdsAndFiltersNonSpamCaseInsensitively() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val ruleDao =
+                InMemoryBlockRuleDao(
+                    listOf(sampleRule("r-kw", BlockRuleType.KEYWORD, "promo")),
+                )
+            val unrelatedOverrides =
+                (1..2_000).map { index ->
+                    SingleMessageOverrideEntity(
+                        messageId = "historical-$index",
+                        targetCategory = SmsCategory.PERSONAL.name,
+                        customFolderName = null,
+                        updatedAtEpochMs = 1_740_000_000_000L,
+                    )
+                }
+            val overrideTracker =
+                TrackingOverrideDaoState(
+                    unrelatedOverrides +
+                        listOf(
+                            SingleMessageOverrideEntity(
+                                messageId = "sms-restored",
+                                targetCategory = SmsCategory.PERSONAL.name,
+                                customFolderName = null,
+                                updatedAtEpochMs = 1_740_000_000_000L,
+                            ),
+                            SingleMessageOverrideEntity(
+                                messageId = "sms-spam-override",
+                                targetCategory = "spam",
+                                customFolderName = null,
+                                updatedAtEpochMs = 1_740_000_000_000L,
+                            ),
+                        ),
+                )
+            val messages =
+                listOf(
+                    sampleMessage("sms-restored", "+919000000001", body = "promo offer 1", timestamp = 4_000L),
+                    sampleMessage("sms-spam-override", "+919000000002", body = "promo offer 2", timestamp = 3_000L),
+                    sampleMessage("sms-matched-no-override", "+919000000003", body = "promo offer 3", timestamp = 2_000L),
+                    sampleMessage("sms-unmatched", "+919000000004", body = "hello friend", timestamp = 1_000L),
+                )
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = ruleDao,
+                    passbookDao = fakePassbookDao(MutableStateFlow(messages)),
+                    singleMessageOverrideDao = overrideTracker.createProxy(),
+                    blockRuleMatcher = BlockRuleMatcher(ruleDao),
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = dispatcher),
+                )
+
+            val items = repository.observeQuarantinedMessages().first()
+
+            assertEquals(listOf("sms-spam-override", "sms-matched-no-override"), items.map { it.smsId })
+            assertEquals(0, overrideTracker.getAllOverridesCalls)
+            assertEquals(
+                listOf(listOf("sms-restored", "sms-spam-override", "sms-matched-no-override")),
+                overrideTracker.queriedIdBatches,
+            )
+            assertEquals(2, overrideTracker.returnedRowCount)
+        }
+
+    @Test
+    fun restoreQuarantinedMessage_reemitsAndExcludesRestoredMessageViaMatchedIdLookup() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val ruleDao =
+                InMemoryBlockRuleDao(
+                    listOf(sampleRule("r-kw", BlockRuleType.KEYWORD, "urgent")),
+                )
+            val overrideTracker = TrackingOverrideDaoState(emptyList())
+            val messages =
+                listOf(
+                    sampleMessage("sms-1", "+919000000001", body = "urgent notice 1", timestamp = 2_000L),
+                    sampleMessage("sms-2", "+919000000002", body = "urgent notice 2", timestamp = 1_000L),
+                )
+            val repository =
+                BlockingRepository(
+                    blockRuleDao = ruleDao,
+                    passbookDao = fakePassbookDao(MutableStateFlow(messages)),
+                    singleMessageOverrideDao = overrideTracker.createProxy(),
+                    blockRuleMatcher = BlockRuleMatcher(ruleDao),
+                    scanConfig = QuarantinedScanConfig(computeDispatcher = dispatcher),
+                )
+
+            val emissions = mutableListOf<List<QuarantinedMessageItem>>()
+            val job =
+                launch(dispatcher) {
+                    repository.observeQuarantinedMessages().take(2).toList(emissions)
+                }
+            testScheduler.advanceUntilIdle()
+            assertEquals(1, emissions.size)
+            assertEquals(listOf("sms-1", "sms-2"), emissions[0].map { it.smsId })
+
+            repository.restoreQuarantinedMessage(emissions[0].first())
+            testScheduler.advanceUntilIdle()
+            job.join()
+
+            assertEquals(2, emissions.size)
+            assertEquals(listOf("sms-2"), emissions[1].map { it.smsId })
+            assertEquals(0, overrideTracker.getAllOverridesCalls)
+            assertEquals(2, overrideTracker.queriedIdBatches.size)
         }
 }
