@@ -51,6 +51,10 @@ sealed interface BlockingContentState {
 
     data object Empty : BlockingContentState
 
+    data class FilteredEmpty(
+        val activeFilter: BlockingRuleKind,
+    ) : BlockingContentState
+
     data class Populated(
         val rules: List<BlockRuleItem>,
     ) : BlockingContentState
@@ -113,6 +117,9 @@ sealed interface BlockingOverlayState {
         val errorMessage: String? = null,
         val isSubmitting: Boolean = false,
         val errorMessageRes: BlockingTextResource? = null,
+        val senderTouched: Boolean = false,
+        val excerptTouched: Boolean = false,
+        val submitAttempted: Boolean = false,
     ) : BlockingOverlayState
 
     data class ReviewingQuarantined(
@@ -1190,6 +1197,7 @@ class BlockingViewModel(
                         draft = report.draft.copy(senderAddress = senderAddress),
                         errorMessage = null,
                         errorMessageRes = null,
+                        senderTouched = true,
                     ),
             )
         }
@@ -1204,6 +1212,7 @@ class BlockingViewModel(
                         draft = report.draft.copy(messageExcerpt = excerpt),
                         errorMessage = null,
                         errorMessageRes = null,
+                        excerptTouched = true,
                     ),
             )
         }
@@ -1225,6 +1234,7 @@ class BlockingViewModel(
         if (!draft.isValid) {
             updateReport1909Overlay { active ->
                 active.copy(
+                    submitAttempted = true,
                     errorMessage =
                         "Enter both the spam sender and a brief complaint description before sending to 1909.",
                     errorMessageRes =
@@ -1235,7 +1245,12 @@ class BlockingViewModel(
         }
         val payload = draft.buildComplaintPayload()
         updateReport1909Overlay { active ->
-            active.copy(isSubmitting = true, errorMessage = null, errorMessageRes = null)
+            active.copy(
+                submitAttempted = true,
+                isSubmitting = true,
+                errorMessage = null,
+                errorMessageRes = null,
+            )
         }
         viewModelScope.launch {
             val result =
@@ -1294,10 +1309,11 @@ class BlockingViewModel(
                 allRules.filter { it.kind == filter }
             }
         val nextContent =
-            if (filtered.isEmpty()) {
-                BlockingContentState.Empty
-            } else {
-                BlockingContentState.Populated(filtered)
+            when {
+                allRules.isEmpty() -> BlockingContentState.Empty
+                filtered.isEmpty() && filter != null -> BlockingContentState.FilteredEmpty(activeFilter = filter)
+                filtered.isEmpty() -> BlockingContentState.Empty
+                else -> BlockingContentState.Populated(filtered)
             }
         val nextStats = computeSpamProtectionStats(allRules, allQuarantinedMessages)
         _uiState.update { current ->

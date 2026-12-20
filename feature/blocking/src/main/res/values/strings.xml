@@ -31,6 +31,9 @@
     <string name="blocking_loading_rules">Loading block rules…</string>
     <string name="blocking_empty_rules_title">No block rules yet</string>
     <string name="blocking_empty_rules_body">Add a sender number, TRAI header, prefix, or spam keyword to silence unwanted alerts.</string>
+    <string name="blocking_filtered_empty_rules_title">No %1$s rules</string>
+    <string name="blocking_filtered_empty_rules_body">None of your saved block rules match the %1$s filter. Clear the filter to view all saved rules or add a new one.</string>
+    <string name="blocking_clear_filter_cta">Clear filter</string>
     <string name="blocking_add_rule_cta">Add block rule</string>
     <string name="blocking_remove_rule_cd_format">Remove block rule for %1$s</string>
     <string name="blocking_add_rule_title">Add block rule</string>

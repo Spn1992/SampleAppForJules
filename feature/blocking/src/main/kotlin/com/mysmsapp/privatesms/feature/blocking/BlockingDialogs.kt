@@ -119,6 +119,29 @@ internal fun formatQuarantineTimestamp(
         .atZone(zoneId)
         .format(quarantineTimestampFormatter(locale))
 
+internal data class Report1909ValidationUiState(
+    val showSenderError: Boolean,
+    val showExcerptError: Boolean,
+    val showValidationHint: Boolean,
+    val canAttemptSubmit: Boolean,
+)
+
+internal fun Report1909Draft.resolveValidationUiState(
+    isSubmitting: Boolean,
+    hasErrorMessage: Boolean,
+    senderTouched: Boolean,
+    excerptTouched: Boolean,
+    submitAttempted: Boolean,
+): Report1909ValidationUiState {
+    val anyInteraction = senderTouched || excerptTouched || submitAttempted
+    return Report1909ValidationUiState(
+        showSenderError = (senderTouched || submitAttempted) && senderAddress.isBlank(),
+        showExcerptError = (excerptTouched || submitAttempted) && messageExcerpt.isBlank(),
+        showValidationHint = anyInteraction && !isValid && !hasErrorMessage,
+        canAttemptSubmit = !isSubmitting && (isValid || (!submitAttempted && !hasErrorMessage)),
+    )
+}
+
 @Composable
 internal fun ConfirmDeleteRuleDialog(
     rule: BlockRuleItem,

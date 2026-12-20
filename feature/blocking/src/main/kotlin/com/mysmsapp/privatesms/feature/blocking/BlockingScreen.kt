@@ -52,7 +52,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -470,6 +472,9 @@ private fun BlockingOverlays(
                 draft = activeOverlay.draft,
                 isSubmitting = activeOverlay.isSubmitting,
                 errorMessage = activeOverlay.errorMessageRes?.resolve() ?: activeOverlay.errorMessage,
+                senderTouched = activeOverlay.senderTouched,
+                excerptTouched = activeOverlay.excerptTouched,
+                submitAttempted = activeOverlay.submitAttempted,
                 onSenderChanged = onUpdateReport1909Sender,
                 onExcerptChanged = onUpdateReport1909Excerpt,
                 onConfirmSend = onConfirmSendReport1909,
@@ -1019,6 +1024,21 @@ private fun BlockRulesTabContent(
             }
         }
 
+        is BlockingContentState.FilteredEmpty -> {
+            BlockRulesFilteredEmptyContent(
+                state = state,
+                activeFilter = content.activeFilter,
+                resolvedTrustedSenderError = resolvedTrustedSenderError,
+                onSelectRuleKindFilter = onSelectRuleKindFilter,
+                onOpenAddRule = onOpenAddRule,
+                onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
+                onRequestContactsPermission = onRequestContactsPermission,
+                onTrustedSenderInputChanged = onTrustedSenderInputChanged,
+                onAddTrustedSender = onAddTrustedSender,
+                onRemoveTrustedSender = onRemoveTrustedSender,
+            )
+        }
+
         is BlockingContentState.Populated -> {
             LazyColumn(
                 modifier =
@@ -1304,12 +1324,27 @@ private fun Report1909ConfirmationOverlay(
     draft: Report1909Draft,
     isSubmitting: Boolean,
     errorMessage: String?,
+    senderTouched: Boolean,
+    excerptTouched: Boolean,
+    submitAttempted: Boolean,
     onSenderChanged: (String) -> Unit,
     onExcerptChanged: (String) -> Unit,
     onConfirmSend: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    var localSenderTouched by remember { mutableStateOf(false) }
+    var localExcerptTouched by remember { mutableStateOf(false) }
+    var localSubmitAttempted by remember { mutableStateOf(false) }
+    val validation =
+        draft.resolveValidationUiState(
+            isSubmitting = isSubmitting,
+            hasErrorMessage = errorMessage != null,
+            senderTouched = senderTouched || localSenderTouched,
+            excerptTouched = excerptTouched || localExcerptTouched,
+            submitAttempted = submitAttempted || localSubmitAttempted,
+        )
+
     MySmsModalBottomSheet(
         onDismissRequest = {
             if (!isSubmitting) {
@@ -1352,14 +1387,15 @@ private fun Report1909ConfirmationOverlay(
                             .testTag("report_1909_error_banner"),
                 )
             }
-            val senderMissing = draft.senderAddress.isBlank()
-            val excerptMissing = draft.messageExcerpt.isBlank()
             PrivateSmsLabeledTextField(
                 value = draft.senderAddress,
-                onValueChange = onSenderChanged,
+                onValueChange = { value ->
+                    localSenderTouched = true
+                    onSenderChanged(value)
+                },
                 label = stringResource(R.string.blocking_report_1909_sender_label),
                 errorMessage =
-                    if (senderMissing) {
+                    if (validation.showSenderError) {
                         stringResource(R.string.blocking_report_1909_sender_required)
                     } else {
                         null
@@ -1373,10 +1409,13 @@ private fun Report1909ConfirmationOverlay(
             )
             PrivateSmsLabeledTextField(
                 value = draft.messageExcerpt,
-                onValueChange = onExcerptChanged,
+                onValueChange = { value ->
+                    localExcerptTouched = true
+                    onExcerptChanged(value)
+                },
                 label = stringResource(R.string.blocking_report_1909_excerpt_label),
                 errorMessage =
-                    if (excerptMissing) {
+                    if (validation.showExcerptError) {
                         stringResource(R.string.blocking_report_1909_excerpt_required)
                     } else {
                         null
@@ -1388,7 +1427,7 @@ private fun Report1909ConfirmationOverlay(
                         .fillMaxWidth()
                         .testTag("report_1909_excerpt_input"),
             )
-            if (!draft.isValid && errorMessage == null) {
+            if (validation.showValidationHint) {
                 Text(
                     text = stringResource(R.string.blocking_report_1909_validation_hint),
                     style = MaterialTheme.typography.bodySmall,
@@ -1415,8 +1454,11 @@ private fun Report1909ConfirmationOverlay(
                     Text(stringResource(R.string.blocking_cancel))
                 }
                 Button(
-                    onClick = onConfirmSend,
-                    enabled = !isSubmitting && draft.isValid,
+                    onClick = {
+                        localSubmitAttempted = true
+                        onConfirmSend()
+                    },
+                    enabled = validation.canAttemptSubmit,
                     shape = CircleShape,
                     colors =
                         ButtonDefaults.buttonColors(
