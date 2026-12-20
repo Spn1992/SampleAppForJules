@@ -344,24 +344,6 @@ class VaultTrashStateMachine(
         }.distinctUntilChanged().flowOnIoIfConfigured()
 
     /**
-     * Builds [VaultTrashInventory] directly from already-observed `VAULT_OWNED` and `TRASH_OWNED`
-     * streams off the main thread when [ioDispatcher] is configured, avoiding a duplicate third
-     * hidden-row query.
-     */
-    fun observeInventoryFromStreams(
-        vaultMessagesFlow: Flow<List<MessageMetaEntity>>,
-        trashMessagesFlow: Flow<List<MessageMetaEntity>>,
-        biometricLockedFlow: Flow<Boolean>,
-    ): Flow<VaultTrashInventory> =
-        combine(
-            vaultMessagesFlow,
-            trashMessagesFlow,
-            biometricLockedFlow,
-        ) { vaultMessages, trashMessages, isBiometricLocked ->
-            buildInventoryFromSplitEntities(vaultMessages, trashMessages, isBiometricLocked)
-        }.distinctUntilChanged().flowOnIoIfConfigured()
-
-    /**
      * Lightweight SQL aggregate flow emitting only hidden message counts off the main thread
      * when [ioDispatcher] is configured.
      */
@@ -376,12 +358,6 @@ class VaultTrashStateMachine(
         dao.observeVaultTrashInventoryMetrics().distinctUntilChanged().flowOnIoIfConfigured()
 
     private fun <T> Flow<T>.flowOnIoIfConfigured(): Flow<T> = ioDispatcher?.let { dispatcher -> flowOn(dispatcher) } ?: this
-
-    suspend fun getCurrentInventory(isBiometricLocked: Boolean = true): VaultTrashInventory {
-        val vaultMessages = dao.getMessagesByState(MessageStorageState.VAULT_OWNED)
-        val trashMessages = dao.getMessagesByState(MessageStorageState.TRASH_OWNED)
-        return buildInventoryFromSplitEntities(vaultMessages, trashMessages, isBiometricLocked)
-    }
 
     private suspend fun countHiddenMessagesBounded(): Int = dao.getHiddenMessageSummaryCounts().totalHiddenCount
 

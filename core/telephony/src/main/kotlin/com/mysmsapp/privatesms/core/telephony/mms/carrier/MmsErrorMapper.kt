@@ -49,9 +49,7 @@ data class MmsUiErrorState(
     val recommendedAction: MmsRecoveryAction,
     val platformErrorCode: Int? = null,
     val httpStatusCode: Int? = null,
-) {
-    fun resolveLocalized(context: Context): MmsUiErrorState = MmsErrorMapper.localize(context, this)
-}
+)
 
 /**
  * Translates Android [SmsManager] `MMS_ERROR_*` codes, MMSC `WAP-209` status octets,

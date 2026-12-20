@@ -14,6 +14,8 @@ import com.mysmsapp.privatesms.core.model.VaultTrashTransition
 import com.mysmsapp.privatesms.core.security.AttachmentDiskFlushHook
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -502,7 +504,7 @@ class VaultTrashStateMachineIntegrationTest {
             stateMachine.moveToTrash(listOf(vaultMetaId))
 
             // When only Vault-originated trash exists and Vault is locked, lead title must be null
-            val lockedOnlyVaultInventory = stateMachine.getCurrentInventory(isBiometricLocked = true)
+            val lockedOnlyVaultInventory = stateMachine.observeInventory(flowOf(true)).first()
             assertEquals(1, lockedOnlyVaultInventory.recycleBinMessageCount)
             assertNull(
                 "recycleBinLeadItemTitle must not leak Vault sender when locked",
@@ -513,7 +515,7 @@ class VaultTrashStateMachineIntegrationTest {
             // Trash the Inbox message earlier so Vault trash is more recent, then verify locked lead title skips Vault trash
             currentClockMillis -= 500L
             stateMachine.moveToTrash(listOf(inboxMetaId))
-            val lockedMixedInventory = stateMachine.getCurrentInventory(isBiometricLocked = true)
+            val lockedMixedInventory = stateMachine.observeInventory(flowOf(true)).first()
             assertEquals("+919800002222", lockedMixedInventory.recycleBinLeadItemTitle)
             val vaultTrashSummary = lockedMixedInventory.hiddenThreads.first { it.messageIds.contains(vaultMetaId) }
             val inboxTrashSummary = lockedMixedInventory.hiddenThreads.first { it.messageIds.contains(inboxMetaId) }

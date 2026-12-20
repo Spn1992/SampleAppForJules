@@ -419,7 +419,7 @@ class WaveAr3TelephonyArchitectureTest {
                         expirySeconds = 3600L,
                     ),
                 )
-            mmsHandler.persistAndDownloadInboundMms(wapPushPduBytes = mmsPdu, subId = 1)
+            mmsHandler.persistAndDownloadInboundMmsSuspend(wapPushPduBytes = mmsPdu, subId = 1)
 
             // Notifications must be muted for both quarantined messages
             assertEquals(0, dispatcher.calls.size)
@@ -624,11 +624,13 @@ class WaveAr3TelephonyArchitectureTest {
     ) {
         val message = build3gppSmsMessage(sender, body)
         assertNotNull(message)
-        handler.persistInboundSms(
-            messages = arrayOf(message),
-            subId = 1,
-            receivedAtEpochMs = timestampMillis,
-        )
+        kotlinx.coroutines.runBlocking {
+            handler.persistInboundSmsSuspend(
+                messages = arrayOf(message),
+                subId = 1,
+                receivedAtEpochMs = timestampMillis,
+            )
+        }
     }
 
     private fun build3gppSmsMessage(

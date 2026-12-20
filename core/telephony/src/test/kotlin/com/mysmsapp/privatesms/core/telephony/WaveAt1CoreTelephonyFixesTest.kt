@@ -170,7 +170,7 @@ class WaveAt1CoreTelephonyFixesTest {
             val transferHooks = buildMmsTransferHooks(dispatcher, privacyFilter)
 
             persistSingleSms(smsHandler, "VM-SBIALT-P", phishingText, 1_750_000_001_000L)
-            mmsHandler.persistAndDownloadInboundMms(
+            mmsHandler.persistAndDownloadInboundMmsSuspend(
                 wapPushPduBytes = buildMmsNotifPdu(from = "VM-SBIALT-P", subject = phishingText),
                 subId = 1,
             )
@@ -206,7 +206,7 @@ class WaveAt1CoreTelephonyFixesTest {
             val transferHooks = buildMmsTransferHooks(dispatcher, privacyFilter)
 
             persistSingleSms(smsHandler, sender, "Hello from overridden sender", 1_750_000_010_000L)
-            mmsHandler.persistAndDownloadInboundMms(
+            mmsHandler.persistAndDownloadInboundMmsSuspend(
                 wapPushPduBytes = buildMmsNotifPdu(from = "+919800008888", subject = "Exclusive FLASHDEAL today"),
                 subId = 1,
             )
@@ -254,7 +254,7 @@ class WaveAt1CoreTelephonyFixesTest {
             val transferHooks = buildMmsTransferHooks(dispatcher, privacyFilter)
 
             persistSingleSms(smsHandler, mutedSender, "Are you free?", 1_750_000_020_000L)
-            mmsHandler.persistAndDownloadInboundMms(
+            mmsHandler.persistAndDownloadInboundMmsSuspend(
                 wapPushPduBytes = buildMmsNotifPdu(from = mutedSender, subject = "Photo"),
                 subId = 1,
             )
@@ -463,14 +463,14 @@ private suspend fun seedPromoRules(
     )
 }
 
-private fun persistSingleSms(
+private suspend fun persistSingleSms(
     handler: InboundSmsPersistenceHandler,
     sender: String,
     body: String,
     timestampMs: Long,
 ) {
     val sms = createSyntheticSmsMessage(sender, body)
-    assertNotNull(handler.persistInboundSms(arrayOf(sms), subId = 1, receivedAtEpochMs = timestampMs))
+    assertNotNull(handler.persistInboundSmsSuspend(arrayOf(sms), subId = 1, receivedAtEpochMs = timestampMs))
 }
 
 private fun buildMmsNotifPdu(

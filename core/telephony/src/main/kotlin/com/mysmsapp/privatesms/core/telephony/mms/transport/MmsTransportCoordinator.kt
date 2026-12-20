@@ -651,6 +651,7 @@ class DefaultMmsTransportCoordinator(
                         resultCode = resultCode,
                         responseData = responseData,
                         httpStatusCode = httpStatusCode,
+                        onHook = onHook,
                     )
                 MmsTransferKind.INBOUND_DOWNLOAD ->
                     handleDownloadCompletion(
@@ -749,17 +750,18 @@ class DefaultMmsTransportCoordinator(
         resultCode: Int,
         responseData: ByteArray?,
         httpStatusCode: Int,
+        onHook: (PendingHookAction) -> Unit,
     ) {
         if (resultCode != Activity.RESULT_OK) {
             persistenceAdapter.markOutboundFailed(transfer.mmsId)
             val error = MmsErrorMapper.mapSmsManagerError(resultCode, httpStatusCode)
             recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-            MmsTransferHookDispatcher.dispatchOutboundFailed(
-                persistenceAdapter,
-                lifecycleHooks,
-                transfer.mmsId,
-                transfer.subscriptionId,
-                error,
+            onHook(
+                PendingHookAction.OutboundFailed(
+                    mmsId = transfer.mmsId,
+                    subscriptionId = transfer.subscriptionId,
+                    error = error,
+                ),
             )
             logger.warn(
                 LOG_TAG,
@@ -782,12 +784,12 @@ class DefaultMmsTransportCoordinator(
             persistenceAdapter.markOutboundFailed(transfer.mmsId, sendConf.responseStatus)
             val error = MmsErrorMapper.mapSendConfFailure(sendConf.responseStatus)
             recordFailureState(transfer.transferId, transfer.mmsId, transfer.subscriptionId, error)
-            MmsTransferHookDispatcher.dispatchOutboundFailed(
-                persistenceAdapter,
-                lifecycleHooks,
-                transfer.mmsId,
-                transfer.subscriptionId,
-                error,
+            onHook(
+                PendingHookAction.OutboundFailed(
+                    mmsId = transfer.mmsId,
+                    subscriptionId = transfer.subscriptionId,
+                    error = error,
+                ),
             )
             logger.warn(
                 LOG_TAG,
@@ -1183,6 +1185,38 @@ private sealed interface PendingHookAction {
                 subscriptionId,
                 error,
                 notificationRow,
+            )
+        }
+    }
+
+    data class OutboundFailed(
+        val mmsId: Long,
+        val subscriptionId: Int,
+        val error: MmsUiErrorState,
+    ) : PendingHookAction {
+        override fun dispatchSync(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchOutboundFailed(
+                persistenceAdapter,
+                lifecycleHooks,
+                mmsId,
+                subscriptionId,
+                error,
+            )
+        }
+
+        override suspend fun dispatchSuspend(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchOutboundFailedSuspend(
+                persistenceAdapter,
+                lifecycleHooks,
+                mmsId,
+                subscriptionId,
+                error,
             )
         }
     }

@@ -44,7 +44,7 @@ class MmsTimestampProviderRobolectricTest {
         assertNotNull(insertedUri)
         val mmsId = ContentUris.parseId(insertedUri!!)
 
-        val timestamps = MmsTimestampStore.readTimestamps(context.contentResolver, mmsId)
+        val timestamps = readTimestampsViaCursor(mmsId)
         assertNotNull(timestamps)
         assertEquals(EpochMillis(1_796_485_331_000L), timestamps!!.date)
         assertEquals(EpochMillis.ZERO, timestamps.dateSent)
@@ -63,7 +63,7 @@ class MmsTimestampProviderRobolectricTest {
             )
         val mmsId = ContentUris.parseId(insertedUri!!)
 
-        val timestamps = MmsTimestampStore.readTimestamps(context.contentResolver, mmsId)
+        val timestamps = readTimestampsViaCursor(mmsId)
         assertNotNull(timestamps)
         assertEquals(EpochMillis(oemMillis), timestamps!!.date)
         assertEquals(EpochMillis(10_000_000_000L), timestamps.dateSent)
@@ -91,10 +91,18 @@ class MmsTimestampProviderRobolectricTest {
         assertEquals(1_796_485_331L, rawStored!!.getAsLong(Telephony.Mms.DATE))
         assertEquals(1_796_485_329L, rawStored.getAsLong(Telephony.Mms.DATE_SENT))
 
-        // Reading back through MmsTimestampStore yields second-aligned EpochMillis
-        val roundTripped = MmsTimestampStore.readTimestamps(context.contentResolver, mmsId)
+        // Reading back through Cursor.readMmsTimestamps yields second-aligned EpochMillis
+        val roundTripped = readTimestampsViaCursor(mmsId)
         assertEquals(EpochMillis(1_796_485_331_000L), roundTripped!!.date)
         assertEquals(EpochMillis(1_796_485_329_000L), roundTripped.dateSent)
+    }
+
+    private fun readTimestampsViaCursor(mmsId: Long): NormalizedMessageTimestamps? {
+        val uri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId)
+        val projection = arrayOf(Telephony.Mms.DATE, Telephony.Mms.DATE_SENT)
+        return context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.readMmsTimestamps() else null
+        }
     }
 
     @Test

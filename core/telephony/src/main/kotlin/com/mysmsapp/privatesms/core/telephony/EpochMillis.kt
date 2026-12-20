@@ -34,8 +34,6 @@ value class EpochMillis(
      */
     fun toMmsProviderSeconds(): Long = value / MILLIS_PER_SECOND
 
-    fun plusMillis(deltaMillis: Long): EpochMillis = EpochMillis(value + deltaMillis)
-
     fun minusMillis(deltaMillis: Long): EpochMillis = EpochMillis(value - deltaMillis)
 
     override fun compareTo(other: EpochMillis): Int = value.compareTo(other.value)

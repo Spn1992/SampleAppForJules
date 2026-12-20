@@ -52,8 +52,8 @@ class ActiveSimSlotResolutionTest {
                 ),
             )
 
-        assertEquals(1, SubscriptionIdExtractor.resolveActiveSimSlotNumber(12, activeSims))
-        assertEquals(2, SubscriptionIdExtractor.resolveActiveSimSlotNumber(7, activeSims))
+        assertEquals(1, SubscriptionIdExtractor.resolveActiveSimSlot(12, activeSims)?.slotNumber)
+        assertEquals(2, SubscriptionIdExtractor.resolveActiveSimSlot(7, activeSims)?.slotNumber)
         assertEquals("SIM 1", SubscriptionIdExtractor.resolveActiveSimBadgeLabel(12, activeSims))
         assertEquals("SIM 2", SubscriptionIdExtractor.resolveActiveSimBadgeLabel(7, activeSims))
         assertEquals(
@@ -80,7 +80,7 @@ class ActiveSimSlotResolutionTest {
 
         // Removed SIM (subId 7 no longer active) must return null rather than guessing SIM 1
         assertNull(SubscriptionIdExtractor.resolveActiveSimSlot(7, activeSims))
-        assertNull(SubscriptionIdExtractor.resolveActiveSimSlotNumber(7, activeSims))
+        assertNull(SubscriptionIdExtractor.resolveActiveSimSlot(7, activeSims)?.slotNumber)
         assertNull(SubscriptionIdExtractor.resolveActiveSimBadgeLabel(7, activeSims))
 
         // Invalid and negative subscription IDs must return null

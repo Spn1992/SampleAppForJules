@@ -17,22 +17,19 @@ import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
 import com.mysmsapp.privatesms.core.telephony.mms.codec.DeliveryIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsCharset
-import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsDeliveryStatus
-import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsEncodedText
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsMessageType
-import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsResponseStatus
 import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.SendReqPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.Wap209Headers
-import com.mysmsapp.privatesms.core.telephony.mms.codec.WspContentTypeCodec
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceHelper.putMmsSubjectIfPresent
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceHelper.putRetrieveConfCommonMetadata
 import com.mysmsapp.privatesms.core.telephony.putMmsDate
 import com.mysmsapp.privatesms.core.telephony.putMmsDateSent
 import com.mysmsapp.privatesms.core.telephony.readMmsTimestamps
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
-import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -232,7 +229,7 @@ class AndroidMmsProviderPersistenceAdapter
                     if (threadId > 0L) {
                         put(Telephony.Mms.THREAD_ID, threadId)
                     }
-                    putSubjectIfPresent(pdu.subject)
+                    putMmsSubjectIfPresent(pdu.subject)
                     putMmsDate(now)
                     putMmsDateSent(now)
                 }
@@ -243,13 +240,13 @@ class AndroidMmsProviderPersistenceAdapter
             val mmsId = ContentUris.parseId(mmsUri)
 
             val fromAddr = pdu.from ?: MmsAddress(INSERT_ADDRESS_TOKEN_SENTINEL)
-            insertAddressRow(mmsId, fromAddr, Wap209Headers.FROM)
-            pdu.to.forEach { insertAddressRow(mmsId, it, Wap209Headers.TO) }
-            pdu.cc.forEach { insertAddressRow(mmsId, it, Wap209Headers.CC) }
-            pdu.bcc.forEach { insertAddressRow(mmsId, it, Wap209Headers.BCC) }
+            MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, fromAddr, Wap209Headers.FROM)
+            pdu.to.forEach { MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, it, Wap209Headers.TO) }
+            pdu.cc.forEach { MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, it, Wap209Headers.CC) }
+            pdu.bcc.forEach { MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, it, Wap209Headers.BCC) }
 
             pdu.parts.forEachIndexed { index, part ->
-                insertPartRow(mmsId, index, part)
+                MmsProviderPersistenceHelper.insertPartRow(resolver, mmsId, index, part)
             }
             return mmsId
         }
@@ -357,7 +354,7 @@ class AndroidMmsProviderPersistenceAdapter
                     if (threadId > 0L) {
                         put(Telephony.Mms.THREAD_ID, threadId)
                     }
-                    putSubjectIfPresent(pdu.subject)
+                    putMmsSubjectIfPresent(pdu.subject)
                     putMmsDate(receivedAt)
                     putMmsDateSent(EpochMillis.ZERO)
                 }
@@ -366,7 +363,7 @@ class AndroidMmsProviderPersistenceAdapter
                 resolver.insert(Telephony.Mms.CONTENT_URI, values)
                     ?: throw IOException("Failed to insert Notification.ind row into Telephony.Mms")
             val mmsId = ContentUris.parseId(mmsUri)
-            pdu.from?.let { insertAddressRow(mmsId, it, Wap209Headers.FROM) }
+            pdu.from?.let { MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, it, Wap209Headers.FROM) }
             return mmsId
         }
 
@@ -382,20 +379,12 @@ class AndroidMmsProviderPersistenceAdapter
                     resolveInboundMmsGroupParticipants(pdu = pdu, activeSimProvider = activeSimProvider),
                 )
 
-            val carrierSentAt =
-                if (pdu.dateEpochSeconds > 0L) {
-                    EpochMillis.fromMmsProvider(pdu.dateEpochSeconds)
-                } else {
-                    EpochMillis.ZERO
-                }
-
             val values =
                 buildRetrievedMmsContentValues(
                     pdu = pdu,
                     subscriptionId = subscriptionId,
                     threadId = threadId,
                     receivedAt = receivedAt,
-                    carrierSentAt = carrierSentAt,
                 )
 
             val mmsUri =
@@ -403,12 +392,12 @@ class AndroidMmsProviderPersistenceAdapter
                     ?: throw IOException("Failed to insert Retrieve.conf row into Telephony.Mms")
             val mmsId = ContentUris.parseId(mmsUri)
 
-            pdu.from?.let { insertAddressRow(mmsId, it, Wap209Headers.FROM) }
-            pdu.to.forEach { insertAddressRow(mmsId, it, Wap209Headers.TO) }
-            pdu.cc.forEach { insertAddressRow(mmsId, it, Wap209Headers.CC) }
+            pdu.from?.let { MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, it, Wap209Headers.FROM) }
+            pdu.to.forEach { MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, it, Wap209Headers.TO) }
+            pdu.cc.forEach { MmsProviderPersistenceHelper.insertAddressRow(resolver, mmsId, it, Wap209Headers.CC) }
 
             pdu.parts.forEachIndexed { index, part ->
-                insertPartRow(mmsId, index, part)
+                MmsProviderPersistenceHelper.insertPartRow(resolver, mmsId, index, part)
             }
 
             if (supersededNotificationMmsId != null && supersededNotificationMmsId > 0L) {
@@ -423,27 +412,20 @@ class AndroidMmsProviderPersistenceAdapter
             subscriptionId: Int,
             threadId: Long,
             receivedAt: EpochMillis,
-            carrierSentAt: EpochMillis,
         ): ContentValues =
             ContentValues().apply {
                 put(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
-                put(Telephony.Mms.MESSAGE_TYPE, MmsMessageType.RETRIEVE_CONF.wireOctet)
                 put(Telephony.Mms.MMS_VERSION, pdu.mmsVersion.wireOctet)
-                pdu.transactionId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.TRANSACTION_ID, it) }
-                pdu.messageId?.takeIf { it.isNotBlank() }?.let { put(Telephony.Mms.MESSAGE_ID, it) }
-                put(Telephony.Mms.CONTENT_TYPE, pdu.contentType.normalizedMimeType)
                 put(Telephony.Mms.PRIORITY, pdu.priority.wireOctet)
-                put(Telephony.Mms.RETRIEVE_STATUS, pdu.retrieveStatus.wireOctet)
-                put(Telephony.Mms.MESSAGE_SIZE, pdu.parts.sumOf { it.payload.size })
                 put(Telephony.Mms.READ, 0)
                 put(Telephony.Mms.SEEN, 0)
                 put(Telephony.Mms.SUBSCRIPTION_ID, subscriptionId)
-                if (threadId > 0L) {
-                    put(Telephony.Mms.THREAD_ID, threadId)
-                }
-                putSubjectIfPresent(pdu.subject)
                 putMmsDate(receivedAt)
-                putMmsDateSent(carrierSentAt)
+                putRetrieveConfCommonMetadata(
+                    pdu = pdu,
+                    threadId = threadId,
+                    writeZeroDateSent = true,
+                )
             }
 
         /**
@@ -555,56 +537,6 @@ class AndroidMmsProviderPersistenceAdapter
             }
         }
 
-        private fun insertAddressRow(
-            mmsId: Long,
-            address: MmsAddress,
-            addrType: Int,
-        ) {
-            val addrValues =
-                ContentValues().apply {
-                    put(Telephony.Mms.Addr.MSG_ID, mmsId)
-                    put(Telephony.Mms.Addr.ADDRESS, address.address)
-                    put(Telephony.Mms.Addr.TYPE, addrType)
-                    put(Telephony.Mms.Addr.CHARSET, address.charsetMibEnum)
-                }
-            resolver.insert(MmsUris.addrUriForMessage(mmsId), addrValues)
-        }
-
-        private fun insertPartRow(
-            mmsId: Long,
-            seqOrder: Int,
-            part: MmsPart,
-        ) {
-            val normalizedMime = part.contentType.lowercase(Locale.ROOT)
-            val isInlineText = isInlineTextPart(normalizedMime)
-            val partValues =
-                ContentValues().apply {
-                    put(Telephony.Mms.Part.MSG_ID, mmsId)
-                    put(Telephony.Mms.Part.SEQ, if (normalizedMime == WspContentTypeCodec.MIME_SMIL) -1 else seqOrder)
-                    put(Telephony.Mms.Part.CONTENT_TYPE, normalizedMime)
-                    val effectiveCharset = part.charsetMibEnum ?: if (isInlineText) MmsCharset.MIB_UTF_8 else null
-                    effectiveCharset?.let { put(Telephony.Mms.Part.CHARSET, it) }
-                    part.contentId?.let { put(Telephony.Mms.Part.CONTENT_ID, it) }
-                    part.contentLocation?.let { put(Telephony.Mms.Part.CONTENT_LOCATION, it) }
-                    part.name?.let { put(Telephony.Mms.Part.NAME, it) }
-                    part.filename?.let { put(Telephony.Mms.Part.FILENAME, it) }
-                    if (isInlineText) {
-                        put(Telephony.Mms.Part.TEXT, part.decodeTextPayload().orEmpty())
-                    }
-                }
-
-            val insertedPartUri =
-                resolver.insert(MmsUris.partUriForMessage(mmsId), partValues)
-                    ?: throw IOException("Failed to insert MMS part into Telephony.Mms.Part")
-
-            if (!isInlineText && part.payload.isNotEmpty()) {
-                resolver.openOutputStream(insertedPartUri)?.use { output ->
-                    output.write(part.payload)
-                    output.flush()
-                }
-            }
-        }
-
         private fun readAddressRows(mmsId: Long): List<PersistedMmsAddress> {
             val addrUri = MmsUris.addrUriForMessage(mmsId)
             val cursor = resolver.query(addrUri, ADDR_PROJECTION, null, null, null) ?: return emptyList()
@@ -635,7 +567,7 @@ class AndroidMmsProviderPersistenceAdapter
                         val fn = c.getStringOrNull(Telephony.Mms.Part.FILENAME)
                         val text = c.getStringOrNull(Telephony.Mms.Part.TEXT)
                         val binary =
-                            if (!isInlineTextPart(ct) && partId > 0L) {
+                            if (!MmsProviderPersistenceHelper.isInlineTextMime(ct) && partId > 0L) {
                                 runCatching {
                                     resolver.openInputStream(MmsUris.singlePartUri(partId))?.use { it.readBytes() }
                                 }.getOrNull()
@@ -658,18 +590,6 @@ class AndroidMmsProviderPersistenceAdapter
                     }
                 }
             }
-        }
-
-        private fun ContentValues.putSubjectIfPresent(subject: MmsEncodedText?) {
-            if (subject != null && subject.text.isNotEmpty()) {
-                put(Telephony.Mms.SUBJECT, subject.text)
-                put(Telephony.Mms.SUBJECT_CHARSET, subject.charsetMibEnum)
-            }
-        }
-
-        private fun isInlineTextPart(mimeType: String): Boolean {
-            val lower = mimeType.lowercase(Locale.ROOT)
-            return lower == "text/plain" || lower == "text/html" || lower == WspContentTypeCodec.MIME_SMIL
         }
 
         private fun resolveOrFallbackThreadId(recipients: Set<String>): Long {
@@ -757,8 +677,6 @@ class AndroidMmsProviderPersistenceAdapter
                     Telephony.Mms.Part.FILENAME,
                     Telephony.Mms.Part.TEXT,
                 )
-
-            fun isConfirmedDelivered(record: PersistedMmsRecord): Boolean = record.deliveryStatus == MmsDeliveryStatus.RETRIEVED.wireOctet
         }
     }
 

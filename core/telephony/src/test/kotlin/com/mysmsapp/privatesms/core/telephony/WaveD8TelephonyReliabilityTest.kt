@@ -277,7 +277,9 @@ class WaveD8TelephonyReliabilityTest {
                 activeSimProvider = singleSimProvider(phoneNumber = "+919800001111"),
             )
 
-        handler.markMmsDownloadCompleted(mmsId = 77L, stagingUri = stagedUri)
+        kotlinx.coroutines.runBlocking {
+            handler.markMmsDownloadCompletedSuspend(mmsId = 77L, stagingUri = stagedUri)
+        }
 
         assertTrue("Addr rows must be persisted", mmsProvider.insertedAddrRows.isNotEmpty())
         assertTrue("Part rows must be persisted", mmsProvider.insertedPartRows.isNotEmpty())
@@ -309,7 +311,7 @@ class WaveD8TelephonyReliabilityTest {
                         from = MmsAddress("+919811113333"),
                         to = listOf(MmsAddress("+919800001111")),
                         cc = emptyList(),
-                        subject = MmsEncodedText.utf8("Security alert"),
+                        subject = MmsEncodedText("Security alert"),
                         retrieveStatus = MmsRetrieveStatus.OK,
                         contentType = WspContentType(mimeType = WspContentTypeCodec.MIME_MULTIPART_MIXED),
                         parts =
@@ -366,7 +368,9 @@ class WaveD8TelephonyReliabilityTest {
                 notificationDispatcher = dispatcher,
             )
 
-        handler.markMmsDownloadCompleted(mmsId = 88L, stagingUri = corruptUri)
+        kotlinx.coroutines.runBlocking {
+            handler.markMmsDownloadCompletedSuspend(mmsId = 88L, stagingUri = corruptUri)
+        }
 
         assertTrue("Staging payload must be preserved on decode failure", corruptFile.exists())
         assertTrue("Corrupt payload must NOT persist parts", mmsProvider.insertedPartRows.isEmpty())
@@ -624,7 +628,7 @@ class WaveD8TelephonyReliabilityTest {
                 from = MmsAddress(from),
                 to = to.map(::MmsAddress),
                 cc = cc.map(::MmsAddress),
-                subject = MmsEncodedText.utf8(subject),
+                subject = MmsEncodedText(subject),
                 retrieveStatus = MmsRetrieveStatus.OK,
                 contentType = WspContentType(mimeType = WspContentTypeCodec.MIME_MULTIPART_MIXED),
                 parts = listOf(MmsPart(contentType = "text/plain", payload = body.toByteArray())),

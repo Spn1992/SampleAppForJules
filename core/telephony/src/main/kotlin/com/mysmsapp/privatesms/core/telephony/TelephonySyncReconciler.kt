@@ -52,7 +52,6 @@ class TelephonySyncReconciler(
 ) {
     private val collectionSyncMutex = Mutex()
     private val contactRefreshMutex = Mutex()
-    private val simBackfillMutex = Mutex()
     private val perRowMutexes = ConcurrentHashMap<String, Mutex>()
     private var lastRefreshedContactsPermission: Boolean? = null
     private var lastRefreshedContactsGeneration: Long = -1L
@@ -64,14 +63,7 @@ class TelephonySyncReconciler(
     private var smsDeletionVerifyOffset: Int = 0
     private var mmsDeletionVerifyOffset: Int = 0
     private var lastDeletionVerificationAtMillis: Long = Long.MIN_VALUE
-    private val simMetadataHelper =
-        SimMetadataBackfillHelper(
-            dao = dao,
-            providerGateway = providerGateway,
-            activeSimProvider = activeSimProvider,
-            clockMillis = clockMillis,
-            runInTransaction = runInTransaction,
-        )
+    private val simMetadataHelper = SimMetadataBackfillHelper(activeSimProvider = activeSimProvider)
 
     private fun perRowMutex(
         protocol: MessageProtocol,
@@ -269,15 +261,6 @@ class TelephonySyncReconciler(
             }.getOrNull()
         perPassCache[trimmed] = resolved
         return resolved
-    }
-
-    suspend fun backfillSimMetadataIfNeeded(): Int {
-        val dispatcher = ioDispatcher
-        return if (dispatcher != null) {
-            withContext(dispatcher) { simBackfillMutex.withLock { simMetadataHelper.backfillMissingMetadata() } }
-        } else {
-            simBackfillMutex.withLock { simMetadataHelper.backfillMissingMetadata() }
-        }
     }
 
     suspend fun reconcileWithProvider(

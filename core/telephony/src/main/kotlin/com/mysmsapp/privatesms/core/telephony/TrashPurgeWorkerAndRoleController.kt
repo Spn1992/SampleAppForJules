@@ -231,14 +231,4 @@ class DefaultSmsRoleController(
         Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-
-    /**
-     * Builds the system `ROLE_SMS` / `ACTION_CHANGE_DEFAULT` intent to request becoming
-     * the default SMS app (`SPEC.md` Section 4.1).
-     */
-    fun createBecomeDefaultSmsAppIntent(): Intent =
-        SmsRolePlatformHelper.createRequestSmsRoleIntent(
-            context = context,
-            policy = SmsRolePlatformHelper.RequestRoleIntentPolicy.FALLBACK_TO_ACTION_CHANGE_DEFAULT,
-        )
 }

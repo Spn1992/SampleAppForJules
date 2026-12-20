@@ -866,7 +866,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                 val smsMessages = Telephony.Sms.Intents.getMessagesFromIntent(deliverIntent)
                 assertNotNull(smsMessages)
 
-                handler.persistInboundSms(
+                handler.persistInboundSmsSuspend(
                     messages = smsMessages,
                     subId = 1,
                     receivedAtEpochMs = 1_730_000_005_000L,
@@ -935,7 +935,7 @@ class TelephonyCustodyReceiversAndServiceTest {
 
             for (filter in listOf(null, MessageNotificationPrivacyFilter(throwingDao))) {
                 InboundSmsPersistenceHandler(context, recordingDispatcher, sorter, notificationPrivacyFilter = filter)
-                    .persistInboundSms(smsMessages, subId = 1, receivedAtEpochMs = 1_730_000_005_000L)
+                    .persistInboundSmsSuspend(smsMessages, subId = 1, receivedAtEpochMs = 1_730_000_005_000L)
                 InboundMmsPersistenceHandler(
                     context = context,
                     smsTransportGateway = AndroidSmsTransportGateway(context),
@@ -947,7 +947,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                             backgroundInboxSorter = sorter,
                             notificationPrivacyFilter = filter,
                         ),
-                ).persistAndDownloadInboundMms(mmsBytes, subId = 1, receivedAtEpochMs = 1_730_000_005_000L)
+                ).persistAndDownloadInboundMmsSuspend(mmsBytes, subId = 1, receivedAtEpochMs = 1_730_000_005_000L)
             }
 
             assertEquals("Inbound SMS handler must suppress notifications on null or throwing filter", 0, recordingDispatcher.smsCount)
@@ -1098,7 +1098,7 @@ class TelephonyCustodyReceiversAndServiceTest {
                     NotificationIndPdu(
                         transactionId = txId,
                         from = MmsAddress("+919876543210"),
-                        subject = MmsEncodedText.utf8("MMS custody"),
+                        subject = MmsEncodedText("MMS custody"),
                         messageSizeBytes = 1024L,
                         expirySeconds = 86_400L,
                         contentLocation = "http://10.40.1.9/mms/$txId",

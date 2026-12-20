@@ -309,7 +309,7 @@ class NotificationActionReceiver(
                         return@launch
                     }
                     val result =
-                        outboundHandler.sendAndPersistSms(
+                        outboundHandler.sendAndPersistSmsSuspend(
                             recipients = listOf(sender),
                             body = replyText,
                             subId = subId,

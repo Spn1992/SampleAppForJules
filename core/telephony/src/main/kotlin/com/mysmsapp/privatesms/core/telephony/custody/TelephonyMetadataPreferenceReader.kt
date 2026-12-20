@@ -5,6 +5,7 @@ import android.os.UserManager
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.util.Locale
@@ -160,7 +161,10 @@ class TelephonyMetadataPreferenceReader private constructor(
         return runCatching {
             val dao = provider() ?: return defaultValue
             parseBooleanMetadata(dao.getByKey(key)?.metadataValue, defaultValue)
-        }.getOrDefault(defaultValue)
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            defaultValue
+        }
     }
 
     private suspend fun readIntSuspend(
@@ -172,7 +176,10 @@ class TelephonyMetadataPreferenceReader private constructor(
         return runCatching {
             val dao = provider() ?: return defaultValue
             parseNonNegativeIntMetadata(dao.getByKey(key)?.metadataValue, defaultValue)
-        }.getOrDefault(defaultValue)
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            defaultValue
+        }
     }
 
     private fun parseNonNegativeIntMetadata(

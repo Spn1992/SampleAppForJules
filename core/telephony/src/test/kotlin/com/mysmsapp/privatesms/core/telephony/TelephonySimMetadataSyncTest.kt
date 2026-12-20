@@ -3,10 +3,8 @@ package com.mysmsapp.privatesms.core.telephony
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
-import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.MessageProtocol
-import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.MmsEnvelope
 import com.mysmsapp.privatesms.core.model.MmsPartEntry
@@ -193,63 +191,4 @@ class TelephonySimMetadataSyncTest {
                     ),
                 ),
         )
-
-    @Test
-    fun backfillSimMetadataIfNeeded_populatesPreExistingNullRowsWithoutReimporting() =
-        runTest {
-            val gateway = FakeSimTelephonyGateway()
-            gateway.smsMap[301L] =
-                SmsEnvelope(
-                    originalProviderId = 301L,
-                    originalThreadId = 20L,
-                    address = "SBIUPI-T",
-                    body = "Credited Rs. 15,000",
-                    dateMillis = 1_765_100_000_000L,
-                    dateSentMillis = 1_765_100_000_000L,
-                    smsType = 1,
-                    read = true,
-                    seen = true,
-                    subId = 22,
-                )
-
-            val dao = db.vaultTrashDao()
-            val preExistingId =
-                dao.insertMessageMeta(
-                    MessageMetaEntity(
-                        threadId = 20L,
-                        address = "SBIUPI-T",
-                        protocol = MessageProtocol.SMS,
-                        providerMessageId = 301L,
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        timestampMillis = 1_765_100_000_000L,
-                        isRead = true,
-                        displayTitle = "SBIUPI-T",
-                        previewSummary = "Credited Rs. 15,000",
-                        createdAtMillis = 1_765_100_000_000L,
-                        updatedAtMillis = 1_765_100_000_000L,
-                        subscriptionId = null,
-                        simSlot = null,
-                    ),
-                )
-
-            val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("backfill"), EphemeralAesGcmKeyWrapper())
-            val stateMachine = VaultTrashStateMachine(dao, gateway, crypto)
-            val reconciler =
-                TelephonySyncReconciler(
-                    dao = dao,
-                    providerGateway = gateway,
-                    stateMachine = stateMachine,
-                    activeSimProvider = dualSimProvider,
-                )
-
-            val updated = reconciler.backfillSimMetadataIfNeeded()
-            assertEquals(1, updated)
-
-            val after = dao.getMessageMetaById(preExistingId)
-            assertEquals(22, after?.subscriptionId)
-            assertEquals(2, after?.simSlot)
-
-            // Second call is a no-op since metadata is already populated
-            assertEquals(0, reconciler.backfillSimMetadataIfNeeded())
-        }
 }

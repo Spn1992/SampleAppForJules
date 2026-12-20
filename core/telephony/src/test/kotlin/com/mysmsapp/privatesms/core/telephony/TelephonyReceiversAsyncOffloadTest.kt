@@ -167,7 +167,7 @@ class TelephonyReceiversAsyncOffloadTest {
                         messageId = "msg-offload-42",
                         from = MmsAddress("+919820144510"),
                         to = listOf(MmsAddress("+919800000001")),
-                        subject = MmsEncodedText.utf8("Offload MMS"),
+                        subject = MmsEncodedText("Offload MMS"),
                         dateEpochSeconds = 1_750_000_000L,
                         retrieveStatus = MmsRetrieveStatus.OK,
                         contentType =

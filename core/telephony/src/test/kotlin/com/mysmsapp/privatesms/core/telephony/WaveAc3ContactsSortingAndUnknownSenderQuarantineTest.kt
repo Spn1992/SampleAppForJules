@@ -184,7 +184,7 @@ class WaveAc3ContactsSortingAndUnknownSenderQuarantineTest {
                 )
 
             val unknownSmsUri =
-                smsHandler.persistInboundSms(
+                smsHandler.persistInboundSmsSuspend(
                     messages = arrayOf(build3gppSmsMessage("+919800009999", "Unknown sender text")),
                     subId = 1,
                 )
@@ -194,7 +194,7 @@ class WaveAc3ContactsSortingAndUnknownSenderQuarantineTest {
             assertEquals(1, sorter.refreshCount)
 
             val savedSmsUri =
-                smsHandler.persistInboundSms(
+                smsHandler.persistInboundSmsSuspend(
                     messages = arrayOf(build3gppSmsMessage("+919800001111", "Hey from saved contact")),
                     subId = 1,
                 )
@@ -240,7 +240,7 @@ class WaveAc3ContactsSortingAndUnknownSenderQuarantineTest {
                 )
 
             val unknownMms =
-                mmsHandler.persistAndDownloadInboundMms(
+                mmsHandler.persistAndDownloadInboundMmsSuspend(
                     wapPushPduBytes = buildNotificationIndPdu("+919800008888", "Unknown MMS"),
                     subId = 1,
                 )
@@ -249,7 +249,7 @@ class WaveAc3ContactsSortingAndUnknownSenderQuarantineTest {
             assertEquals(0, dispatcher.mmsCalls.size)
 
             val savedMms =
-                mmsHandler.persistAndDownloadInboundMms(
+                mmsHandler.persistAndDownloadInboundMmsSuspend(
                     wapPushPduBytes = buildNotificationIndPdu("+919800001111", "Saved MMS"),
                     subId = 1,
                 )
@@ -280,7 +280,7 @@ class WaveAc3ContactsSortingAndUnknownSenderQuarantineTest {
                     contactsResolver = fakeContactsResolver(permissionGranted = true, savedNumbers = emptySet()),
                     preferenceReader = preferenceReader,
                 )
-            handlerToggleOff.persistInboundSms(
+            handlerToggleOff.persistInboundSmsSuspend(
                 messages = arrayOf(build3gppSmsMessage("+919800007777", "Toggle off message")),
                 subId = 1,
             )
@@ -297,7 +297,7 @@ class WaveAc3ContactsSortingAndUnknownSenderQuarantineTest {
                     contactsResolver = fakeContactsResolver(permissionGranted = false, savedNumbers = emptySet()),
                     preferenceReader = preferenceReader,
                 )
-            handlerNoPermission.persistInboundSms(
+            handlerNoPermission.persistInboundSmsSuspend(
                 messages = arrayOf(build3gppSmsMessage("+919800006666", "No contacts permission")),
                 subId = 1,
             )

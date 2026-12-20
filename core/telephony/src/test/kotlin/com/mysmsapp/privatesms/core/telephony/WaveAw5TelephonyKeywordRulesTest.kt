@@ -12,7 +12,7 @@ import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.core.telephony.custody.evaluateInboundSmsSafety
+import com.mysmsapp.privatesms.core.telephony.custody.evaluateInboundSmsSafetySuspend
 import com.mysmsapp.privatesms.core.telephony.custody.isThreadOrSenderMuted
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.rules.KeywordMatchMode
@@ -73,7 +73,7 @@ class WaveAw5TelephonyKeywordRulesTest {
     }
 
     @Test
-    fun `evaluateInboundSmsSafety applies keyword rule, scoped rule, and single-message override when unlocked`() =
+    fun `evaluateInboundSmsSafetySuspend applies keyword rule, scoped rule, and single-message override when unlocked`() =
         runTest {
             val now = 1_700_000_000_000L
             seedUnlockedRules(now)
@@ -100,14 +100,14 @@ class WaveAw5TelephonyKeywordRulesTest {
         }
 
     @Test
-    fun `evaluateInboundSmsSafety and isThreadOrSenderMuted skip DAO access during Direct Boot locked state`() =
+    fun `evaluateInboundSmsSafetySuspend and isThreadOrSenderMuted skip DAO access during Direct Boot locked state`() =
         runTest {
             val now = 1_700_000_000_000L
             seedLockedRulesAndMutedThread(now)
 
             val daoTouchCount = AtomicInteger(0)
             val lockedEval =
-                evaluateInboundSmsSafety(
+                evaluateInboundSmsSafetySuspend(
                     scorer = JointSmsScorer(),
                     scamDetector = DeterministicScamDetector(),
                     sms =
@@ -215,12 +215,12 @@ class WaveAw5TelephonyKeywordRulesTest {
         )
     }
 
-    private fun evaluateWithDatabase(
+    private suspend fun evaluateWithDatabase(
         messageId: String,
         sender: String,
         body: String,
         timestampEpochMs: Long,
-    ) = evaluateInboundSmsSafety(
+    ) = evaluateInboundSmsSafetySuspend(
         scorer = JointSmsScorer(),
         scamDetector = DeterministicScamDetector(),
         sms =

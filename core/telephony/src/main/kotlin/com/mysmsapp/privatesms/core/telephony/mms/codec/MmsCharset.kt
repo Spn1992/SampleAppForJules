@@ -34,8 +34,6 @@ enum class MmsCharset(
 
         private val byMib: Map<Int, MmsCharset> = entries.associateBy { it.mibEnum }
 
-        fun fromMibEnum(mibEnum: Int): MmsCharset? = byMib[mibEnum]
-
         fun resolveJvmCharset(mibEnum: Int): Charset = byMib[mibEnum]?.jvmCharset ?: StandardCharsets.UTF_8
 
         fun encodeText(
@@ -126,10 +124,6 @@ data class MmsEncodedText(
                 text.all { ch -> ch.code in 0x20..0x7E }
 
     companion object {
-        fun utf8(text: String): MmsEncodedText = MmsEncodedText(text, MmsCharset.MIB_UTF_8)
-
-        fun utf16(text: String): MmsEncodedText = MmsEncodedText(text, MmsCharset.MIB_UTF_16)
-
         fun ascii(text: String): MmsEncodedText = MmsEncodedText(text, MmsCharset.MIB_US_ASCII)
     }
 }

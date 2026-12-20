@@ -25,8 +25,6 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -620,34 +618,6 @@ class BatchExtractedReminderSchedulingTest {
             assertEquals(0, exactChecks.get())
             assertEquals(0, countWriteTransactions(executedSql))
             assertTrue(directBootIndexStore.readEntries().isEmpty())
-        }
-
-    @Test
-    fun `legacy single-item scheduleExtractedReminder signature remains backwards compatible`() =
-        runTest {
-            val coordinator = createDefaultUnlockedCoordinator(testScheduler)
-            val now = 1_766_500_000_000L
-            val reminderId = deterministicUuid("legacy-single")
-
-            coordinator.scheduleExtractedReminder(
-                reminderId = reminderId,
-                sourceMessageId = 55L,
-                reminderType = ReminderType.TRAVEL,
-                title = "Legacy Flight Reminder",
-                providerName = "IndiGo",
-                eventEpochMillis = now + 7_200_000L,
-                triggerEpochMillisList = listOf(now + 3_600_000L),
-                referenceCode = "PNR123",
-                status = ReminderStatus.ACTIVE,
-                nowEpochMillis = now,
-            )
-
-            val saved = database.reminderScheduleDao().getReminderWithSchedules(reminderId)
-            assertNotNull(saved)
-            assertEquals("Legacy Flight Reminder", saved!!.reminder.title)
-            assertEquals(1, saved.schedules.size)
-            assertEquals(1, directBootIndexStore.readEntries().size)
-            assertFalse(saved.schedules.first().firedInDirectBoot)
         }
 
     private fun createDefaultUnlockedCoordinator(testScheduler: TestCoroutineScheduler): DirectBootScheduleCoordinator =

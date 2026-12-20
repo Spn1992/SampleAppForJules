@@ -565,7 +565,7 @@ class MmsTransportResilienceRobolectricTest {
             NotificationIndPdu(
                 transactionId = txId,
                 from = MmsAddress(sender),
-                subject = MmsEncodedText.utf8("MMS Subject"),
+                subject = MmsEncodedText("MMS Subject"),
                 messageSizeBytes = 1024L,
                 expirySeconds = 86_400L,
                 contentLocation = contentLocation,
@@ -584,7 +584,7 @@ class MmsTransportResilienceRobolectricTest {
             dateEpochSeconds = fakeClockMs / 1000L,
             from = MmsAddress(sender),
             to = listOf(MmsAddress("+919899001122")),
-            subject = MmsEncodedText.utf8("MMS Subject"),
+            subject = MmsEncodedText("MMS Subject"),
             retrieveStatus = retrieveStatus,
             contentType =
                 WspContentType(
