@@ -647,7 +647,12 @@ class ComposeViewModel(
         )
     private var draftPersistJob: Job? = null
     private var pendingSmsSendJob: Job? = null
+
+    @Volatile
     private var pendingSmsSendSnapshot: PendingSmsSendSnapshot? = null
+
+    @Volatile
+    private var hasLoadedSmsSendDelay: Boolean = false
     internal var sendDelayTickMillis: Long = DEFAULT_SMS_SEND_DELAY_TICK_MS
     private val overriddenPerSimSignatureIds: MutableSet<Int> = Collections.synchronizedSet(mutableSetOf())
     private var hasUserToggledSignature: Boolean = false
@@ -678,6 +683,7 @@ class ComposeViewModel(
                 .flowOn(ioDispatcher)
                 .catch { emit(null) }
                 .collect { entity ->
+                    hasLoadedSmsSendDelay = true
                     val delaySeconds = parseSmsSendDelaySeconds(entity?.metadataValue)
                     _uiState.update { current ->
                         if (current.smsSendDelaySeconds == delaySeconds) {
@@ -2062,7 +2068,7 @@ class ComposeViewModel(
             return
         }
         val dao = appMetadataDao
-        if (dao == null) {
+        if (dao == null || hasLoadedSmsSendDelay) {
             dispatchSmsNow(payload)
             return
         }
@@ -2070,22 +2076,37 @@ class ComposeViewModel(
         pendingSmsSendJob?.cancel()
         pendingSmsSendJob =
             viewModelScope.launch {
-                val resolvedDelaySeconds =
+                val (resolvedDelaySeconds, immediateResult) =
                     withContext(ioDispatcher) {
-                        runCatching { dao.getByKey(KEY_SMS_SEND_DELAY_SECONDS)?.metadataValue }
-                            .onFailure { if (it is CancellationException) throw it }
-                            .getOrNull()
-                            ?.let(::parseSmsSendDelaySeconds)
-                            ?: 0
+                        val delaySeconds =
+                            runCatching { dao.getByKey(KEY_SMS_SEND_DELAY_SECONDS)?.metadataValue }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrNull()
+                                ?.let(::parseSmsSendDelaySeconds)
+                                ?: 0
+                        hasLoadedSmsSendDelay = true
+                        if (delaySeconds > 0 || pendingSmsSendSnapshot !== payload) {
+                            delaySeconds to null
+                        } else {
+                            0 to
+                                outboundSmsCustodyHandler.sendAndPersistSms(
+                                    recipients = payload.recipients,
+                                    body = payload.body,
+                                    subId = payload.subId,
+                                )
+                        }
                     }
                 if (resolvedDelaySeconds > 0) {
                     _uiState.update { it.copy(smsSendDelaySeconds = resolvedDelaySeconds) }
                     runSmsSendCountdownLoop(payload, resolvedDelaySeconds)
                 } else {
-                    if (pendingSmsSendSnapshot !== payload) return@launch
+                    if (pendingSmsSendSnapshot !== payload || immediateResult == null) return@launch
                     pendingSmsSendSnapshot = null
                     pendingSmsSendJob = null
-                    dispatchSmsPayload(payload)
+                    if (immediateResult is OutboundSmsResult.Sent) {
+                        clearPersistedDraft(payload.recipients)
+                    }
+                    _uiState.update { ComposeViewModelHelpers.applySmsSubmissionResult(it, immediateResult) }
                 }
             }
     }
