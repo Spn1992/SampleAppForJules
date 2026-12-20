@@ -13,7 +13,7 @@ import com.mysmsapp.privatesms.core.model.TransactionDirection
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
-import kotlin.math.roundToLong
+import java.util.concurrent.ConcurrentHashMap
 
 data class TraiSenderHeader(
     val dltPrefix: String?,
@@ -29,8 +29,18 @@ data class TraiSenderHeader(
  * Implements RBI Circular 447, DPSS.CO.PD No.1324, CO.DPSS.POLC.No.S-518, and
  * RBI Press Release 2022-2023/334 classification rules per SPEC.md Sections 4.3, 4.5, 4.6, and 6.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LargeClass")
 class IndianFinancialSmsExtractor {
+    private val normalizedMerchantCache = ConcurrentHashMap<String, String>()
+    private val displayTitleCache = ConcurrentHashMap<String, String>()
+    private val institutionSlugCache = ConcurrentHashMap<String, String>()
+    private val scheduledDateCache = ConcurrentHashMap<String, Long>()
+
+    private data class LabeledMoneyMatch(
+        val paise: Long,
+        val range: IntRange,
+    )
+
     fun parseTraiHeader(rawSender: String): TraiSenderHeader {
         val cleaned = rawSender.trim().uppercase(Locale.ENGLISH)
         val fallback = TraiSenderHeader(dltPrefix = null, principalCode = cleaned, categorySuffix = null)
@@ -65,7 +75,6 @@ class IndianFinancialSmsExtractor {
         return true
     }
 
-    @Suppress("CyclomaticComplexMethod", "LongMethod")
     fun extract(sms: PassbookSmsRecord): FinancialTransaction? {
         val header = parseTraiHeader(sms.senderAddress)
         if (header.isPromotional) return null
@@ -73,6 +82,25 @@ class IndianFinancialSmsExtractor {
         val body = sms.body.trim()
         if (body.isEmpty()) return null
         val lower = body.lowercase(Locale.ENGLISH)
+        return extract(
+            sms = sms,
+            header = header,
+            trimmedBody = body,
+            lowerBody = lower,
+        )
+    }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
+    internal fun extract(
+        sms: PassbookSmsRecord,
+        header: TraiSenderHeader,
+        trimmedBody: String,
+        lowerBody: String,
+    ): FinancialTransaction? {
+        if (header.isPromotional) return null
+        if (trimmedBody.isEmpty()) return null
+        val body = trimmedBody
+        val lower = lowerBody
 
         // Fast-path exit: all primary amount / max-cap extractors require an INR / Rs / ₹ token.
         if (!hasCurrencyToken(lower)) return null
@@ -127,14 +155,30 @@ class IndianFinancialSmsExtractor {
         val last4 = extractPrimaryLast4(lower, accountKind) ?: defaultLast4ForAccountKind(accountKind)
         val counterpartyLast4 = if (isCardBillDebit) extractCounterpartyCardLast4(lower, last4) else null
 
-        val balanceAfterPaise =
-            if (lower.contains("bal")) extractLabeledMoneyPaise(lower, AVL_BALANCE_REGEX) else null
-        val limitAfterPaise =
-            if (lower.contains("limit")) extractLabeledMoneyPaise(lower, AVL_LIMIT_REGEX) else null
+        val balIdx = lower.indexOf("bal")
+        val balanceMatch =
+            if (balIdx >= 0) {
+                extractLabeledMoneyWithRange(lower, AVL_BALANCE_REGEX, SmsFastTextScanners.findTokenWindowStart(lower, balIdx, 10))
+            } else {
+                null
+            }
+        val balanceAfterPaise = balanceMatch?.paise
+        val limitIdx = lower.indexOf("limit")
+        val limitMatch =
+            if (limitIdx >= 0) {
+                extractLabeledMoneyWithRange(lower, AVL_LIMIT_REGEX, SmsFastTextScanners.findTokenWindowStart(lower, limitIdx, 20))
+            } else {
+                null
+            }
+        val limitAfterPaise = limitMatch?.paise
         val maxCapPaise =
-            if (lower.contains("max") || lower.contains("up")) extractLabeledMoneyPaise(lower, MAX_CAP_REGEX) else null
+            if (lower.contains("max") || SmsFastTextScanners.containsUpToToken(lower)) {
+                extractLabeledMoneyPaise(lower, MAX_CAP_REGEX)
+            } else {
+                null
+            }
         val primaryAmountPaise =
-            extractPrimaryTransactionAmountPaise(lower, maxCapPaise, balanceAfterPaise, limitAfterPaise)
+            extractPrimaryTransactionAmountPaise(lower, maxCapPaise, balanceMatch, limitMatch)
                 ?: maxCapPaise
                 ?: return null
 
@@ -144,7 +188,8 @@ class IndianFinancialSmsExtractor {
         val umn = extractUmnOrMandateRef(body, lower)
         val scheduledEpoch =
             if (isUpcomingMandate) {
-                extractScheduledDateEpoch(body, sms.timestampEpochMillis) ?: (sms.timestampEpochMillis + TWENTY_FOUR_HOURS_MS)
+                extractScheduledDateEpoch(body, lower, sms.timestampEpochMillis)
+                    ?: (sms.timestampEpochMillis + TWENTY_FOUR_HOURS_MS)
             } else {
                 null
             }
@@ -251,13 +296,13 @@ class IndianFinancialSmsExtractor {
                 null
             }
 
-        val normalizedMerchant = MerchantNormalizer.normalize(rawMerchant)
+        val normalizedMerchant = normalizeMerchantCached(rawMerchant)
         val displayTitle =
             when {
                 isCardBillDebit || isCardBillReceipt ->
                     IndianInstitutionResolver.formatCardBillSettlementTitle(cardBillIssuer)
                 isWalletLoad -> "${walletLoadInstitution ?: IndianInstitutionResolver.UNKNOWN_WALLET_LABEL} Load"
-                else -> MerchantNormalizer.toDisplayTitle(rawMerchant)
+                else -> toDisplayTitleCached(rawMerchant)
             }
 
         return FinancialTransaction(
@@ -273,7 +318,7 @@ class IndianFinancialSmsExtractor {
             mandateStatus = mandateStatus,
             umnOrMandateRef = umn,
             rrn = rrn,
-            merchantRaw = AccountMaskValidator.redactAccountRuns(rawMerchant),
+            merchantRaw = redactMerchantAccountRuns(rawMerchant),
             merchantNormalized = normalizedMerchant,
             merchantDisplayName = displayTitle,
             amountPaise = primaryAmountPaise,
@@ -289,42 +334,37 @@ class IndianFinancialSmsExtractor {
 
     private fun hasCurrencyToken(lower: String): Boolean = lower.contains("inr") || lower.contains("rs") || lower.contains("₹")
 
-    private fun hasDebitVerb(lower: String): Boolean {
-        val maybeDebit =
-            lower.contains("debited") ||
-                lower.contains("spent") ||
-                lower.contains("paid") ||
-                lower.contains("sent") ||
-                lower.contains("deducted") ||
-                lower.contains("charged") ||
-                lower.contains("withdrawn") ||
-                lower.contains("purchase") ||
-                lower.contains("used")
-        return maybeDebit && DEBIT_VERB_REGEX.containsMatchIn(lower)
-    }
+    private fun hasDebitVerb(lower: String): Boolean =
+        SmsFastTextScanners.containsAsciiWord(lower, "debited") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "spent") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "paid") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "sent") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "deducted") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "charged") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "withdrawn") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "purchase") ||
+            SmsFastTextScanners.containsUsedForPhrase(lower)
 
-    private fun hasCreditOnlyVerb(lower: String): Boolean {
-        val maybeCredit =
-            lower.contains("credited") ||
-                lower.contains("refund") ||
-                lower.contains("reversed") ||
-                lower.contains("cashback")
-        return maybeCredit && CREDIT_ONLY_REGEX.containsMatchIn(lower)
-    }
+    private fun hasCreditOnlyVerb(lower: String): Boolean =
+        SmsFastTextScanners.containsAsciiWord(lower, "credited") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "refund") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "reversed") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "cashback")
 
-    private fun isFailedTransaction(lower: String): Boolean {
-        val maybeFailed =
-            lower.contains("failed") ||
-                lower.contains("declined") ||
-                lower.contains("unsuccessful") ||
-                lower.contains("processed") ||
-                lower.contains("timed out")
-        return maybeFailed && FAILED_TXN_REGEX.containsMatchIn(lower)
-    }
+    private fun isFailedTransaction(lower: String): Boolean =
+        SmsFastTextScanners.containsAsciiWord(lower, "failed") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "declined") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "unsuccessful") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "could not be processed") ||
+            SmsFastTextScanners.containsAsciiWord(lower, "timed out")
 
     private fun isPureOtpMessage(lower: String): Boolean {
-        val maybeOtp = lower.contains("otp") || lower.contains("password") || lower.contains("code")
-        if (!maybeOtp || !OTP_KEYWORD_REGEX.containsMatchIn(lower)) return false
+        val isOtp =
+            SmsFastTextScanners.containsAsciiWord(lower, "otp") ||
+                SmsFastTextScanners.containsAsciiWord(lower, "one time password") ||
+                SmsFastTextScanners.containsAsciiWord(lower, "verification code") ||
+                SmsFastTextScanners.containsAsciiWord(lower, "login code")
+        if (!isOtp) return false
         val hasSettledDebit = lower.contains("debited") || lower.contains("mandate registered") || lower.contains("will be debited")
         return !hasSettledDebit
     }
@@ -416,11 +456,24 @@ class IndianFinancialSmsExtractor {
         hasDebitVerb: Boolean,
     ): Boolean {
         if (!hasDebitVerb && !lower.contains("paid") && !lower.contains("sent")) return false
+        val hasBillSignal =
+            lower.contains("bill") ||
+                lower.contains("towards") ||
+                lower.contains("@") ||
+                lower.contains("ccpay.")
+        if (!hasBillSignal) return false
         val maybeCardBill = lower.contains("card") || lower.contains("ccpay.") || lower.contains("cred.club@")
         return maybeCardBill && ISSUER_CC_BILL_REGEX.containsMatchIn(lower)
     }
 
     private fun isBankToWalletLoad(lower: String): Boolean {
+        val hasLoadSignal =
+            lower.contains("load") ||
+                lower.contains("added") ||
+                lower.contains("top-up") ||
+                lower.contains("to ") ||
+                lower.contains("paytmaddmoney@")
+        if (!hasLoadSignal) return false
         val maybeWalletLoad = lower.contains("wallet") || lower.contains("paytmaddmoney@")
         return maybeWalletLoad && WALLET_LOAD_REGEX.containsMatchIn(lower)
     }
@@ -441,26 +494,26 @@ class IndianFinancialSmsExtractor {
         lower: String,
         kind: AccountKind,
     ): String? {
-        val hasSpecificGuard =
+        val specificStart =
             when (kind) {
-                AccountKind.RUPAY_CREDIT_CARD -> lower.contains("card") || lower.contains("cc")
-                AccountKind.WALLET -> lower.contains("wallet")
-                AccountKind.BANK_ACCOUNT -> lower.contains("a/c") || lower.contains("ac")
+                AccountKind.RUPAY_CREDIT_CARD -> SmsFastTextScanners.minPositiveIndex(lower.indexOf("card"), lower.indexOf("cc"))
+                AccountKind.WALLET -> lower.indexOf("wallet")
+                AccountKind.BANK_ACCOUNT -> SmsFastTextScanners.minPositiveIndex(lower.indexOf("a/c"), lower.indexOf("ac"))
             }
-        if (hasSpecificGuard) {
+        if (specificStart >= 0) {
             val specificRegex =
                 when (kind) {
                     AccountKind.RUPAY_CREDIT_CARD -> CARD_LAST4_REGEX
                     AccountKind.WALLET -> WALLET_LAST4_REGEX
                     AccountKind.BANK_ACCOUNT -> ACCOUNT_LAST4_REGEX
                 }
-            specificRegex.find(lower)?.groupValues?.getOrNull(1)?.let { token ->
-                return AccountMaskValidator.extractSafeLast4(token)
+            specificRegex.find(lower, specificStart)?.groups?.get(1)?.value?.let { token ->
+                return safeLast4(token)
             }
         }
         if (hasGenericMaskedGuard(lower)) {
-            GENERIC_MASKED_LAST4_REGEX.find(lower)?.groupValues?.getOrNull(1)?.let { token ->
-                return AccountMaskValidator.extractSafeLast4(token)
+            GENERIC_MASKED_LAST4_REGEX.find(lower)?.groups?.get(1)?.value?.let { token ->
+                return safeLast4(token)
             }
         }
         return null
@@ -472,18 +525,29 @@ class IndianFinancialSmsExtractor {
     ): String? {
         if (lower.contains("card") && lower.contains("to")) {
             CARD_TARGET_LAST4_REGEX.findAll(lower).forEach { m ->
-                val candidate = AccountMaskValidator.extractSafeLast4(m.groupValues[1])
+                val token = m.groups[1]?.value ?: return@forEach
+                val candidate = safeLast4(token)
                 if (candidate != primaryLast4) return candidate
             }
         }
         if (hasGenericMaskedGuard(lower)) {
             GENERIC_MASKED_LAST4_REGEX.findAll(lower).forEach { m ->
-                val candidate = AccountMaskValidator.extractSafeLast4(m.groupValues[1])
+                val token = m.groups[1]?.value ?: return@forEach
+                val candidate = safeLast4(token)
                 if (candidate != primaryLast4) return candidate
             }
         }
         return null
     }
+
+    private fun safeLast4(token: String): String = if (isFourAsciiDigits(token)) token else AccountMaskValidator.extractSafeLast4(token)
+
+    private fun isFourAsciiDigits(value: String): Boolean =
+        value.length == 4 &&
+            value[0] in '0'..'9' &&
+            value[1] in '0'..'9' &&
+            value[2] in '0'..'9' &&
+            value[3] in '0'..'9'
 
     private fun hasGenericMaskedGuard(lower: String): Boolean =
         'x' in lower || '*' in lower || lower.contains("··") || lower.contains("ending")
@@ -501,23 +565,35 @@ class IndianFinancialSmsExtractor {
         regex: Regex,
     ): Long? {
         val match = regex.find(body) ?: return null
-        val numericText = match.groupValues.drop(1).firstOrNull { it.isNotBlank() } ?: return null
-        return parseRupeeStringToPaise(numericText)
+        val numericText = match.groups[1]?.value ?: return null
+        return SmsFastTextScanners.parseRupeeStringToPaise(numericText)
+    }
+
+    private fun extractLabeledMoneyWithRange(
+        body: String,
+        regex: Regex,
+        startIndex: Int = 0,
+    ): LabeledMoneyMatch? {
+        val match = regex.find(body, startIndex) ?: return null
+        val numericText = match.groups[1]?.value ?: return null
+        val paise = SmsFastTextScanners.parseRupeeStringToPaise(numericText) ?: return null
+        return LabeledMoneyMatch(paise = paise, range = match.range)
     }
 
     private fun extractPrimaryTransactionAmountPaise(
         lower: String,
         maxCapPaise: Long?,
-        balancePaise: Long?,
-        limitPaise: Long?,
+        balanceMatch: LabeledMoneyMatch?,
+        limitMatch: LabeledMoneyMatch?,
     ): Long? {
         extractVerbAdjacentAmountPaise(lower)?.let { return it }
 
-        val excludedRanges = collectExcludedAmountRanges(lower, balancePaise, limitPaise)
+        val excludedRanges = collectExcludedAmountRanges(lower, balanceMatch, limitMatch)
         for (match in CURRENCY_AMOUNT_REGEX.findAll(lower)) {
             val overlapsExcluded = excludedRanges.any { match.range.first >= it.first && match.range.last <= it.last }
             if (!overlapsExcluded) {
-                val parsed = parseRupeeStringToPaise(match.groupValues[1])
+                val amtToken = match.groups[1]?.value ?: continue
+                val parsed = SmsFastTextScanners.parseRupeeStringToPaise(amtToken)
                 if (parsed != null && parsed > 0L) return parsed
             }
         }
@@ -525,42 +601,63 @@ class IndianFinancialSmsExtractor {
     }
 
     private fun extractVerbAdjacentAmountPaise(lower: String): Long? {
+        if (!hasVerbAmountSignal(lower)) return null
+        SmsFastTextScanners.extractFastVerbAdjacentAmountPaise(lower)?.let { return it }
         val match = VERB_AMOUNT_REGEX.find(lower) ?: return null
-        val amtToken = match.groupValues.drop(1).firstOrNull { it.isNotBlank() } ?: return null
-        return parseRupeeStringToPaise(amtToken)
+        val amtToken = match.groups[1]?.value ?: match.groups[2]?.value ?: return null
+        return SmsFastTextScanners.parseRupeeStringToPaise(amtToken)
     }
+
+    private fun hasVerbAmountSignal(lower: String): Boolean =
+        lower.contains("debited") ||
+            lower.contains("spent") ||
+            lower.contains("paid") ||
+            lower.contains("sent") ||
+            lower.contains("received") ||
+            lower.contains("credited") ||
+            lower.contains("used") ||
+            lower.contains("payment of") ||
+            lower.contains("auto-debit of") ||
+            lower.contains("amount of")
 
     private fun collectExcludedAmountRanges(
         lower: String,
-        balancePaise: Long?,
-        limitPaise: Long?,
+        balanceMatch: LabeledMoneyMatch?,
+        limitMatch: LabeledMoneyMatch?,
     ): List<IntRange> =
         buildList {
-            if (balancePaise != null) {
-                AVL_BALANCE_REGEX.findAll(lower).forEach { add(it.range) }
+            if (balanceMatch != null) {
+                add(balanceMatch.range)
+                val nextStart = balanceMatch.range.last + 1
+                if (nextStart < lower.length && lower.indexOf("bal", nextStart) >= 0) {
+                    AVL_BALANCE_REGEX.findAll(lower, nextStart).forEach { add(it.range) }
+                }
             }
-            if (limitPaise != null) {
-                AVL_LIMIT_REGEX.findAll(lower).forEach { add(it.range) }
+            if (limitMatch != null) {
+                add(limitMatch.range)
+                val nextStart = limitMatch.range.last + 1
+                if (nextStart < lower.length && lower.indexOf("limit", nextStart) >= 0) {
+                    AVL_LIMIT_REGEX.findAll(lower, nextStart).forEach { add(it.range) }
+                }
             }
             if (lower.contains("due")) {
                 MIN_DUE_REGEX.findAll(lower).forEach { add(it.range) }
             }
         }
 
-    private fun parseRupeeStringToPaise(rawNumber: String): Long? {
-        val clean = rawNumber.replace(",", "").trim()
-        val doubleVal = clean.toDoubleOrNull() ?: return null
-        return (doubleVal * 100.0).roundToLong()
-    }
-
     private fun extractTwelveDigitRrn(lower: String): String? {
-        if (!lower.contains("ref") && !lower.contains("rrn") && !lower.contains("utr")) return null
-        LABELED_RRN_REGEX
-            .find(lower)
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.let { return it }
-        return null
+        val minIdx =
+            SmsFastTextScanners.minPositiveIndex(
+                SmsFastTextScanners.minPositiveIndex(lower.indexOf("ref"), lower.indexOf("rrn")),
+                lower.indexOf("utr"),
+            )
+        if (minIdx < 0) return null
+        val start = SmsFastTextScanners.findTokenWindowStart(lower, minIdx, 5)
+        return LABELED_RRN_REGEX
+            .find(lower, start)
+            ?.groups
+            ?.get(1)
+            ?.value
     }
 
     private fun extractUmnOrMandateRef(
@@ -568,22 +665,48 @@ class IndianFinancialSmsExtractor {
         lower: String,
     ): String? {
         if (!lower.contains("umn") && !lower.contains("mandate")) return null
-        val match = UMN_REGEX.find(body) ?: return null
-        val token = match.groupValues.drop(1).firstOrNull { it.isNotBlank() } ?: return null
+        val token =
+            if (lower.length == body.length) {
+                val match = UMN_LOWER_REGEX.find(lower) ?: return null
+                val group = match.groups[1] ?: match.groups[2] ?: return null
+                body.substring(group.range.first, group.range.last + 1)
+            } else {
+                val match = UMN_REGEX.find(body) ?: return null
+                match.groups[1]?.value ?: match.groups[2]?.value ?: return null
+            }
         return token.trimEnd('.', ',', ';', ')')
     }
 
     private fun extractScheduledDateEpoch(
         body: String,
+        lower: String,
         fallbackSmsTimestamp: Long,
     ): Long? {
-        val year =
-            Instant
-                .ofEpochMilli(fallbackSmsTimestamp)
-                .atZone(INDIA_ZONE)
-                .year
-        SCHEDULED_DATE_REGEX.find(body)?.groupValues?.getOrNull(1)?.let { rawDate ->
-            SmsDateFormatter.parseIndianDateToEpochMillis(rawDate, defaultYear = year)?.let { return it }
+        val rawDate =
+            if (lower.length == body.length) {
+                val group = SCHEDULED_DATE_LOWER_REGEX.find(lower)?.groups?.get(1)
+                group?.let { body.substring(it.range.first, it.range.last + 1) }
+            } else {
+                SCHEDULED_DATE_REGEX
+                    .find(body)
+                    ?.groups
+                    ?.get(1)
+                    ?.value
+            }
+        if (rawDate != null) {
+            val year =
+                Instant
+                    .ofEpochMilli(fallbackSmsTimestamp)
+                    .atZone(INDIA_ZONE)
+                    .year
+            val cacheKey = "$rawDate|$year"
+            scheduledDateCache[cacheKey]?.let { return it }
+            SmsDateFormatter.parseIndianDateToEpochMillis(rawDate, defaultYear = year)?.let { epoch ->
+                if (scheduledDateCache.size < MAX_MERCHANT_CACHE_ENTRIES) {
+                    scheduledDateCache.putIfAbsent(cacheKey, epoch)
+                }
+                return epoch
+            }
         }
         return null
     }
@@ -608,26 +731,60 @@ class IndianFinancialSmsExtractor {
         }
 
         if (isMandateRegistration || isUpcomingMandate) {
-            MANDATE_MERCHANT_REGEX.find(body)?.groupValues?.drop(1)?.firstOrNull { it.isNotBlank() }?.let {
-                return cleanMerchantToken(it)
-            }
+            extractMandateMerchant(body, lower)?.let { return cleanMerchantToken(it) }
         }
 
         if (lower.contains("to") || lower.contains("at") || lower.contains("for")) {
-            extractPrepositionMerchant(body)?.let { return it }
+            extractPrepositionMerchant(body, lower)?.let { return it }
         }
 
         return "Merchant"
     }
 
-    private fun extractPrepositionMerchant(body: String): String? {
-        for (match in MERCHANT_TO_AT_FOR_REGEX.findAll(body)) {
-            val candidate = cleanMerchantToken(match.groupValues[1])
+    private fun extractMandateMerchant(
+        body: String,
+        lower: String,
+    ): String? =
+        if (lower.length == body.length) {
+            MANDATE_MERCHANT_LOWER_REGEX
+                .find(lower)
+                ?.groups
+                ?.get(1)
+                ?.takeIf { it.value.isNotBlank() }
+                ?.let { body.substring(it.range.first, it.range.last + 1) }
+        } else {
+            MANDATE_MERCHANT_REGEX
+                .find(body)
+                ?.groups
+                ?.get(1)
+                ?.value
+                ?.takeIf { it.isNotBlank() }
+        }
+
+    private fun extractPrepositionMerchant(
+        body: String,
+        lower: String,
+    ): String? {
+        val matches =
+            if (lower.length == body.length) {
+                MERCHANT_TO_AT_FOR_LOWER_REGEX.findAll(lower)
+            } else {
+                MERCHANT_TO_AT_FOR_REGEX.findAll(body)
+            }
+        val sliceFromBody = lower.length == body.length
+        for (match in matches) {
+            val group = match.groups[1] ?: continue
+            val rawSlice =
+                if (sliceFromBody) {
+                    body.substring(group.range.first, group.range.last + 1)
+                } else {
+                    group.value
+                }
+            val candidate = cleanMerchantToken(rawSlice)
             if (candidate.isBlank()) continue
             val candidateLower = candidate.lowercase(Locale.ENGLISH)
-            if (!CURRENCY_AMOUNT_REGEX.containsMatchIn(candidateLower) &&
-                !IGNORE_MERCHANT_WORDS.contains(candidateLower)
-            ) {
+            val hasAmount = hasCurrencyToken(candidateLower) && CURRENCY_AMOUNT_REGEX.containsMatchIn(candidateLower)
+            if (!hasAmount && !IGNORE_MERCHANT_WORDS.contains(candidateLower)) {
                 return candidate
             }
         }
@@ -654,19 +811,82 @@ class IndianFinancialSmsExtractor {
         kind: AccountKind,
         last4: String,
     ): String {
-        val slug = institution.lowercase(Locale.ENGLISH).replace(ACCOUNT_ID_SLUG_REGEX, "_")
-        return "${kind.name.lowercase(Locale.ENGLISH)}_${slug}_$last4"
+        val kindPrefix =
+            when (kind) {
+                AccountKind.BANK_ACCOUNT -> "bank_account_"
+                AccountKind.RUPAY_CREDIT_CARD -> "rupay_credit_card_"
+                AccountKind.WALLET -> "wallet_"
+            }
+        val slug = slugifyInstitutionCached(institution)
+        return "$kindPrefix${slug}_$last4"
+    }
+
+    private fun slugifyInstitutionCached(institution: String): String {
+        institutionSlugCache[institution]?.let { return it }
+        val sb = StringBuilder(institution.length)
+        var inNonAlnum = false
+        for (i in institution.indices) {
+            val raw = institution[i]
+            val c = if (raw in 'A'..'Z') (raw.code + ASCII_CASE_DELTA).toChar() else raw.lowercaseChar()
+            if ((c in 'a'..'z') || (c in '0'..'9')) {
+                if (inNonAlnum) {
+                    sb.append('_')
+                    inNonAlnum = false
+                }
+                sb.append(c)
+            } else {
+                inNonAlnum = true
+            }
+        }
+        if (inNonAlnum) {
+            sb.append('_')
+        }
+        val slug = sb.toString()
+        if (institutionSlugCache.size < MAX_MERCHANT_CACHE_ENTRIES) {
+            institutionSlugCache.putIfAbsent(institution, slug)
+        }
+        return slug
+    }
+
+    private fun redactMerchantAccountRuns(rawMerchant: String): String {
+        var digitRun = 0
+        for (i in rawMerchant.indices) {
+            if (rawMerchant[i] in '0'..'9') {
+                digitRun++
+                if (digitRun >= 6) return AccountMaskValidator.redactAccountRuns(rawMerchant)
+            } else {
+                digitRun = 0
+            }
+        }
+        return rawMerchant
+    }
+
+    private fun normalizeMerchantCached(rawMerchant: String): String {
+        normalizedMerchantCache[rawMerchant]?.let { return it }
+        val normalized = MerchantNormalizer.normalize(rawMerchant)
+        if (normalizedMerchantCache.size < MAX_MERCHANT_CACHE_ENTRIES) {
+            normalizedMerchantCache.putIfAbsent(rawMerchant, normalized)
+        }
+        return normalized
+    }
+
+    private fun toDisplayTitleCached(rawMerchant: String): String {
+        displayTitleCache[rawMerchant]?.let { return it }
+        val title = MerchantNormalizer.toDisplayTitle(rawMerchant)
+        if (displayTitleCache.size < MAX_MERCHANT_CACHE_ENTRIES) {
+            displayTitleCache.putIfAbsent(rawMerchant, title)
+        }
+        return title
     }
 
     companion object {
         const val UNKNOWN_LAST4: String = "0000"
         private const val TWENTY_FOUR_HOURS_MS = 24L * 60L * 60L * 1000L
+        private const val MAX_MERCHANT_CACHE_ENTRIES = 512
+        private const val ASCII_CASE_DELTA = 32
         private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
-        private val ACCOUNT_ID_SLUG_REGEX = Regex("[^a-z0-9]+")
 
-        private val OTP_KEYWORD_REGEX = Regex("\\b(otp|one time password|verification code|login code)\\b")
         private val PROMO_REGEX = Regex("\\b(use code|flat \\d+% off|cashback offer|shop now|t&c apply)\\b")
-        private val FAILED_TXN_REGEX = Regex("\\b(failed|declined|unsuccessful|could not be processed|timed out)\\b")
 
         private val FUTURE_DEBIT_REGEX =
             Regex(
@@ -682,9 +902,6 @@ class IndianFinancialSmsExtractor {
             Regex(
                 "(paytm wallet load|paytmaddmoney@|loaded to .*wallet|added to .*wallet|wallet load|wallet top-up|top-up of .*wallet|to paytm wallet|to amazon pay wallet|to phonepe wallet|to mobikwik wallet|to freecharge wallet)",
             )
-
-        private val DEBIT_VERB_REGEX = Regex("\\b(debited|spent|paid|sent|deducted|charged|withdrawn|purchase|used\\s+for)\\b")
-        private val CREDIT_ONLY_REGEX = Regex("\\b(credited|refund|reversed|cashback)\\b")
 
         private val ACCOUNT_LAST4_REGEX =
             Regex("(?:a/c|ac|acct|account)\\s*(?:no\\.?|ending|xx+|\\*+|··)?\\s*[x*·\\d]*?(\\d{4})\\b")
@@ -719,10 +936,18 @@ class IndianFinancialSmsExtractor {
 
         private val LABELED_RRN_REGEX =
             Regex("(?:upi\\s*ref(?:\\s*no\\.?)?|rrn|ref(?:\\s*no\\.?)?|utr)\\s*[:#-]?\\s*(\\d{12})\\b")
+        private val UMN_LOWER_REGEX =
+            Regex(
+                "(?:mandate\\s*ref(?:\\s*no\\.?)?|mandate\\s*id|mandate|umn)\\s*[:#-]\\s*([a-z0-9@.]{4,40})|(?:mandate\\s+)(umn[a-z0-9@.]{3,40})",
+            )
         private val UMN_REGEX =
             Regex(
                 "(?:mandate\\s*ref(?:\\s*no\\.?)?|mandate\\s*id|mandate|umn)\\s*[:#-]\\s*([A-Za-z0-9@.]{4,40})|(?:mandate\\s+)(umn[A-Za-z0-9@.]{3,40})",
                 RegexOption.IGNORE_CASE,
+            )
+        private val SCHEDULED_DATE_LOWER_REGEX =
+            Regex(
+                "(?:will be debited on|debited on|scheduled (?:for|on)|on)\\s+(\\d{1,2}[/-][a-z]{3}(?:[/-]\\d{4})?|\\d{1,2}\\s+[a-z]{3}(?:\\s+\\d{4})?|\\d{1,2}[/-]\\d{1,2}[/-]\\d{4})",
             )
         private val SCHEDULED_DATE_REGEX =
             Regex(
@@ -730,11 +955,17 @@ class IndianFinancialSmsExtractor {
                 RegexOption.IGNORE_CASE,
             )
 
+        private val MANDATE_MERCHANT_LOWER_REGEX =
+            Regex(
+                "(?:for|towards|to|merchant)\\s+([a-z0-9 &._'-]{2,40}?)(?:\\s+(?:for|up\\s*to|upto|max|from|on|with|umn|mandate|will|has|is)|[.,;]|$)",
+            )
         private val MANDATE_MERCHANT_REGEX =
             Regex(
                 "(?:for|towards|to|merchant)\\s+([A-Za-z0-9 &._'-]{2,40}?)(?:\\s+(?:for|up\\s*to|upto|max|from|on|with|umn|mandate|will|has|is)|[.,;]|$)",
                 RegexOption.IGNORE_CASE,
             )
+        private val MERCHANT_TO_AT_FOR_LOWER_REGEX =
+            Regex("\\b(?:to|at|towards|for)\\s+(?:vpa\\s+)?([a-z0-9@_.' &-]{2,40})")
         private val MERCHANT_TO_AT_FOR_REGEX =
             Regex(
                 "\\b(?:to|at|towards|for)\\s+(?:vpa\\s+)?([A-Za-z0-9@_.' &-]{2,40})",

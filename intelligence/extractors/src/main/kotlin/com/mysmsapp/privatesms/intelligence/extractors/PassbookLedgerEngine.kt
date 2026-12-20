@@ -16,9 +16,13 @@ import com.mysmsapp.privatesms.core.model.ReminderLifecycleState
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
+import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
+import com.mysmsapp.privatesms.core.model.TraiSuffix
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
@@ -66,36 +70,126 @@ open class PassbookLedgerEngine(
         }
     }
 
-    private fun extractWithCache(
+    private data class ParsedSenderHeaders(
+        val traiHeaderInfo: TraiHeaderInfo,
+        val senderHeader: TraiSenderHeader,
+    )
+
+    private fun extractBatchWithCache(
+        messages: List<PassbookSmsRecord>,
+        alreadyGated: Boolean,
+    ): Array<FinancialTransaction?> {
+        val count = messages.size
+        if (count == 0) return emptyArray()
+
+        val keys =
+            Array(count) { i ->
+                val sms = messages[i]
+                ExtractionCacheKey(
+                    smsId = sms.smsId,
+                    senderAddress = sms.senderAddress,
+                    body = sms.body,
+                    timestampEpochMillis = sms.timestampEpochMillis,
+                    alreadyGated = alreadyGated,
+                )
+            }
+        val results = arrayOfNulls<FinancialTransaction>(count)
+        val missIndices = ArrayList<Int>(count)
+
+        synchronized(extractionCacheLock) {
+            for (i in 0 until count) {
+                val cached = extractionCache[keys[i]]
+                if (cached != null) {
+                    results[i] = cached.transaction
+                } else {
+                    missIndices.add(i)
+                }
+            }
+        }
+
+        if (missIndices.isEmpty()) return results
+
+        val senderHeadersCache = HashMap<String, ParsedSenderHeaders>()
+        for (i in 0 until missIndices.size) {
+            val idx = missIndices[i]
+            results[idx] = extractSingleUncached(messages[idx], alreadyGated, senderHeadersCache)
+        }
+
+        synchronized(extractionCacheLock) {
+            for (i in 0 until missIndices.size) {
+                val idx = missIndices[i]
+                extractionCache[keys[idx]] = CachedExtraction(results[idx])
+            }
+        }
+        return results
+    }
+
+    private fun extractSingleUncached(
         sms: PassbookSmsRecord,
         alreadyGated: Boolean,
+        senderHeadersCache: MutableMap<String, ParsedSenderHeaders>,
     ): FinancialTransaction? {
-        val key =
-            ExtractionCacheKey(
-                smsId = sms.smsId,
-                senderAddress = sms.senderAddress,
-                body = sms.body,
-                timestampEpochMillis = sms.timestampEpochMillis,
-                alreadyGated = alreadyGated,
-            )
-        synchronized(extractionCacheLock) {
-            extractionCache[key]?.let { return it.transaction }
-        }
+        val parsedHeaders =
+            senderHeadersCache.getOrPut(sms.senderAddress) {
+                val headerInfo = TraiHeaderParser.parse(sms.senderAddress)
+                ParsedSenderHeaders(
+                    traiHeaderInfo = headerInfo,
+                    senderHeader = toTraiSenderHeader(headerInfo),
+                )
+            }
+        val trimmedBody = sms.body.trim()
+        val lowerBody = trimmedBody.lowercase(Locale.ROOT)
         val excluded =
             !alreadyGated &&
                 scorer.shouldExcludeFromPassbook(
-                    IncomingSms(
-                        messageId = sms.smsId,
-                        sender = sms.senderAddress,
-                        body = sms.body,
-                        timestampEpochMs = sms.timestampEpochMillis,
-                    ),
+                    sms =
+                        IncomingSms(
+                            messageId = sms.smsId,
+                            sender = sms.senderAddress,
+                            body = sms.body,
+                            timestampEpochMs = sms.timestampEpochMillis,
+                        ),
+                    header = parsedHeaders.traiHeaderInfo,
+                    lowerBody = lowerBody,
                 )
-        val extracted = if (excluded) null else extractor.extract(sms)
-        synchronized(extractionCacheLock) {
-            extractionCache[key] = CachedExtraction(extracted)
+        if (excluded) return null
+        return extractor.extract(
+            sms = sms,
+            header = parsedHeaders.senderHeader,
+            trimmedBody = trimmedBody,
+            lowerBody = lowerBody,
+        )
+    }
+
+    private fun toTraiSenderHeader(headerInfo: TraiHeaderInfo): TraiSenderHeader {
+        val rawTrimmed = headerInfo.rawSender
+        val prefix = headerInfo.operatorCirclePrefix
+        val entity = headerInfo.principalEntityCode
+        val hasHyphenatedDlt = rawTrimmed.length >= 3 && rawTrimmed[2] == '-'
+        if (prefix != null && entity != null && hasHyphenatedDlt) {
+            val suffixChar =
+                when (headerInfo.suffix) {
+                    TraiSuffix.P -> 'P'
+                    TraiSuffix.S -> 'S'
+                    TraiSuffix.T -> 'T'
+                    TraiSuffix.G -> 'G'
+                    TraiSuffix.NONE -> null
+                }
+            return TraiSenderHeader(
+                dltPrefix = prefix,
+                principalCode = entity,
+                categorySuffix = suffixChar,
+            )
         }
-        return extracted
+        return if (rawTrimmed.length >= 13 && rawTrimmed[2] == '-') {
+            extractor.parseTraiHeader(rawTrimmed)
+        } else {
+            TraiSenderHeader(
+                dltPrefix = null,
+                principalCode = rawTrimmed.uppercase(Locale.ENGLISH),
+                categorySuffix = null,
+            )
+        }
     }
 
     internal fun extractionCacheSize(): Int = synchronized(extractionCacheLock) { extractionCache.size }
@@ -182,11 +276,12 @@ open class PassbookLedgerEngine(
                 ?: 0L
 
         val ledgerRows = ArrayList<FinancialTransaction>(sortedSms.size)
-        val index = LedgerReconciliationIndex(FORTY_EIGHT_HOURS_MS, TWELVE_DIGIT_RRN)
+        val index = LedgerReconciliationIndex(FORTY_EIGHT_HOURS_MS)
         var rowsReorderedByDuplicateMerge = false
 
-        for (sms in sortedSms) {
-            val extracted = extractWithCache(sms, alreadyGated) ?: continue
+        val extractedBatch = extractBatchWithCache(sortedSms, alreadyGated)
+        for (i in extractedBatch.indices) {
+            val extracted = extractedBatch[i] ?: continue
             if (reconcileExtractedTransaction(ledgerRows, index, extracted)) {
                 rowsReorderedByDuplicateMerge = true
             }
@@ -228,7 +323,7 @@ open class PassbookLedgerEngine(
         val sortedNew = newMessages.sortedBy { it.timestampEpochMillis }
         val ledgerRows = ArrayList<FinancialTransaction>(existingTransactions.size + sortedNew.size)
         val existingSourceIds = HashSet<String>(existingTransactions.size)
-        val index = LedgerReconciliationIndex(FORTY_EIGHT_HOURS_MS, TWELVE_DIGIT_RRN)
+        val index = LedgerReconciliationIndex(FORTY_EIGHT_HOURS_MS)
 
         val sortedExisting =
             if (inspectRowTimeOrderAndMax(existingTransactions).first == RowTimeOrder.ASCENDING) {
@@ -255,9 +350,15 @@ open class PassbookLedgerEngine(
         var rowsReordered = false
         var lastTimestamp = sortedExisting.lastOrNull()?.occurredAtEpochMillis ?: 0L
         val supersededAccountIds = HashSet<String>()
+        val unseenNewMessages = ArrayList<PassbookSmsRecord>(sortedNew.size)
         for (sms in sortedNew) {
             if (sms.smsId in existingSourceIds) continue
-            val extracted = extractWithCache(sms, alreadyGated) ?: continue
+            unseenNewMessages.add(sms)
+        }
+        val extractedNew = extractBatchWithCache(unseenNewMessages, alreadyGated)
+        for (i in extractedNew.indices) {
+            val extracted = extractedNew[i] ?: continue
+            if (extracted.sourceSmsId in existingSourceIds) continue
             existingSourceIds.add(extracted.sourceSmsId)
             if (extracted.occurredAtEpochMillis < lastTimestamp) {
                 rowsReordered = true
@@ -336,8 +437,9 @@ open class PassbookLedgerEngine(
         val receiptLast4Values = LinkedHashSet<String>()
         val affectedAccountIds = LinkedHashSet<String>()
 
-        for (sms in sortedNew) {
-            val txn = extractWithCache(sms, alreadyGated) ?: continue
+        val extractedBatch = extractBatchWithCache(sortedNew, alreadyGated)
+        for (i in extractedBatch.indices) {
+            val txn = extractedBatch[i] ?: continue
             extracted.add(txn)
             txn.rrn?.takeIf { it.isNotBlank() }?.let(rrns::add)
             if (isRuPayCardBillReceiptRow(txn)) {
@@ -438,7 +540,7 @@ open class PassbookLedgerEngine(
         val existingAccountTxnsById = existingAccountTransactions.associateBy { it.id }
         val existingSourceIds = HashSet<String>(sortedCandidates.size + existingAccountTransactions.size)
         val ledgerRows = ArrayList<FinancialTransaction>(sortedCandidates.size + extractedTransactions.size)
-        val index = LedgerReconciliationIndex(FORTY_EIGHT_HOURS_MS, TWELVE_DIGIT_RRN)
+        val index = LedgerReconciliationIndex(FORTY_EIGHT_HOURS_MS)
 
         for (row in sortedCandidates) {
             initialById[row.id] = row
@@ -1011,7 +1113,6 @@ open class PassbookLedgerEngine(
         const val FORTY_EIGHT_HOURS_MS: Long = 48L * 60L * 60L * 1000L
         private const val EXTRACTION_CACHE_INITIAL_CAP = 64
         private const val MAX_EXTRACTION_CACHE_ENTRIES = 8192
-        private val TWELVE_DIGIT_RRN = Regex("^\\d{12}$")
     }
 }
 
@@ -1096,7 +1197,6 @@ private class AccountSnapshotAccumulator(
 
 private class LedgerReconciliationIndex(
     private val windowMs: Long,
-    private val twelveDigitRrn: Regex,
 ) {
     private val debitIndexByKey = HashMap<DuplicateDebitKey, Int>()
     private val bankTransferIndexByRrn = HashMap<BankTransferRrnKey, Int>()
@@ -1118,7 +1218,15 @@ private class LedgerReconciliationIndex(
         val rrn = row.rrn ?: return false
         return row.state == FinancialTransactionState.POSTED_EXPENSE &&
             row.direction == TransactionDirection.DEBIT &&
-            twelveDigitRrn.matches(rrn)
+            isTwelveAsciiDigits(rrn)
+    }
+
+    private fun isTwelveAsciiDigits(value: String): Boolean {
+        if (value.length != 12) return false
+        for (i in 0 until 12) {
+            if (value[i] !in '0'..'9') return false
+        }
+        return true
     }
 
     fun findPairedBankTransferIndex(

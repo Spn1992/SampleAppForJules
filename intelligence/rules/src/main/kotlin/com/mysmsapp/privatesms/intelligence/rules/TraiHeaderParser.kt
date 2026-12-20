@@ -11,14 +11,6 @@ import java.util.Locale
  * carrier shortcodes, personal Indian mobile/landline numbers, and international E.164 numbers.
  */
 object TraiHeaderParser {
-    // Matches standard DLT header: 2-char operator+circle, hyphen (optional space), 3-9 alnum entity, optional -P/-S/-T/-G suffix
-    private val DLT_WITH_SUFFIX_REGEX =
-        Regex("^([A-Z]{2})[-\\s]?([A-Z0-9]{3,9})-([PSTG])$")
-
-    // Legacy alphanumeric header without suffix (e.g. VM-HDFCBK, AD-IRCTCi)
-    private val DLT_LEGACY_REGEX =
-        Regex("^([A-Z]{2})-([A-Z0-9]{3,9})$")
-
     // Plain alpha/alphanumeric brand header without operator prefix (e.g. HDFCBK, INDIGO)
     private val ALPHA_SENDER_REGEX =
         Regex("^[A-Z][A-Z0-9]{2,10}$")
@@ -54,29 +46,7 @@ object TraiHeaderParser {
         val trimmed = rawSender.trim()
         val upper = trimmed.uppercase(Locale.ROOT)
 
-        DLT_WITH_SUFFIX_REGEX.matchEntire(upper)?.let { match ->
-            val prefix = match.groupValues[1]
-            val entity = match.groupValues[2]
-            val suffixChar = match.groupValues[3]
-            val suffix =
-                when (suffixChar) {
-                    "P" -> TraiSuffix.P
-                    "S" -> TraiSuffix.S
-                    "T" -> TraiSuffix.T
-                    "G" -> TraiSuffix.G
-                    else -> TraiSuffix.NONE
-                }
-            val canonical = "$prefix-$entity-${suffix.name}"
-            return TraiHeaderInfo(
-                rawSender = trimmed,
-                normalizedSender = canonical,
-                operatorCirclePrefix = prefix,
-                principalEntityCode = entity,
-                suffix = suffix,
-                senderKind = SenderKind.DLT_HEADER,
-                displaySubtitle = suffix.subtitle,
-            )
-        }
+        parseDltWithSuffixFast(trimmed, upper)?.let { return it }
 
         val compactPhone = trimmed.replace(PHONE_STRIP_REGEX, "")
 
@@ -102,19 +72,7 @@ object TraiHeaderParser {
 
         parseInternationalOrLandlinePhone(trimmed, compactPhone)?.let { return it }
 
-        DLT_LEGACY_REGEX.matchEntire(upper)?.let { match ->
-            val prefix = match.groupValues[1]
-            val entity = match.groupValues[2]
-            return TraiHeaderInfo(
-                rawSender = trimmed,
-                normalizedSender = "$prefix-$entity",
-                operatorCirclePrefix = prefix,
-                principalEntityCode = entity,
-                suffix = TraiSuffix.NONE,
-                senderKind = SenderKind.DLT_HEADER,
-                displaySubtitle = "Legacy header",
-            )
-        }
+        parseDltLegacyFast(trimmed, upper)?.let { return it }
 
         if (SHORT_CODE_REGEX.matches(compactPhone)) {
             return TraiHeaderInfo(
@@ -144,6 +102,75 @@ object TraiHeaderParser {
             senderKind = SenderKind.UNKNOWN,
             displaySubtitle = TraiSuffix.NONE.subtitle,
         )
+    }
+
+    private fun parseDltWithSuffixFast(
+        trimmed: String,
+        upper: String,
+    ): TraiHeaderInfo? {
+        // Matches ^([A-Z]{2})[-\s]?([A-Z0-9]{3,9})-([PSTG])$
+        val len = upper.length
+        if (len !in 7..14 || !hasUpperPrefix(upper) || upper[len - 2] != '-') return null
+        val suffix = parseTraiSuffixChar(upper[len - 1]) ?: return null
+        val sep = upper[2]
+        val entityStart = if (sep == '-' || sep.isWhitespace()) 3 else 2
+        val entityEnd = len - 2
+        if (entityEnd - entityStart !in 3..9 || !isUpperAlphaNumRange(upper, entityStart, entityEnd)) return null
+        val prefix = upper.substring(0, 2)
+        val entity = upper.substring(entityStart, entityEnd)
+        return TraiHeaderInfo(
+            rawSender = trimmed,
+            normalizedSender = "$prefix-$entity-${suffix.name}",
+            operatorCirclePrefix = prefix,
+            principalEntityCode = entity,
+            suffix = suffix,
+            senderKind = SenderKind.DLT_HEADER,
+            displaySubtitle = suffix.subtitle,
+        )
+    }
+
+    private fun parseDltLegacyFast(
+        trimmed: String,
+        upper: String,
+    ): TraiHeaderInfo? {
+        // Matches ^([A-Z]{2})-([A-Z0-9]{3,9})$
+        val len = upper.length
+        if (len !in 6..12 || !hasUpperPrefix(upper) || upper[2] != '-') return null
+        if (!isUpperAlphaNumRange(upper, 3, len)) return null
+        val prefix = upper.substring(0, 2)
+        val entity = upper.substring(3, len)
+        return TraiHeaderInfo(
+            rawSender = trimmed,
+            normalizedSender = "$prefix-$entity",
+            operatorCirclePrefix = prefix,
+            principalEntityCode = entity,
+            suffix = TraiSuffix.NONE,
+            senderKind = SenderKind.DLT_HEADER,
+            displaySubtitle = "Legacy header",
+        )
+    }
+
+    private fun hasUpperPrefix(upper: String): Boolean = upper[0] in 'A'..'Z' && upper[1] in 'A'..'Z'
+
+    private fun parseTraiSuffixChar(c: Char): TraiSuffix? =
+        when (c) {
+            'P' -> TraiSuffix.P
+            'S' -> TraiSuffix.S
+            'T' -> TraiSuffix.T
+            'G' -> TraiSuffix.G
+            else -> null
+        }
+
+    private fun isUpperAlphaNumRange(
+        value: String,
+        start: Int,
+        end: Int,
+    ): Boolean {
+        for (i in start until end) {
+            val c = value[i]
+            if (c !in 'A'..'Z' && c !in '0'..'9') return false
+        }
+        return true
     }
 
     private fun parseInternationalOrLandlinePhone(
