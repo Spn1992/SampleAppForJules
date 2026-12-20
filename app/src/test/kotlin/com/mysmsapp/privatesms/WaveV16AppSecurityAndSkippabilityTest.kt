@@ -1,10 +1,13 @@
 package com.mysmsapp.privatesms
 
 import android.content.ContentResolver
+import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.UriPermission
+import android.content.pm.ActivityInfo
 import android.net.Uri
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -14,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -35,9 +39,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,7 +56,23 @@ class WaveV16AppSecurityAndSkippabilityTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
-    @get:Rule
+    // Application release manifests exclude compose-ui-test-manifest; register ComponentActivity
+    // before createComposeRule() launches it in StandardRelease/OfflineRelease Robolectric tests.
+    @get:Rule(order = 0)
+    val registerComponentActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val componentActivityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
     val composeRule = createComposeRule()
 
     @Test
