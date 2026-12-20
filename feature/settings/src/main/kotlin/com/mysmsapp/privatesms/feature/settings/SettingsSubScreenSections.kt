@@ -218,6 +218,8 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
     onOpenAppNotificationSettings: () -> Unit,
     onOpenChannelSettings: (String) -> Unit,
     onToggleHideNotificationPreviews: (Boolean) -> Unit,
+    onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
+    onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
     onSelectOemSkin: (OemSkin) -> Unit,
     onOpenBatteryOptimizationSettingsClick: () -> Unit,
     onRequestContactsPermissionClick: () -> Unit,
@@ -237,6 +239,10 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
             onOpenChannelSettings = onOpenChannelSettings,
             hideNotificationPreviews = uiState.hideNotificationPreviews,
             onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
+            repeatUnreadIntervalMinutes = uiState.repeatUnreadIntervalMinutes,
+            repeatUnreadMaxCount = uiState.repeatUnreadMaxCount,
+            onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
+            onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
         )
     }
     item(key = "np_battery_exemption") {

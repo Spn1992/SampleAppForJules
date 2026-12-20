@@ -917,4 +917,35 @@
     <string name="settings_open_source_licenses_loading">Loading open-source licenses…</string>
     <string name="settings_open_source_licenses_empty">No open-source license notices are available in this build.</string>
     <string name="settings_open_source_licenses_error">Could not load open-source license notices. Close and try again.</string>
+
+    <!-- Wave N17: Discreet Vault Notifications & Repeating Unread Alerts -->
+    <string name="settings_repeat_unread_title">Repeat unread message alerts</string>
+    <string name="settings_repeat_unread_subtitle">Re-notify for unread personal and transaction messages until you read or reply. OTP, Promotions, spam, muted, snoozed, and Vault threads are excluded.</string>
+    <string name="settings_repeat_unread_interval_label">Reminder interval</string>
+    <string name="settings_repeat_unread_interval_off">Off</string>
+    <plurals name="settings_repeat_unread_interval_minutes_option">
+        <item quantity="one">Every %1$d min</item>
+        <item quantity="other">Every %1$d min</item>
+    </plurals>
+    <string name="settings_repeat_unread_max_count_label">Maximum repeats</string>
+    <string name="settings_repeat_unread_max_count_option_format">%1$d×</string>
+    <string name="settings_status_repeat_unread_off">Repeating unread alerts turned off.</string>
+    <plurals name="settings_status_repeat_unread_interval_minutes">
+        <item quantity="one">Repeating unread alerts set to every %1$d minute.</item>
+        <item quantity="other">Repeating unread alerts set to every %1$d minutes.</item>
+    </plurals>
+    <plurals name="settings_status_repeat_unread_max_count">
+        <item quantity="one">Unread alerts will repeat up to %1$d time.</item>
+        <item quantity="other">Unread alerts will repeat up to %1$d times.</item>
+    </plurals>
+
+    <string name="vault_discreet_alerts_toggle_title">Discreet Vault alerts</string>
+    <string name="vault_discreet_alerts_toggle_subtitle">Silent, lock-screen-hidden alert with generic text when a Vault message arrives. Never shows sender, message text, or Vault references.</string>
+    <string name="vault_discreet_alerts_label_field_label">Custom neutral alert text</string>
+    <string name="vault_discreet_alerts_label_placeholder">New update available</string>
+    <string name="vault_discreet_alerts_label_guidance">Choose generic wording (e.g., “New update available” or “Sync complete”) that does not mention messages, contacts, or Vault.</string>
+    <string name="vault_discreet_alerts_label_save_cta">Save label</string>
+    <string name="vault_discreet_alerts_status_enabled">Discreet Vault alerts turned on.</string>
+    <string name="vault_discreet_alerts_status_disabled">Discreet Vault alerts turned off.</string>
+    <string name="vault_discreet_alerts_status_label_saved">Discreet alert text updated.</string>
 </resources>

@@ -10,6 +10,7 @@ data class NotificationChannelSpec(
     @StringRes val displayNameResId: Int? = null,
     @StringRes val descriptionResId: Int? = null,
     val allowBubbles: Boolean = false,
+    val hideCompletelyOnLockScreen: Boolean = false,
 )
 
 object NotificationChannelsContract {
@@ -87,6 +88,16 @@ object NotificationChannelsContract {
                 displayName = "Backup Status",
                 displayNameResId = R.string.notification_channel_backup_status_name,
                 descriptionResId = R.string.notification_channel_backup_status_description,
+            ),
+            NotificationChannelSpec(
+                channelId = NotificationChannelRouter.CHANNEL_VAULT_DISCREET,
+                silentByDefault = true,
+                redactSensitiveLockScreenPreview = true,
+                displayName = "App Updates",
+                displayNameResId = R.string.notification_channel_vault_discreet_name,
+                descriptionResId = R.string.notification_channel_vault_discreet_description,
+                allowBubbles = false,
+                hideCompletelyOnLockScreen = true,
             ),
         )
 }

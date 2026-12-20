@@ -209,6 +209,10 @@ object SettingsTestTags {
 
     fun notificationChannelRow(channelId: String): String = "settings_notification_channel_$channelId"
 
+    fun repeatUnreadIntervalOption(minutes: Int): String = "settings_repeat_unread_interval_$minutes"
+
+    fun repeatUnreadMaxCountOption(count: Int): String = "settings_repeat_unread_max_count_$count"
+
     fun otpRetentionOption(window: OtpRetentionWindow): String = "settings_otp_retention_${window.name.lowercase()}"
 
     fun folderRetentionOption(
@@ -640,6 +644,8 @@ fun SettingsRoute(
             onToggleKeywordRuleEnabled = viewModel::onToggleKeywordRuleEnabled,
             onDeleteKeywordRule = viewModel::onDeleteKeywordRule,
             onToggleHideNotificationPreviews = viewModel::onToggleHideNotificationPreviews,
+            onSelectRepeatUnreadIntervalMinutes = viewModel::onSelectRepeatUnreadIntervalMinutes,
+            onSelectRepeatUnreadMaxCount = viewModel::onSelectRepeatUnreadMaxCount,
             onSelectChatFontSize = viewModel::onSelectChatFontSize,
             onToggleSimpleCharacters = viewModel::onToggleSimpleCharacters,
             onSelectLongSmsToMmsMode = viewModel::onSelectLongSmsToMmsMode,
@@ -769,6 +775,8 @@ fun SettingsScreen(
     onToggleKeywordRuleEnabled: (String, Boolean) -> Unit = { _, _ -> },
     onDeleteKeywordRule: (String) -> Unit = {},
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
+    onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
+    onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
     onSelectChatFontSize: (ChatFontSizeOption) -> Unit = {},
     onToggleSimpleCharacters: (Boolean) -> Unit = {},
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit = {},
@@ -1162,6 +1170,8 @@ fun SettingsScreen(
                         onOpenAppNotificationSettings = onOpenAppNotificationSettings,
                         onOpenChannelSettings = onOpenChannelSettings,
                         onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
+                        onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
+                        onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
                         onSelectOemSkin = onSelectOemSkin,
                         onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
                         onRequestContactsPermissionClick = onRequestContactsPermissionClick,
