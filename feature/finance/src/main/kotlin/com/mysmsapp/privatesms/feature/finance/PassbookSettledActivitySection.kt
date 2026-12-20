@@ -59,7 +59,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 
-@Suppress("LongParameterList")
+@Suppress("LongMethod", "LongParameterList")
 internal fun LazyListScope.settledActivityItems(
     combined: List<FinancialTransaction>,
     selectedAccount: FinancialAccountRef?,
@@ -69,12 +69,18 @@ internal fun LazyListScope.settledActivityItems(
     searchQuery: String = "",
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     selectedCategory: PassbookExpenseCategory? = null,
+    selectedCategoryKey: PassbookCategoryKey? = selectedCategory?.let(PassbookCategoryKey::of),
+    customCategories: List<PassbookCustomCategory> = emptyList(),
     categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+    categoryKeyOverrides: Map<String, PassbookCategoryKey> =
+        categoryOverrides.mapValues { (_, cat) -> PassbookCategoryKey.of(cat) },
+    merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     hasActiveFilters: Boolean = selectedAccount != null,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
+    onToggleCategoryKeyFilter: ((PassbookCategoryKey) -> Unit)? = null,
     onClearAccountFilter: () -> Unit,
     onClearAllFilters: () -> Unit = onClearAccountFilter,
     onAddManualCashClick: (() -> Unit)? = null,
@@ -95,10 +101,17 @@ internal fun LazyListScope.settledActivityItems(
         PassbookActivityFiltersBar(
             searchQuery = searchQuery,
             directionFilter = directionFilter,
-            selectedCategory = selectedCategory,
+            selectedCategoryKey = selectedCategoryKey,
+            customCategories = customCategories,
             onSearchQueryChange = onSearchQueryChange,
             onSelectDirectionFilter = onSelectDirectionFilter,
-            onToggleCategoryFilter = onToggleCategoryFilter,
+            onToggleCategoryKeyFilter = { key ->
+                if (onToggleCategoryKeyFilter != null) {
+                    onToggleCategoryKeyFilter(key)
+                } else {
+                    key.builtInOrNull?.let(onToggleCategoryFilter)
+                }
+            },
         )
     }
 
@@ -116,12 +129,25 @@ internal fun LazyListScope.settledActivityItems(
             items = combined,
             key = { _, txn -> txn.id },
         ) { index, txn ->
+            val explicitKey =
+                categoryKeyOverrides[txn.id]
+                    ?: merchantCategoryRules[normalizeMerchantRuleKey(txn.merchantNormalized)]
+            val customLabel =
+                explicitKey?.let { key ->
+                    if (key.builtInOrNull == null) {
+                        resolvePassbookCategory(key, customCategories).label
+                    } else {
+                        null
+                    }
+                }
+            val builtInOverride = categoryOverrides[txn.id] ?: explicitKey?.builtInOrNull
             SettledActivityRowSurface(
                 txn = txn,
                 index = index,
                 totalCount = totalCount,
                 hideBalances = hideBalances,
-                categoryOverride = categoryOverrides[txn.id],
+                categoryOverride = builtInOverride,
+                customCategoryLabel = customLabel,
                 annotation = transactionAnnotations[txn.id],
                 onClick = { onRowClick(txn) },
             )
@@ -133,10 +159,11 @@ internal fun LazyListScope.settledActivityItems(
 private fun PassbookActivityFiltersBar(
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
-    selectedCategory: PassbookExpenseCategory?,
+    selectedCategoryKey: PassbookCategoryKey?,
+    customCategories: List<PassbookCustomCategory>,
     onSearchQueryChange: (String) -> Unit,
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
-    onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit,
+    onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
 ) {
     Column(
         modifier =
@@ -187,12 +214,22 @@ private fun PassbookActivityFiltersBar(
                 }
             }
             PassbookExpenseCategory.entries.forEach { category ->
-                val isSelected = selectedCategory == category
+                val categoryKey = PassbookCategoryKey.of(category)
+                val isSelected = selectedCategoryKey == categoryKey
                 PrivateSmsFilterChip(
                     selected = isSelected,
-                    onClick = { onToggleCategoryFilter(category) },
+                    onClick = { onToggleCategoryKeyFilter(categoryKey) },
                     label = { Text(stringResource(category.labelResId)) },
                     modifier = Modifier.testTag("passbook_category_${category.name}"),
+                )
+            }
+            customCategories.forEach { custom ->
+                val isSelected = selectedCategoryKey == custom.key
+                PrivateSmsFilterChip(
+                    selected = isSelected,
+                    onClick = { onToggleCategoryKeyFilter(custom.key) },
+                    label = { Text(custom.label) },
+                    modifier = Modifier.testTag("passbook_category_${custom.key.rawKey}"),
                 )
             }
         }
@@ -358,6 +395,7 @@ private fun SettledActivityRowSurface(
     totalCount: Int,
     hideBalances: Boolean,
     categoryOverride: PassbookExpenseCategory? = null,
+    customCategoryLabel: String? = null,
     annotation: TransactionAnnotation? = null,
     onClick: () -> Unit,
 ) {
@@ -404,6 +442,7 @@ private fun SettledActivityRowSurface(
                 txn = txn,
                 hideBalances = hideBalances,
                 categoryOverride = categoryOverride,
+                customCategoryLabel = customCategoryLabel,
                 annotation = annotation,
                 onClick = onClick,
             )

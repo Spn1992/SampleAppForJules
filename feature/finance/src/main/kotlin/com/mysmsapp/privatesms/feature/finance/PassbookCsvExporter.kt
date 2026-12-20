@@ -32,25 +32,49 @@ object PassbookCsvExporter {
     fun formatTransactionsToCsv(
         transactions: List<FinancialTransaction>,
         categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+        categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
+        merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
+        customCategories: List<PassbookCustomCategory> = emptyList(),
     ): String {
         val sb = StringBuilder()
         sb.append(CSV_HEADER).append("\r\n")
         transactions.forEach { txn ->
-            sb.append(formatTransactionRow(txn, categoryOverrides)).append("\r\n")
+            sb
+                .append(
+                    formatTransactionRow(
+                        txn = txn,
+                        categoryOverrides = categoryOverrides,
+                        categoryKeyOverrides = categoryKeyOverrides,
+                        merchantCategoryRules = merchantCategoryRules,
+                        customCategories = customCategories,
+                    ),
+                ).append("\r\n")
         }
         return sb.toString()
     }
 
+    @Suppress("LongParameterList")
     fun writeTransactionsToStream(
         transactions: List<FinancialTransaction>,
         outputStream: OutputStream,
         categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+        categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
+        merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
+        customCategories: List<PassbookCustomCategory> = emptyList(),
     ): Int {
         BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
             writer.write(CSV_HEADER)
             writer.write("\r\n")
             transactions.forEach { txn ->
-                writer.write(formatTransactionRow(txn, categoryOverrides))
+                writer.write(
+                    formatTransactionRow(
+                        txn = txn,
+                        categoryOverrides = categoryOverrides,
+                        categoryKeyOverrides = categoryKeyOverrides,
+                        merchantCategoryRules = merchantCategoryRules,
+                        customCategories = customCategories,
+                    ),
+                )
                 writer.write("\r\n")
             }
             writer.flush()
@@ -61,10 +85,23 @@ object PassbookCsvExporter {
     internal fun formatTransactionRow(
         txn: FinancialTransaction,
         categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+        categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
+        merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
+        customCategories: List<PassbookCustomCategory> = emptyList(),
     ): String {
         val occurredAtUtc = Instant.ofEpochMilli(txn.occurredAtEpochMillis).toString()
         val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName)
-        val category = PassbookExpenseCategorizer.categorize(txn, categoryOverrides[txn.id]).label
+        val effectiveOverrideKey =
+            categoryKeyOverrides[txn.id] ?: categoryOverrides[txn.id]?.let(PassbookCategoryKey::of)
+        val validCustomIds = customCategories.mapTo(HashSet(customCategories.size)) { it.id }
+        val resolvedKey =
+            PassbookExpenseCategorizer.categorizeKey(
+                txn = txn,
+                categoryOverrideKey = effectiveOverrideKey,
+                merchantRules = merchantCategoryRules,
+                validCustomCategoryIds = validCustomIds,
+            )
+        val category = resolvePassbookCategory(resolvedKey, customCategories).label
         val direction = txn.direction.name
         val amountInr = formatPaiseAsDecimalRupees(txn.amountPaise)
         val institution = AccountMaskValidator.redactAccountRuns(txn.institution)

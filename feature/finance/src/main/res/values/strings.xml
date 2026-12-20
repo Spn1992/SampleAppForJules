@@ -214,4 +214,34 @@
     <string name="passbook_bucket_direct_short">Direct</string>
     <string name="passbook_state_posted_expense">Posted Expense</string>
     <string name="passbook_state_upcoming_mandate">Upcoming AutoPay</string>
+
+    <!-- Passbook privacy mode in detail & manual cash sheets -->
+    <string name="passbook_detail_privacy_show">Show</string>
+    <string name="passbook_detail_privacy_hide">Hide</string>
+    <string name="passbook_detail_privacy_show_cd">Reveal transaction amount and source SMS in this sheet</string>
+    <string name="passbook_detail_privacy_hide_cd">Hide transaction amount and source SMS in this sheet</string>
+    <string name="passbook_detail_privacy_state_hidden">Hidden</string>
+    <string name="passbook_detail_privacy_state_visible">Revealed in this sheet</string>
+    <string name="passbook_detail_amount_hidden_cd">Amount hidden for %1$s</string>
+    <string name="passbook_detail_sms_hidden_placeholder">Source SMS hidden while balances are hidden.</string>
+    <string name="passbook_detail_sms_show_preview">Show SMS preview</string>
+    <string name="passbook_detail_sms_hide_preview">Hide SMS preview</string>
+    <string name="passbook_cash_privacy_reveal">Reveal</string>
+    <string name="passbook_cash_privacy_hide">Hide</string>
+    <string name="passbook_cash_privacy_reveal_cd">Reveal saved cash expense amount</string>
+    <string name="passbook_cash_privacy_hide_cd">Hide saved cash expense amount</string>
+    <string name="passbook_cash_privacy_preserved_hint">Saved amount hidden. Leave blank to keep existing amount.</string>
+
+    <!-- Custom expense categories & automatic merchant rules -->
+    <string name="passbook_custom_category_add_chip">+ Custom category</string>
+    <string name="passbook_custom_category_name_label">New category name</string>
+    <string name="passbook_custom_category_name_placeholder">e.g. Pets, Education, Gym</string>
+    <string name="passbook_custom_category_create_action">Add</string>
+    <string name="passbook_custom_category_delete_cd">Delete custom category %1$s</string>
+    <string name="passbook_custom_category_error_empty">Enter a category name.</string>
+    <string name="passbook_custom_category_error_duplicate">That category already exists.</string>
+    <string name="passbook_custom_category_error_limit">Maximum of 50 custom categories reached.</string>
+    <string name="passbook_merchant_rule_apply_all">Apply to all transactions from %1$s</string>
+    <string name="passbook_merchant_rule_active_badge">Merchant rule: %1$s</string>
+    <string name="passbook_merchant_rule_clear">Clear merchant rule</string>
 </resources>

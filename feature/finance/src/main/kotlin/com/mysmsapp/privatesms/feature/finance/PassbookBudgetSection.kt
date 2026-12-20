@@ -79,8 +79,13 @@ object PassbookBudgetTestTags {
 
     fun categoryRow(category: PassbookExpenseCategory): String = "passbook_budget_category_${category.name}"
 
+    fun categoryRowByKey(categoryKey: PassbookCategoryKey): String = "passbook_budget_category_${categoryKey.rawKey}"
+
     fun scopeChip(category: PassbookExpenseCategory?): String =
         if (category == null) "passbook_budget_scope_OVERALL" else "passbook_budget_scope_${category.name}"
+
+    fun scopeChipByKey(categoryKey: PassbookCategoryKey?): String =
+        if (categoryKey == null) "passbook_budget_scope_OVERALL" else "passbook_budget_scope_${categoryKey.rawKey}"
 }
 
 @Composable
@@ -209,7 +214,10 @@ internal fun PassbookBudgetAlertBannerItem(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val scopeLabel = alert.category?.let { stringResource(it.labelResId) } ?: stringResource(R.string.passbook_budget_overall_label)
+    val scopeLabel =
+        alert.category?.let { stringResource(it.labelResId) }
+            ?: alert.categoryLabel
+            ?: stringResource(R.string.passbook_budget_overall_label)
     val isExceeded = alert.alertLevel == BudgetAlertLevel.EXCEEDED_100
     val containerColor =
         if (isExceeded) {
@@ -305,6 +313,7 @@ internal fun PassbookCategoryBudgetsCard(
     hideBalances: Boolean,
     onEditCategoryBudget: (PassbookExpenseCategory) -> Unit,
     modifier: Modifier = Modifier,
+    onEditCategoryBudgetKey: ((PassbookCategoryKey) -> Unit)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -325,7 +334,8 @@ internal fun PassbookCategoryBudgetsCard(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             categoryProgresses.forEach { progress ->
-                val category = progress.category ?: return@forEach
+                val categoryKey = progress.categoryKey ?: progress.category?.let(PassbookCategoryKey::of) ?: return@forEach
+                val builtIn = progress.category
                 val spentLabel = InrCurrencyFormatter.formatMaskedOrValue(progress.spentPaise, hideBalances)
                 val limitLabel = InrCurrencyFormatter.formatMaskedOrValue(progress.limitPaise, hideBalances)
                 val statusLabel =
@@ -344,7 +354,16 @@ internal fun PassbookCategoryBudgetsCard(
                             InrCurrencyFormatter.formatMaskedOrValue(progress.remainingPaise, hideBalances),
                         )
                     }
-                val categoryLabel = stringResource(category.labelResId)
+                val categoryLabel =
+                    builtIn?.let { stringResource(it.labelResId) }
+                        ?: progress.categoryLabel
+                        ?: return@forEach
+                val rowTag =
+                    if (builtIn != null) {
+                        PassbookBudgetTestTags.categoryRow(builtIn)
+                    } else {
+                        PassbookBudgetTestTags.categoryRowByKey(categoryKey)
+                    }
                 val rowCd =
                     stringResource(
                         R.string.passbook_budget_progress_cd,
@@ -361,9 +380,15 @@ internal fun PassbookCategoryBudgetsCard(
                             .clip(MaterialTheme.shapes.small)
                             .clickable(
                                 role = Role.Button,
-                                onClick = { onEditCategoryBudget(category) },
+                                onClick = {
+                                    if (onEditCategoryBudgetKey != null) {
+                                        onEditCategoryBudgetKey(categoryKey)
+                                    } else if (builtIn != null) {
+                                        onEditCategoryBudget(builtIn)
+                                    }
+                                },
                             ).padding(vertical = 4.dp)
-                            .testTag(PassbookBudgetTestTags.categoryRow(category))
+                            .testTag(rowTag)
                             .semantics(mergeDescendants = true) {
                                 contentDescription = rowCd
                             },
@@ -413,7 +438,7 @@ internal fun PassbookCategoryBudgetsCard(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Suppress("LongMethod", "CyclomaticComplexMethod")
+@Suppress("LongMethod", "CyclomaticComplexMethod", "LongParameterList")
 @Composable
 internal fun PassbookBudgetEditorDialog(
     initialCategory: PassbookExpenseCategory?,
@@ -424,10 +449,14 @@ internal fun PassbookBudgetEditorDialog(
     onDismiss: () -> Unit,
     onSave: (PassbookExpenseCategory?, Long, Boolean) -> Unit,
     onClear: (PassbookExpenseCategory?, Boolean) -> Unit,
+    initialCategoryKey: PassbookCategoryKey? = initialCategory?.let(PassbookCategoryKey::of),
+    customCategories: List<PassbookCustomCategory> = emptyList(),
+    onSaveByKey: ((PassbookCategoryKey?, Long, Boolean) -> Unit)? = null,
+    onClearByKey: ((PassbookCategoryKey?, Boolean) -> Unit)? = null,
 ) {
-    var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
+    var selectedCategoryKey by remember(initialCategoryKey) { mutableStateOf(initialCategoryKey) }
     val selectedScopeKey =
-        selectedCategory?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.name) }
+        selectedCategoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
             ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
     val existingMonthOverride =
         remember(selectedScopeKey, activeYearMonth, existingBudgets) {
@@ -490,19 +519,29 @@ internal fun PassbookBudgetEditorDialog(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 PrivateSmsFilterChip(
-                    selected = selectedCategory == null,
-                    onClick = { selectedCategory = null },
+                    selected = selectedCategoryKey == null,
+                    onClick = { selectedCategoryKey = null },
                     label = { Text(stringResource(R.string.passbook_budget_dialog_scope_overall)) },
                     role = Role.RadioButton,
                     modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChip(null)),
                 )
                 PassbookExpenseCategory.entries.forEach { category ->
+                    val builtInKey = PassbookCategoryKey.of(category)
                     PrivateSmsFilterChip(
-                        selected = selectedCategory == category,
-                        onClick = { selectedCategory = category },
+                        selected = selectedCategoryKey == builtInKey,
+                        onClick = { selectedCategoryKey = builtInKey },
                         label = { Text(stringResource(category.labelResId)) },
                         role = Role.RadioButton,
                         modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChip(category)),
+                    )
+                }
+                customCategories.forEach { custom ->
+                    PrivateSmsFilterChip(
+                        selected = selectedCategoryKey == custom.key,
+                        onClick = { selectedCategoryKey = custom.key },
+                        label = { Text(custom.label) },
+                        role = Role.RadioButton,
+                        modifier = Modifier.testTag(PassbookBudgetTestTags.scopeChipByKey(custom.key)),
                     )
                 }
             }
@@ -564,7 +603,11 @@ internal fun PassbookBudgetEditorDialog(
             if (currentConfig != null) {
                 PrivateSmsOutlinedButton(
                     onClick = {
-                        onClear(selectedCategory, monthOnly)
+                        if (onClearByKey != null) {
+                            onClearByKey(selectedCategoryKey, monthOnly)
+                        } else {
+                            onClear(selectedCategoryKey?.builtInOrNull, monthOnly)
+                        }
                         onDismiss()
                     },
                     modifier =
@@ -594,7 +637,11 @@ internal fun PassbookBudgetEditorDialog(
                         if (paise == null) {
                             showAmountError = true
                         } else {
-                            onSave(selectedCategory, paise, monthOnly)
+                            if (onSaveByKey != null) {
+                                onSaveByKey(selectedCategoryKey, paise, monthOnly)
+                            } else {
+                                onSave(selectedCategoryKey?.builtInOrNull, paise, monthOnly)
+                            }
                             onDismiss()
                         }
                     },

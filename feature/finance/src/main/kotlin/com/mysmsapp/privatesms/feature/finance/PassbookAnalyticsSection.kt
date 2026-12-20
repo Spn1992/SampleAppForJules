@@ -45,6 +45,8 @@ object PassbookAnalyticsTestTags {
 
     fun categoryRow(category: PassbookExpenseCategory): String = "passbook_breakdown_category_${category.name}"
 
+    fun categoryRowByKey(categoryKey: PassbookCategoryKey): String = "passbook_breakdown_category_${categoryKey.rawKey}"
+
     fun merchantRow(index: Int): String = "passbook_top_merchant_$index"
 
     fun trendMonthRow(yearMonth: String): String = "passbook_trend_month_$yearMonth"
@@ -58,6 +60,7 @@ internal fun PassbookCategorySpendBreakdownCard(
     hideBalances: Boolean,
     onSelectCategory: (PassbookExpenseCategory) -> Unit,
     modifier: Modifier = Modifier,
+    onSelectCategoryKey: ((PassbookCategoryKey) -> Unit)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -89,7 +92,13 @@ internal fun PassbookCategorySpendBreakdownCard(
                     CategoryBreakdownRow(
                         item = item,
                         hideBalances = hideBalances,
-                        onClick = { onSelectCategory(item.category) },
+                        onClick = {
+                            if (onSelectCategoryKey != null) {
+                                onSelectCategoryKey(item.categoryKey)
+                            } else {
+                                onSelectCategory(item.category)
+                            }
+                        },
                     )
                 }
             }
@@ -103,7 +112,14 @@ private fun CategoryBreakdownRow(
     hideBalances: Boolean,
     onClick: () -> Unit,
 ) {
-    val categoryLabel = stringResource(item.category.labelResId)
+    val builtIn = item.categoryKey.builtInOrNull
+    val categoryLabel = builtIn?.let { stringResource(it.labelResId) } ?: item.categoryLabel
+    val rowTag =
+        if (builtIn != null) {
+            PassbookAnalyticsTestTags.categoryRow(builtIn)
+        } else {
+            PassbookAnalyticsTestTags.categoryRowByKey(item.categoryKey)
+        }
     val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
     val countText = formatTransactionCountLabel(item.transactionCount)
     val rowCd =
@@ -122,7 +138,7 @@ private fun CategoryBreakdownRow(
                 .clip(MaterialTheme.shapes.small)
                 .clickable(role = Role.Button, onClick = onClick)
                 .padding(vertical = 4.dp)
-                .testTag(PassbookAnalyticsTestTags.categoryRow(item.category))
+                .testTag(rowTag)
                 .clearAndSetSemantics {
                     role = Role.Button
                     contentDescription = rowCd
@@ -476,7 +492,7 @@ private fun RecurringBillRow(
 ) {
     val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
     val dateLabel = PassbookDateFormatters.formatDayMonth(item.dateEpochMillis)
-    val categoryLabel = stringResource(item.category.labelResId)
+    val categoryLabel = item.categoryKey.builtInOrNull?.let { stringResource(it.labelResId) } ?: item.categoryLabel
     val isUpcoming = item.status == PassbookRecurringBillStatus.UPCOMING
     val statusLabel =
         stringResource(

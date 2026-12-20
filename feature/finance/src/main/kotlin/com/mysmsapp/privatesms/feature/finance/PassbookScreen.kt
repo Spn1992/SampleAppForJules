@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -50,7 +51,9 @@ import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -152,6 +155,14 @@ fun PassbookScreen(
     onSetAccountHidden: ((String, Boolean) -> Unit)? = null,
     onRestoreAllHiddenAccounts: (() -> Unit)? = null,
     onSetAccountNickname: ((String, String) -> Unit)? = null,
+    onToggleCategoryKeyFilter: ((PassbookCategoryKey) -> Unit)? = null,
+    onSetCategoryKeyOverride: ((String, PassbookCategoryKey?) -> Unit)? = null,
+    onSetMerchantCategoryRule: ((String, PassbookCategoryKey?) -> Unit)? = null,
+    onAddCustomCategory: ((String) -> PassbookCustomCategoryCreateResult)? = null,
+    onDeleteCustomCategory: ((String) -> Unit)? = null,
+    onSaveBudgetForKey: ((PassbookCategoryKey?, Long, Boolean) -> Unit)? = null,
+    onClearBudgetForKey: ((PassbookCategoryKey?, Boolean) -> Unit)? = null,
+    onSaveManualCashWithCategoryKey: ((ManualCashExpense, PassbookCategoryKey?) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -160,6 +171,29 @@ fun PassbookScreen(
     val effectiveOnSetCategoryOverride: (String, PassbookExpenseCategory?) -> Unit =
         onSetCategoryOverride ?: { txnId, category ->
             PassbookCategoryOverrideStoreRegistry.getOrCreate(context).setCategoryOverride(txnId, category)
+        }
+    val effectiveOnSetCategoryKeyOverride: (String, PassbookCategoryKey?) -> Unit =
+        onSetCategoryKeyOverride ?: { txnId, categoryKey ->
+            PassbookCategoryOverrideStoreRegistry.getOrCreate(context).setCategoryKeyOverride(txnId, categoryKey)
+        }
+    val effectiveOnSetMerchantCategoryRule: (String, PassbookCategoryKey?) -> Unit =
+        onSetMerchantCategoryRule ?: { merchantNormalized, categoryKey ->
+            PassbookCustomCategoryStoreRegistry
+                .getOrCreate(context)
+                .setMerchantCategoryRule(merchantNormalized, categoryKey)
+        }
+    val effectiveOnAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult =
+        onAddCustomCategory ?: { label ->
+            PassbookCustomCategoryStoreRegistry.getOrCreate(context).addCustomCategory(label)
+        }
+    val effectiveOnDeleteCustomCategory: (String) -> Unit =
+        onDeleteCustomCategory ?: { categoryId ->
+            val deletedKey = PassbookCategoryKey.custom(categoryId)
+            PassbookCustomCategoryStoreRegistry.getOrCreate(context).deleteCustomCategory(categoryId)
+            PassbookCategoryOverrideStoreRegistry.getOrCreate(context).clearCategoryKeyOverridesForCategory(deletedKey)
+            PassbookBudgetStoreRegistry.getOrCreate(context).clearBudgetsForScope(
+                PassbookMonthlyBudgetEntity.categoryScopeKey(deletedKey.rawKey),
+            )
         }
     val activeYearMonth = state.selectedYearMonth?.toString().orEmpty()
     val effectiveOnSaveBudget: (PassbookExpenseCategory?, Long, Boolean) -> Unit =
@@ -178,6 +212,26 @@ fun PassbookScreen(
             val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
             PassbookBudgetStoreRegistry.getOrCreate(context).clearBudget(scopeKey, ym)
         }
+    val effectiveOnSaveBudgetForKey: (PassbookCategoryKey?, Long, Boolean) -> Unit =
+        onSaveBudgetForKey ?: { categoryKey, limitPaise, monthOnly ->
+            if (categoryKey == null || categoryKey.builtInOrNull != null) {
+                effectiveOnSaveBudget(categoryKey?.builtInOrNull, limitPaise, monthOnly)
+            } else {
+                val scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(categoryKey.rawKey)
+                val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+                PassbookBudgetStoreRegistry.getOrCreate(context).setBudget(scopeKey, ym, limitPaise)
+            }
+        }
+    val effectiveOnClearBudgetForKey: (PassbookCategoryKey?, Boolean) -> Unit =
+        onClearBudgetForKey ?: { categoryKey, monthOnly ->
+            if (categoryKey == null || categoryKey.builtInOrNull != null) {
+                effectiveOnClearBudget(categoryKey?.builtInOrNull, monthOnly)
+            } else {
+                val scopeKey = PassbookMonthlyBudgetEntity.categoryScopeKey(categoryKey.rawKey)
+                val ym = if (monthOnly) activeYearMonth else PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+                PassbookBudgetStoreRegistry.getOrCreate(context).clearBudget(scopeKey, ym)
+            }
+        }
     val effectiveOnDismissBudgetAlert: (String, String, BudgetAlertLevel) -> Unit =
         onDismissBudgetAlert ?: { scopeKey, yearMonth, level ->
             PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(scopeKey, yearMonth, level)
@@ -185,6 +239,25 @@ fun PassbookScreen(
     val effectiveOnSaveManualCashExpense: (ManualCashExpense) -> Unit =
         onSaveManualCashExpense ?: { expense ->
             PassbookLocalMetadataStoreRegistry.getOrCreate(context).upsertManualCashExpense(expense)
+        }
+    val effectiveOnSaveManualCashWithCategoryKey: (ManualCashExpense, PassbookCategoryKey?) -> Unit =
+        onSaveManualCashWithCategoryKey ?: { expense, categoryKey ->
+            val normalizedId =
+                expense.id.trim().let { rawId ->
+                    when {
+                        rawId.isEmpty() -> "$MANUAL_CASH_ID_PREFIX${java.util.UUID.randomUUID()}"
+                        rawId.startsWith(MANUAL_CASH_ID_PREFIX) -> rawId
+                        else -> "$MANUAL_CASH_ID_PREFIX$rawId"
+                    }
+                }
+            val normalizedExpense = expense.copy(id = normalizedId)
+            if (categoryKey != null && categoryKey.isCustom) {
+                effectiveOnSaveManualCashExpense(normalizedExpense.copy(category = null))
+                effectiveOnSetCategoryKeyOverride(normalizedId, categoryKey)
+            } else {
+                effectiveOnSetCategoryKeyOverride(normalizedId, null)
+                effectiveOnSaveManualCashExpense(normalizedExpense.copy(category = categoryKey?.builtInOrNull))
+            }
         }
     val effectiveOnDeleteManualCashExpense: (String) -> Unit =
         onDeleteManualCashExpense ?: { expenseId ->
@@ -207,7 +280,7 @@ fun PassbookScreen(
             PassbookLocalMetadataStoreRegistry.getOrCreate(context).setAccountNickname(accountId, nickname)
         }
     var showBudgetEditor by remember { mutableStateOf(false) }
-    var budgetEditorInitialCategory by remember { mutableStateOf<PassbookExpenseCategory?>(null) }
+    var budgetEditorInitialCategoryKey by remember { mutableStateOf<PassbookCategoryKey?>(null) }
     var showManualCashEditor by remember { mutableStateOf(false) }
     var editingManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
     var pendingDeleteManualCashExpense by remember { mutableStateOf<ManualCashExpense?>(null) }
@@ -215,20 +288,66 @@ fun PassbookScreen(
     var showLocalExportDialog by remember { mutableStateOf(false) }
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
+    var localCustomCategoryFilter by remember { mutableStateOf<PassbookCategoryKey?>(null) }
+    val effectiveSelectedCategoryKey =
+        state.effectiveSelectedCategoryKey
+            ?: localCustomCategoryFilter?.takeIf { key ->
+                state.customCategories.any { it.key == key }
+            }
+    val effectiveOnToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit = { key ->
+        val builtIn = key.builtInOrNull
+        if (onToggleCategoryKeyFilter != null) {
+            onToggleCategoryKeyFilter(key)
+        } else if (builtIn != null) {
+            localCustomCategoryFilter = null
+            onToggleCategoryFilter(builtIn)
+        } else {
+            localCustomCategoryFilter = if (localCustomCategoryFilter == key) null else key
+        }
+    }
     val summary = state.summary
     val hideBalances = state.hideBalances
     val selectedAccount = remember(summary, state.selectedAccountId) { state.selectedAccount }
-    val filteredSettledActivity =
+    val baseFilteredSettledActivity =
         remember(
             summary,
             state.selectedAccountId,
             state.searchQuery,
             state.directionFilter,
             state.selectedCategory,
+            state.selectedCategoryKey,
             state.categoryOverrides,
+            state.categoryKeyOverrides,
+            state.merchantCategoryRules,
+            state.customCategories,
             state.manualCashExpenses,
             state.transactionAnnotations,
         ) { state.filteredSettledActivity }
+    val filteredSettledActivity =
+        remember(
+            baseFilteredSettledActivity,
+            localCustomCategoryFilter,
+            state.effectiveCategoryKeyOverrides,
+            state.manualCashCategories,
+            state.merchantCategoryRules,
+        ) {
+            val localKey = localCustomCategoryFilter
+            if (localKey == null || state.effectiveSelectedCategoryKey != null) {
+                baseFilteredSettledActivity
+            } else {
+                baseFilteredSettledActivity.filter { txn ->
+                    val overrideKey =
+                        state.effectiveCategoryKeyOverrides[txn.id]
+                            ?: state.manualCashCategories[txn.id]?.let(PassbookCategoryKey::of)
+                    PassbookExpenseCategorizer.categorizeKey(
+                        txn = txn,
+                        categoryOverrideKey = overrideKey,
+                        merchantRules = state.merchantCategoryRules,
+                        validCustomCategoryIds = state.customCategories.mapTo(hashSetOf()) { it.id },
+                    ) == localKey
+                }
+            }
+        }
     val createCsvDocumentLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.CreateDocument("text/csv"),
@@ -257,6 +376,9 @@ fun PassbookScreen(
                                             transactions = txns,
                                             outputStream = stream,
                                             categoryOverrides = state.categoryOverrides,
+                                            categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+                                            merchantCategoryRules = state.merchantCategoryRules,
+                                            customCategories = state.customCategories,
                                         )
                                     }
                                 }
@@ -303,7 +425,11 @@ fun PassbookScreen(
             state.searchQuery,
             state.directionFilter,
             state.selectedCategory,
+            state.selectedCategoryKey,
             state.categoryOverrides,
+            state.categoryKeyOverrides,
+            state.merchantCategoryRules,
+            state.customCategories,
             state.manualCashExpenses,
             state.transactionAnnotations,
         ) { state.filteredMandateCaps }
@@ -577,7 +703,7 @@ fun PassbookScreen(
                             overallBudgetProgress = budgetSummary.overallProgress,
                             hasAnyBudget = budgetSummary.hasAnyBudget,
                             onOpenBudgetEditor = {
-                                budgetEditorInitialCategory = null
+                                budgetEditorInitialCategoryKey = null
                                 showBudgetEditor = true
                             },
                         )
@@ -590,7 +716,11 @@ fun PassbookScreen(
                             categoryProgresses = budgetSummary.categoryProgresses,
                             hideBalances = hideBalances,
                             onEditCategoryBudget = { category ->
-                                budgetEditorInitialCategory = category
+                                budgetEditorInitialCategoryKey = PassbookCategoryKey.of(category)
+                                showBudgetEditor = true
+                            },
+                            onEditCategoryBudgetKey = { categoryKey ->
+                                budgetEditorInitialCategoryKey = categoryKey
                                 showBudgetEditor = true
                             },
                             modifier =
@@ -639,16 +769,24 @@ fun PassbookScreen(
                     searchQuery = state.searchQuery,
                     directionFilter = state.directionFilter,
                     selectedCategory = state.selectedCategory,
+                    selectedCategoryKey = effectiveSelectedCategoryKey,
+                    customCategories = state.customCategories,
                     categoryOverrides = state.categoryOverrides,
+                    categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+                    merchantCategoryRules = state.merchantCategoryRules,
                     transactionAnnotations = state.transactionAnnotations,
-                    hasActiveFilters = state.hasActiveActivityFilters,
+                    hasActiveFilters = state.hasActiveActivityFilters || localCustomCategoryFilter != null,
                     onSearchQueryChange = onSearchQueryChange,
                     onSelectDirectionFilter = onSelectDirectionFilter,
                     onToggleCategoryFilter = onToggleCategoryFilter,
+                    onToggleCategoryKeyFilter = effectiveOnToggleCategoryKeyFilter,
                     onClearAccountFilter = {
                         state.selectedAccountId?.let(onToggleAccountFilter)
                     },
-                    onClearAllFilters = onClearAllFilters,
+                    onClearAllFilters = {
+                        localCustomCategoryFilter = null
+                        onClearAllFilters()
+                    },
                     onAddManualCashClick = {
                         editingManualCashExpense = null
                         showManualCashEditor = true
@@ -668,6 +806,7 @@ fun PassbookScreen(
                         items = state.categorySpendBreakdown,
                         hideBalances = hideBalances,
                         onSelectCategory = onToggleCategoryFilter,
+                        onSelectCategoryKey = effectiveOnToggleCategoryKeyFilter,
                         modifier =
                             Modifier
                                 .padding(horizontal = 16.dp)
@@ -712,7 +851,9 @@ fun PassbookScreen(
 
         if (showBudgetEditor && !state.isFinanceLocked) {
             PassbookBudgetEditorDialog(
-                initialCategory = budgetEditorInitialCategory,
+                initialCategory = budgetEditorInitialCategoryKey?.builtInOrNull,
+                initialCategoryKey = budgetEditorInitialCategoryKey,
+                customCategories = state.customCategories,
                 monthLabel = summary.monthLabel,
                 activeYearMonth = activeYearMonth,
                 existingBudgets = state.budgetConfigs,
@@ -720,6 +861,8 @@ fun PassbookScreen(
                 onDismiss = { showBudgetEditor = false },
                 onSave = effectiveOnSaveBudget,
                 onClear = effectiveOnClearBudget,
+                onSaveByKey = effectiveOnSaveBudgetForKey,
+                onClearByKey = effectiveOnClearBudgetForKey,
             )
         }
 
@@ -741,16 +884,26 @@ fun PassbookScreen(
         }
 
         if (showManualCashEditor && !state.isFinanceLocked) {
+            val editingInitialCategoryKey =
+                editingManualCashExpense?.let { expense ->
+                    state.effectiveCategoryKeyOverrides[expense.id]
+                        ?: expense.category?.let(PassbookCategoryKey::of)
+                }
             PassbookManualCashEditorSheet(
                 existingExpense = editingManualCashExpense,
                 defaultEpochMillis = state.referenceTimeMillis,
                 hideBalances = hideBalances,
+                customCategories = state.customCategories,
+                initialCategoryKey = editingInitialCategoryKey,
                 onDismiss = {
                     showManualCashEditor = false
                     editingManualCashExpense = null
                 },
                 onSave = { expense ->
                     effectiveOnSaveManualCashExpense(expense)
+                },
+                onSaveWithCategoryKey = { expense, categoryKey ->
+                    effectiveOnSaveManualCashWithCategoryKey(expense, categoryKey)
                 },
                 onDelete =
                     editingManualCashExpense?.let {
@@ -781,29 +934,53 @@ fun PassbookScreen(
                 remember(state.manualCashExpenses, selectedTxn.id) {
                     state.manualCashExpenses.firstOrNull { it.id == selectedTxn.id }
                 }
+            val currentCategoryKeyOverride =
+                if (selectedManualExpense != null) {
+                    state.effectiveCategoryKeyOverrides[selectedTxn.id]
+                        ?: selectedManualExpense.category?.let(PassbookCategoryKey::of)
+                } else {
+                    state.effectiveCategoryKeyOverrides[selectedTxn.id]
+                }
+            val merchantRuleKey = normalizeMerchantRuleKey(selectedTxn.merchantNormalized)
             TransactionDetailOverlay(
                 transaction = selectedTxn,
                 sourceSms = state.selectedSourceSms,
-                currentCategoryOverride =
-                    if (selectedManualExpense != null) {
-                        selectedManualExpense.category
-                    } else {
-                        state.categoryOverrides[selectedTxn.id]
-                    },
+                hideBalances = hideBalances,
+                currentCategoryKeyOverride = currentCategoryKeyOverride,
+                customCategories = state.customCategories,
+                activeMerchantRuleKey = state.merchantCategoryRules[merchantRuleKey],
                 annotation = state.transactionAnnotations[selectedTxn.id],
                 manualCashExpense = selectedManualExpense,
-                onSelectCategoryOverride = { category ->
+                onSelectCategoryKeyOverride = { categoryKey ->
                     if (selectedManualExpense != null) {
-                        if (onSetCategoryOverride != null) {
-                            onSetCategoryOverride(selectedTxn.id, category)
+                        if (onSetCategoryKeyOverride != null) {
+                            onSetCategoryKeyOverride(selectedTxn.id, categoryKey)
+                        } else if (categoryKey != null && categoryKey.isCustom) {
+                            effectiveOnSaveManualCashExpense(selectedManualExpense.copy(category = null))
+                            effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
+                        } else if (onSetCategoryOverride != null) {
+                            onSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
                         } else {
-                            effectiveOnSaveManualCashExpense(selectedManualExpense.copy(category = category))
-                            PassbookCategoryOverrideStoreRegistry.getOrCreate(context).setCategoryOverride(selectedTxn.id, null)
+                            effectiveOnSaveManualCashExpense(
+                                selectedManualExpense.copy(category = categoryKey?.builtInOrNull),
+                            )
+                            PassbookCategoryOverrideStoreRegistry
+                                .getOrCreate(context)
+                                .setCategoryKeyOverride(selectedTxn.id, null)
                         }
+                    } else if (onSetCategoryKeyOverride != null) {
+                        onSetCategoryKeyOverride(selectedTxn.id, categoryKey)
+                    } else if (categoryKey == null || categoryKey.builtInOrNull != null) {
+                        effectiveOnSetCategoryOverride(selectedTxn.id, categoryKey?.builtInOrNull)
                     } else {
-                        effectiveOnSetCategoryOverride(selectedTxn.id, category)
+                        effectiveOnSetCategoryKeyOverride(selectedTxn.id, categoryKey)
                     }
                 },
+                onSetMerchantCategoryRule = { merchantKey, categoryKey ->
+                    effectiveOnSetMerchantCategoryRule(merchantKey, categoryKey)
+                },
+                onAddCustomCategory = effectiveOnAddCustomCategory,
+                onDeleteCustomCategory = effectiveOnDeleteCustomCategory,
                 onSaveAnnotation = { note, tags ->
                     effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
                 },
@@ -1426,6 +1603,7 @@ internal fun ActivityTransactionRow(
     hideBalances: Boolean,
     onClick: () -> Unit,
     categoryOverride: PassbookExpenseCategory? = null,
+    customCategoryLabel: String? = null,
     annotation: TransactionAnnotation? = null,
 ) {
     val subtitle = formatActivityTransactionSubtitle(txn = txn, hideBalances = hideBalances)
@@ -1512,9 +1690,11 @@ internal fun ActivityTransactionRow(
                     )
                 }
 
-                if (categoryOverride != null) {
+                val resolvedCategoryBadgeText =
+                    customCategoryLabel ?: categoryOverride?.let { stringResource(it.labelResId) }
+                if (resolvedCategoryBadgeText != null) {
                     StateBadgePill(
-                        text = stringResource(categoryOverride.labelResId),
+                        text = resolvedCategoryBadgeText,
                         backgroundColor = MaterialTheme.colorScheme.primaryContainer,
                         textColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.testTag("txn_category_badge_${txn.sourceSmsId}"),
@@ -1590,10 +1770,18 @@ private enum class PendingDetailUnsavedAction {
 private fun TransactionDetailOverlay(
     transaction: FinancialTransaction,
     sourceSms: PassbookSmsRecord?,
-    currentCategoryOverride: PassbookExpenseCategory?,
+    hideBalances: Boolean = false,
+    currentCategoryKeyOverride: PassbookCategoryKey?,
+    customCategories: List<PassbookCustomCategory> = emptyList(),
+    activeMerchantRuleKey: PassbookCategoryKey? = null,
     annotation: TransactionAnnotation? = null,
     manualCashExpense: ManualCashExpense? = null,
-    onSelectCategoryOverride: (PassbookExpenseCategory?) -> Unit,
+    onSelectCategoryKeyOverride: (PassbookCategoryKey?) -> Unit,
+    onSetMerchantCategoryRule: (String, PassbookCategoryKey?) -> Unit = { _, _ -> },
+    onAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult = {
+        PassbookCustomCategoryCreateResult.Invalid(PassbookCustomCategoryValidationError.EMPTY)
+    },
+    onDeleteCustomCategory: (String) -> Unit = {},
     onSaveAnnotation: (String, List<String>) -> Unit = { _, _ -> },
     onEditManualCash: ((ManualCashExpense) -> Unit)? = null,
     onDeleteManualCash: (() -> Unit)? = null,
@@ -1603,28 +1791,49 @@ private fun TransactionDetailOverlay(
 ) {
     var selectedState by remember(transaction.id) { mutableStateOf(transaction.state) }
     var merchantInput by remember(transaction.id) { mutableStateOf(transaction.merchantDisplayName) }
-    var selectedCategoryOverride by remember(transaction.id, currentCategoryOverride) {
-        mutableStateOf(currentCategoryOverride)
+    var selectedCategoryKeyOverride by remember(transaction.id, currentCategoryKeyOverride) {
+        mutableStateOf(currentCategoryKeyOverride)
     }
+    var applyToMerchant by remember(transaction.id) { mutableStateOf(false) }
     var noteInput by remember(transaction.id, annotation?.note) { mutableStateOf(annotation?.note.orEmpty()) }
     var tagsInput by remember(transaction.id, annotation?.tags) {
         mutableStateOf(annotation?.tags?.let(::formatTransactionTags).orEmpty())
     }
     var pendingUnsavedAction by remember(transaction.id) { mutableStateOf<PendingDetailUnsavedAction?>(null) }
+    var isSheetRevealed by remember(transaction.id, hideBalances) { mutableStateOf(false) }
+    val isEffectivelyMasked = hideBalances && !isSheetRevealed
+
+    val effectiveMerchantRuleKey =
+        remember(transaction.merchantNormalized, transaction.merchantDisplayName, merchantInput) {
+            if (merchantInput.trim() == transaction.merchantDisplayName.trim()) {
+                normalizeMerchantRuleKey(transaction.merchantNormalized)
+            } else {
+                normalizeMerchantRuleKey(merchantInput)
+            }
+        }
+    val effectiveMerchantDisplay =
+        merchantInput.trim().ifBlank { transaction.merchantDisplayName.ifBlank { transaction.merchantNormalized } }
 
     val parsedTags = remember(tagsInput) { parseTransactionTags(tagsInput) }
     val initialNote = annotation?.note.orEmpty()
     val initialTags = annotation?.tags.orEmpty()
-    val categoryChanged = selectedCategoryOverride != currentCategoryOverride
+    val categoryChanged = selectedCategoryKeyOverride != currentCategoryKeyOverride
+    val merchantRuleChanged =
+        applyToMerchant &&
+            effectiveMerchantRuleKey.isNotEmpty() &&
+            selectedCategoryKeyOverride != null
     val annotationChanged = noteInput.trim() != initialNote.trim() || parsedTags != initialTags
     val overrideChanged =
         selectedState != transaction.state ||
             merchantInput.trim() != transaction.merchantDisplayName.trim()
-    val hasUnsavedChanges = categoryChanged || annotationChanged || overrideChanged
+    val hasUnsavedChanges = categoryChanged || merchantRuleChanged || annotationChanged || overrideChanged
 
     val commitBufferedChanges: (dismissAfter: Boolean) -> Unit = { dismissAfter ->
         if (categoryChanged) {
-            onSelectCategoryOverride(selectedCategoryOverride)
+            onSelectCategoryKeyOverride(selectedCategoryKeyOverride)
+        }
+        if (merchantRuleChanged) {
+            onSetMerchantCategoryRule(effectiveMerchantRuleKey, selectedCategoryKeyOverride)
         }
         if (annotationChanged) {
             onSaveAnnotation(noteInput, parsedTags)
@@ -1685,28 +1894,92 @@ private fun TransactionDetailOverlay(
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    val headerSubtitle =
+                    val formattedAmount =
+                        InrCurrencyFormatter.formatMaskedOrValue(
+                            paise = transaction.amountPaise,
+                            hideBalances = isEffectivelyMasked,
+                        )
+                    val headerPrefix =
                         if (isManualCashTransaction(transaction)) {
-                            "${stringResource(
+                            stringResource(
                                 R.string.passbook_subtitle_manual_cash,
                                 PassbookDateFormatters.formatDayMonth(transaction.occurredAtEpochMillis),
-                            )} · ${InrCurrencyFormatter.formatRupeesFromPaise(transaction.amountPaise)}"
+                            )
+                        } else if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
+                            transaction.institution
                         } else {
-                            val accountLabel =
-                                if (transaction.last4 == IndianFinancialSmsExtractor.UNKNOWN_LAST4) {
-                                    transaction.institution
-                                } else {
-                                    "${transaction.institution} ··${transaction.last4}"
-                                }
-                            "$accountLabel · ${InrCurrencyFormatter.formatRupeesFromPaise(
-                                transaction.amountPaise,
-                            )}"
+                            "${transaction.institution} ··${transaction.last4}"
                         }
+                    val headerSubtitle = "$headerPrefix · $formattedAmount"
+                    val hiddenAmountCd = stringResource(R.string.passbook_detail_amount_hidden_cd, headerPrefix)
                     Text(
                         text = headerSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier =
+                            Modifier
+                                .then(
+                                    if (isEffectivelyMasked) {
+                                        Modifier.semantics { contentDescription = hiddenAmountCd }
+                                    } else {
+                                        Modifier
+                                    },
+                                ).testTag("detail_header_subtitle"),
                     )
+                }
+                if (hideBalances) {
+                    val toggleCd =
+                        stringResource(
+                            if (isSheetRevealed) {
+                                R.string.passbook_detail_privacy_hide_cd
+                            } else {
+                                R.string.passbook_detail_privacy_show_cd
+                            },
+                        )
+                    val toggleStateDesc =
+                        stringResource(
+                            if (isSheetRevealed) {
+                                R.string.passbook_detail_privacy_state_visible
+                            } else {
+                                R.string.passbook_detail_privacy_state_hidden
+                            },
+                        )
+                    OutlinedButton(
+                        onClick = { isSheetRevealed = !isSheetRevealed },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = toggleCd
+                                    stateDescription = toggleStateDesc
+                                }.testTag("detail_privacy_toggle_button"),
+                    ) {
+                        Icon(
+                            imageVector =
+                                if (isSheetRevealed) {
+                                    Icons.Outlined.VisibilityOff
+                                } else {
+                                    Icons.Outlined.Visibility
+                                },
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text =
+                                stringResource(
+                                    if (isSheetRevealed) {
+                                        R.string.passbook_detail_privacy_hide
+                                    } else {
+                                        R.string.passbook_detail_privacy_show
+                                    },
+                                ),
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
                 }
                 IconButton(
                     onClick = requestDismiss,
@@ -1789,33 +2062,80 @@ private fun TransactionDetailOverlay(
                 ) {
                     Column(
                         modifier = Modifier.padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SectionHeader(
                             title = stringResource(R.string.passbook_detail_source_sms_header, sourceSms.senderAddress),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
-                        Text(
-                            text = AccountMaskValidator.redactAccountRuns(sourceSms.body),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        OutlinedButton(
-                            onClick = { onOpenSourceSms(sourceSms.smsId) },
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("open_source_sms_button"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Sms,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                        if (isEffectivelyMasked) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.testTag("detail_sms_privacy_placeholder"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VisibilityOff,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.passbook_detail_sms_hidden_placeholder),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { isSheetRevealed = true },
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("detail_sms_reveal_button"),
+                            ) {
+                                Text(stringResource(R.string.passbook_detail_sms_show_preview))
+                            }
+                        } else {
+                            Text(
+                                text = AccountMaskValidator.redactAccountRuns(sourceSms.body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("detail_sms_body_text"),
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(stringResource(R.string.passbook_detail_open_all_messages))
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedButton(
+                                onClick = { onOpenSourceSms(sourceSms.smsId) },
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("open_source_sms_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Sms,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(stringResource(R.string.passbook_detail_open_all_messages))
+                            }
+                            if (hideBalances && isSheetRevealed) {
+                                TextButton(
+                                    onClick = { isSheetRevealed = false },
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("detail_sms_hide_button"),
+                                ) {
+                                    Text(stringResource(R.string.passbook_detail_sms_hide_preview))
+                                }
+                            }
                         }
                     }
                 }
@@ -1876,8 +2196,32 @@ private fun TransactionDetailOverlay(
 
             CategoryOverrideSelector(
                 transaction = transaction,
-                currentCategoryOverride = selectedCategoryOverride,
-                onSelectCategoryOverride = { selectedCategoryOverride = it },
+                currentCategoryKeyOverride = selectedCategoryKeyOverride,
+                customCategories = customCategories,
+                merchantRuleKey = effectiveMerchantRuleKey,
+                merchantDisplayName = effectiveMerchantDisplay,
+                activeMerchantRuleKey = activeMerchantRuleKey,
+                applyToMerchant = applyToMerchant,
+                onToggleApplyToMerchant = { applyToMerchant = it },
+                onSelectCategoryKeyOverride = { key ->
+                    selectedCategoryKeyOverride = key
+                    if (key == null) {
+                        applyToMerchant = false
+                    }
+                },
+                onClearMerchantRule = {
+                    if (effectiveMerchantRuleKey.isNotEmpty()) {
+                        onSetMerchantCategoryRule(effectiveMerchantRuleKey, null)
+                    }
+                },
+                onAddCustomCategory = onAddCustomCategory,
+                onDeleteCustomCategory = { categoryId ->
+                    if (selectedCategoryKeyOverride == PassbookCategoryKey.custom(categoryId)) {
+                        selectedCategoryKeyOverride = null
+                        applyToMerchant = false
+                    }
+                    onDeleteCustomCategory(categoryId)
+                },
             )
 
             PrivateSmsLabeledTextField(
@@ -1945,7 +2289,7 @@ private fun TransactionDetailOverlay(
                             val updatedExpense =
                                 manualCashExpense.copy(
                                     merchantName = merchantInput.trim().ifBlank { manualCashExpense.merchantName },
-                                    category = selectedCategoryOverride,
+                                    category = selectedCategoryKeyOverride?.builtInOrNull,
                                     note = noteInput.trim(),
                                     tags = parsedTags,
                                     state = selectedState,
@@ -2006,13 +2350,47 @@ private fun TransactionDetailUnsavedChangesDialog(
     )
 }
 
+@Suppress("LongMethod", "LongParameterList", "CyclomaticComplexMethod")
 @Composable
 private fun CategoryOverrideSelector(
     transaction: FinancialTransaction,
-    currentCategoryOverride: PassbookExpenseCategory?,
-    onSelectCategoryOverride: (PassbookExpenseCategory?) -> Unit,
+    currentCategoryKeyOverride: PassbookCategoryKey?,
+    customCategories: List<PassbookCustomCategory>,
+    merchantRuleKey: String,
+    merchantDisplayName: String,
+    activeMerchantRuleKey: PassbookCategoryKey?,
+    applyToMerchant: Boolean,
+    onToggleApplyToMerchant: (Boolean) -> Unit,
+    onSelectCategoryKeyOverride: (PassbookCategoryKey?) -> Unit,
+    onClearMerchantRule: () -> Unit,
+    onAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult,
+    onDeleteCustomCategory: (String) -> Unit,
 ) {
-    val autoCategory = remember(transaction) { PassbookExpenseCategorizer.categorize(transaction) }
+    val resources = LocalResources.current
+    val autoCategoryKey =
+        remember(transaction, merchantRuleKey, activeMerchantRuleKey, customCategories) {
+            val rules =
+                if (merchantRuleKey.isNotEmpty() && activeMerchantRuleKey != null) {
+                    mapOf(merchantRuleKey to activeMerchantRuleKey)
+                } else {
+                    emptyMap()
+                }
+            PassbookExpenseCategorizer.categorizeKey(
+                txn = transaction,
+                merchantRules = rules,
+                validCustomCategoryIds = customCategories.mapTo(hashSetOf()) { it.id },
+            )
+        }
+    val autoLabel =
+        remember(autoCategoryKey, customCategories, resources) {
+            val resolved = resolvePassbookCategory(autoCategoryKey, customCategories)
+            resolved.builtIn?.let { resources.getString(it.labelResId) } ?: resolved.label
+        }
+
+    var showCreator by remember(transaction.id) { mutableStateOf(false) }
+    var newCategoryName by remember(transaction.id) { mutableStateOf("") }
+    var creatorError by remember(transaction.id) { mutableStateOf<PassbookCustomCategoryValidationError?>(null) }
+
     SectionHeader(
         title = stringResource(R.string.passbook_detail_category_header),
         style = MaterialTheme.typography.labelMedium,
@@ -2022,20 +2400,198 @@ private fun CategoryOverrideSelector(
         modifier = Modifier.selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        val isAutoSelected = currentCategoryOverride == null
+        val isAutoSelected = currentCategoryKeyOverride == null
         CategoryOptionChip(
-            label = stringResource(R.string.passbook_detail_category_auto, stringResource(autoCategory.labelResId)),
+            label = stringResource(R.string.passbook_detail_category_auto, autoLabel),
             isSelected = isAutoSelected,
             testTag = "category_chip_AUTO",
-            onClick = { onSelectCategoryOverride(null) },
+            onClick = { onSelectCategoryKeyOverride(null) },
         )
         PassbookExpenseCategory.entries.forEach { category ->
+            val key = PassbookCategoryKey.of(category)
             CategoryOptionChip(
                 label = stringResource(category.labelResId),
-                isSelected = currentCategoryOverride == category,
+                isSelected = currentCategoryKeyOverride == key,
                 testTag = "category_chip_${category.name}",
-                onClick = { onSelectCategoryOverride(category) },
+                onClick = { onSelectCategoryKeyOverride(key) },
+            )
+        }
+        customCategories.forEach { customCategory ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CategoryOptionChip(
+                    label = customCategory.label,
+                    isSelected = currentCategoryKeyOverride == customCategory.key,
+                    testTag = "category_chip_${customCategory.key.rawKey}",
+                    onClick = { onSelectCategoryKeyOverride(customCategory.key) },
+                )
+                IconButton(
+                    onClick = { onDeleteCustomCategory(customCategory.id) },
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("category_delete_${customCategory.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription =
+                            stringResource(
+                                R.string.passbook_custom_category_delete_cd,
+                                customCategory.label,
+                            ),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+        PrivateSmsFilterChip(
+            selected = showCreator,
+            onClick = {
+                showCreator = !showCreator
+                creatorError = null
+            },
+            label = {
+                Text(
+                    text = stringResource(R.string.passbook_custom_category_add_chip),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            },
+            shape = CircleShape,
+            colors =
+                FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    labelColor = MaterialTheme.colorScheme.primary,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            modifier = Modifier.testTag("category_add_custom_chip"),
+        )
+    }
+
+    if (showCreator) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PrivateSmsLabeledTextField(
+                    value = newCategoryName,
+                    onValueChange = {
+                        newCategoryName = it
+                        creatorError = null
+                    },
+                    label = stringResource(R.string.passbook_custom_category_name_label),
+                    placeholder = stringResource(R.string.passbook_custom_category_name_placeholder),
+                    singleLine = true,
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag("custom_category_name_input"),
+                )
+                FilledTonalButton(
+                    onClick = {
+                        when (val result = onAddCustomCategory(newCategoryName)) {
+                            is PassbookCustomCategoryCreateResult.Created -> {
+                                onSelectCategoryKeyOverride(result.category.key)
+                                newCategoryName = ""
+                                creatorError = null
+                                showCreator = false
+                            }
+
+                            is PassbookCustomCategoryCreateResult.Invalid -> {
+                                creatorError = result.error
+                            }
+                        }
+                    },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("custom_category_create_button"),
+                ) {
+                    Text(stringResource(R.string.passbook_custom_category_create_action))
+                }
+            }
+            val activeError = creatorError
+            if (activeError != null) {
+                val errorText =
+                    when (activeError) {
+                        PassbookCustomCategoryValidationError.EMPTY ->
+                            stringResource(R.string.passbook_custom_category_error_empty)
+                        PassbookCustomCategoryValidationError.DUPLICATE ->
+                            stringResource(R.string.passbook_custom_category_error_duplicate)
+                        PassbookCustomCategoryValidationError.LIMIT_REACHED ->
+                            stringResource(R.string.passbook_custom_category_error_limit)
+                    }
+                Text(
+                    text = errorText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("custom_category_name_error"),
+                )
+            }
+        }
+    }
+
+    if (merchantRuleKey.isNotEmpty() && activeMerchantRuleKey != null) {
+        val activeRuleLabel =
+            remember(activeMerchantRuleKey, customCategories, resources) {
+                val resolved = resolvePassbookCategory(activeMerchantRuleKey, customCategories)
+                resolved.builtIn?.let { resources.getString(it.labelResId) } ?: resolved.label
+            }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            StateBadgePill(
+                text = stringResource(R.string.passbook_merchant_rule_active_badge, activeRuleLabel),
+                backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier =
+                    Modifier
+                        .semantics(mergeDescendants = true) {}
+                        .testTag("merchant_rule_active_badge"),
+            )
+            TextButton(
+                onClick = onClearMerchantRule,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("merchant_rule_clear_button"),
+            ) {
+                Text(stringResource(R.string.passbook_merchant_rule_clear))
+            }
+        }
+    }
+
+    if (merchantRuleKey.isNotEmpty() && currentCategoryKeyOverride != null) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = applyToMerchant,
+                        role = Role.Checkbox,
+                        onValueChange = onToggleApplyToMerchant,
+                    ).testTag("merchant_rule_apply_all_checkbox"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Checkbox(
+                checked = applyToMerchant,
+                onCheckedChange = null,
+            )
+            Text(
+                text = stringResource(R.string.passbook_merchant_rule_apply_all, merchantDisplayName),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
     }

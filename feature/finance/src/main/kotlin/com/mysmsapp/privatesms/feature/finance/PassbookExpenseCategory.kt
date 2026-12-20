@@ -196,4 +196,46 @@ object PassbookExpenseCategorizer {
             else -> PassbookExpenseCategory.OTHER
         }
     }
+
+    /**
+     * Resolves a transaction's category key with strict deterministic precedence:
+     * 1. Per-transaction override ([categoryOverrideKey])
+     * 2. Exact normalized merchant rule ([merchantRules])
+     * 3. Built-in transfer / keyword matching
+     * 4. [PassbookExpenseCategory.OTHER] fallback (including when a referenced custom category was deleted)
+     */
+    fun categorizeKey(
+        txn: FinancialTransaction,
+        categoryOverrideKey: PassbookCategoryKey? = null,
+        merchantRules: Map<String, PassbookCategoryKey> = emptyMap(),
+        validCustomCategoryIds: Set<String>? = null,
+    ): PassbookCategoryKey {
+        if (categoryOverrideKey != null) {
+            return resolveValidOrFallbackKey(categoryOverrideKey, validCustomCategoryIds)
+        }
+        val merchantKey = resolveMerchantRuleLookupKey(txn)
+        if (merchantKey.isNotEmpty()) {
+            val matchedRule = merchantRules[merchantKey]
+            if (matchedRule != null) {
+                return resolveValidOrFallbackKey(matchedRule, validCustomCategoryIds)
+            }
+        }
+        return PassbookCategoryKey.of(categorize(txn, categoryOverride = null))
+    }
+
+    internal fun resolveMerchantRuleLookupKey(txn: FinancialTransaction): String =
+        normalizeMerchantRuleKey(txn.merchantNormalized)
+            .ifEmpty { normalizeMerchantRuleKey(txn.merchantDisplayName) }
+
+    private fun resolveValidOrFallbackKey(
+        key: PassbookCategoryKey,
+        validCustomCategoryIds: Set<String>?,
+    ): PassbookCategoryKey {
+        if (key.builtInOrNull != null) return key
+        val customId = key.customIdOrNull
+        if (customId != null && (validCustomCategoryIds == null || customId in validCustomCategoryIds)) {
+            return key
+        }
+        return PassbookCategoryKey.of(PassbookExpenseCategory.OTHER)
+    }
 }

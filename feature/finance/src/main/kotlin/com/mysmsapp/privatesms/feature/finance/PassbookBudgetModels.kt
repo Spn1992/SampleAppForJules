@@ -35,12 +35,15 @@ data class PassbookBudgetConfig(
         get() = yearMonth.isNotBlank()
 
     val category: PassbookExpenseCategory?
+        get() = categoryKey?.builtInOrNull
+
+    val categoryKey: PassbookCategoryKey?
         get() =
             if (scopeKey == PassbookMonthlyBudgetEntity.SCOPE_OVERALL) {
                 null
             } else {
                 val rawName = scopeKey.removePrefix(PassbookMonthlyBudgetEntity.CATEGORY_SCOPE_PREFIX)
-                PassbookExpenseCategory.fromPersistedNameOrNull(rawName)
+                PassbookCategoryKey.fromPersistedOrNull(rawName)
             }
 }
 
@@ -60,6 +63,8 @@ data class PassbookBudgetProgress(
     val utilizationPercent: Int,
     val alertLevel: BudgetAlertLevel,
     val isAlertDismissed: Boolean,
+    val categoryKey: PassbookCategoryKey? = category?.let(PassbookCategoryKey::of),
+    val categoryLabel: String? = category?.label,
 )
 
 /**
@@ -74,6 +79,8 @@ data class PassbookBudgetAlertBanner(
     val overspentPaise: Long,
     val utilizationPercent: Int,
     val alertLevel: BudgetAlertLevel,
+    val categoryKey: PassbookCategoryKey? = category?.let(PassbookCategoryKey::of),
+    val categoryLabel: String? = category?.label,
 )
 
 /**
@@ -153,10 +160,26 @@ object PassbookBudgetCalculator {
         netSpendPaise: Long,
         categoryTotalsPaise: Map<PassbookExpenseCategory, Long>,
         budgets: List<PassbookBudgetConfig>,
+    ): PassbookBudgetSummary =
+        computeSummaryByCategoryKey(
+            activeYearMonth = activeYearMonth,
+            netSpendPaise = netSpendPaise,
+            categoryTotalsByKeyPaise = categoryTotalsPaise.mapKeys { (cat, _) -> PassbookCategoryKey.of(cat) },
+            budgets = budgets,
+            customCategories = emptyList(),
+        )
+
+    fun computeSummaryByCategoryKey(
+        activeYearMonth: String,
+        netSpendPaise: Long,
+        categoryTotalsByKeyPaise: Map<PassbookCategoryKey, Long>,
+        budgets: List<PassbookBudgetConfig>,
+        customCategories: List<PassbookCustomCategory> = emptyList(),
     ): PassbookBudgetSummary {
         if (budgets.isEmpty()) {
             return PassbookBudgetSummary(activeYearMonth = activeYearMonth)
         }
+        val customById = customCategories.associateBy { it.id }
         val effectiveByScope = resolveEffectiveBudgets(activeYearMonth, budgets)
         val overallConfig = effectiveByScope[PassbookMonthlyBudgetEntity.SCOPE_OVERALL]
         val overallProgress =
@@ -164,19 +187,31 @@ object PassbookBudgetCalculator {
                 buildProgress(
                     config = cfg,
                     spentPaise = max(0L, netSpendPaise),
+                    resolvedCategoryLabel = null,
                 )
             }
 
         val categoryProgresses =
             effectiveByScope.values
                 .asSequence()
-                .filter { it.scopeKey != PassbookMonthlyBudgetEntity.SCOPE_OVERALL && it.category != null }
-                .map { cfg ->
-                    val spent = max(0L, categoryTotalsPaise[cfg.category] ?: 0L)
-                    buildProgress(config = cfg, spentPaise = spent)
+                .filter { it.scopeKey != PassbookMonthlyBudgetEntity.SCOPE_OVERALL }
+                .mapNotNull { cfg ->
+                    val key = cfg.categoryKey ?: return@mapNotNull null
+                    val builtIn = key.builtInOrNull
+                    val label =
+                        when {
+                            builtIn != null -> builtIn.label
+                            else -> customById[key.customIdOrNull]?.label ?: return@mapNotNull null
+                        }
+                    val spent = max(0L, categoryTotalsByKeyPaise[key] ?: 0L)
+                    buildProgress(
+                        config = cfg,
+                        spentPaise = spent,
+                        resolvedCategoryLabel = label,
+                    )
                 }.sortedWith(
                     compareByDescending<PassbookBudgetProgress> { it.utilizationRatio }
-                        .thenBy { it.category?.label.orEmpty() },
+                        .thenBy { it.categoryLabel.orEmpty() },
                 ).toList()
 
         val activeAlerts =
@@ -217,6 +252,7 @@ object PassbookBudgetCalculator {
     private fun buildProgress(
         config: PassbookBudgetConfig,
         spentPaise: Long,
+        resolvedCategoryLabel: String?,
     ): PassbookBudgetProgress {
         val limit = config.limitPaise
         val remaining = max(0L, limit - spentPaise)
@@ -256,6 +292,8 @@ object PassbookBudgetCalculator {
             utilizationPercent = percent,
             alertLevel = alertLevel,
             isAlertDismissed = isDismissed,
+            categoryKey = config.categoryKey,
+            categoryLabel = resolvedCategoryLabel ?: config.category?.label,
         )
     }
 
@@ -270,6 +308,8 @@ object PassbookBudgetCalculator {
             overspentPaise = overspentPaise,
             utilizationPercent = utilizationPercent,
             alertLevel = alertLevel,
+            categoryKey = categoryKey,
+            categoryLabel = categoryLabel,
         )
     }
 }

@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -61,9 +62,11 @@ class PassbookDerivedCache {
 
     private data class CategoryCacheEntry(
         val summary: MonthlyPassbookSummary,
-        val overrides: Map<String, PassbookExpenseCategory>,
+        val keyOverrides: Map<String, PassbookCategoryKey>,
         val manualCategories: Map<String, PassbookExpenseCategory>,
-        val categoriesByTxnId: ConcurrentHashMap<String, PassbookExpenseCategory> = ConcurrentHashMap(),
+        val merchantRules: Map<String, PassbookCategoryKey>,
+        val customCategories: List<PassbookCustomCategory>,
+        val categoriesByTxnId: ConcurrentHashMap<String, PassbookResolvedCategory> = ConcurrentHashMap(),
     )
 
     private data class FilterKey(
@@ -71,9 +74,11 @@ class PassbookDerivedCache {
         val selectedAccountId: String?,
         val searchQuery: String,
         val directionFilter: PassbookDirectionFilter,
-        val selectedCategory: PassbookExpenseCategory?,
-        val categoryOverrides: Map<String, PassbookExpenseCategory>,
+        val selectedCategoryKey: PassbookCategoryKey?,
+        val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         val manualCategories: Map<String, PassbookExpenseCategory>,
+        val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        val customCategories: List<PassbookCustomCategory>,
         val transactionAnnotations: Map<String, TransactionAnnotation>,
     )
 
@@ -86,20 +91,25 @@ class PassbookDerivedCache {
     internal data class CategoryTotalsKey(
         val summary: MonthlyPassbookSummary,
         val selectedAccountId: String?,
-        val categoryOverrides: Map<String, PassbookExpenseCategory>,
+        val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         val manualCategories: Map<String, PassbookExpenseCategory>,
+        val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        val customCategories: List<PassbookCustomCategory>,
     )
 
     private data class CategoryTotalsResult(
         val key: CategoryTotalsKey,
-        val totals: Map<PassbookExpenseCategory, Long>,
+        val totalsByKey: Map<PassbookCategoryKey, Long>,
+        val totalsBuiltIn: Map<PassbookExpenseCategory, Long>,
     )
 
     private data class BudgetSummaryKey(
         val summary: MonthlyPassbookSummary,
         val selectedAccountId: String?,
-        val categoryOverrides: Map<String, PassbookExpenseCategory>,
+        val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         val manualCategories: Map<String, PassbookExpenseCategory>,
+        val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        val customCategories: List<PassbookCustomCategory>,
         val budgetConfigs: List<PassbookBudgetConfig>,
     )
 
@@ -178,42 +188,77 @@ class PassbookDerivedCache {
         categoryOverrides: Map<String, PassbookExpenseCategory>,
         manualCategories: Map<String, PassbookExpenseCategory>,
         txn: FinancialTransaction,
-    ): PassbookExpenseCategory {
+    ): PassbookExpenseCategory =
+        categorizeResolved(
+            summary = summary,
+            categoryKeyOverrides = categoryOverrides.mapValues { (_, cat) -> PassbookCategoryKey.of(cat) },
+            manualCategories = manualCategories,
+            merchantCategoryRules = emptyMap(),
+            customCategories = emptyList(),
+            txn = txn,
+        ).builtIn ?: PassbookExpenseCategory.OTHER
+
+    @Suppress("LongParameterList")
+    internal fun categorizeResolved(
+        summary: MonthlyPassbookSummary,
+        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        manualCategories: Map<String, PassbookExpenseCategory>,
+        merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        customCategories: List<PassbookCustomCategory>,
+        txn: FinancialTransaction,
+    ): PassbookResolvedCategory {
         val current = cachedCategoryEntry
         val isSameInput =
             current != null &&
                 current.summary === summary &&
-                current.overrides == categoryOverrides
+                current.keyOverrides == categoryKeyOverrides &&
+                current.manualCategories == manualCategories &&
+                current.merchantRules == merchantCategoryRules &&
+                current.customCategories == customCategories
         val entry =
-            if (isSameInput && current!!.manualCategories == manualCategories) {
-                current
+            if (isSameInput) {
+                current!!
             } else {
                 categoryCacheRebuildCount.incrementAndGet()
                 CategoryCacheEntry(
                     summary = summary,
-                    overrides = categoryOverrides,
+                    keyOverrides = categoryKeyOverrides,
                     manualCategories = manualCategories,
+                    merchantRules = merchantCategoryRules,
+                    customCategories = customCategories,
                 ).also {
                     cachedCategoryEntry = it
                 }
             }
         return entry.categoriesByTxnId.computeIfAbsent(txn.id) {
-            val effectiveOverride = categoryOverrides[txn.id] ?: manualCategories[txn.id]
-            PassbookExpenseCategorizer.categorize(txn, effectiveOverride)
+            val effectiveOverrideKey =
+                categoryKeyOverrides[txn.id] ?: manualCategories[txn.id]?.let(PassbookCategoryKey::of)
+            val resolvedKey =
+                PassbookExpenseCategorizer.categorizeKey(
+                    txn = txn,
+                    categoryOverrideKey = effectiveOverrideKey,
+                    merchantRules = merchantCategoryRules,
+                    validCustomCategoryIds = customCategories.mapTo(hashSetOf()) { it.id },
+                )
+            resolvePassbookCategory(resolvedKey, customCategories)
         }
     }
 
     private fun filteredResult(state: PassbookUiState): FilteredResult {
         val manualCategories = state.manualCashCategories
+        val effectiveCategoryKey = state.effectiveSelectedCategoryKey
+        val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
         val key =
             FilterKey(
                 summary = state.summary,
                 selectedAccountId = state.selectedAccountId,
                 searchQuery = state.searchQuery,
                 directionFilter = state.directionFilter,
-                selectedCategory = state.selectedCategory,
-                categoryOverrides = state.categoryOverrides,
+                selectedCategoryKey = effectiveCategoryKey,
+                categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
             )
         cachedFilteredResult?.takeIf { it.key == key }?.let { return it }
@@ -228,10 +273,12 @@ class PassbookDerivedCache {
                 monthBounds = monthBounds,
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
-                selectedCategory = state.selectedCategory,
+                selectedCategoryKey = effectiveCategoryKey,
                 trimmedQuery = trimmedQuery,
-                categoryOverrides = state.categoryOverrides,
+                categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
             )
         val mandateCaps =
@@ -241,10 +288,12 @@ class PassbookDerivedCache {
                 monthBounds = monthBounds,
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
-                selectedCategory = state.selectedCategory,
+                selectedCategoryKey = effectiveCategoryKey,
                 trimmedQuery = trimmedQuery,
-                categoryOverrides = state.categoryOverrides,
+                categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
             )
         return FilteredResult(key = key, settled = settled, mandateCaps = mandateCaps).also {
@@ -256,20 +305,24 @@ class PassbookDerivedCache {
 
     internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).mandateCaps
 
-    internal fun categoryTotalsPaise(state: PassbookUiState): Map<PassbookExpenseCategory, Long> {
+    private fun computeCategoryTotals(state: PassbookUiState): CategoryTotalsResult {
         val manualCategories = state.manualCashCategories
+        val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
         val key =
             CategoryTotalsKey(
                 summary = state.summary,
                 selectedAccountId = state.selectedAccountId,
-                categoryOverrides = state.categoryOverrides,
+                categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
             )
-        cachedCategoryTotals?.takeIf { it.key == key }?.let { return it.totals }
+        cachedCategoryTotals?.takeIf { it.key == key }?.let { return it }
         val meta = monthMetadata(state.summary)
         val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
         val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
-        val totals = LinkedHashMap<PassbookExpenseCategory, Long>()
+        val totalsByKey = LinkedHashMap<PassbookCategoryKey, Long>()
+        val totalsBuiltIn = LinkedHashMap<PassbookExpenseCategory, Long>()
         state.summary.settledActivity.forEach { txn ->
             val inMonth =
                 monthBounds == null ||
@@ -277,30 +330,52 @@ class PassbookDerivedCache {
             if (!inMonth) return@forEach
             val matchesAccount = state.selectedAccountId == null || txn.accountId == state.selectedAccountId
             if (!matchesAccount || !txn.countsTowardMonthlySpend) return@forEach
-            val category = categorize(state.summary, state.categoryOverrides, manualCategories, txn)
-            totals[category] = (totals[category] ?: 0L) + txn.amountPaise
+            val resolved =
+                categorizeResolved(
+                    summary = state.summary,
+                    categoryKeyOverrides = effectiveKeyOverrides,
+                    manualCategories = manualCategories,
+                    merchantCategoryRules = state.merchantCategoryRules,
+                    customCategories = state.customCategories,
+                    txn = txn,
+                )
+            totalsByKey[resolved.key] = (totalsByKey[resolved.key] ?: 0L) + txn.amountPaise
+            val builtIn = resolved.builtIn ?: PassbookExpenseCategory.OTHER
+            totalsBuiltIn[builtIn] = (totalsBuiltIn[builtIn] ?: 0L) + txn.amountPaise
         }
-        cachedCategoryTotals = CategoryTotalsResult(key = key, totals = totals)
-        return totals
+        return CategoryTotalsResult(
+            key = key,
+            totalsByKey = totalsByKey,
+            totalsBuiltIn = totalsBuiltIn,
+        ).also { cachedCategoryTotals = it }
     }
+
+    internal fun categoryTotalsPaise(state: PassbookUiState): Map<PassbookExpenseCategory, Long> =
+        computeCategoryTotals(state).totalsBuiltIn
+
+    internal fun categoryTotalsByKeyPaise(state: PassbookUiState): Map<PassbookCategoryKey, Long> = computeCategoryTotals(state).totalsByKey
 
     internal fun budgetSummary(state: PassbookUiState): PassbookBudgetSummary {
         val manualCategories = state.manualCashCategories
+        val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
         val key =
             BudgetSummaryKey(
                 summary = state.summary,
                 selectedAccountId = state.selectedAccountId,
-                categoryOverrides = state.categoryOverrides,
+                categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
                 budgetConfigs = state.budgetConfigs,
             )
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
         val computed =
-            PassbookBudgetCalculator.computeSummary(
+            PassbookBudgetCalculator.computeSummaryByCategoryKey(
                 activeYearMonth = monthMetadata(state.summary).selectedYearMonth?.toString().orEmpty(),
                 netSpendPaise = state.summary.netSpendPaise,
-                categoryTotalsPaise = categoryTotalsPaise(state),
+                categoryTotalsByKeyPaise = categoryTotalsByKeyPaise(state),
                 budgets = state.budgetConfigs,
+                customCategories = state.customCategories,
             )
         cachedBudgetSummary = BudgetSummaryResult(key = key, budgetSummary = computed)
         return computed
@@ -308,26 +383,39 @@ class PassbookDerivedCache {
 
     internal fun analytics(state: PassbookUiState): AnalyticsResult {
         val manualCategories = state.manualCashCategories
+        val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
         val key =
             CategoryTotalsKey(
                 summary = state.summary,
                 selectedAccountId = state.selectedAccountId,
-                categoryOverrides = state.categoryOverrides,
+                categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
             )
         cachedAnalytics?.takeIf { it.key == key }?.let { return it }
         val meta = monthMetadata(state.summary)
         val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
         val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
+        val resolvedCategorizer: (FinancialTransaction) -> PassbookResolvedCategory = { txn ->
+            categorizeResolved(
+                summary = state.summary,
+                categoryKeyOverrides = effectiveKeyOverrides,
+                manualCategories = manualCategories,
+                merchantCategoryRules = state.merchantCategoryRules,
+                customCategories = state.customCategories,
+                txn = txn,
+            )
+        }
         val computed =
             AnalyticsResult(
                 key = key,
                 categorySpendBreakdown =
-                    PassbookAnalyticsCalculator.computeCategoryBreakdown(
+                    PassbookAnalyticsCalculator.computeCategoryBreakdownByKey(
                         settledActivity = state.summary.settledActivity,
                         monthBounds = monthBounds,
                         selectedAccountId = state.selectedAccountId,
-                        categorizer = { txn -> categorize(state.summary, state.categoryOverrides, manualCategories, txn) },
+                        categorizer = resolvedCategorizer,
                     ),
                 topMerchantSpends =
                     PassbookAnalyticsCalculator.computeTopMerchants(
@@ -342,11 +430,11 @@ class PassbookDerivedCache {
                         selectedAccountId = state.selectedAccountId,
                     ),
                 recurringBillsSummary =
-                    PassbookAnalyticsCalculator.computeRecurringBillsSummary(
+                    PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
                         summary = state.summary,
                         monthBounds = monthBounds,
                         selectedAccountId = state.selectedAccountId,
-                        categorizer = { txn -> categorize(state.summary, state.categoryOverrides, manualCategories, txn) },
+                        categorizer = resolvedCategorizer,
                     ),
             )
         cachedAnalytics = computed
@@ -360,23 +448,32 @@ class PassbookDerivedCache {
         monthBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         directionFilter: PassbookDirectionFilter,
-        selectedCategory: PassbookExpenseCategory?,
+        selectedCategoryKey: PassbookCategoryKey?,
         trimmedQuery: String,
-        categoryOverrides: Map<String, PassbookExpenseCategory>,
+        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         manualCategories: Map<String, PassbookExpenseCategory>,
+        merchantCategoryRules: Map<String, PassbookCategoryKey>,
+        customCategories: List<PassbookCustomCategory>,
         transactionAnnotations: Map<String, TransactionAnnotation>,
     ): List<FinancialTransaction> =
         source.filter { txn ->
             if (!matchesCheapTransactionFilters(txn, monthBounds, selectedAccountId, directionFilter)) {
                 return@filter false
             }
-            if (selectedCategory == null && trimmedQuery.isEmpty()) {
+            if (selectedCategoryKey == null && trimmedQuery.isEmpty()) {
                 return@filter true
             }
-            val cachedCategory =
-                if (selectedCategory != null) {
-                    categorize(summary, categoryOverrides, manualCategories, txn).also { resolved ->
-                        if (resolved != selectedCategory) return@filter false
+            val cachedResolved =
+                if (selectedCategoryKey != null) {
+                    categorizeResolved(
+                        summary = summary,
+                        categoryKeyOverrides = categoryKeyOverrides,
+                        manualCategories = manualCategories,
+                        merchantCategoryRules = merchantCategoryRules,
+                        customCategories = customCategories,
+                        txn = txn,
+                    ).also { resolved ->
+                        if (resolved.key != selectedCategoryKey) return@filter false
                     }
                 } else {
                     null
@@ -384,8 +481,16 @@ class PassbookDerivedCache {
             if (trimmedQuery.isEmpty() || matchesCheapSearchFields(txn, trimmedQuery, transactionAnnotations[txn.id])) {
                 return@filter true
             }
-            val effectiveCategory = cachedCategory ?: categorize(summary, categoryOverrides, manualCategories, txn)
-            effectiveCategory.label.contains(trimmedQuery, ignoreCase = true)
+            val effectiveResolved =
+                cachedResolved ?: categorizeResolved(
+                    summary = summary,
+                    categoryKeyOverrides = categoryKeyOverrides,
+                    manualCategories = manualCategories,
+                    merchantCategoryRules = merchantCategoryRules,
+                    customCategories = customCategories,
+                    txn = txn,
+                )
+            effectiveResolved.label.contains(trimmedQuery, ignoreCase = true)
         }
 
     override fun equals(other: Any?): Boolean = other is PassbookDerivedCache
@@ -448,6 +553,9 @@ data class PassbookUiState(
     val referenceTimeMillis: Long = System.currentTimeMillis(),
     val userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
     val categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
+    val categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
+    val customCategories: List<PassbookCustomCategory> = emptyList(),
+    val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
     val manualCashExpenses: List<ManualCashExpense> = emptyList(),
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
@@ -458,6 +566,7 @@ data class PassbookUiState(
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     val selectedCategory: PassbookExpenseCategory? = null,
+    val selectedCategoryKey: PassbookCategoryKey? = null,
     val showExportCsvDialog: Boolean = false,
     val isExportingCsv: Boolean = false,
     val csvExportFeedbackMessage: String? = null,
@@ -469,6 +578,16 @@ data class PassbookUiState(
 ) {
     internal val manualCashCategories: Map<String, PassbookExpenseCategory> by lazy(LazyThreadSafetyMode.PUBLICATION) {
         manualCashExpenses.mapNotNull { exp -> exp.category?.let { exp.id to it } }.toMap()
+    }
+    internal val effectiveSelectedCategoryKey: PassbookCategoryKey?
+        get() = selectedCategoryKey ?: selectedCategory?.let(PassbookCategoryKey::of)
+
+    internal val effectiveCategoryKeyOverrides: Map<String, PassbookCategoryKey> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (categoryKeyOverrides.isNotEmpty() || categoryOverrides.isEmpty()) {
+            categoryKeyOverrides
+        } else {
+            categoryOverrides.mapValues { (_, cat) -> PassbookCategoryKey.of(cat) }
+        }
     }
     val selectedAccount: FinancialAccountRef? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedAccountId?.let { targetId ->
@@ -499,7 +618,7 @@ data class PassbookUiState(
             selectedAccountId != null ||
                 searchQuery.isNotBlank() ||
                 directionFilter != PassbookDirectionFilter.ALL ||
-                selectedCategory != null
+                effectiveSelectedCategoryKey != null
 
     val filteredSettledActivity: List<FinancialTransaction>
         get() = derivedCache.filteredSettledActivity(this)
@@ -509,6 +628,9 @@ data class PassbookUiState(
 
     val categoryTotalsPaise: Map<PassbookExpenseCategory, Long>
         get() = derivedCache.categoryTotalsPaise(this)
+
+    val categoryTotalsByKeyPaise: Map<PassbookCategoryKey, Long>
+        get() = derivedCache.categoryTotalsByKeyPaise(this)
 
     val budgetSummary: PassbookBudgetSummary
         get() = derivedCache.budgetSummary(this)
@@ -587,6 +709,7 @@ class PassbookViewModel(
     private val categoryOverrideStore: PassbookCategoryOverrideStore = InMemoryPassbookCategoryOverrideStore(),
     private val budgetStore: PassbookBudgetStore = InMemoryPassbookBudgetStore(),
     private val localMetadataStore: PassbookLocalMetadataStore = InMemoryPassbookLocalMetadataStore(),
+    private val customCategoryStore: PassbookCustomCategoryStore = InMemoryPassbookCustomCategoryStore(),
 ) : ViewModel() {
     @Inject
     constructor(
@@ -596,6 +719,7 @@ class PassbookViewModel(
         categoryOverrideStore: PassbookCategoryOverrideStore,
         budgetStore: PassbookBudgetStore,
         localMetadataStore: PassbookLocalMetadataStore,
+        customCategoryStore: PassbookCustomCategoryStore,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -606,6 +730,7 @@ class PassbookViewModel(
         categoryOverrideStore = categoryOverrideStore,
         budgetStore = budgetStore,
         localMetadataStore = localMetadataStore,
+        customCategoryStore = customCategoryStore,
     )
 
     private data class LedgerTimeConfig(
@@ -699,6 +824,9 @@ class PassbookViewModel(
                 baseEmpty.copy(
                     summary = mergedSummary,
                     categoryOverrides = categoryOverrideStore.overrides.value,
+                    categoryKeyOverrides = categoryOverrideStore.keyOverrides.value,
+                    customCategories = customCategoryStore.customCategories.value,
+                    merchantCategoryRules = customCategoryStore.merchantRules.value,
                     budgetConfigs = budgetStore.budgets.value,
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
@@ -748,11 +876,45 @@ class PassbookViewModel(
         }
     }
 
+    @Suppress("LongMethod")
     private fun observeAuxiliaryStores() {
         viewModelScope.launch {
             categoryOverrideStore.overrides.collect { overrides ->
                 _uiState.update { current ->
                     if (current.categoryOverrides == overrides) current else current.copy(categoryOverrides = overrides)
+                }
+            }
+        }
+        viewModelScope.launch {
+            categoryOverrideStore.keyOverrides.collect { keyOverrides ->
+                _uiState.update { current ->
+                    if (current.categoryKeyOverrides == keyOverrides) {
+                        current
+                    } else {
+                        current.copy(categoryKeyOverrides = keyOverrides)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            customCategoryStore.customCategories.collect { customCategories ->
+                _uiState.update { current ->
+                    if (current.customCategories == customCategories) {
+                        current
+                    } else {
+                        current.copy(customCategories = customCategories)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            customCategoryStore.merchantRules.collect { merchantRules ->
+                _uiState.update { current ->
+                    if (current.merchantCategoryRules == merchantRules) {
+                        current
+                    } else {
+                        current.copy(merchantCategoryRules = merchantRules)
+                    }
                 }
             }
         }
@@ -977,9 +1139,16 @@ class PassbookViewModel(
     }
 
     fun toggleCategoryFilter(category: PassbookExpenseCategory) {
+        toggleCategoryKeyFilter(PassbookCategoryKey.of(category))
+    }
+
+    fun toggleCategoryKeyFilter(categoryKey: PassbookCategoryKey) {
         _uiState.update { current ->
-            val next = if (current.selectedCategory == category) null else category
-            current.copy(selectedCategory = next)
+            val nextKey = if (current.effectiveSelectedCategoryKey == categoryKey) null else categoryKey
+            current.copy(
+                selectedCategory = nextKey?.builtInOrNull,
+                selectedCategoryKey = nextKey,
+            )
         }
     }
 
@@ -987,45 +1156,192 @@ class PassbookViewModel(
         transactionId: String,
         category: PassbookExpenseCategory?,
     ) {
+        setCategoryKeyOverride(transactionId, category?.let(PassbookCategoryKey::of))
+    }
+
+    fun setCategoryKeyOverride(
+        transactionId: String,
+        categoryKey: PassbookCategoryKey?,
+    ) {
         if (isManualCashTransactionId(transactionId)) {
-            categoryOverrideStore.setCategoryOverride(transactionId, null)
             val existing =
                 localMetadataStore.manualCashExpenses.value.firstOrNull { it.id == transactionId }
-            if (existing != null) {
-                localMetadataStore.upsertManualCashExpense(existing.copy(category = category))
-            }
-            val latestOverrides = categoryOverrideStore.overrides.value
-            _uiState.update { current ->
-                if (current.categoryOverrides == latestOverrides) {
-                    current
-                } else {
-                    current.copy(categoryOverrides = latestOverrides)
+            if (categoryKey != null && categoryKey.isCustom) {
+                if (existing != null) {
+                    localMetadataStore.upsertManualCashExpense(existing.copy(category = null))
+                }
+                categoryOverrideStore.setCategoryKeyOverride(transactionId, categoryKey)
+            } else {
+                categoryOverrideStore.setCategoryKeyOverride(transactionId, null)
+                if (existing != null) {
+                    localMetadataStore.upsertManualCashExpense(existing.copy(category = categoryKey?.builtInOrNull))
                 }
             }
-            return
+        } else {
+            categoryOverrideStore.setCategoryKeyOverride(transactionId, categoryKey)
         }
-        categoryOverrideStore.setCategoryOverride(transactionId, category)
         val latestOverrides = categoryOverrideStore.overrides.value
+        val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
         _uiState.update { current ->
-            if (current.categoryOverrides == latestOverrides) {
+            if (current.categoryOverrides == latestOverrides && current.categoryKeyOverrides == latestKeyOverrides) {
                 current
             } else {
-                current.copy(categoryOverrides = latestOverrides)
+                current.copy(
+                    categoryOverrides = latestOverrides,
+                    categoryKeyOverrides = latestKeyOverrides,
+                )
             }
         }
     }
 
     fun clearCategoryOverride(transactionId: String) {
-        setCategoryOverride(transactionId, null)
+        setCategoryKeyOverride(transactionId, null)
+    }
+
+    fun setMerchantCategoryRule(
+        merchantNormalized: String,
+        categoryKey: PassbookCategoryKey?,
+    ) {
+        customCategoryStore.setMerchantCategoryRule(merchantNormalized, categoryKey)
+        val latestRules = customCategoryStore.merchantRules.value
+        _uiState.update { current ->
+            if (current.merchantCategoryRules == latestRules) {
+                current
+            } else {
+                current.copy(merchantCategoryRules = latestRules)
+            }
+        }
+    }
+
+    fun clearMerchantCategoryRule(merchantNormalized: String) {
+        setMerchantCategoryRule(merchantNormalized, null)
+    }
+
+    fun addCustomCategory(label: String): PassbookCustomCategoryCreateResult {
+        val result = customCategoryStore.addCustomCategory(label)
+        val latestCategories = customCategoryStore.customCategories.value
+        _uiState.update { current ->
+            if (current.customCategories == latestCategories) {
+                current
+            } else {
+                current.copy(customCategories = latestCategories)
+            }
+        }
+        return result
+    }
+
+    fun deleteCustomCategory(categoryId: String) {
+        val deletedKey = PassbookCategoryKey.custom(categoryId)
+        customCategoryStore.deleteCustomCategory(categoryId)
+        categoryOverrideStore.clearCategoryKeyOverridesForCategory(deletedKey)
+        budgetStore.clearBudgetsForScope(PassbookMonthlyBudgetEntity.categoryScopeKey(deletedKey.rawKey))
+        val latestCategories = customCategoryStore.customCategories.value
+        val latestRules = customCategoryStore.merchantRules.value
+        val latestOverrides = categoryOverrideStore.overrides.value
+        val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
+        val latestBudgets = budgetStore.budgets.value
+        _uiState.update { current ->
+            val clearSelected = current.effectiveSelectedCategoryKey == deletedKey
+            current.copy(
+                customCategories = latestCategories,
+                merchantCategoryRules = latestRules,
+                categoryOverrides = latestOverrides,
+                categoryKeyOverrides = latestKeyOverrides,
+                budgetConfigs = latestBudgets,
+                selectedCategory = if (clearSelected) null else current.selectedCategory,
+                selectedCategoryKey = if (clearSelected) null else current.selectedCategoryKey,
+            )
+        }
+    }
+
+    fun setBudgetForCategoryKey(
+        categoryKey: PassbookCategoryKey?,
+        limitPaise: Long,
+        monthOnly: Boolean,
+    ) {
+        val scopeKey =
+            categoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
+                ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+        val ym =
+            if (monthOnly) {
+                _uiState.value.selectedYearMonth
+                    ?.toString()
+                    .orEmpty()
+            } else {
+                PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            }
+        budgetStore.setBudget(scopeKey = scopeKey, yearMonth = ym, limitPaise = limitPaise)
+        val latestBudgets = budgetStore.budgets.value
+        _uiState.update { current ->
+            if (current.budgetConfigs == latestBudgets) current else current.copy(budgetConfigs = latestBudgets)
+        }
+    }
+
+    fun clearBudgetForCategoryKey(
+        categoryKey: PassbookCategoryKey?,
+        monthOnly: Boolean,
+    ) {
+        val scopeKey =
+            categoryKey?.let { PassbookMonthlyBudgetEntity.categoryScopeKey(it.rawKey) }
+                ?: PassbookMonthlyBudgetEntity.SCOPE_OVERALL
+        val ym =
+            if (monthOnly) {
+                _uiState.value.selectedYearMonth
+                    ?.toString()
+                    .orEmpty()
+            } else {
+                PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH
+            }
+        budgetStore.clearBudget(scopeKey = scopeKey, yearMonth = ym)
+        val latestBudgets = budgetStore.budgets.value
+        _uiState.update { current ->
+            if (current.budgetConfigs == latestBudgets) current else current.copy(budgetConfigs = latestBudgets)
+        }
     }
 
     fun upsertManualCashExpense(expense: ManualCashExpense) {
-        categoryOverrideStore.setCategoryOverride(expense.id, null)
+        categoryOverrideStore.setCategoryKeyOverride(expense.id, null)
         localMetadataStore.upsertManualCashExpense(expense)
     }
 
+    fun upsertManualCashExpenseWithCategoryKey(
+        expense: ManualCashExpense,
+        categoryKey: PassbookCategoryKey?,
+    ) {
+        val normalizedId =
+            expense.id.trim().let { rawId ->
+                when {
+                    rawId.isEmpty() -> "$MANUAL_CASH_ID_PREFIX${java.util.UUID.randomUUID()}"
+                    rawId.startsWith(MANUAL_CASH_ID_PREFIX) -> rawId
+                    else -> "$MANUAL_CASH_ID_PREFIX$rawId"
+                }
+            }
+        val normalizedExpense = expense.copy(id = normalizedId)
+        if (categoryKey != null && categoryKey.isCustom) {
+            localMetadataStore.upsertManualCashExpense(normalizedExpense.copy(category = null))
+            categoryOverrideStore.setCategoryKeyOverride(normalizedId, categoryKey)
+        } else {
+            categoryOverrideStore.setCategoryKeyOverride(normalizedId, null)
+            localMetadataStore.upsertManualCashExpense(
+                normalizedExpense.copy(category = categoryKey?.builtInOrNull),
+            )
+        }
+        val latestOverrides = categoryOverrideStore.overrides.value
+        val latestKeyOverrides = categoryOverrideStore.keyOverrides.value
+        _uiState.update { current ->
+            if (current.categoryOverrides == latestOverrides && current.categoryKeyOverrides == latestKeyOverrides) {
+                current
+            } else {
+                current.copy(
+                    categoryOverrides = latestOverrides,
+                    categoryKeyOverrides = latestKeyOverrides,
+                )
+            }
+        }
+    }
+
     fun deleteManualCashExpense(expenseId: String) {
-        categoryOverrideStore.setCategoryOverride(expenseId, null)
+        categoryOverrideStore.setCategoryKeyOverride(expenseId, null)
         localMetadataStore.deleteManualCashExpense(expenseId)
     }
 
@@ -1062,6 +1378,7 @@ class PassbookViewModel(
                 searchQuery = "",
                 directionFilter = PassbookDirectionFilter.ALL,
                 selectedCategory = null,
+                selectedCategoryKey = null,
             )
         }
     }
@@ -1361,14 +1678,18 @@ class PassbookViewModel(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught", "LongMethod")
     fun exportCsvToStream(
         scope: PassbookCsvExportScope,
         openOutputStream: () -> OutputStream?,
     ) {
         if (_uiState.value.isFinanceLocked || _uiState.value.isExportingCsv) return
         val transactions = transactionsForCsvExport(scope)
-        val categoryOverrides = _uiState.value.categoryOverrides
+        val snapshot = _uiState.value
+        val categoryOverrides = snapshot.categoryOverrides
+        val categoryKeyOverrides = snapshot.effectiveCategoryKeyOverrides
+        val merchantCategoryRules = snapshot.merchantCategoryRules
+        val customCategories = snapshot.customCategories
         _uiState.update {
             it.copy(
                 showExportCsvDialog = false,
@@ -1390,6 +1711,9 @@ class PassbookViewModel(
                                 transactions = transactions,
                                 outputStream = stream,
                                 categoryOverrides = categoryOverrides,
+                                categoryKeyOverrides = categoryKeyOverrides,
+                                merchantCategoryRules = merchantCategoryRules,
+                                customCategories = customCategories,
                             )
                         }
                     }
