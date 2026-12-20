@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
@@ -207,6 +208,9 @@ class WaveBSettingsUiAndViewModelTest {
                     .scrollToSettingsTag(SettingsTestTags.SETTINGS_AUTO_DELETE_RUN_NOW_BUTTON)
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
+                composeRule
+                    .onNodeWithTag(SettingsTestTags.SETTINGS_AUTO_DELETE_RUN_NOW_CONFIRM_BUTTON)
+                    .performClick()
                 composeRule.waitForIdle()
 
                 val persistedRetention = retentionStore.getPreferences()
@@ -228,12 +232,18 @@ class WaveBSettingsUiAndViewModelTest {
                     .scrollToSettingsTag(SettingsTestTags.deleteMoveRuleButton(rule.ruleId))
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
+                composeRule
+                    .onNodeWithTag(SettingsTestTags.SETTINGS_DELETE_MOVE_RULE_CONFIRM_BUTTON)
+                    .performClick()
                 composeRule.waitForIdle()
                 assertTrue(db.scopedMoveRuleDao().getAllRules().isEmpty())
 
                 composeRule
                     .scrollToSettingsTag(SettingsTestTags.deleteFolderButton(folder.folderId))
                     .assertHeightIsAtLeast(48.dp)
+                    .performClick()
+                composeRule
+                    .onNodeWithTag(SettingsTestTags.SETTINGS_DELETE_FOLDER_CONFIRM_BUTTON)
                     .performClick()
                 composeRule.waitUntil(timeoutMillis = 5_000L) {
                     viewModel.uiState.value.customFolders

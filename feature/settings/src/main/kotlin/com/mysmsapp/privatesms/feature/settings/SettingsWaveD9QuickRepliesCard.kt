@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 
@@ -50,6 +51,8 @@ internal fun SettingsCustomQuickRepliesCard(
     var isManagerExpanded by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
+    var pendingDeleteIndex by remember { mutableStateOf<Int?>(null) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     Surface(
         modifier =
@@ -154,7 +157,7 @@ internal fun SettingsCustomQuickRepliesCard(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { onDeleteQuickReply(index) },
+                                    onClick = { pendingDeleteIndex = index },
                                     modifier =
                                         Modifier
                                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -191,7 +194,7 @@ internal fun SettingsCustomQuickRepliesCard(
                 }
 
                 TextButton(
-                    onClick = onResetQuickRepliesToDefaults,
+                    onClick = { showResetConfirm = true },
                     modifier =
                         Modifier
                             .fillMaxWidth()
@@ -234,6 +237,45 @@ internal fun SettingsCustomQuickRepliesCard(
                 onEditQuickReply(editIdx, cleaned)
                 editingIndex = null
             },
+        )
+    }
+
+    val deleteIdx = pendingDeleteIndex
+    if (deleteIdx != null && deleteIdx in templates.indices) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.settings_quick_replies_delete_confirm_title),
+            impactSummary =
+                stringResource(
+                    R.string.settings_quick_replies_delete_confirm_body,
+                    templates[deleteIdx],
+                ),
+            confirmLabel = stringResource(R.string.settings_quick_replies_delete_confirm_cta),
+            cancelLabel = stringResource(R.string.settings_dialog_cancel),
+            dialogTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_CONFIRM_DIALOG,
+            confirmTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_CONFIRM_BUTTON,
+            dismissTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_DELETE_DISMISS_BUTTON,
+            onConfirm = {
+                pendingDeleteIndex = null
+                onDeleteQuickReply(deleteIdx)
+            },
+            onDismiss = { pendingDeleteIndex = null },
+        )
+    }
+
+    if (showResetConfirm) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.settings_quick_replies_reset_confirm_title),
+            impactSummary = stringResource(R.string.settings_quick_replies_reset_confirm_body),
+            confirmLabel = stringResource(R.string.settings_quick_replies_reset_confirm_cta),
+            cancelLabel = stringResource(R.string.settings_dialog_cancel),
+            dialogTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_CONFIRM_DIALOG,
+            confirmTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_CONFIRM_BUTTON,
+            dismissTestTag = SettingsWaveD9TestTags.QUICK_REPLIES_RESET_DISMISS_BUTTON,
+            onConfirm = {
+                showResetConfirm = false
+                onResetQuickRepliesToDefaults()
+            },
+            onDismiss = { showResetConfirm = false },
         )
     }
 }

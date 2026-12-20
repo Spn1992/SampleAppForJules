@@ -67,8 +67,16 @@ object SettingsWaveAm1TestTags {
     const val KEYWORD_RULE_INPUT = "settings_keyword_rule_input"
     const val KEYWORD_RULE_VALIDATION_ERROR = "settings_keyword_rule_validation_error"
     const val KEYWORD_RULE_SAVE_BUTTON = "settings_keyword_rule_save_button"
+    const val KEYWORD_RULE_CANCEL_BUTTON = "settings_keyword_rule_cancel_button"
+    const val KEYWORD_RULE_DISCARD_DIALOG = "settings_keyword_rule_discard_dialog"
+    const val KEYWORD_RULE_DISCARD_CONFIRM_BUTTON = "settings_keyword_rule_discard_confirm_button"
+    const val KEYWORD_RULE_DISCARD_KEEP_BUTTON = "settings_keyword_rule_discard_keep_button"
     const val EDIT_MOVE_RULE_SHEET = "settings_edit_move_rule_sheet"
     const val EDIT_MOVE_RULE_SAVE_BUTTON = "settings_edit_move_rule_save_button"
+    const val EDIT_MOVE_RULE_CANCEL_BUTTON = "settings_edit_move_rule_cancel_button"
+    const val EDIT_MOVE_RULE_DISCARD_DIALOG = "settings_edit_move_rule_discard_dialog"
+    const val EDIT_MOVE_RULE_DISCARD_CONFIRM_BUTTON = "settings_edit_move_rule_discard_confirm_button"
+    const val EDIT_MOVE_RULE_DISCARD_KEEP_BUTTON = "settings_edit_move_rule_discard_keep_button"
     const val ERASE_ALL_PIN_SHEET_OVERLAY = "settings_erase_all_pin_sheet_overlay"
 
     fun editMoveRuleButton(ruleId: String): String = "settings_edit_move_rule_$ruleId"
@@ -201,20 +209,39 @@ internal fun KeywordRuleEditorSheet(
         customFolderName: String?,
     ) -> Unit,
 ) {
-    var keywordInput by remember(editingRule) { mutableStateOf(editingRule?.keyword.orEmpty()) }
-    var selectedStrategy by remember(editingRule) {
-        mutableStateOf(editingRule?.matchStrategy ?: KeywordRuleMatchStrategy.CONTAINS)
-    }
-    var selectedCategory by remember(editingRule) {
-        mutableStateOf(editingRule?.destinationCategory ?: SmsCategory.PROMOTIONS)
-    }
-    var selectedCustomFolder by remember(editingRule) {
-        mutableStateOf(editingRule?.customFolderName)
-    }
+    val initialKeyword = editingRule?.keyword.orEmpty()
+    val initialStrategy = editingRule?.matchStrategy ?: KeywordRuleMatchStrategy.CONTAINS
+    val initialCategory = editingRule?.destinationCategory ?: SmsCategory.PROMOTIONS
+    val initialCustomFolder = editingRule?.customFolderName
+
+    var keywordInput by remember(editingRule) { mutableStateOf(initialKeyword) }
+    var selectedStrategy by remember(editingRule) { mutableStateOf(initialStrategy) }
+    var selectedCategory by remember(editingRule) { mutableStateOf(initialCategory) }
+    var selectedCustomFolder by remember(editingRule) { mutableStateOf(initialCustomFolder) }
     var showValidationError by remember(editingRule) { mutableStateOf(false) }
+    var showDiscardConfirmDialog by remember(editingRule) { mutableStateOf(false) }
+
+    val hasUnsavedChanges =
+        keywordInput != initialKeyword ||
+            selectedStrategy != initialStrategy ||
+            selectedCategory != initialCategory ||
+            selectedCustomFolder != initialCustomFolder
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirmDialog = true
+        } else {
+            onDismiss()
+        }
+    }
+    val sheetState =
+        rememberDiscardGuardedSheetState(
+            hasUnsavedChanges = hasUnsavedChanges,
+            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
+        )
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -276,35 +303,10 @@ internal fun KeywordRuleEditorSheet(
                 )
             }
 
-            Text(
-                text = stringResource(R.string.settings_keyword_rule_match_mode_label),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+            KeywordMatchModeSelector(
+                selectedStrategy = selectedStrategy,
+                onSelectStrategy = { selectedStrategy = it },
             )
-            FlowRow(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                KeywordRuleMatchStrategy.entries.forEach { strategy ->
-                    val label =
-                        when (strategy) {
-                            KeywordRuleMatchStrategy.CONTAINS ->
-                                stringResource(R.string.settings_keyword_match_contains)
-                            KeywordRuleMatchStrategy.WHOLE_WORD ->
-                                stringResource(R.string.settings_keyword_match_whole_word)
-                        }
-                    RuleEditorPill(
-                        label = label,
-                        isSelected = selectedStrategy == strategy,
-                        onClick = { selectedStrategy = strategy },
-                        testTag = SettingsWaveAm1TestTags.keywordMatchModeOption(strategy),
-                    )
-                }
-            }
 
             RuleDestinationSelector(
                 selectedCategory = selectedCategory,
@@ -325,8 +327,11 @@ internal fun KeywordRuleEditorSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = requestDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_CANCEL_BUTTON),
                 ) {
                     Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
                 }
@@ -361,6 +366,55 @@ internal fun KeywordRuleEditorSheet(
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
+
+    if (showDiscardConfirmDialog) {
+        RuleEditorDiscardDialog(
+            dialogTestTag = SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_DIALOG,
+            confirmTestTag = SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_CONFIRM_BUTTON,
+            dismissTestTag = SettingsWaveAm1TestTags.KEYWORD_RULE_DISCARD_KEEP_BUTTON,
+            onConfirmDiscard = {
+                showDiscardConfirmDialog = false
+                onDismiss()
+            },
+            onKeepEditing = { showDiscardConfirmDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun KeywordMatchModeSelector(
+    selectedStrategy: KeywordRuleMatchStrategy,
+    onSelectStrategy: (KeywordRuleMatchStrategy) -> Unit,
+) {
+    Text(
+        text = stringResource(R.string.settings_keyword_rule_match_mode_label),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    FlowRow(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        KeywordRuleMatchStrategy.entries.forEach { strategy ->
+            val label =
+                when (strategy) {
+                    KeywordRuleMatchStrategy.CONTAINS ->
+                        stringResource(R.string.settings_keyword_match_contains)
+                    KeywordRuleMatchStrategy.WHOLE_WORD ->
+                        stringResource(R.string.settings_keyword_match_whole_word)
+                }
+            RuleEditorPill(
+                label = label,
+                isSelected = selectedStrategy == strategy,
+                onClick = { onSelectStrategy(strategy) },
+                testTag = SettingsWaveAm1TestTags.keywordMatchModeOption(strategy),
+            )
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -379,9 +433,28 @@ internal fun EditMoveRuleSheet(
     var selectedCategory by remember(rule) { mutableStateOf(rule.destinationCategory) }
     var selectedScope by remember(rule) { mutableStateOf(rule.scope) }
     var selectedCustomFolder by remember(rule) { mutableStateOf(rule.customFolderName) }
+    var showDiscardConfirmDialog by remember(rule) { mutableStateOf(false) }
+
+    val hasUnsavedChanges =
+        selectedCategory != rule.destinationCategory ||
+            selectedScope != rule.scope ||
+            selectedCustomFolder != rule.customFolderName
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedChanges) {
+            showDiscardConfirmDialog = true
+        } else {
+            onDismiss()
+        }
+    }
+    val sheetState =
+        rememberDiscardGuardedSheetState(
+            hasUnsavedChanges = hasUnsavedChanges,
+            onRequestDiscardConfirm = { showDiscardConfirmDialog = true },
+        )
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
     ) {
         Column(
@@ -450,8 +523,11 @@ internal fun EditMoveRuleSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = requestDismiss,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(SettingsWaveAm1TestTags.EDIT_MOVE_RULE_CANCEL_BUTTON),
                 ) {
                     Text(text = stringResource(R.string.settings_smart_sorting_rename_cancel))
                 }
@@ -475,6 +551,19 @@ internal fun EditMoveRuleSheet(
             }
             Spacer(modifier = Modifier.height(8.dp))
         }
+    }
+
+    if (showDiscardConfirmDialog) {
+        RuleEditorDiscardDialog(
+            dialogTestTag = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_DIALOG,
+            confirmTestTag = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_CONFIRM_BUTTON,
+            dismissTestTag = SettingsWaveAm1TestTags.EDIT_MOVE_RULE_DISCARD_KEEP_BUTTON,
+            onConfirmDiscard = {
+                showDiscardConfirmDialog = false
+                onDismiss()
+            },
+            onKeepEditing = { showDiscardConfirmDialog = false },
+        )
     }
 }
 

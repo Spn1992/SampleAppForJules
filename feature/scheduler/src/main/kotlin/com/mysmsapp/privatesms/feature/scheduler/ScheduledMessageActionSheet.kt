@@ -25,13 +25,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +76,9 @@ object ScheduledMessageActionSheetTestTags {
     const val EDIT_BODY_ERROR = "scheduled_action_sheet_edit_body_error"
     const val EDIT_SAVE_BUTTON = "scheduled_action_sheet_edit_save_button"
     const val EDIT_BACK_BUTTON = "scheduled_action_sheet_edit_back_button"
+    const val EDIT_DISCARD_DIALOG = "scheduled_edit_discard_dialog"
+    const val EDIT_DISCARD_CONFIRM_BUTTON = "scheduled_edit_discard_confirm_button"
+    const val EDIT_DISCARD_KEEP_BUTTON = "scheduled_edit_discard_keep_button"
     const val PRESET_KEEP = "scheduled_action_sheet_preset_keep"
     const val PRESET_PLUS_15M = "scheduled_action_sheet_preset_15m"
     const val PRESET_PLUS_1H = "scheduled_action_sheet_preset_1h"
@@ -133,6 +139,11 @@ private enum class ActionSheetMode {
     EDIT,
 }
 
+private enum class PendingEditDiscardTarget {
+    BACK_TO_ACTIONS,
+    DISMISS_SHEET,
+}
+
 private enum class ReschedulePreset {
     KEEP_CURRENT,
     PLUS_15_MIN,
@@ -191,6 +202,7 @@ fun ScheduledMessageActionSheet(
     var selectedSubId by remember(target.scheduleUuid, target.subId) { mutableStateOf(target.subId) }
     var simSelectionChanged by remember(target.scheduleUuid) { mutableStateOf(false) }
     var showPastTimeError by remember(target.scheduleUuid) { mutableStateOf(false) }
+    var pendingDiscardTarget by remember(target.scheduleUuid) { mutableStateOf<PendingEditDiscardTarget?>(null) }
 
     val nowEpochMillis = clockMillis()
     val effectiveEpochMillis =
@@ -201,17 +213,89 @@ fun ScheduledMessageActionSheet(
             nowEpochMillis = nowEpochMillis,
         )
     val isFutureTime = effectiveEpochMillis > nowEpochMillis
+    val bodyChanged = !isBodyLocked && draftBody != target.bodyText
+    val scheduleTimeChanged =
+        when (selectedPreset) {
+            ReschedulePreset.KEEP_CURRENT -> false
+            ReschedulePreset.CUSTOM ->
+                customEpochMillis != null && customEpochMillis != target.scheduledForEpochMillis
+            else -> true
+        }
+    val simChanged = selectedSubId != target.subId
+    val hasUnsavedEditChanges = mode == ActionSheetMode.EDIT && (bodyChanged || scheduleTimeChanged || simChanged)
+
+    val resetEditDrafts: () -> Unit = {
+        draftBody = target.bodyText
+        bodyDirty = false
+        submitAttempted = false
+        selectedPreset = ReschedulePreset.KEEP_CURRENT
+        customEpochMillis = null
+        selectedSubId = target.subId
+        simSelectionChanged = false
+        showPastTimeError = false
+    }
+
+    val latestHasUnsavedEditChanges by rememberUpdatedState(hasUnsavedEditChanges)
+    val latestHasInnerModal by rememberUpdatedState(
+        showCancelConfirmDialog || showDatePicker || showTimePicker || pendingDiscardTarget != null,
+    )
+    val latestMode by rememberUpdatedState(mode)
+
+    val requestExitEdit: (PendingEditDiscardTarget) -> Unit = { exitTarget ->
+        if (latestHasUnsavedEditChanges) {
+            pendingDiscardTarget = exitTarget
+        } else {
+            when (exitTarget) {
+                PendingEditDiscardTarget.BACK_TO_ACTIONS -> {
+                    resetEditDrafts()
+                    mode = ActionSheetMode.ACTIONS
+                }
+                PendingEditDiscardTarget.DISMISS_SHEET -> onDismiss()
+            }
+        }
+    }
+
+    val sheetState =
+        rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { targetValue ->
+                if (targetValue == SheetValue.Hidden) {
+                    if (latestHasInnerModal) {
+                        false
+                    } else if (latestMode == ActionSheetMode.EDIT && latestHasUnsavedEditChanges) {
+                        pendingDiscardTarget =
+                            if (openDirectlyInEditMode) {
+                                PendingEditDiscardTarget.DISMISS_SHEET
+                            } else {
+                                PendingEditDiscardTarget.BACK_TO_ACTIONS
+                            }
+                        false
+                    } else {
+                        true
+                    }
+                } else {
+                    true
+                }
+            },
+        )
 
     MySmsModalBottomSheet(
         onDismissRequest = {
-            if (!showCancelConfirmDialog && !showDatePicker && !showTimePicker) {
-                if (mode == ActionSheetMode.EDIT && !openDirectlyInEditMode) {
-                    mode = ActionSheetMode.ACTIONS
+            if (!latestHasInnerModal) {
+                if (latestMode == ActionSheetMode.EDIT) {
+                    val exitTarget =
+                        if (openDirectlyInEditMode) {
+                            PendingEditDiscardTarget.DISMISS_SHEET
+                        } else {
+                            PendingEditDiscardTarget.BACK_TO_ACTIONS
+                        }
+                    requestExitEdit(exitTarget)
                 } else {
                     onDismiss()
                 }
             }
         },
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         testTag = ScheduledMessageActionSheetTestTags.SHEET,
         modifier = modifier,
@@ -296,11 +380,13 @@ fun ScheduledMessageActionSheet(
                     onOpenDatePicker = { showDatePicker = true },
                     onOpenTimePicker = { showTimePicker = true },
                     onBack = {
-                        if (openDirectlyInEditMode) {
-                            onDismiss()
-                        } else {
-                            mode = ActionSheetMode.ACTIONS
-                        }
+                        val exitTarget =
+                            if (openDirectlyInEditMode) {
+                                PendingEditDiscardTarget.DISMISS_SHEET
+                            } else {
+                                PendingEditDiscardTarget.BACK_TO_ACTIONS
+                            }
+                        requestExitEdit(exitTarget)
                     },
                     onSave = {
                         submitAttempted = true
@@ -432,6 +518,28 @@ fun ScheduledMessageActionSheet(
             modalTestTag = ScheduledMessageActionSheetTestTags.TIME_PICKER_MODAL,
             confirmTestTag = ScheduledMessageActionSheetTestTags.TIME_PICKER_CONFIRM,
             dismissTestTag = ScheduledMessageActionSheetTestTags.TIME_PICKER_DISMISS,
+        )
+    }
+
+    val discardTarget = pendingDiscardTarget
+    if (discardTarget != null) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.scheduler_edit_discard_title),
+            impactSummary = stringResource(R.string.scheduler_edit_discard_body),
+            confirmLabel = stringResource(R.string.scheduler_edit_discard_confirm_cta),
+            cancelLabel = stringResource(R.string.scheduler_edit_discard_keep_cta),
+            dialogTestTag = ScheduledMessageActionSheetTestTags.EDIT_DISCARD_DIALOG,
+            confirmTestTag = ScheduledMessageActionSheetTestTags.EDIT_DISCARD_CONFIRM_BUTTON,
+            dismissTestTag = ScheduledMessageActionSheetTestTags.EDIT_DISCARD_KEEP_BUTTON,
+            onConfirm = {
+                pendingDiscardTarget = null
+                resetEditDrafts()
+                when (discardTarget) {
+                    PendingEditDiscardTarget.BACK_TO_ACTIONS -> mode = ActionSheetMode.ACTIONS
+                    PendingEditDiscardTarget.DISMISS_SHEET -> onDismiss()
+                }
+            },
+            onDismiss = { pendingDiscardTarget = null },
         )
     }
 }

@@ -25,13 +25,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimeDeltaAdjusterControls
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimeDeltaAdjusterTestTags
 import com.mysmsapp.privatesms.core.designsystem.component.DateTimePickerMath
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
@@ -224,6 +228,13 @@ internal fun ReminderEditorBottomSheet(
     var customMinute by rememberSaveable(initialEventEpochMillis) { mutableIntStateOf(initialCustomZoned.minute) }
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
+    var showDiscardConfirmDialog by remember { mutableStateOf(false) }
+
+    val initialPresetName =
+        if (hasExistingTimestamp) ReminderTimePreset.KEEP_CURRENT.name else ReminderTimePreset.TOMORROW_9_AM.name
+    val initialCustomEpochDay = initialCustomZoned.toLocalDate().toEpochDay()
+    val initialCustomHour = initialCustomZoned.hour
+    val initialCustomMinute = initialCustomZoned.minute
 
     val selectedAlertOffsetsMillis =
         remember(serializedAlertOffsets) {
@@ -279,9 +290,49 @@ internal fun ReminderEditorBottomSheet(
     val isTimestampValid =
         (isPreservingExistingTimestamp && alertsUnchanged) ||
             (triggerMillis > effectiveNowMillis && hasFutureAlertTrigger)
+    val hasUnsavedChanges =
+        titleInput != initialTitle ||
+            selectedTypeName != initialType.name ||
+            selectedPresetName != initialPresetName ||
+            selectedRecurrenceName != initialRecurrencePreset?.name ||
+            serializedAlertOffsets != normalizedInitialAlertsKey ||
+            (
+                selectedPreset == ReminderTimePreset.CUSTOM &&
+                    (
+                        customEpochDay != initialCustomEpochDay ||
+                            customHour != initialCustomHour ||
+                            customMinute != initialCustomMinute
+                    )
+            )
+    val latestHasUnsavedChanges by rememberUpdatedState(hasUnsavedChanges)
+    val latestHasInnerModal by rememberUpdatedState(showDatePicker || showTimePicker)
+    val requestDismiss: () -> Unit = {
+        if (!latestHasInnerModal) {
+            if (latestHasUnsavedChanges) {
+                showDiscardConfirmDialog = true
+            } else {
+                onDismiss()
+            }
+        }
+    }
+    val sheetState =
+        rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { targetValue ->
+                if (targetValue == SheetValue.Hidden && (latestHasInnerModal || latestHasUnsavedChanges)) {
+                    if (!latestHasInnerModal) {
+                        showDiscardConfirmDialog = true
+                    }
+                    false
+                } else {
+                    true
+                }
+            },
+        )
 
     MySmsModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestDismiss,
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
         testTag = "new_reminder_sheet",
     ) {
@@ -295,7 +346,7 @@ internal fun ReminderEditorBottomSheet(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SheetHeaderRow(title = sheetTitle, closeTestTag = "new_reminder_close_button", onDismiss = onDismiss)
+            SheetHeaderRow(title = sheetTitle, closeTestTag = "new_reminder_close_button", onDismiss = requestDismiss)
 
             val showTitleError = (titleDirty || submitAttempted) && titleInput.isBlank()
             val titleErrorMessage =
@@ -500,6 +551,23 @@ internal fun ReminderEditorBottomSheet(
             },
             modalTestTag = "reminder_time_picker_modal",
             confirmTestTag = "reminder_time_picker_confirm",
+        )
+    }
+
+    if (showDiscardConfirmDialog) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.reminder_editor_discard_title),
+            impactSummary = stringResource(R.string.reminder_editor_discard_body),
+            confirmLabel = stringResource(R.string.reminder_editor_discard_confirm_cta),
+            cancelLabel = stringResource(R.string.reminder_editor_discard_keep_cta),
+            dialogTestTag = "reminder_editor_discard_dialog",
+            confirmTestTag = "reminder_editor_discard_confirm_button",
+            dismissTestTag = "reminder_editor_discard_keep_button",
+            onConfirm = {
+                showDiscardConfirmDialog = false
+                onDismiss()
+            },
+            onDismiss = { showDiscardConfirmDialog = false },
         )
     }
 }
