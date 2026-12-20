@@ -253,7 +253,7 @@ fun VaultAndRecycleBinStatefulRoute(
         discreetPreferences = discreetPreferences,
         onToggleDiscreetVaultNotifications = { enabled ->
             authSessionManager.onVaultUserInteraction()
-            scope.launch {
+            scope.launch(Dispatchers.Main.immediate) {
                 effectiveDiscreetStore?.setEnabled(enabled)
                 if (!enabled) {
                     clearDiscreetNotificationAction()
@@ -265,7 +265,7 @@ fun VaultAndRecycleBinStatefulRoute(
         },
         onSaveDiscreetVaultNotificationLabel = { label ->
             authSessionManager.onVaultUserInteraction()
-            scope.launch {
+            scope.launch(Dispatchers.Main.immediate) {
                 effectiveDiscreetStore?.setCustomLabel(label)
                 feedback.showTransientFeedback(discreetLabelSavedStatusMsg)
             }
@@ -526,10 +526,13 @@ private fun VaultDestinationContent(
             vaultArchivedSearchText = emptyMap()
         } else {
             val domainItems = observedData.vaultEntities.map { it.toDomainModel() }
-            vaultArchivedSearchText =
+            val loaded =
                 withContext(Dispatchers.IO) {
                     loadArchivedVaultSearchableText(dao = dao, items = domainItems)
                 }
+            withContext(Dispatchers.Main.immediate) {
+                vaultArchivedSearchText = loaded
+            }
         }
     }
 
@@ -638,9 +641,11 @@ private fun VaultDestinationContent(
                     if (!authSessionManager.isUnlocked.value) {
                         null
                     } else {
-                        withContext(Dispatchers.IO) {
-                            loadArchivedVaultMessageContent(dao = dao, item = item)
-                        }
+                        val content =
+                            withContext(Dispatchers.IO) {
+                                loadArchivedVaultMessageContent(dao = dao, item = item)
+                            }
+                        withContext(Dispatchers.Main.immediate) { content }
                     }
                 },
                 onUserInteraction = { authSessionManager.onVaultUserInteraction() },
