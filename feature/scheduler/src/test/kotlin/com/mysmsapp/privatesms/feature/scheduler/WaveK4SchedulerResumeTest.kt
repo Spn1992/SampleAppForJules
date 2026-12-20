@@ -8,6 +8,7 @@ import android.os.Build
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -48,11 +49,10 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -65,35 +65,41 @@ import javax.inject.Provider
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
 class WaveK4SchedulerResumeTest {
-    @get:Rule
-    val composeRule = createComposeRule()
-
     private lateinit var context: Context
     private lateinit var database: PrivateSmsDatabase
     private lateinit var testDispatcher: CoroutineDispatcher
 
-    @Before
-    fun setUp() {
-        context = ApplicationProvider.getApplicationContext()
-        context
-            .createDeviceProtectedStorageContext()
-            .noBackupFilesDir
-            .listFiles()
-            ?.forEach { it.deleteRecursively() }
-        testDispatcher = UnconfinedTestDispatcher()
-        Dispatchers.setMain(testDispatcher)
-        database =
-            Room
-                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
-                .allowMainThreadQueries()
-                .build()
-    }
+    @get:Rule(order = 0)
+    val testEnvironmentRule =
+        object : ExternalResource() {
+            override fun before() {
+                context = ApplicationProvider.getApplicationContext()
+                context
+                    .createDeviceProtectedStorageContext()
+                    .noBackupFilesDir
+                    .listFiles()
+                    ?.forEach { it.deleteRecursively() }
+                testDispatcher = UnconfinedTestDispatcher()
+                Dispatchers.setMain(testDispatcher)
+                database =
+                    Room
+                        .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                        .setQueryExecutor(Runnable::run)
+                        .setTransactionExecutor(Runnable::run)
+                        .allowMainThreadQueries()
+                        .build()
+            }
 
-    @After
-    fun tearDown() {
-        database.close()
-        Dispatchers.resetMain()
-    }
+            override fun after() {
+                if (::database.isInitialized) {
+                    database.close()
+                }
+                Dispatchers.resetMain()
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
 
     @Test
     fun schedulerRoute_lifecycleResumeEffectRefreshesContactsAndActiveSims() {
@@ -120,7 +126,11 @@ class WaveK4SchedulerResumeTest {
                     }
                 }
             }
-            composeRule.waitForIdle()
+            waitForContactAndSimCount(
+                contactName = "Initial Contact",
+                expectedSimCount = 1,
+                viewModel = viewModel,
+            )
             composeRule.onNodeWithText("Initial Contact", substring = true).assertIsDisplayed()
             assertEquals(1, viewModel.uiState.value.availableSims.size)
 
@@ -136,7 +146,11 @@ class WaveK4SchedulerResumeTest {
                 lifecycleOwner.registry.currentState = Lifecycle.State.STARTED
                 lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
             }
-            composeRule.waitForIdle()
+            waitForContactAndSimCount(
+                contactName = "Refreshed Contact",
+                expectedSimCount = 2,
+                viewModel = viewModel,
+            )
 
             composeRule.onNodeWithText("Refreshed Contact", substring = true).assertIsDisplayed()
             assertEquals(2, viewModel.uiState.value.availableSims.size)
@@ -148,6 +162,22 @@ class WaveK4SchedulerResumeTest {
         } finally {
             viewModel.viewModelScope.cancel()
         }
+    }
+
+    private fun waitForContactAndSimCount(
+        contactName: String,
+        expectedSimCount: Int,
+        viewModel: SchedulerViewModel,
+    ) {
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            !viewModel.uiState.value.isLoading &&
+                viewModel.uiState.value.availableSims.size == expectedSimCount &&
+                composeRule
+                    .onAllNodesWithText(contactName, substring = true)
+                    .fetchSemanticsNodes()
+                    .isNotEmpty()
+        }
+        composeRule.waitForIdle()
     }
 
     private fun seedScheduledMessage() {
