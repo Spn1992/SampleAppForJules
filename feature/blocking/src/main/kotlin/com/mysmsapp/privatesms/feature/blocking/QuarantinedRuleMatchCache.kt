@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.blocking
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSet
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.SmsCategory
@@ -51,6 +52,7 @@ internal class QuarantinedRuleMatchCache(
     )
 
     private var cachedRuleSignatures: List<RuleSignature>? = null
+    private var compiledRules: CompiledBlockRuleSet = CompiledBlockRuleSet.EMPTY
     private var hasKeywordRules: Boolean = false
     private val messageMatchCache = HashMap<MessageMatchKey, CachedRuleMatch>()
     private val senderMatchCache = HashMap<String, CachedRuleMatch>()
@@ -83,7 +85,7 @@ internal class QuarantinedRuleMatchCache(
         matcher: BlockRuleMatcher,
         isUnknownSender: (String) -> Boolean = { false },
     ): List<QuarantinedMessageItem> {
-        syncRuleVersion(rules)
+        syncRuleVersion(rules, matcher)
 
         val scanWindow =
             if (messages.size > maxMessagesToScan) {
@@ -97,7 +99,7 @@ internal class QuarantinedRuleMatchCache(
 
         for (message in scanWindow) {
             val matchedRule =
-                if (rules.isEmpty()) {
+                if (compiledRules.isEmpty) {
                     null
                 } else {
                     val key =
@@ -107,7 +109,7 @@ internal class QuarantinedRuleMatchCache(
                             previewBody = message.previewBody,
                         )
                     activeMessageKeys.add(key)
-                    resolveMatchedRule(key, message, rules, matcher)
+                    resolveMatchedRule(key, message, compiledRules, matcher)
                 }
 
             val reason = buildReason(matchedRule, message, isUnknownSender) ?: continue
@@ -130,7 +132,10 @@ internal class QuarantinedRuleMatchCache(
         return results
     }
 
-    private fun syncRuleVersion(rules: List<BlockRuleEntity>) {
+    private fun syncRuleVersion(
+        rules: List<BlockRuleEntity>,
+        matcher: BlockRuleMatcher,
+    ) {
         val signatures =
             rules.map { rule ->
                 RuleSignature(
@@ -142,6 +147,12 @@ internal class QuarantinedRuleMatchCache(
             }
         if (signatures != cachedRuleSignatures) {
             cachedRuleSignatures = signatures
+            compiledRules =
+                if (rules.isEmpty()) {
+                    CompiledBlockRuleSet.EMPTY
+                } else {
+                    matcher.compile(rules)
+                }
             hasKeywordRules = rules.any { it.ruleType == BlockRuleType.KEYWORD.name }
             messageMatchCache.clear()
             senderMatchCache.clear()
@@ -151,7 +162,7 @@ internal class QuarantinedRuleMatchCache(
     private fun resolveMatchedRule(
         key: MessageMatchKey,
         message: QuarantineCandidateMessageProjection,
-        rules: List<BlockRuleEntity>,
+        compiledRules: CompiledBlockRuleSet,
         matcher: BlockRuleMatcher,
     ): BlockRuleEntity? {
         messageMatchCache[key]?.let { return it.matchedRule }
@@ -165,7 +176,7 @@ internal class QuarantinedRuleMatchCache(
 
         val matched =
             matcher.findMatchingRule(
-                rules = rules,
+                compiledRules = compiledRules,
                 senderAddress = message.senderAddress,
                 messageBody = message.previewBody,
             )
