@@ -1536,7 +1536,13 @@ internal fun BackupScheduleDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = formatBackupScheduleTime(draftHourOfDay, draftMinute, is24Hour),
+                                text =
+                                    formatBackupScheduleTime(
+                                        hourOfDay = draftHourOfDay,
+                                        minute = draftMinute,
+                                        is24Hour = is24Hour,
+                                        locale = LocalLocale.current.platformLocale,
+                                    ),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold,
@@ -2034,7 +2040,7 @@ private fun OptionalDriveSyncCard(
                                     .testTag("drive_reconnect_btn"),
                         ) {
                             Text(
-                                text = alert.actionLabel,
+                                text = stringResource(alert.actionLabelRes),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
@@ -2105,6 +2111,7 @@ private fun ScheduleAndEncryptionSection(
         ) {
             Column {
                 val is24Hour = DateFormat.is24HourFormat(LocalContext.current)
+                val locale = LocalLocale.current.platformLocale
                 val resources = LocalResources.current
                 SettingsActionRow(
                     icon = Icons.Outlined.Schedule,
@@ -2113,6 +2120,7 @@ private fun ScheduleAndEncryptionSection(
                             config = state.scheduleConfig,
                             isDriveSupportedInFlavor = state.isDriveSupportedInFlavor,
                             is24Hour = is24Hour,
+                            locale = locale,
                             resources = resources,
                         ),
                     onClick = onClickSchedule,

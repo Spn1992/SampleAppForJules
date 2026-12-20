@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
 import android.content.res.Resources
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
 import com.mysmsapp.privatesms.core.model.DriveTokenHealthState
@@ -15,6 +16,7 @@ data class DriveBannerAlert(
     val message: String,
     val actionLabel: String = "Reconnect",
     val remainingDays: Int? = null,
+    @StringRes val actionLabelRes: Int = R.string.backup_drive_reconnect_action,
 )
 
 object DriveOAuthTokenTracker {
@@ -34,13 +36,17 @@ object DriveOAuthTokenTracker {
     ): DriveBannerAlert? {
         if (!status.enabled) return null
 
-        evaluateErrorAlert(status.lastErrorType)?.let { return it }
+        val actionLabel = resources?.getString(R.string.backup_drive_reconnect_action) ?: "Reconnect"
+        evaluateErrorAlert(status.lastErrorType, resources, actionLabel)?.let { return it }
 
         if (status.publishingMode == OAuthPublishingMode.TESTING) {
             val issuedAt =
                 status.tokenIssuedAtEpochMs ?: return DriveBannerAlert(
                     healthState = DriveTokenHealthState.AUTH_ERROR,
-                    message = "Sign in to Google Drive to mirror backups to the cloud.",
+                    message =
+                        resources?.getString(R.string.backup_drive_alert_signin_required)
+                            ?: "Sign in to Google Drive to mirror backups to the cloud.",
+                    actionLabel = actionLabel,
                 )
             val elapsedMs = (nowEpochMs - issuedAt).coerceAtLeast(0L)
             val expiryWindowMs = TESTING_MODE_EXPIRY_DAYS * MILLIS_PER_DAY
@@ -48,8 +54,12 @@ object DriveOAuthTokenTracker {
                 return DriveBannerAlert(
                     healthState = DriveTokenHealthState.EXPIRED_TESTING_WINDOW,
                     message =
-                        "Google Drive sign-in expired after 7 days. " +
-                            "Reconnect to resume cloud sync. Local folder backups continue normally.",
+                        resources?.getString(R.string.backup_drive_alert_expired_testing)
+                            ?: (
+                                "Google Drive sign-in expired after 7 days. " +
+                                    "Reconnect to resume cloud sync. Local folder backups continue normally."
+                            ),
+                    actionLabel = actionLabel,
                 )
             }
 
@@ -73,6 +83,7 @@ object DriveOAuthTokenTracker {
                 return DriveBannerAlert(
                     healthState = DriveTokenHealthState.EXPIRING_SOON,
                     message = message,
+                    actionLabel = actionLabel,
                     remainingDays = remainingDays,
                 )
             }
@@ -81,28 +92,44 @@ object DriveOAuthTokenTracker {
         return null
     }
 
-    private fun evaluateErrorAlert(errorType: DriveOAuthErrorType): DriveBannerAlert? =
+    private fun evaluateErrorAlert(
+        errorType: DriveOAuthErrorType,
+        resources: Resources?,
+        actionLabel: String,
+    ): DriveBannerAlert? =
         when (errorType) {
             DriveOAuthErrorType.INVALID_GRANT ->
                 DriveBannerAlert(
                     healthState = DriveTokenHealthState.AUTH_ERROR,
                     message =
-                        "Google Drive sign-in expired or was revoked. " +
-                            "Your local folder backups continue normally.",
+                        resources?.getString(R.string.backup_drive_alert_invalid_grant)
+                            ?: (
+                                "Google Drive sign-in expired or was revoked. " +
+                                    "Your local folder backups continue normally."
+                            ),
+                    actionLabel = actionLabel,
                 )
             DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
                 DriveBannerAlert(
                     healthState = DriveTokenHealthState.AUTH_ERROR,
                     message =
-                        "Google Drive connection does not match this app installation. " +
-                            "Reconnect to resume cloud sync. Local folder backups continue normally.",
+                        resources?.getString(R.string.backup_drive_alert_client_mismatch)
+                            ?: (
+                                "Google Drive connection does not match this app installation. " +
+                                    "Reconnect to resume cloud sync. Local folder backups continue normally."
+                            ),
+                    actionLabel = actionLabel,
                 )
             DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
                 DriveBannerAlert(
                     healthState = DriveTokenHealthState.AUTH_ERROR,
                     message =
-                        "Google Drive permissions do not match the selected cloud folder mode. " +
-                            "Local folder backups continue normally.",
+                        resources?.getString(R.string.backup_drive_alert_insufficient_scope)
+                            ?: (
+                                "Google Drive permissions do not match the selected cloud folder mode. " +
+                                    "Local folder backups continue normally."
+                            ),
+                    actionLabel = actionLabel,
                 )
             DriveOAuthErrorType.NETWORK_UNAVAILABLE,
             DriveOAuthErrorType.NONE,
@@ -132,15 +159,21 @@ object DriveOAuthTokenTracker {
         return QUOTA_REJECTION_MARKERS.any { lower.contains(it) }
     }
 
-    fun formatNonAuthDriveRejectionMessage(diagnosticCode: String?): String {
+    fun formatNonAuthDriveRejectionMessage(
+        diagnosticCode: String?,
+        resources: Resources? = null,
+    ): String {
         val lower = diagnosticCode?.lowercase().orEmpty()
         return when {
             lower.contains("quota") ->
-                "Google Drive storage quota is full. Free up space in Google Drive and try again."
+                resources?.getString(R.string.backup_drive_rejection_quota)
+                    ?: "Google Drive storage quota is full. Free up space in Google Drive and try again."
             lower.contains("413") || lower.contains("too_large") ->
-                "Google Drive rejected the backup because the file exceeded the upload limit."
+                resources?.getString(R.string.backup_drive_rejection_too_large)
+                    ?: "Google Drive rejected the backup because the file exceeded the upload limit."
             else ->
-                "Google Drive rejected the backup request. Please try again later."
+                resources?.getString(R.string.backup_drive_rejection_generic)
+                    ?: "Google Drive rejected the backup request. Please try again later."
         }
     }
 

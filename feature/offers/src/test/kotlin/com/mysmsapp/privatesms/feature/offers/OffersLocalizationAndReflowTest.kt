@@ -36,6 +36,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.Locale
 
@@ -455,6 +456,62 @@ class OffersLocalizationAndReflowTest {
         assertEquals(
             "3 days left",
             OffersUiStateMapper.formatExpiryLabel(threeDaysExpiryMillis, nowMillis, Locale.US, ZoneOffset.UTC, resources),
+        )
+    }
+
+    @Test
+    fun shareOfferText_andFilterTabs_useAndroidStringResources() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        val shared =
+            OfferShareAndReminderHelper.formatShareOfferText(
+                merchantDisplayName = "Swiggy",
+                discountSummary = "Flat ₹150 off",
+                couponCode = "SWIGGY150",
+                expiryLabel = "No expiry date",
+                resources = resources,
+            )
+        assertTrue(shared.contains(resources.getString(R.string.offers_share_code_line, "SWIGGY150")))
+        OfferFilterTab.entries.forEach { tab ->
+            assertTrue(resources.getString(tab.labelRes).isNotBlank())
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "fr-rFR")
+    fun resolveOfferExpiryLabel_formatsOnDateUsingComposeLocalLocale() {
+        val date = LocalDate.of(2026, 3, 25)
+        val offer =
+            OfferCardItem(
+                offerId = "offer-date-1",
+                sourceSmsId = "sms:11",
+                senderAddress = "AD-TEST",
+                merchantNormalized = "test",
+                merchantDisplayName = "Test",
+                merchantInitial = "T",
+                couponCode = "CODE25",
+                discountSummary = "20% off",
+                expiryEpochMillis = Instant.parse("2026-03-25T12:00:00Z").toEpochMilli(),
+                expiryLabel = "Expires 25 Mar",
+                expiryDisplay = OfferExpiryDisplay.OnDate(formattedDate = "25 Mar", expiryDate = date),
+                isExpiringTonight = false,
+                isExpiringSoon = false,
+                isUsed = false,
+                sourceBodyPreview = "Use CODE25",
+                receivedAtEpochMillis = 1_769_990_000_000L,
+            )
+
+        var resolvedFr = ""
+        composeRule.setContent {
+            MySmsTheme {
+                resolvedFr = resolveOfferExpiryLabel(offer)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val expectedDateFr = OffersUiStateMapper.formatExpiryDate(date, Locale.FRANCE)
+        assertTrue(
+            "Expected Compose LocalLocale (fr-FR) formatted date '$expectedDateFr' in '$resolvedFr'",
+            resolvedFr.contains(expectedDateFr),
         )
     }
 

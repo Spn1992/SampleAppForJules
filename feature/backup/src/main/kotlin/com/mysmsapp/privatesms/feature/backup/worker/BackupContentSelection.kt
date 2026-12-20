@@ -1,5 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.worker
 
+import android.content.res.Resources
+import com.mysmsapp.privatesms.feature.backup.R
 import kotlinx.serialization.Serializable
 
 /**
@@ -15,13 +17,23 @@ data class BackupContentSelection(
     val includeFinance: Boolean = true,
     val includeSettings: Boolean = true,
 ) {
-    fun summaryLabel(): String {
-        val parts = mutableListOf("SMS")
-        if (includeMmsAttachments) parts += "MMS attachments"
-        if (includeRules) parts += "Rules"
-        if (includeReminders) parts += "Reminders"
-        if (includeFinance) parts += "Finance"
-        if (includeSettings) parts += "Settings"
+    fun summaryLabel(resources: Resources? = null): String {
+        val parts = mutableListOf(resources?.getString(R.string.backup_content_sms) ?: "SMS")
+        if (includeMmsAttachments) {
+            parts += resources?.getString(R.string.backup_content_mms_attachments) ?: "MMS attachments"
+        }
+        if (includeRules) {
+            parts += resources?.getString(R.string.backup_content_rules) ?: "Rules"
+        }
+        if (includeReminders) {
+            parts += resources?.getString(R.string.backup_content_reminders) ?: "Reminders"
+        }
+        if (includeFinance) {
+            parts += resources?.getString(R.string.backup_content_finance) ?: "Finance"
+        }
+        if (includeSettings) {
+            parts += resources?.getString(R.string.backup_content_settings) ?: "Settings"
+        }
         return parts.joinToString(" · ")
     }
 }

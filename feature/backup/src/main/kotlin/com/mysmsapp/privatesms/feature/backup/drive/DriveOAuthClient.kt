@@ -1,8 +1,10 @@
 package com.mysmsapp.privatesms.feature.backup.drive
 
 import android.content.Context
+import android.content.res.Resources
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
+import com.mysmsapp.privatesms.feature.backup.R
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -99,12 +101,20 @@ interface DriveOAuthClient {
     fun parseRedirectUri(
         redirectUriString: String,
         expectedState: String,
+    ): DriveOAuthRedirectResult = parseRedirectUri(redirectUriString, expectedState, null)
+
+    fun parseRedirectUri(
+        redirectUriString: String,
+        expectedState: String,
+        resources: Resources?,
     ): DriveOAuthRedirectResult {
         val parsedUri =
             runCatching { URI(redirectUriString) }.getOrNull()
                 ?: return DriveOAuthRedirectResult.Failed(
                     errorType = DriveOAuthErrorType.INVALID_GRANT,
-                    message = "Google Drive sign-in link was invalid. Please try connecting again.",
+                    message =
+                        resources?.getString(R.string.backup_drive_signin_invalid_link)
+                            ?: "Google Drive sign-in link was invalid. Please try connecting again.",
                     isInvalidState = true,
                 )
         val params = parseQueryParams(parsedUri.rawQuery)
@@ -112,14 +122,19 @@ interface DriveOAuthClient {
         if (state.isNullOrBlank() || !constantTimeEquals(state, expectedState)) {
             return DriveOAuthRedirectResult.Failed(
                 errorType = DriveOAuthErrorType.INVALID_GRANT,
-                message = "Google Drive sign-in could not be verified. Please try connecting again.",
+                message =
+                    resources?.getString(R.string.backup_drive_signin_unverified)
+                        ?: "Google Drive sign-in could not be verified. Please try connecting again.",
                 isInvalidState = true,
             )
         }
+        val cancelledMessage =
+            resources?.getString(R.string.backup_drive_signin_cancelled)
+                ?: "Google Drive sign-in cancelled"
         val error = params["error"]
         if (!error.isNullOrBlank()) {
             if (error.equals("access_denied", ignoreCase = true)) {
-                return DriveOAuthRedirectResult.Cancelled("Google Drive sign-in cancelled")
+                return DriveOAuthRedirectResult.Cancelled(cancelledMessage)
             }
             val description = params["error_description"]
             val errorType =
@@ -131,12 +146,13 @@ interface DriveOAuthClient {
                 errorType = errorType,
                 message =
                     description?.takeIf { it.isNotBlank() }
+                        ?: resources?.getString(R.string.backup_drive_signin_failed)
                         ?: "Google Drive sign-in could not be completed. Please try again.",
             )
         }
         val code = params["code"]
         if (code.isNullOrBlank()) {
-            return DriveOAuthRedirectResult.Cancelled("Google Drive sign-in cancelled")
+            return DriveOAuthRedirectResult.Cancelled(cancelledMessage)
         }
         return DriveOAuthRedirectResult.AuthorizationCode(code)
     }

@@ -4,6 +4,7 @@ import android.content.res.Resources
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.model.DriveSyncStatus
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveArchiveListOutcome
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthResult
@@ -114,34 +115,45 @@ private suspend fun persistRefreshedDriveOAuthToken(
 internal fun formatDriveAuthErrorMessage(
     errorType: DriveOAuthErrorType,
     diagnosticCode: String? = null,
+    resources: Resources? = null,
 ): String =
     when (errorType) {
         DriveOAuthErrorType.INVALID_GRANT ->
-            "Google Drive sign-in expired or was revoked. Reconnect Google Drive to continue."
+            resources?.getString(R.string.backup_drive_auth_error_invalid_grant)
+                ?: "Google Drive sign-in expired or was revoked. Reconnect Google Drive to continue."
         DriveOAuthErrorType.CLIENT_USER_MISMATCH ->
-            "Google Drive connection does not match this app. Reconnect Google Drive to continue."
+            resources?.getString(R.string.backup_drive_auth_error_client_mismatch)
+                ?: "Google Drive connection does not match this app. Reconnect Google Drive to continue."
         DriveOAuthErrorType.INSUFFICIENT_SCOPE ->
-            "Google Drive permissions are missing for the selected folder mode. Reconnect Google Drive to continue."
+            resources?.getString(R.string.backup_drive_auth_error_insufficient_scope)
+                ?: "Google Drive permissions are missing for the selected folder mode. Reconnect Google Drive to continue."
         DriveOAuthErrorType.NETWORK_UNAVAILABLE ->
-            "Network unavailable. Connect to the internet and try again."
+            resources?.getString(R.string.backup_drive_auth_error_network)
+                ?: "Network unavailable. Connect to the internet and try again."
         DriveOAuthErrorType.NONE ->
             if (!diagnosticCode.isNullOrBlank()) {
-                DriveOAuthTokenTracker.formatNonAuthDriveRejectionMessage(diagnosticCode)
+                DriveOAuthTokenTracker.formatNonAuthDriveRejectionMessage(diagnosticCode, resources)
             } else {
-                "Google Drive is not connected. Enable Google Drive sync to restore cloud backups."
+                resources?.getString(R.string.backup_drive_auth_error_not_connected)
+                    ?: "Google Drive is not connected. Enable Google Drive sync to restore cloud backups."
             }
     }
 
+@Suppress("LongParameterList")
 internal suspend fun resolveDriveAccessTokenForRestore(
     configRepository: BackupConfigRepository?,
     driveOAuthClient: DriveOAuthClient,
     scopeMode: DriveSyncScopeMode,
     clockEpochMs: () -> Long,
     ioDispatcher: CoroutineDispatcher,
+    resources: Resources? = null,
 ): String {
     val repo =
         configRepository
-            ?: throw IOException("Google Drive configuration is unavailable for restore")
+            ?: throw IOException(
+                resources?.getString(R.string.backup_restore_drive_config_unavailable)
+                    ?: "Google Drive configuration is unavailable for restore",
+            )
     return withContext(ioDispatcher) {
         val currentStatus = repo.getDriveSyncStatus().copy(scopeMode = scopeMode)
         when (
@@ -156,18 +168,20 @@ internal suspend fun resolveDriveAccessTokenForRestore(
             is DriveTokenResolution.Valid -> tokenResult.accessToken
             is DriveTokenResolution.Failure -> {
                 recordDriveOAuthErrorIfEnabled(repo, tokenResult.errorType)
-                throw IOException(formatDriveAuthErrorMessage(tokenResult.errorType))
+                throw IOException(formatDriveAuthErrorMessage(tokenResult.errorType, resources = resources))
             }
         }
     }
 }
 
+@Suppress("LongParameterList")
 internal suspend fun loadRemoteDriveArchivesForPicker(
     configRepository: BackupConfigRepository,
     driveOAuthClient: DriveOAuthClient,
     driveSyncClient: DriveSyncClient,
     nowEpochMs: Long,
     ioDispatcher: CoroutineDispatcher,
+    resources: Resources? = null,
 ): DriveArchivePickerLoadResult {
     val currentStatus = configRepository.getDriveSyncStatus()
     val tokenResult =
@@ -184,7 +198,9 @@ internal suspend fun loadRemoteDriveArchivesForPicker(
             is DriveTokenResolution.Valid -> tokenResult.accessToken
             is DriveTokenResolution.Failure -> {
                 recordDriveOAuthErrorIfEnabled(configRepository, tokenResult.errorType)
-                return DriveArchivePickerLoadResult.Failed(formatDriveAuthErrorMessage(tokenResult.errorType))
+                return DriveArchivePickerLoadResult.Failed(
+                    formatDriveAuthErrorMessage(tokenResult.errorType, resources = resources),
+                )
             }
         }
     return when (
@@ -200,7 +216,7 @@ internal suspend fun loadRemoteDriveArchivesForPicker(
         is DriveArchiveListOutcome.Failure -> {
             recordDriveOAuthErrorIfEnabled(configRepository, listOutcome.errorType)
             DriveArchivePickerLoadResult.Failed(
-                formatDriveAuthErrorMessage(listOutcome.errorType, listOutcome.diagnosticCode),
+                formatDriveAuthErrorMessage(listOutcome.errorType, listOutcome.diagnosticCode, resources = resources),
             )
         }
     }
@@ -258,13 +274,23 @@ internal suspend fun runBackupNowAndFormatOutcome(
         throw e
     } catch (e: SecurityException) {
         BackupExecutionOutcomeStatus(
-            message = sanitizeBackupErrorMessage(e.message, "SMS permission is required to back up messages"),
+            message =
+                sanitizeBackupErrorMessage(
+                    e.message,
+                    resources?.getString(R.string.backup_sms_permission_required)
+                        ?: "SMS permission is required to back up messages",
+                ),
             statusKind = BackupStatusKind.ERROR,
             failedOperation = BackupRetryOperation.LocalBackup,
         )
     } catch (e: Exception) {
         BackupExecutionOutcomeStatus(
-            message = sanitizeBackupErrorMessage(e.message, "Local folder backup could not be completed. Please try again."),
+            message =
+                sanitizeBackupErrorMessage(
+                    e.message,
+                    resources?.getString(R.string.backup_local_backup_failed)
+                        ?: "Local folder backup could not be completed. Please try again.",
+                ),
             statusKind = BackupStatusKind.ERROR,
             failedOperation = BackupRetryOperation.LocalBackup,
         )

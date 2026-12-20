@@ -7,6 +7,7 @@ import com.mysmsapp.privatesms.core.model.ConflictResolutionPolicy
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.SecretMemory
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
+import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSidecarBlobSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -94,6 +95,7 @@ internal fun buildArchiveStreamOpener(
     blobTreeUri: String? = null,
     driveSyncClient: DriveSyncClient = NoOpDriveSyncClient,
     driveAccessToken: String? = null,
+    resources: Resources? = null,
 ): suspend () -> InputStream =
     when (archiveSource) {
         is RestoreArchiveSource.InMemoryBytes -> {
@@ -109,7 +111,10 @@ internal fun buildArchiveStreamOpener(
         is RestoreArchiveSource.DriveFile -> {
             val token =
                 driveAccessToken?.takeIf { it.isNotBlank() }
-                    ?: throw IOException("Google Drive authorization is required to restore this backup")
+                    ?: throw IOException(
+                        resources?.getString(R.string.backup_restore_drive_auth_required)
+                            ?: "Google Drive authorization is required to restore this backup",
+                    )
             val opener: suspend () -> InputStream = {
                 driveSyncClient.openRemoteArchiveInputStream(
                     accessToken = token,
@@ -186,6 +191,7 @@ internal suspend fun executePendingStreamingRestore(
     restoreManager: BackupRestoreManager,
     ioDispatcher: CoroutineDispatcher,
     contentSelection: RestoreContentSelection = RestoreContentSelection(),
+    resources: Resources? = null,
 ): PendingRestoreStepResult =
     try {
         val outcome =
@@ -201,11 +207,31 @@ internal suspend fun executePendingStreamingRestore(
         throw e
     } catch (e: Exception) {
         PendingRestoreStepResult.Failure(
-            message = sanitizeBackupErrorMessage(e.message, "Backup restore could not be completed. Please try again."),
+            message =
+                sanitizeBackupErrorMessage(
+                    e.message,
+                    resources?.getString(R.string.backup_restore_generic_error)
+                        ?: "Backup restore could not be completed. Please try again.",
+                ),
             failedOperation = restoreRetryOperationFor(pending.archiveSource, pending.blobTreeUri),
         )
     } finally {
         clearPendingRestoreConfirmation(pending)
+    }
+
+private fun resolveRestoreBlobSource(
+    resolvedSource: RestoreArchiveSource,
+    driveSyncClient: DriveSyncClient,
+    driveAccessToken: String?,
+    safStorage: SafBackupStorage?,
+    resolvedBlobTreeUri: String?,
+): SidecarBlobSource? =
+    when {
+        resolvedSource is RestoreArchiveSource.DriveFile && !driveAccessToken.isNullOrBlank() ->
+            DriveSidecarBlobSource(driveSyncClient, driveAccessToken, resolvedSource.scopeMode)
+        safStorage != null && !resolvedBlobTreeUri.isNullOrBlank() ->
+            SafSidecarBlobSource(safStorage = safStorage, treeUri = resolvedBlobTreeUri)
+        else -> null
     }
 
 @Suppress("LongParameterList", "TooGenericExceptionCaught")
@@ -223,13 +249,18 @@ internal suspend fun executeStreamingRestore(
     driveOAuthClient: DriveOAuthClient = NoOpDriveOAuthClient,
     configRepository: BackupConfigRepository? = null,
     clockEpochMs: () -> Long = { System.currentTimeMillis() },
+    resources: Resources? = null,
 ) {
     var keepCredentialForConflict = false
     try {
-        val resolvedSource = request.archiveSource ?: throw IOException("No archive source available")
+        val resolvedSource =
+            request.archiveSource
+                ?: throw IOException(
+                    resources?.getString(R.string.backup_restore_no_archive_source) ?: "No archive source available",
+                )
         val driveAccessToken =
             (resolvedSource as? RestoreArchiveSource.DriveFile)?.let {
-                resolveDriveAccessTokenForRestore(configRepository, driveOAuthClient, it.scopeMode, clockEpochMs, ioDispatcher)
+                resolveDriveAccessTokenForRestore(configRepository, driveOAuthClient, it.scopeMode, clockEpochMs, ioDispatcher, resources)
             }
         val resolvedBlobTreeUri =
             resolveEffectiveBlobTreeUri(request.blobTreeUri, resolvedSource, safStorage, configuredSafTreeUri, ioDispatcher)
@@ -241,22 +272,12 @@ internal suspend fun executeStreamingRestore(
                 resolvedBlobTreeUri,
                 driveSyncClient,
                 driveAccessToken,
+                resources,
             )
-        val blobSource: SidecarBlobSource? =
-            when {
-                resolvedSource is RestoreArchiveSource.DriveFile && !driveAccessToken.isNullOrBlank() ->
-                    DriveSidecarBlobSource(driveSyncClient, driveAccessToken, resolvedSource.scopeMode)
-                safStorage != null && !resolvedBlobTreeUri.isNullOrBlank() ->
-                    SafSidecarBlobSource(safStorage = safStorage, treeUri = resolvedBlobTreeUri)
-                else -> null
-            }
+        val blobSource =
+            resolveRestoreBlobSource(resolvedSource, driveSyncClient, driveAccessToken, safStorage, resolvedBlobTreeUri)
         val storageKind =
-            when (resolvedSource) {
-                is RestoreArchiveSource.DriveFile -> BackupStorageKind.GOOGLE_DRIVE_APPDATA
-                is RestoreArchiveSource.DocumentUri,
-                is RestoreArchiveSource.InMemoryBytes,
-                -> BackupStorageKind.LOCAL_SAF
-            }
+            if (resolvedSource is RestoreArchiveSource.DriveFile) BackupStorageKind.GOOGLE_DRIVE_APPDATA else BackupStorageKind.LOCAL_SAF
         val outcome =
             withContext(ioDispatcher) {
                 restoreManager.restoreFromArchiveStream(

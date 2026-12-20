@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.offers
 
 import android.content.Intent
+import android.content.res.Resources
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.UUID
@@ -38,6 +39,7 @@ object OfferShareAndReminderHelper {
         discountSummary: String,
         couponCode: String? = null,
         expiryLabel: String? = null,
+        resources: Resources? = null,
     ): String {
         val trimmedMerchant = merchantDisplayName.trim()
         val trimmedDiscount = discountSummary.trim()
@@ -48,8 +50,9 @@ object OfferShareAndReminderHelper {
                 append(trimmedDiscount)
             }
             couponCode?.trim()?.takeIf { it.isNotEmpty() }?.let { code ->
-                append("\nCode: ")
-                append(code)
+                val codeLine = resources?.getString(R.string.offers_share_code_line, code) ?: "Code: $code"
+                append("\n")
+                append(codeLine)
             }
             expiryLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { expiry ->
                 append("\n")
@@ -61,20 +64,32 @@ object OfferShareAndReminderHelper {
     fun formatShareOfferText(
         offer: OfferCardItem,
         resolvedExpiryLabel: String = offer.expiryLabel,
+        resources: Resources? = null,
     ): String =
         formatShareOfferText(
             merchantDisplayName = offer.merchantDisplayName,
             discountSummary = offer.discountSummary,
             couponCode = offer.couponCode,
             expiryLabel = resolvedExpiryLabel,
+            resources = resources,
         )
 
     fun createShareOfferIntent(
         offer: OfferCardItem,
         resolvedExpiryLabel: String = offer.expiryLabel,
-        chooserTitle: String = DEFAULT_SHARE_CHOOSER_TITLE,
+        chooserTitle: String? = null,
+        resources: Resources? = null,
     ): Intent {
-        val shareText = formatShareOfferText(offer = offer, resolvedExpiryLabel = resolvedExpiryLabel)
+        val effectiveChooserTitle =
+            chooserTitle
+                ?: resources?.getString(R.string.offers_share_chooser_title)
+                ?: DEFAULT_SHARE_CHOOSER_TITLE
+        val shareText =
+            formatShareOfferText(
+                offer = offer,
+                resolvedExpiryLabel = resolvedExpiryLabel,
+                resources = resources,
+            )
         val subject =
             buildString {
                 append(offer.merchantDisplayName.trim())
@@ -90,7 +105,7 @@ object OfferShareAndReminderHelper {
                 putExtra(Intent.EXTRA_SUBJECT, subject)
                 putExtra(Intent.EXTRA_TEXT, shareText)
             }
-        return Intent.createChooser(sendIntent, chooserTitle)
+        return Intent.createChooser(sendIntent, effectiveChooserTitle)
     }
 
     fun canScheduleExpiryReminder(

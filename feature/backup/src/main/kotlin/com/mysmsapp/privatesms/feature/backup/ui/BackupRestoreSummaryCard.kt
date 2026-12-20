@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -101,7 +102,7 @@ internal fun RestoreSummaryCard(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
-                    val orgDetail = formatOrganizationCountsDetail(organizationCounts)
+                    val orgDetail = formatOrganizationCountsDetail(organizationCounts, LocalResources.current)
                     if (orgDetail != null) {
                         Text(
                             text = orgDetail,
