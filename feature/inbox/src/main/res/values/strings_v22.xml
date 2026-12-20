@@ -1,0 +1,16 @@
+<resources>
+    <!-- Wave V22: SMS error recovery actions -->
+    <string name="inbox_retry_alternate_sim_cta">Try %1$s</string>
+    <string name="inbox_retry_alternate_sim_cd">Retry sending with %1$s</string>
+    <string name="inbox_delete_failed_cta">Delete</string>
+    <string name="inbox_delete_failed_cd">Delete failed message</string>
+
+    <!-- Wave V22: Send delay & undo countdown -->
+    <plurals name="inbox_send_delay_countdown">
+        <item quantity="one">Sending in 1s…</item>
+        <item quantity="other">Sending in %1$ds…</item>
+    </plurals>
+    <string name="inbox_send_delay_cancel_cta">Undo</string>
+    <string name="inbox_send_delay_cancel_cd">Cancel sending message</string>
+    <string name="inbox_send_delay_cancelled_feedback">Send cancelled</string>
+</resources>

@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.compose.foundation.BorderStroke
@@ -19,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -31,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -55,7 +60,29 @@ import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+
+@Composable
+private fun resolveMmsErrorTitle(error: MmsUiErrorState): String =
+    if (error.titleResId != 0) {
+        stringResource(error.titleResId)
+    } else {
+        error.title
+    }
+
+@Composable
+private fun resolveMmsErrorMessage(error: MmsUiErrorState): String =
+    if (error.messageResId != 0) {
+        if (error.messageFormatArgs.isEmpty()) {
+            stringResource(error.messageResId)
+        } else {
+            stringResource(error.messageResId, *error.messageFormatArgs.toTypedArray())
+        }
+    } else {
+        error.userMessage
+    }
 
 @Composable
 internal fun IncomingMmsDownloadStatusCard(
@@ -75,7 +102,7 @@ internal fun IncomingMmsDownloadStatusCard(
     val cardTitle =
         when {
             isDownloading -> stringResource(R.string.inbox_mms_downloading_title)
-            errorState != null -> errorState.title
+            errorState != null -> resolveMmsErrorTitle(errorState)
             else -> stringResource(R.string.inbox_mms_download_incomplete_title)
         }
     val cardDescription =
@@ -86,7 +113,7 @@ internal fun IncomingMmsDownloadStatusCard(
                 } else {
                     stringResource(R.string.inbox_mms_downloading_generic)
                 }
-            errorState != null -> errorState.userMessage
+            errorState != null -> resolveMmsErrorMessage(errorState)
             sizeText != null -> stringResource(R.string.inbox_mms_enable_data_with_size, simText, sizeText)
             else -> stringResource(R.string.inbox_mms_enable_data_generic, simText)
         }
@@ -356,6 +383,7 @@ private fun IncomingOtpCopyChip(
 }
 
 @Composable
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 internal fun OutboundFailedFooter(
     messageId: String,
     meta: OutboundMessageMeta,
@@ -363,17 +391,23 @@ internal fun OutboundFailedFooter(
     onRetryClick: () -> Unit,
     bubbleContainerColor: Color = MaterialTheme.colorScheme.errorContainer,
     resolvedSimColors: SimChipColors? = null,
+    availableSims: List<ActiveSimSlot> = emptyList(),
+    onRetryWithSimClick: ((Int) -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val isDarkTheme = colors.surface.luminance() < 0.5f
     val mmsError = mmsMeta?.errorState
-    if (mmsError != null) {
-        Text(
-            text = mmsError.userMessage,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onErrorContainer,
-        )
-    }
+    val smsFailureReasonText =
+        meta.smsFailureDetails
+            ?.takeIf { it.messageResId != 0 }
+            ?.let { stringResource(it.messageResId) }
+    val failureDetailText =
+        when {
+            mmsError != null -> resolveMmsErrorMessage(mmsError)
+            smsFailureReasonText != null -> smsFailureReasonText
+            else -> null
+        }
     val simLabel = meta.simLabel?.takeIf { it.isNotBlank() }
     val effectiveSimColors =
         simLabel?.let { label ->
@@ -392,78 +426,206 @@ internal fun OutboundFailedFooter(
             bubbleContainerColor = bubbleContainerColor,
             fallback = colors.onErrorContainer,
         )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.weight(1f),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.ErrorOutline,
-                contentDescription = null,
-                tint = colors.error,
-                modifier = Modifier.size(18.dp),
-            )
+    val alternateSim =
+        if (availableSims.size > 1 && onRetryWithSimClick != null) {
+            availableSims.firstOrNull { it.subscriptionId != meta.subscriptionId }
+        } else {
+            null
+        }
+    val hasExtraActions = alternateSim != null || onDeleteClick != null
+    val defaultFailedLabel = stringResource(R.string.inbox_failed_to_send)
+    val failedTitle = mmsError?.let { resolveMmsErrorTitle(it) } ?: defaultFailedLabel
+    val failedLabel =
+        buildAnnotatedString {
+            append(failedTitle)
             if (simLabel != null) {
+                append(" · ")
+                withStyle(
+                    SpanStyle(
+                        color = simTextColor,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                ) {
+                    append(simLabel)
+                }
+            }
+        }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (failureDetailText != null) {
+            Text(
+                text = failureDetailText,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onErrorContainer,
+                modifier = Modifier.testTag("outbound_failed_reason_$messageId"),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.ErrorOutline,
+                    contentDescription = null,
+                    tint = colors.error,
+                    modifier = Modifier.size(18.dp),
+                )
+                if (simLabel != null) {
+                    Icon(
+                        imageVector = Icons.Outlined.SimCard,
+                        contentDescription = null,
+                        tint = simTextColor,
+                        modifier =
+                            Modifier
+                                .size(13.dp)
+                                .testTag("outbound_failed_sim_indicator_$messageId"),
+                    )
+                }
+                Text(
+                    text = failedLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onErrorContainer,
+                )
+            }
+
+            if (!hasExtraActions) {
+                Spacer(modifier = Modifier.width(8.dp))
+                OutboundFailedRetryButton(
+                    messageId = messageId,
+                    enabled = mmsError?.canRetry ?: true,
+                    onRetryClick = onRetryClick,
+                )
+            }
+        }
+
+        if (hasExtraActions) {
+            OutboundFailedActionRow(
+                messageId = messageId,
+                canRetry = mmsError?.canRetry ?: true,
+                alternateSim = alternateSim,
+                onRetryClick = onRetryClick,
+                onRetryWithSimClick = onRetryWithSimClick,
+                onDeleteClick = onDeleteClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun OutboundFailedRetryButton(
+    messageId: String,
+    enabled: Boolean,
+    onRetryClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    PrivateSmsOutlinedButton(
+        onClick = onRetryClick,
+        enabled = enabled,
+        isError = true,
+        shape = CircleShape,
+        colors =
+            ButtonDefaults.outlinedButtonColors(
+                containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
+                contentColor = colors.error,
+            ),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+        modifier =
+            Modifier
+                .widthIn(min = 64.dp)
+                .testTag("retry_sms_$messageId"),
+    ) {
+        Text(
+            text = stringResource(R.string.inbox_retry_cta),
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+        )
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun OutboundFailedActionRow(
+    messageId: String,
+    canRetry: Boolean,
+    alternateSim: ActiveSimSlot?,
+    onRetryClick: () -> Unit,
+    onRetryWithSimClick: ((Int) -> Unit)?,
+    onDeleteClick: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutboundFailedRetryButton(
+            messageId = messageId,
+            enabled = canRetry,
+            onRetryClick = onRetryClick,
+        )
+        if (alternateSim != null && onRetryWithSimClick != null) {
+            val altSimCd = stringResource(R.string.inbox_retry_alternate_sim_cd, alternateSim.chipLabel)
+            PrivateSmsOutlinedButton(
+                onClick = { onRetryWithSimClick(alternateSim.subscriptionId) },
+                enabled = canRetry,
+                isError = true,
+                shape = CircleShape,
+                colors =
+                    ButtonDefaults.outlinedButtonColors(
+                        containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
+                        contentColor = colors.error,
+                    ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .semantics { contentDescription = altSimCd }
+                        .testTag("retry_sms_alt_sim_$messageId"),
+            ) {
                 Icon(
                     imageVector = Icons.Outlined.SimCard,
                     contentDescription = null,
-                    tint = simTextColor,
-                    modifier =
-                        Modifier
-                            .size(13.dp)
-                            .testTag("outbound_failed_sim_indicator_$messageId"),
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.inbox_retry_alternate_sim_cta, alternateSim.chipLabel),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 )
             }
-            val defaultFailedLabel = stringResource(R.string.inbox_failed_to_send)
-            val failedLabel =
-                buildAnnotatedString {
-                    append(mmsError?.title ?: defaultFailedLabel)
-                    if (simLabel != null) {
-                        append(" · ")
-                        withStyle(
-                            SpanStyle(
-                                color = simTextColor,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                        ) {
-                            append(simLabel)
-                        }
-                    }
-                }
-            Text(
-                text = failedLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = colors.onErrorContainer,
-            )
         }
-
-        Spacer(modifier = Modifier.width(8.dp))
-
-        PrivateSmsOutlinedButton(
-            onClick = onRetryClick,
-            enabled = mmsError?.canRetry ?: true,
-            isError = true,
-            shape = CircleShape,
-            colors =
-                ButtonDefaults.outlinedButtonColors(
-                    containerColor = colors.surfaceContainerLowest.copy(alpha = 0.85f),
-                    contentColor = colors.error,
-                ),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-            modifier =
-                Modifier
-                    .widthIn(min = 64.dp)
-                    .testTag("retry_sms_$messageId"),
-        ) {
-            Text(
-                text = stringResource(R.string.inbox_retry_cta),
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-            )
+        if (onDeleteClick != null) {
+            val deleteCd = stringResource(R.string.inbox_delete_failed_cd)
+            TextButton(
+                onClick = onDeleteClick,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = deleteCd }
+                        .testTag("delete_failed_sms_$messageId"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = null,
+                    tint = colors.error,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = stringResource(R.string.inbox_delete_failed_cta),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.error,
+                )
+            }
         }
     }
 }

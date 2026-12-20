@@ -140,15 +140,14 @@ class WaveG4aUnreadBadgesAndPreviewDensityTest {
             val dao = FakeAppMetadataDao()
             val store = InboxPreviewDensityStore(dao)
 
-            assertEquals(InboxPreviewDensity.BALANCED, store.getPreviewDensity())
             assertEquals(2, store.observePreviewDensity().first().maxLines)
 
-            store.setPreviewDensity(InboxPreviewDensity.COMPACT)
-            assertEquals(InboxPreviewDensity.COMPACT, store.getPreviewDensity())
+            dao.upsertValue(PREF_INBOX_PREVIEW_LINES, InboxPreviewDensity.COMPACT.maxLines.toString(), 1_000L)
+            assertEquals(InboxPreviewDensity.COMPACT, store.observePreviewDensity().first())
             assertEquals(1, store.observePreviewDensity().first().maxLines)
 
-            store.setPreviewDensity(InboxPreviewDensity.COMFORTABLE)
-            assertEquals(InboxPreviewDensity.COMFORTABLE, store.getPreviewDensity())
+            dao.upsertValue(PREF_INBOX_PREVIEW_LINES, InboxPreviewDensity.COMFORTABLE.maxLines.toString(), 2_000L)
+            assertEquals(InboxPreviewDensity.COMFORTABLE, store.observePreviewDensity().first())
             assertEquals(3, store.observePreviewDensity().first().maxLines)
         }
 

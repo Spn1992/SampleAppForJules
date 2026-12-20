@@ -359,8 +359,8 @@ class MmsConversationViewModelAndUiTest {
             .onNodeWithTag("mms_audio_toggle_202", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithText(mappedError.title).assertIsDisplayed()
-        composeRule.onNodeWithText(mappedError.userMessage).assertIsDisplayed()
+        composeRule.onNodeWithText(mappedError.resolveTitle(context)).assertIsDisplayed()
+        composeRule.onNodeWithText(mappedError.resolveMessage(context)).assertIsDisplayed()
     }
 
     @Test

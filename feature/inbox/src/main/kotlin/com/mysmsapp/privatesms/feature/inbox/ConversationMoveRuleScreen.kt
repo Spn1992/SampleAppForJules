@@ -212,6 +212,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
@@ -299,6 +300,7 @@ data class OutboundMessageMeta(
     val deliveryReportStatus: SmsDeliveryReportStatus = SmsDeliveryReportStatus.NONE,
     val simIconTint: Int? = null,
     val simSlotIndex: Int? = null,
+    val smsFailureDetails: SmsSendFailureDetails? = null,
 )
 
 /**
@@ -353,6 +355,8 @@ class ConversationActionBridge(
     val onToggleSubjectField: (() -> Unit)? = null,
     val onSubjectChanged: ((String) -> Unit)? = null,
     val onForceSmsForLongDraft: (() -> Unit)? = null,
+    val onRetryFailedMessageWithSim: ((String, Int) -> Unit)? = null,
+    val onCancelDelayedSend: (() -> Unit)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -394,6 +398,8 @@ data class ConversationMoveUiState(
     val hasReadPhoneStatePermission: Boolean = false,
     val showSimPermissionRationale: Boolean = false,
     val isSendingReply: Boolean = false,
+    val smsSendDelaySeconds: Int = 0,
+    val pendingDelayedSend: PendingDelayedSmsSend? = null,
     val isSmsRoleHeld: Boolean = true,
     val showScheduleSheet: Boolean = false,
     val canScheduleExactAlarms: Boolean = true,
@@ -1042,6 +1048,9 @@ fun ConversationMoveRuleScreen(
         }
     val effectiveUnansweredNudge =
         state.activeUnansweredNudge?.takeUnless { it.latestMessageId == localDismissedNudgeMessageId }
+    val currentLocale = LocalLocale.current.platformLocale
+    val todayLabel = stringResource(R.string.inbox_date_today)
+    val yesterdayLabel = stringResource(R.string.inbox_date_yesterday)
     val messageListState =
         remember(
             state.messages,
@@ -1052,8 +1061,16 @@ fun ConversationMoveRuleScreen(
             state.isGroupMmsThread,
             state.firstUnreadMessageId,
             state.unreadMessageCount,
+            currentLocale,
+            todayLabel,
+            yesterdayLabel,
         ) {
-            buildConversationMessageEntries(state = state)
+            buildConversationMessageEntries(
+                state = state,
+                locale = currentLocale,
+                todayLabel = todayLabel,
+                yesterdayLabel = yesterdayLabel,
+            )
         }
     val exportEmptyFeedbackText = stringResource(R.string.inbox_export_empty_feedback)
     val exportFailedFeedbackText = stringResource(R.string.inbox_export_failed_feedback)
@@ -1512,6 +1529,7 @@ fun ConversationMoveRuleScreen(
     val currentOnLongPressMessage by rememberUpdatedState(onLongPressMessage)
     val currentOnCopyOtp by rememberUpdatedState(onCopyOtp)
     val currentOnRetryFailedMessage by rememberUpdatedState(onRetryFailedMessage)
+    val currentOnRetryFailedMessageWithSim by rememberUpdatedState(state.actionBridge?.onRetryFailedMessageWithSim)
     val currentOnRetryMmsDownload by rememberUpdatedState(onRetryMmsDownload)
     val currentAllThreadImageParts by rememberUpdatedState(allThreadImageParts)
     val currentThreadImageIndexByUri by rememberUpdatedState(threadImageIndexByUri)
@@ -1541,6 +1559,11 @@ fun ConversationMoveRuleScreen(
                     currentOnCopyOtp(otpCode)
                 },
                 onRetryFailedMessage = { uri -> currentOnRetryFailedMessage(uri) },
+                onRetryFailedMessageWithSim = { uri, subId ->
+                    currentOnRetryFailedMessageWithSim?.invoke(uri, subId)
+                },
+                hasAlternateSimRetryHandler = state.actionBridge?.onRetryFailedMessageWithSim != null,
+                onDeleteFailedMessage = { item -> pendingDeleteMessage = item },
                 onRetryMmsDownload = { mmsId -> currentOnRetryMmsDownload(mmsId) },
                 onOpenMmsImage = { part ->
                     val parts = currentAllThreadImageParts
@@ -2166,6 +2189,7 @@ fun ConversationMoveRuleScreen(
                                             senderAttributionLabel = senderAttributionLabel,
                                             incomingSimLabel = incomingSimLabel,
                                             resolvedSimColors = itemResolvedSimColors,
+                                            availableSims = state.availableSims,
                                             searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
                                             chatFontScale = localChatFontScale,
                                             chatBubblePalette = chatBubblePalette,
@@ -2362,6 +2386,13 @@ fun ConversationMoveRuleScreen(
                         .testTag("conversation_snackbar_host"),
             )
 
+            state.pendingDelayedSend?.let { delayedSend ->
+                ConversationDelayedSendBanner(
+                    pendingSend = delayedSend,
+                    onCancelClick = { state.actionBridge?.onCancelDelayedSend?.invoke() },
+                )
+            }
+
             ConversationReplyBar(
                 threadKey = state.threadHeader.rawSender,
                 replyDraftStateFlow = replyDraftStateFlow,
@@ -2373,7 +2404,7 @@ fun ConversationMoveRuleScreen(
                 availableSims = state.availableSims,
                 hasReadPhoneStatePermission = state.hasReadPhoneStatePermission,
                 isSmsRoleHeld = state.isSmsRoleHeld,
-                isSendingReply = state.isSendingReply,
+                isSendingReply = state.isSendingReply || state.pendingDelayedSend != null,
                 isGroupMmsThread = state.isGroupMmsThread,
                 groupTotalPeopleCount = state.groupTotalPeopleCount,
                 activeSignature = state.activeSignature,
@@ -3066,6 +3097,9 @@ private data class ConversationRowCallbacks(
     val onToggleSelectionAction: (String) -> Unit,
     val onCopyOtp: (String) -> Unit,
     val onRetryFailedMessage: (String) -> Unit,
+    val onRetryFailedMessageWithSim: (String, Int) -> Unit = { _, _ -> },
+    val hasAlternateSimRetryHandler: Boolean = false,
+    val onDeleteFailedMessage: (EvaluatedSmsMessage) -> Unit = {},
     val onRetryMmsDownload: (Long) -> Unit,
     val onOpenMmsImage: (ThreadMmsPart) -> Unit,
     val onOpenMmsAttachment: (ThreadMmsPart) -> Unit,
@@ -3184,7 +3218,12 @@ private fun shouldInsertUnreadDividerForMessage(
     messageId: String,
 ): Boolean = !alreadyInserted && !firstUnreadMessageId.isNullOrBlank() && messageId == firstUnreadMessageId
 
-private fun buildConversationMessageEntries(state: ConversationMoveUiState): ConversationMessageListState {
+private fun buildConversationMessageEntries(
+    state: ConversationMoveUiState,
+    locale: Locale = Locale.getDefault(),
+    todayLabel: String = "Today",
+    yesterdayLabel: String = "Yesterday",
+): ConversationMessageListState {
     val folded =
         foldSmsTapbackReactions(
             messages = state.messages,
@@ -3209,6 +3248,9 @@ private fun buildConversationMessageEntries(state: ConversationMoveUiState): Con
             foldedReactions = folded.reactionsByMessageId,
             usePerDaySeparators = usePerDaySeparators,
             initialCapacity = displayMessages.size + distinctDates.size + 1,
+            locale = locale,
+            todayLabel = todayLabel,
+            yesterdayLabel = yesterdayLabel,
         )
     return ConversationMessageListState(
         usePerDaySeparators = usePerDaySeparators,
@@ -3217,12 +3259,16 @@ private fun buildConversationMessageEntries(state: ConversationMoveUiState): Con
     )
 }
 
+@Suppress("LongParameterList")
 private fun buildConversationTimelineItems(
     state: ConversationMoveUiState,
     displayMessages: List<EvaluatedSmsMessage>,
     foldedReactions: Map<String, List<MessageReactionGroup>>,
     usePerDaySeparators: Boolean,
     initialCapacity: Int,
+    locale: Locale,
+    todayLabel: String,
+    yesterdayLabel: String,
 ): List<ConversationTimelineItem> {
     var previousDate: LocalDate? = null
     var previousWasOutbound: Boolean? = null
@@ -3241,7 +3287,17 @@ private fun buildConversationTimelineItems(
                 .takeIf { it > 0L }
                 ?.toLocalDateOrNull()
         val isNewDay = usePerDaySeparators && currentDate != null && currentDate != previousDate
-        val dateSeparatorLabel = if (isNewDay) formatThreadDateSeparator(checkNotNull(currentDate)) else null
+        val dateSeparatorLabel =
+            if (isNewDay) {
+                formatThreadDateSeparator(
+                    date = checkNotNull(currentDate),
+                    locale = locale,
+                    todayLabel = todayLabel,
+                    yesterdayLabel = yesterdayLabel,
+                )
+            } else {
+                null
+            }
         if (dateSeparatorLabel != null && currentDate != null) {
             timelineItems += ConversationTimelineItem.DayHeader(currentDate.toString(), dateSeparatorLabel, isFirst = index == 0)
         }
@@ -3584,8 +3640,9 @@ private fun ConversationTopBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
+    val currentLocale = LocalLocale.current.platformLocale
     var overflowExpanded by remember { mutableStateOf(false) }
-    val avatarInitials = remember(displayTitle) { extractSenderInitials(displayTitle) }
+    val avatarInitials = remember(displayTitle, currentLocale) { extractSenderInitials(displayTitle, currentLocale) }
     val groupParticipantsActionLabel = stringResource(R.string.inbox_view_group_participants_action)
     val contactActionLabel =
         if (isSavedContact) {
@@ -4205,6 +4262,7 @@ private fun OutboundSmsBubble(
     meta: OutboundMessageMeta,
     mmsMeta: MmsMessageMeta? = null,
     resolvedSimColors: SimChipColors? = null,
+    availableSims: List<ActiveSimSlot> = emptyList(),
     searchQuery: String = "",
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
@@ -4345,25 +4403,19 @@ private fun OutboundSmsBubble(
                     )
                 }
 
-                if (isFailed) {
-                    OutboundFailedFooter(
-                        messageId = item.sms.messageId,
-                        meta = meta,
-                        mmsMeta = mmsMeta,
-                        onRetryClick = onRetryClick,
-                        bubbleContainerColor = bgColor,
-                        resolvedSimColors = resolvedSimColors,
-                    )
-                } else {
-                    OutboundSentFooter(
-                        item = item,
-                        meta = meta,
-                        isStarred = isStarred,
-                        metaColor = metaColor,
-                        bubbleContainerColor = bgColor,
-                        resolvedSimColors = resolvedSimColors,
-                    )
-                }
+                OutboundBubbleStatusFooter(
+                    isFailed = isFailed,
+                    item = item,
+                    meta = meta,
+                    mmsMeta = mmsMeta,
+                    isStarred = isStarred,
+                    metaColor = metaColor,
+                    bgColor = bgColor,
+                    resolvedSimColors = resolvedSimColors,
+                    availableSims = availableSims,
+                    callbacks = callbacks,
+                    onRetryClick = onRetryClick,
+                )
             }
         }
     }
@@ -4373,6 +4425,57 @@ private fun OutboundSmsBubble(
         alignEnd = true,
         onReactionClick = onReactionClick,
     )
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun OutboundBubbleStatusFooter(
+    isFailed: Boolean,
+    item: EvaluatedSmsMessage,
+    meta: OutboundMessageMeta,
+    mmsMeta: MmsMessageMeta?,
+    isStarred: Boolean,
+    metaColor: Color,
+    bgColor: Color,
+    resolvedSimColors: SimChipColors?,
+    availableSims: List<ActiveSimSlot>,
+    callbacks: ConversationRowCallbacks,
+    onRetryClick: () -> Unit,
+) {
+    if (isFailed) {
+        val onRetryWithSimClick: ((Int) -> Unit)? =
+            if (callbacks.hasAlternateSimRetryHandler) {
+                remember(meta.providerUri, callbacks) {
+                    { subId: Int -> callbacks.onRetryFailedMessageWithSim(meta.providerUri, subId) }
+                }
+            } else {
+                null
+            }
+        val onDeleteFailedClick =
+            remember(item, callbacks) {
+                { callbacks.onDeleteFailedMessage(item) }
+            }
+        OutboundFailedFooter(
+            messageId = item.sms.messageId,
+            meta = meta,
+            mmsMeta = mmsMeta,
+            onRetryClick = onRetryClick,
+            bubbleContainerColor = bgColor,
+            resolvedSimColors = resolvedSimColors,
+            availableSims = availableSims,
+            onRetryWithSimClick = onRetryWithSimClick,
+            onDeleteClick = onDeleteFailedClick,
+        )
+    } else {
+        OutboundSentFooter(
+            item = item,
+            meta = meta,
+            isStarred = isStarred,
+            metaColor = metaColor,
+            bubbleContainerColor = bgColor,
+            resolvedSimColors = resolvedSimColors,
+        )
+    }
 }
 
 @Composable
@@ -5035,6 +5138,7 @@ private fun ConversationMessageSelectionSlot(
     senderAttributionLabel: String?,
     incomingSimLabel: String?,
     resolvedSimColors: SimChipColors?,
+    availableSims: List<ActiveSimSlot> = emptyList(),
     searchQuery: String,
     chatFontScale: Float,
     chatBubblePalette: ResolvedChatBubblePalette?,
@@ -5053,6 +5157,7 @@ private fun ConversationMessageSelectionSlot(
         senderAttributionLabel = senderAttributionLabel,
         incomingSimLabel = incomingSimLabel,
         resolvedSimColors = resolvedSimColors,
+        availableSims = availableSims,
         searchQuery = searchQuery,
         chatFontScale = chatFontScale,
         chatBubblePalette = chatBubblePalette,
@@ -5070,6 +5175,7 @@ private fun ConversationMessageListItem(
     senderAttributionLabel: String?,
     incomingSimLabel: String? = null,
     resolvedSimColors: SimChipColors? = null,
+    availableSims: List<ActiveSimSlot> = emptyList(),
     searchQuery: String,
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
@@ -5087,6 +5193,7 @@ private fun ConversationMessageListItem(
                 meta = outboundMeta,
                 mmsMeta = mmsMeta,
                 resolvedSimColors = resolvedSimColors,
+                availableSims = availableSims,
                 searchQuery = searchQuery,
                 chatFontScale = chatFontScale,
                 chatBubblePalette = chatBubblePalette,
@@ -7355,12 +7462,16 @@ private fun Long.toLocalDateOrNull(): LocalDate? =
         Instant.ofEpochMilli(this).atZone(ZoneId.systemDefault()).toLocalDate()
     }.getOrNull()
 
-private fun formatThreadDateSeparator(date: LocalDate): String {
+private fun formatThreadDateSeparator(
+    date: LocalDate,
+    locale: Locale = Locale.getDefault(),
+    todayLabel: String = "Today",
+    yesterdayLabel: String = "Yesterday",
+): String {
     val today = LocalDate.now(ZoneId.systemDefault())
-    val locale = Locale.getDefault()
     return when {
-        date == today -> "Today"
-        date == today.minusDays(1) -> "Yesterday"
+        date == today -> todayLabel
+        date == today.minusDays(1) -> yesterdayLabel
         date.year == today.year -> date.format(InboxFormattingCache.dateTimeFormatter("d MMM", locale))
         else -> date.format(InboxFormattingCache.dateTimeFormatter("d MMM yyyy", locale))
     }
@@ -7378,12 +7489,14 @@ private fun decodeConversationContactPhoto(
     }.getOrNull()
 }
 
-private fun extractSenderInitials(rawSender: String): String? {
+private fun extractSenderInitials(
+    rawSender: String,
+    locale: Locale = Locale.getDefault(),
+): String? {
     val trimmed = rawSender.trim()
     if (trimmed.isEmpty()) return null
     val lettersOnly = trimmed.filter { it.isLetter() }
     if (lettersOnly.isEmpty()) return null
-    val locale = Locale.getDefault()
 
     // Handle TRAI-style hyphenated headers like "AX-HDFCBK-S" -> "HD"
     if (trimmed.contains('-')) {

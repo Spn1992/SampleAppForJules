@@ -18,7 +18,6 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -68,26 +67,6 @@ class InboxPreviewDensityStore(
             .map { entity ->
                 InboxPreviewDensity.fromStorageValue(entity?.metadataValue)
             }.distinctUntilChanged()
-
-    suspend fun getPreviewDensity(): InboxPreviewDensity {
-        val raw =
-            runCatching {
-                appMetadataDao.getByKey(PREF_INBOX_PREVIEW_LINES)?.metadataValue
-            }.onFailure { if (it is CancellationException) throw it }
-                .getOrNull()
-        return InboxPreviewDensity.fromStorageValue(raw)
-    }
-
-    suspend fun setPreviewDensity(
-        density: InboxPreviewDensity,
-        nowMillis: Long = System.currentTimeMillis(),
-    ) {
-        appMetadataDao.upsertValue(
-            key = PREF_INBOX_PREVIEW_LINES,
-            value = density.maxLines.toString(),
-            nowMillis = nowMillis,
-        )
-    }
 }
 
 /**

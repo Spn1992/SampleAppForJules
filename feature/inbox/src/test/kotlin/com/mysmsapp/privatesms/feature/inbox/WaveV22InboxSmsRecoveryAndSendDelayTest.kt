@@ -1,0 +1,563 @@
+package com.mysmsapp.privatesms.feature.inbox
+
+import android.app.PendingIntent
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.database.Cursor
+import android.database.MatrixCursor
+import android.net.Uri
+import android.os.Looper
+import android.provider.Telephony
+import android.telephony.SmsManager
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureMapper
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureReason
+import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import java.time.Duration
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+class WaveV22InboxSmsRecoveryAndSendDelayTest {
+    @get:Rule(order = 0)
+    val registerActivityRule =
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                val activityInfo =
+                    ActivityInfo().apply {
+                        name = ComponentActivity::class.java.name
+                        packageName = context.packageName
+                    }
+                Shadows.shadowOf(context.packageManager).addOrUpdateActivity(activityInfo)
+            }
+        }
+
+    @get:Rule(order = 1)
+    val composeRule = createComposeRule()
+
+    private lateinit var context: Context
+    private lateinit var db: PrivateSmsDatabase
+    private lateinit var scopedRepository: ScopedInboxRepository
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        InMemorySmsContentProvider.reset()
+        Robolectric.buildContentProvider(InMemorySmsContentProvider::class.java).create("sms")
+        db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        scopedRepository = ScopedInboxRepository(db, ioDispatcher = Dispatchers.Unconfined)
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    class InMemorySmsContentProvider : ContentProvider() {
+        companion object {
+            private var nextId = 100L
+            val rows = linkedMapOf<String, ContentValues>()
+
+            fun reset() {
+                nextId = 100L
+                rows.clear()
+            }
+
+            fun seedRow(
+                uri: Uri,
+                address: String,
+                body: String,
+                subId: Int,
+                type: Int,
+            ) {
+                rows[uri.toString()] =
+                    ContentValues().apply {
+                        put(Telephony.Sms.ADDRESS, address)
+                        put(Telephony.Sms.BODY, body)
+                        put(Telephony.Sms.SUBSCRIPTION_ID, subId)
+                        put(Telephony.Sms.TYPE, type)
+                    }
+            }
+        }
+
+        override fun onCreate(): Boolean = true
+
+        override fun query(
+            uri: Uri,
+            projection: Array<out String>?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+            sortOrder: String?,
+        ): Cursor {
+            val cols = projection ?: arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.SUBSCRIPTION_ID)
+            val cursor = MatrixCursor(cols)
+            val row = rows[uri.toString()]
+            if (row != null) {
+                val values =
+                    cols
+                        .map { col ->
+                            when (col) {
+                                Telephony.Sms.ADDRESS -> row.getAsString(Telephony.Sms.ADDRESS)
+                                Telephony.Sms.BODY -> row.getAsString(Telephony.Sms.BODY)
+                                Telephony.Sms.SUBSCRIPTION_ID -> row.getAsInteger(Telephony.Sms.SUBSCRIPTION_ID) ?: -1
+                                else -> row.get(col)
+                            }
+                        }.toTypedArray()
+                cursor.addRow(values)
+            }
+            return cursor
+        }
+
+        override fun getType(uri: Uri): String? = null
+
+        override fun insert(
+            uri: Uri,
+            values: ContentValues?,
+        ): Uri {
+            val id = nextId++
+            val rowUri = Uri.parse("content://sms/$id")
+            rows[rowUri.toString()] = ContentValues(values ?: ContentValues())
+            return rowUri
+        }
+
+        override fun delete(
+            uri: Uri,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int = if (rows.remove(uri.toString()) != null) 1 else 0
+
+        override fun update(
+            uri: Uri,
+            values: ContentValues?,
+            selection: String?,
+            selectionArgs: Array<out String>?,
+        ): Int {
+            val existing = rows[uri.toString()] ?: return 0
+            if (values != null) {
+                existing.putAll(values)
+            }
+            return 1
+        }
+    }
+
+    private class RecordingSmsTransportGateway : SmsTransportGateway {
+        data class SentSms(
+            val subId: Int,
+            val destinationAddress: String,
+            val body: String,
+        )
+
+        val sentMessages = mutableListOf<SentSms>()
+
+        override fun sendTextSms(
+            subId: Int,
+            destinationAddress: String,
+            body: String,
+            sentIntent: PendingIntent?,
+        ) {
+            sentMessages += SentSms(subId = subId, destinationAddress = destinationAddress, body = body)
+        }
+
+        override fun downloadMultimediaMessage(
+            subId: Int,
+            contentLocation: String,
+            destinationContentUri: Uri,
+            downloadedIntent: PendingIntent?,
+        ) = Unit
+    }
+
+    private fun createRoleController(isDefault: Boolean = true): SmsRoleController =
+        object : SmsRoleController {
+            override val packageName: String = "com.mysmsapp.privatesms"
+            override val sdkInt: Int = 34
+
+            override fun isSmsRoleAvailable(): Boolean = true
+
+            override fun isSmsRoleHeld(): Boolean = isDefault
+
+            override fun isNotificationsPermissionGranted(): Boolean = true
+
+            override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+            override fun createAppInfoSettingsIntent(): Intent = Intent()
+        }
+
+    private fun createNoOpNotificationDispatcher(): SmsNotificationDispatcher =
+        object : SmsNotificationDispatcher {
+            override fun ensureChannelsRegistered() = Unit
+
+            override fun notifyIncomingSms(
+                messageUri: Uri?,
+                sender: String,
+                body: String,
+                subId: Int,
+                threadId: Long?,
+            ) = Unit
+
+            override fun notifyIncomingMms(
+                mmsUri: Uri?,
+                sender: String?,
+                subject: String?,
+                retryableDownloadPending: Boolean,
+                subId: Int,
+                threadId: Long?,
+            ) = Unit
+
+            override fun notifyFailedMessage(
+                messageUri: Uri?,
+                recipient: String,
+            ) = Unit
+        }
+
+    private fun createNoOpSorter(): BackgroundInboxSorter =
+        object : BackgroundInboxSorter {
+            override val sortingState: StateFlow<InboxSortingState> =
+                MutableStateFlow(InboxSortingState.UpToDate(0))
+
+            override fun syncAuthorizationState() = Unit
+
+            override fun startInitialSortIfAuthorized() = Unit
+        }
+
+    private fun createCustodyHandler(
+        gateway: RecordingSmsTransportGateway,
+        trackerStore: SharedPreferencesOutboundSmsTrackerStore = SharedPreferencesOutboundSmsTrackerStore(context),
+    ): OutboundSmsCustodyHandler =
+        OutboundSmsCustodyHandler(
+            context = context,
+            smsTransportGateway = gateway,
+            notificationDispatcher = createNoOpNotificationDispatcher(),
+            providerStore = TelephonySmsProviderStore(context, createNoOpSorter()),
+            smsRoleController = createRoleController(true),
+            trackerStore = trackerStore,
+        )
+
+    @Test
+    fun parseSmsSendDelaySeconds_parsesNumericAndEnumNames() {
+        assertEquals(0, parseSmsSendDelaySeconds(null))
+        assertEquals(0, parseSmsSendDelaySeconds(""))
+        assertEquals(0, parseSmsSendDelaySeconds("0"))
+        assertEquals(0, parseSmsSendDelaySeconds("OFF"))
+        assertEquals(3, parseSmsSendDelaySeconds("3"))
+        assertEquals(3, parseSmsSendDelaySeconds("THREE_SECONDS"))
+        assertEquals(5, parseSmsSendDelaySeconds("5"))
+        assertEquals(5, parseSmsSendDelaySeconds("FIVE_SECONDS"))
+        assertEquals(0, parseSmsSendDelaySeconds("invalid"))
+        assertEquals(5, parseSmsSendDelaySeconds("9"))
+    }
+
+    @Test
+    fun liveConversationViewModel_loadsPersistedSmsFailureDetailsAndSupportsAlternateSimRetry() =
+        runBlocking {
+            val failedUri = Uri.parse("content://sms/42")
+            InMemorySmsContentProvider.seedRow(
+                uri = failedUri,
+                address = "+15551234567",
+                body = "Retry me",
+                subId = 1,
+                type = Telephony.Sms.MESSAGE_TYPE_FAILED,
+            )
+            val gateway = RecordingSmsTransportGateway()
+            val trackerStore = SharedPreferencesOutboundSmsTrackerStore(context)
+            trackerStore.clearAll()
+            trackerStore.saveSendFailure(
+                trackerKey = failedUri.toString(),
+                details = SmsSendFailureMapper.fromSmsManagerResult(SmsManager.RESULT_ERROR_NO_SERVICE),
+            )
+            val handler = createCustodyHandler(gateway = gateway, trackerStore = trackerStore)
+            val failedRecord =
+                ThreadSmsRecord(
+                    providerId = 42L,
+                    threadId = 7L,
+                    address = "+15551234567",
+                    body = "Retry me",
+                    timestampEpochMs = 1_764_920_040_000L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_FAILED,
+                    subId = 1,
+                    isRead = true,
+                )
+            val telephonyRepo = FakeInMemoryTelephonyThreadRepository(listOf(failedRecord), resolvedThreadId = 7L)
+            val viewModel =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    telephonyThreadRepository = telephonyRepo,
+                    outboundSmsCustodyHandler = handler,
+                    appMetadataDao = db.appMetadataDao(),
+                    appContext = context,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                    sendDelayTickMs = 10L,
+                )
+
+            viewModel.bindConversation(senderAddress = "+15551234567", threadId = 7L)
+
+            val meta = viewModel.uiState.value.outboundMetaByMessageId[failedRecord.stableMessageId]
+            assertNotNull(meta)
+            assertEquals(OutboundMessageStatus.FAILED, meta?.status)
+            assertEquals(SmsSendFailureReason.NO_SERVICE, meta?.smsFailureDetails?.reason)
+
+            viewModel.onRetryFailedMessageWithSim(failedUri.toString(), subscriptionId = 2)
+
+            assertEquals(1, gateway.sentMessages.size)
+            assertEquals(2, gateway.sentMessages.first().subId)
+            assertEquals("+15551234567", gateway.sentMessages.first().destinationAddress)
+            assertEquals("Retry me", gateway.sentMessages.first().body)
+        }
+
+    @Test
+    fun liveConversationViewModel_sendDelayCountdownCanBeCancelledAndRestoresDraft() =
+        runBlocking {
+            db.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = KEY_SMS_SEND_DELAY_SECONDS,
+                    metadataValue = "3",
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                ),
+            )
+            val gateway = RecordingSmsTransportGateway()
+            val handler = createCustodyHandler(gateway = gateway)
+            val telephonyRepo = FakeInMemoryTelephonyThreadRepository(emptyList(), resolvedThreadId = 9L)
+            val viewModel =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    telephonyThreadRepository = telephonyRepo,
+                    outboundSmsCustodyHandler = handler,
+                    appMetadataDao = db.appMetadataDao(),
+                    appContext = context,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                    sendDelayTickMs = 50L,
+                )
+
+            viewModel.bindConversation(senderAddress = "+15559876543", threadId = 9L)
+            viewModel.setSmsSendDelaySeconds(3)
+            viewModel.onReplyDraftChanged("Hold on")
+            viewModel.onSendReply()
+
+            val pending = viewModel.uiState.value.pendingDelayedSend
+            assertNotNull(pending)
+            assertEquals(3, pending?.remainingSeconds)
+            assertTrue(gateway.sentMessages.isEmpty())
+
+            viewModel.cancelPendingDelayedSend()
+            assertNull(viewModel.uiState.value.pendingDelayedSend)
+            assertEquals("Hold on", viewModel.uiState.value.replyDraft)
+            assertTrue(gateway.sentMessages.isEmpty())
+            assertEquals(
+                context.getString(R.string.inbox_send_delay_cancelled_feedback),
+                viewModel.uiState.value.actionFeedbackMessage,
+            )
+        }
+
+    @Test
+    fun liveConversationViewModel_sendDelayDispatchesAfterCountdownCompletes() =
+        runBlocking {
+            val gateway = RecordingSmsTransportGateway()
+            val handler = createCustodyHandler(gateway = gateway)
+            val telephonyRepo = FakeInMemoryTelephonyThreadRepository(emptyList(), resolvedThreadId = 11L)
+            val viewModel =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    telephonyThreadRepository = telephonyRepo,
+                    outboundSmsCustodyHandler = handler,
+                    appMetadataDao = db.appMetadataDao(),
+                    appContext = context,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                    sendDelayTickMs = 15L,
+                )
+
+            viewModel.bindConversation(senderAddress = "+15550001111", threadId = 11L)
+            viewModel.setSmsSendDelaySeconds(3)
+            viewModel.onReplyDraftChanged("Send after delay")
+            viewModel.onSendReply()
+
+            assertNotNull(viewModel.uiState.value.pendingDelayedSend)
+            assertTrue(gateway.sentMessages.isEmpty())
+
+            // Advance Robolectric main looper past 3 ticks of 15ms so countdown completes and dispatches.
+            repeat(5) {
+                delay(20L)
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(25L))
+            }
+
+            assertNull(viewModel.uiState.value.pendingDelayedSend)
+            assertEquals(1, gateway.sentMessages.size)
+            assertEquals("Send after delay", gateway.sentMessages.first().body)
+            assertEquals("+15550001111", gateway.sentMessages.first().destinationAddress)
+        }
+
+    @Test
+    fun liveConversationViewModel_rebindCancelsPendingDelayedSendWithoutDispatch() =
+        runBlocking {
+            val gateway = RecordingSmsTransportGateway()
+            val handler = createCustodyHandler(gateway = gateway)
+            val telephonyRepo = FakeInMemoryTelephonyThreadRepository(emptyList(), resolvedThreadId = 12L)
+            val viewModel =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    telephonyThreadRepository = telephonyRepo,
+                    outboundSmsCustodyHandler = handler,
+                    appMetadataDao = db.appMetadataDao(),
+                    appContext = context,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                    sendDelayTickMs = 50L,
+                )
+
+            viewModel.bindConversation(senderAddress = "+15550002222", threadId = 12L)
+            viewModel.setSmsSendDelaySeconds(3)
+            viewModel.onReplyDraftChanged("Do not leak across threads")
+            viewModel.onSendReply()
+            assertNotNull(viewModel.uiState.value.pendingDelayedSend)
+
+            viewModel.bindConversation(senderAddress = "+15550003333", threadId = 13L)
+            repeat(4) {
+                delay(20L)
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60L))
+            }
+
+            assertNull(viewModel.uiState.value.pendingDelayedSend)
+            assertTrue(gateway.sentMessages.isEmpty())
+        }
+
+    @Test
+    fun outboundFailedFooter_rendersSmsFailureReasonAlternateSimAndDeleteActions() {
+        var retriedSubId: Int? = null
+        var deleteClicks = 0
+        var retryClicks = 0
+        val sims =
+            listOf(
+                ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, carrierName = "Airtel", displayName = "Airtel"),
+                ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, carrierName = "Jio", displayName = "Jio"),
+            )
+        val meta =
+            OutboundMessageMeta(
+                providerUri = "content://sms/42",
+                status = OutboundMessageStatus.FAILED,
+                subscriptionId = 1,
+                simLabel = "SIM 1",
+                smsFailureDetails =
+                    SmsSendFailureDetails(
+                        reason = SmsSendFailureReason.NO_SERVICE,
+                        resultCode = SmsManager.RESULT_ERROR_NO_SERVICE,
+                    ),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                OutboundFailedFooter(
+                    messageId = "sms:42",
+                    meta = meta,
+                    mmsMeta = null,
+                    onRetryClick = { retryClicks += 1 },
+                    availableSims = sims,
+                    onRetryWithSimClick = { retriedSubId = it },
+                    onDeleteClick = { deleteClicks += 1 },
+                )
+            }
+        }
+
+        val expectedReason = context.getString(SmsSendFailureReason.NO_SERVICE.messageResId)
+        composeRule
+            .onNodeWithTag("outbound_failed_reason_sms:42")
+            .assertIsDisplayed()
+            .assertTextContains(expectedReason)
+
+        composeRule
+            .onNodeWithTag("retry_sms_sms:42")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, retryClicks)
+
+        composeRule
+            .onNodeWithTag("retry_sms_alt_sim_sms:42")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(2, retriedSubId)
+
+        composeRule
+            .onNodeWithTag("delete_failed_sms_sms:42")
+            .assertIsDisplayed()
+            .performClick()
+        assertEquals(1, deleteClicks)
+    }
+
+    @Test
+    fun conversationDelayedSendBanner_displaysCountdownAndInvokesCancel() {
+        var cancelled = false
+        val pending =
+            PendingDelayedSmsSend(
+                recipient = "+15551234567",
+                draft = "Hello",
+                bodyToSend = "Hello",
+                subscriptionId = 1,
+                totalSeconds = 5,
+                remainingSeconds = 4,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationDelayedSendBanner(
+                    pendingSend = pending,
+                    onCancelClick = { cancelled = true },
+                )
+            }
+        }
+
+        composeRule
+            .onNodeWithTag("conversation_delayed_send_banner")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("conversation_delayed_send_cancel_button")
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(cancelled)
+    }
+}

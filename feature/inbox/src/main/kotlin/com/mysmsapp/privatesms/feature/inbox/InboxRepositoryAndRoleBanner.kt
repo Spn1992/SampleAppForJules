@@ -44,13 +44,8 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
-import com.mysmsapp.privatesms.core.model.MessageMetaRecord
-import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -64,17 +59,6 @@ class InboxMessagesRepository
     constructor(
         private val dao: VaultTrashDao,
     ) {
-        fun observeVisibleInboxMessages(): Flow<List<MessageMetaRecord>> =
-            dao
-                .observeMessagesByState(MessageStorageState.PROVIDER_BACKED)
-                .map { rows -> rows.map { it.toDomainModel() } }
-                .distinctUntilChanged()
-
-        suspend fun getVisibleInboxMessages(): List<MessageMetaRecord> =
-            dao
-                .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
-                .map { it.toDomainModel() }
-
         /**
          * Removes any orphaned `vaulted_thread_rule` rows matching the original thread ID,
          * restored thread ID, or normalized sender address after unvaulting/offboarding so

@@ -21,6 +21,7 @@ import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
@@ -32,12 +33,12 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxThreadLoader
-import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.runBlocking
@@ -89,10 +90,11 @@ class ScopedTabObserversAndSyncBenchmarkTest {
         val financeSectionComposedCount = AtomicInteger(0)
         val viewModelProcessCorpusCalls = AtomicInteger(0)
 
-        val inboxRepo = InboxMessagesRepository(database.vaultTrashDao())
         val trackedVisibleMessagesFlow =
-            inboxRepo
-                .observeVisibleInboxMessages()
+            database
+                .vaultTrashDao()
+                .observeMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                .map { rows -> rows.map { it.toDomainModel() } }
                 .onStart {
                     val active = activeSearchCollectors.incrementAndGet()
                     maxSearchCollectors.accumulateAndGet(active, ::maxOf)
