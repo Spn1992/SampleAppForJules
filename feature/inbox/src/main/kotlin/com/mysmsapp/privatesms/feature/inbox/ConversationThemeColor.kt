@@ -256,7 +256,7 @@ internal fun ChatThemeColorPickerSheet(
                                     Icon(
                                         imageVector = Icons.Filled.Check,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = if (preset == ChatThemeColor.DEFAULT) colors.onPrimary else Color.White,
                                         modifier = Modifier.size(16.dp),
                                     )
                                 }

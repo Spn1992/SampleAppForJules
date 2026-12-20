@@ -68,6 +68,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.loadDraftMmsAttachmentsStrict
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -75,9 +76,13 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
+import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
+import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThresholdResolver
 import com.mysmsapp.privatesms.feature.compose.SharedSchedulePresetValidator
 import com.mysmsapp.privatesms.feature.compose.calculateDraftMmsBudgetOrNull
 import com.mysmsapp.privatesms.feature.compose.mergePersistedPerSimSignatures
+import com.mysmsapp.privatesms.feature.compose.normalizeMmsSubjectForSend
+import com.mysmsapp.privatesms.feature.compose.sanitizeMmsSubjectInput
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -117,6 +122,7 @@ import javax.inject.Inject
 data class ConversationReplyDraftState(
     val draft: String = "",
     val isDraftSaved: Boolean = false,
+    val subject: String = "",
 )
 
 /**
@@ -166,6 +172,7 @@ class LiveConversationViewModel(
             nowEpochMillis: Long,
         ) -> ScheduledMessageWithParts?
     )? = null,
+    private val mmsSmsManagerGateway: MmsSmsManagerGateway? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -194,6 +201,7 @@ class LiveConversationViewModel(
         conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao,
         directBootScheduleCoordinator: DirectBootScheduleCoordinator,
         @ApplicationContext appContext: Context,
+        mmsSmsManagerGateway: MmsSmsManagerGateway,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -220,6 +228,7 @@ class LiveConversationViewModel(
         appContext = appContext,
         conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
         directBootScheduleCoordinator = directBootScheduleCoordinator,
+        mmsSmsManagerGateway = mmsSmsManagerGateway,
     )
 
     private var observeJob: Job? = null
@@ -228,6 +237,7 @@ class LiveConversationViewModel(
     private var starredObserveJob: Job? = null
     private var scheduledObserveJob: Job? = null
     private var draftSaveJob: Job? = null
+    private var subjectDraftSaveJob: Job? = null
     private var chatFontScalePersistJob: Job? = null
     private var loadOlderJob: Job? = null
     private var simRefreshJob: Job? = null
@@ -263,6 +273,9 @@ class LiveConversationViewModel(
             onSnoozeUnansweredNudge = { snoozeUnansweredNudge() },
             onRenameGroup = { newName -> renameGroupConversation(newName) },
             onLoadFullExportMessages = { loadFullExportMessages() },
+            onToggleSubjectField = { onToggleSubjectFieldVisibility() },
+            onSubjectChanged = { subject -> onReplySubjectChanged(subject) },
+            onForceSmsForLongDraft = { onForceSmsForLongDraftClicked() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -811,26 +824,40 @@ class LiveConversationViewModel(
         threadId: Long,
         address: String,
     ) {
-        val restoredDraft = loadPersistedDraft(threadId = threadId, address = address)
-        if (!restoredDraft.isNullOrBlank()) {
-            var restored = false
-            _replyDraftState.update { current ->
-                if (current.draft.isEmpty()) {
-                    restored = true
-                    current.copy(draft = restoredDraft, isDraftSaved = true)
-                } else {
-                    current
-                }
+        val restoredDraft = loadPersistedDraft(threadId = threadId, address = address).orEmpty()
+        val restoredSubject = loadPersistedSubjectDraft(threadId = threadId, address = address).orEmpty()
+        if (restoredDraft.isBlank() && restoredSubject.isBlank()) return
+        applyRestoredDraftToState(restoredDraft, restoredSubject)
+    }
+
+    private fun applyRestoredDraftToState(
+        restoredDraft: String,
+        restoredSubject: String,
+    ) {
+        var appliedBody = false
+        var appliedSubject = false
+        _replyDraftState.update { current ->
+            appliedBody = restoredDraft.isNotBlank() && current.draft.isEmpty()
+            appliedSubject = restoredSubject.isNotBlank() && current.subject.isEmpty()
+            if (!appliedBody && !appliedSubject) {
+                current
+            } else {
+                current.copy(
+                    draft = if (appliedBody) restoredDraft else current.draft,
+                    subject = if (appliedSubject) restoredSubject else current.subject,
+                    isDraftSaved = true,
+                )
             }
-            if (restored) {
-                _uiState.update { current ->
-                    if (current.replyDraft.isEmpty()) {
-                        current.copy(replyDraft = restoredDraft, isDraftSaved = true)
-                    } else {
-                        current
-                    }
-                }
-            }
+        }
+        if (!appliedBody && !appliedSubject) return
+        _uiState.update { current ->
+            current.copy(
+                replyDraft = if (appliedBody && current.replyDraft.isEmpty()) restoredDraft else current.replyDraft,
+                replySubject =
+                    if (appliedSubject && current.replySubject.isEmpty()) restoredSubject else current.replySubject,
+                isSubjectFieldVisible = current.isSubjectFieldVisible || appliedSubject,
+                isDraftSaved = true,
+            )
         }
     }
 
@@ -1729,6 +1756,7 @@ class LiveConversationViewModel(
                     subscriptionId = rec.subId,
                     errorState = failedErrorsByMmsId[rec.providerId],
                     simLabel = resolveSimLabel(rec.subId, activeSims),
+                    subject = rec.mmsSubject?.trim()?.takeIf { it.isNotEmpty() },
                 )
         }
         return result
@@ -1743,6 +1771,7 @@ class LiveConversationViewModel(
         val sims: List<ActiveSimSlot>,
         val roleHeld: Boolean,
         val persistedSimSignatures: Map<Int, String>,
+        val smsToMmsThreshold: CarrierSmsToMmsThreshold,
     )
 
     private fun refreshSimAndRoleStateInternal(expectedGeneration: Long) {
@@ -1755,11 +1784,27 @@ class LiveConversationViewModel(
                         val activeSims = if (perm) activeSimProvider.getActiveSims() else emptyList()
                         val held = smsRoleController?.isSmsRoleHeld() ?: true
                         val simSigs = loadPersistedPerSimSignatures(activeSims)
+                        val preferredSubId =
+                            resolveEffectiveSubscriptionId(
+                                availableSims = activeSims,
+                                manualSubscriptionId = manualSelectedSubscriptionId,
+                                persistedThreadSubscriptionId = persistedThreadSubscriptionId,
+                                threadRecords = loadedThreadRecords,
+                            )
+                        val effectiveSubId =
+                            if (preferredSubId >= 0) preferredSubId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+                        val threshold =
+                            if (mmsSmsManagerGateway != null) {
+                                CarrierSmsToMmsThresholdResolver.resolve(mmsSmsManagerGateway, effectiveSubId)
+                            } else {
+                                _uiState.value.smsToMmsThreshold
+                            }
                         SimRoleRefreshSnapshot(
                             hasPerm = perm,
                             sims = activeSims,
                             roleHeld = held,
                             persistedSimSignatures = simSigs,
+                            smsToMmsThreshold = threshold,
                         )
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
@@ -1770,7 +1815,7 @@ class LiveConversationViewModel(
                             hasPerm = refreshed.hasPerm,
                             sims = refreshed.sims,
                             roleHeld = refreshed.roleHeld,
-                        )
+                        ).copy(smsToMmsThreshold = refreshed.smsToMmsThreshold)
                     if (refreshed.persistedSimSignatures.isEmpty()) {
                         next
                     } else {
@@ -1942,16 +1987,19 @@ class LiveConversationViewModel(
                     nowMillis = System.currentTimeMillis(),
                 )
             }
+        val shouldResetForceSms = next.isBlank() && currentUi.forceSmsForLongDraft
         val shouldUpdate =
             currentUi.mmsStatusMessage != null ||
                 currentUi.scheduleConfirmationMessage != null ||
-                currentUi.activeUnansweredNudge != nextNudge
+                currentUi.activeUnansweredNudge != nextNudge ||
+                shouldResetForceSms
         if (shouldUpdate) {
             _uiState.update { current ->
                 current.copy(
                     mmsStatusMessage = null,
                     scheduleConfirmationMessage = null,
                     activeUnansweredNudge = nextNudge,
+                    forceSmsForLongDraft = if (next.isBlank()) false else current.forceSmsForLongDraft,
                 )
             }
         }
@@ -1965,6 +2013,110 @@ class LiveConversationViewModel(
                 }
                 persistReplyDraft(threadId = threadId, address = address, draft = next)
             }
+    }
+
+    fun onToggleSubjectFieldVisibility() {
+        val hiding = _uiState.value.isSubjectFieldVisible
+        if (hiding) {
+            _replyDraftState.update { it.copy(subject = "") }
+            _uiState.update {
+                it.copy(
+                    isSubjectFieldVisible = false,
+                    replySubject = "",
+                    mmsStatusMessage = null,
+                    scheduleConfirmationMessage = null,
+                )
+            }
+            val address = boundSenderAddress?.trim().orEmpty()
+            val threadId = boundThreadId
+            subjectDraftSaveJob?.cancel()
+            subjectDraftSaveJob =
+                viewModelScope.launch {
+                    persistReplySubjectDraft(threadId = threadId, address = address, subject = "")
+                }
+        } else {
+            _uiState.update {
+                it.copy(
+                    isSubjectFieldVisible = true,
+                    mmsStatusMessage = null,
+                    scheduleConfirmationMessage = null,
+                )
+            }
+        }
+    }
+
+    fun onReplySubjectChanged(next: String) {
+        val sanitized = sanitizeMmsSubjectInput(next)
+        _replyDraftState.update { current ->
+            current.copy(
+                subject = sanitized,
+                isDraftSaved = false,
+            )
+        }
+        _uiState.update { current ->
+            current.copy(
+                replySubject = sanitized,
+                isSubjectFieldVisible = current.isSubjectFieldVisible || sanitized.isNotEmpty(),
+                mmsStatusMessage = null,
+                scheduleConfirmationMessage = null,
+            )
+        }
+        subjectDraftSaveJob?.cancel()
+        val address = boundSenderAddress?.trim().orEmpty()
+        val threadId = boundThreadId
+        subjectDraftSaveJob =
+            viewModelScope.launch {
+                if (draftSaveDebounceMs > 0L) {
+                    delay(draftSaveDebounceMs)
+                }
+                persistReplySubjectDraft(threadId = threadId, address = address, subject = sanitized)
+            }
+    }
+
+    fun onForceSmsForLongDraftClicked() {
+        _uiState.update { current ->
+            current.copy(forceSmsForLongDraft = true)
+        }
+    }
+
+    private suspend fun loadPersistedSubjectDraft(
+        threadId: Long,
+        address: String,
+    ): String? =
+        withContext(ioDispatcher) {
+            val key = replySubjectDraftMetadataKey(threadId = threadId, address = address)
+            key
+                ?.let { appMetadataDao?.getByKey(it)?.metadataValue }
+                ?.let(::sanitizeMmsSubjectInput)
+                ?.takeIf { it.isNotBlank() }
+        }
+
+    private suspend fun persistReplySubjectDraft(
+        threadId: Long,
+        address: String,
+        subject: String,
+    ) {
+        val key = replySubjectDraftMetadataKey(threadId = threadId, address = address) ?: return
+        val dao = appMetadataDao ?: return
+        val sanitized = sanitizeMmsSubjectInput(subject)
+        withContext(ioDispatcher) {
+            if (sanitized.isBlank()) {
+                runCatching { dao.deleteByKey(key) }
+            } else {
+                runCatching {
+                    dao.upsertValue(
+                        key = key,
+                        value = sanitized,
+                        nowMillis = System.currentTimeMillis(),
+                    )
+                }
+            }
+        }
+        if (sanitized.isNotBlank()) {
+            _replyDraftState.update { current ->
+                if (current.subject == sanitized) current.copy(isDraftSaved = true) else current
+            }
+        }
     }
 
     private suspend fun loadPersistedDraft(
@@ -2044,11 +2196,16 @@ class LiveConversationViewModel(
         address: String,
     ) {
         draftSaveJob?.cancel()
+        subjectDraftSaveJob?.cancel()
         val key = replyDraftMetadataKey(threadId = threadId, address = address)
+        val subjectKey = replySubjectDraftMetadataKey(threadId = threadId, address = address)
         withContext(ioDispatcher) {
             telephonyThreadRepository.clearDraft(threadId = threadId, fallbackAddress = address)
             if (key != null) {
                 appMetadataDao?.deleteByKey(key)
+            }
+            if (subjectKey != null) {
+                appMetadataDao?.deleteByKey(subjectKey)
             }
         }
     }
@@ -2056,12 +2213,14 @@ class LiveConversationViewModel(
     fun onOpenScheduleSheet(nowEpochMillis: Long = System.currentTimeMillis()) {
         val snapshot = _uiState.value
         val activeDraft = currentActiveDraft(snapshot)
+        val hasSubject = normalizeMmsSubjectForSend(currentActiveSubject(snapshot)) != null
         val canSchedule =
             snapshot.isSmsRoleHeld &&
                 !snapshot.isSendingReply &&
                 activeDraft.isNotBlank() &&
                 snapshot.pendingAttachments.isEmpty() &&
-                !snapshot.isGroupMmsThread
+                !snapshot.isGroupMmsThread &&
+                !hasSubject
         if (!canSchedule) return
         val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
         val defaultCustom =
@@ -2319,7 +2478,7 @@ class LiveConversationViewModel(
         }
     }
 
-    @Suppress("LongMethod", "ComplexCondition")
+    @Suppress("LongMethod", "ComplexCondition", "CyclomaticComplexMethod")
     fun onConfirmScheduleReply(nowEpochMillis: Long = System.currentTimeMillis()) {
         val recipient = boundSenderAddress?.trim().orEmpty()
         val snapshot = _uiState.value
@@ -2332,6 +2491,20 @@ class LiveConversationViewModel(
                         resolveText(
                             R.string.inbox_schedule_group_mms_unsupported,
                             GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE,
+                        ),
+                )
+            }
+            return
+        }
+        if (normalizeMmsSubjectForSend(currentActiveSubject(snapshot)) != null) {
+            _uiState.update {
+                it.copy(
+                    showScheduleSheet = false,
+                    scheduleValidationError = null,
+                    mmsStatusMessage =
+                        resolveText(
+                            R.string.inbox_schedule_subject_unsupported,
+                            SUBJECT_SCHEDULE_UNSUPPORTED_MESSAGE,
                         ),
                 )
             }
@@ -2533,6 +2706,19 @@ class LiveConversationViewModel(
             )
         }
         recalculateMmsBudget()
+        if (mmsSmsManagerGateway != null) {
+            val effectiveSubId =
+                if (subscriptionId >= 0) subscriptionId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+            viewModelScope.launch {
+                val threshold =
+                    withContext(ioDispatcher) {
+                        CarrierSmsToMmsThresholdResolver.resolve(mmsSmsManagerGateway, effectiveSubId)
+                    }
+                _uiState.update { current ->
+                    current.copy(smsToMmsThreshold = threshold)
+                }
+            }
+        }
         if (subscriptionId >= 0) {
             val threadId = boundThreadId
             val address = boundSenderAddress?.trim().orEmpty()
@@ -2716,14 +2902,43 @@ class LiveConversationViewModel(
 
     private fun currentActiveDraft(snapshot: ConversationMoveUiState): String = _replyDraftState.value.draft.ifEmpty { snapshot.replyDraft }
 
+    private fun currentActiveSubject(snapshot: ConversationMoveUiState): String =
+        _replyDraftState.value.subject.ifEmpty { snapshot.replySubject }
+
+    private fun isLongSmsAutoMmsReply(
+        snapshot: ConversationMoveUiState,
+        draft: String,
+        normalizedSubject: String?,
+    ): Boolean {
+        val blockedByOtherMmsOrOverride =
+            snapshot.isGroupMmsThread || snapshot.pendingAttachments.isNotEmpty() || snapshot.forceSmsForLongDraft
+        if (blockedByOtherMmsOrOverride || normalizedSubject != null) {
+            return false
+        }
+        val signedBody =
+            SmsSignatureResolver.applySignatureToBody(
+                body = draft,
+                activeSignature = snapshot.activeSignature,
+            )
+        val smsCandidate =
+            if (snapshot.simpleCharactersEnabled) {
+                SmsSimpleCharacterTransliterator.transliterate(signedBody)
+            } else {
+                signedBody
+            }
+        return snapshot.smsToMmsThreshold.exceedsThreshold(smsCandidate)
+    }
+
+    @Suppress("CyclomaticComplexMethod")
     fun onSendReply() {
         val recipient = boundSenderAddress?.trim().orEmpty()
         val snapshot = _uiState.value
         val draft = currentActiveDraft(snapshot)
+        val normalizedSubject = normalizeMmsSubjectForSend(currentActiveSubject(snapshot))
         val isGroupThread = snapshot.isGroupMmsThread
         val groupRecipients = if (isGroupThread) resolveGroupReplyRecipients(snapshot) else emptyList()
         val hasRecipient = if (isGroupThread) groupRecipients.isNotEmpty() else recipient.isNotEmpty()
-        val hasPayload = draft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty()
+        val hasPayload = draft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty() || normalizedSubject != null
         val readyToSend = hasRecipient && hasPayload && !snapshot.isSendingReply
         if (readyToSend && !snapshot.isSmsRoleHeld) {
             _uiState.update {
@@ -2734,16 +2949,18 @@ class LiveConversationViewModel(
             }
             return
         }
-        if (!canDispatchReply(snapshot, draft, recipient, groupRecipients)) return
+        if (!canDispatchReply(snapshot, draft, normalizedSubject, recipient, groupRecipients)) return
 
+        val attachments = snapshot.pendingAttachments
+        val isLongAutoMms = isLongSmsAutoMmsReply(snapshot, draft, normalizedSubject)
+        val shouldUseMms = isGroupThread || attachments.isNotEmpty() || normalizedSubject != null || isLongAutoMms
         val bodyToSend =
             resolveOutboundReplyBody(
                 snapshot = snapshot,
                 draft = draft,
-                isGroupThread = isGroupThread,
+                isMms = shouldUseMms,
             )
-        val attachments = snapshot.pendingAttachments
-        if (isGroupThread || attachments.isNotEmpty()) {
+        if (shouldUseMms) {
             val mmsRecipients = if (isGroupThread) groupRecipients else listOf(recipient)
             sendMmsReply(
                 recipients = mmsRecipients,
@@ -2751,6 +2968,7 @@ class LiveConversationViewModel(
                 attachments = attachments,
                 subId = snapshot.selectedSubscriptionId,
                 isGroupMms = isGroupThread,
+                subject = normalizedSubject,
             )
             return
         }
@@ -2766,14 +2984,14 @@ class LiveConversationViewModel(
     private fun resolveOutboundReplyBody(
         snapshot: ConversationMoveUiState,
         draft: String,
-        isGroupThread: Boolean,
+        isMms: Boolean,
     ): String {
         val signedBody =
             SmsSignatureResolver.applySignatureToBody(
                 body = draft,
                 activeSignature = snapshot.activeSignature,
             )
-        return if (snapshot.simpleCharactersEnabled && !isGroupThread && snapshot.pendingAttachments.isEmpty()) {
+        return if (snapshot.simpleCharactersEnabled && !isMms) {
             SmsSimpleCharacterTransliterator.transliterate(signedBody)
         } else {
             signedBody
@@ -2845,11 +3063,16 @@ class LiveConversationViewModel(
                         current.copy(
                             replyDraft = "",
                             isDraftSaved = false,
+                            forceSmsForLongDraft = false,
                             mmsStatusMessage = null,
                             canRetryReplySend = false,
                         )
                     } else {
-                        current.copy(mmsStatusMessage = null, canRetryReplySend = false)
+                        current.copy(
+                            forceSmsForLongDraft = false,
+                            mmsStatusMessage = null,
+                            canRetryReplySend = false,
+                        )
                     }
                 }
             }
@@ -2872,11 +3095,12 @@ class LiveConversationViewModel(
     private fun canDispatchReply(
         snapshot: ConversationMoveUiState,
         draft: String,
+        normalizedSubject: String?,
         recipient: String,
         groupRecipients: List<String>,
     ): Boolean {
         val hasRecipient = if (snapshot.isGroupMmsThread) groupRecipients.isNotEmpty() else recipient.isNotEmpty()
-        val hasPayload = draft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty()
+        val hasPayload = draft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty() || normalizedSubject != null
         return hasRecipient && hasPayload && !snapshot.isSendingReply && snapshot.isSmsRoleHeld
     }
 
@@ -2899,13 +3123,14 @@ class LiveConversationViewModel(
         subId: Int,
         isGroupMms: Boolean,
         isQuickReaction: Boolean = false,
+        subject: String? = null,
     ) {
         val effectiveSubId = if (subId >= 0) subId else SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
         val coordinator = validateMmsSendPreconditions(recipients, attachments, effectiveSubId, isGroupMms) ?: return
         val primaryRecipient = boundSenderAddress?.trim()?.takeIf { it.isNotEmpty() } ?: recipients.first()
         _uiState.update { it.copy(isSendingReply = true, mmsStatusMessage = null, canRetryReplySend = false) }
         viewModelScope.launch {
-            val inputs = loadStrictMmsAttachmentInputsOrReportError(attachments, draft) ?: return@launch
+            val inputs = loadStrictMmsAttachmentInputsOrReportError(attachments, draft, subject) ?: return@launch
             val result =
                 try {
                     withContext(ioDispatcher) {
@@ -2914,6 +3139,7 @@ class LiveConversationViewModel(
                                 recipients = recipients,
                                 textBody = draft.takeIf { it.isNotBlank() },
                                 attachments = inputs,
+                                subject = subject,
                                 subscriptionId = effectiveSubId,
                             ),
                         )
@@ -2941,9 +3167,10 @@ class LiveConversationViewModel(
     private suspend fun loadStrictMmsAttachmentInputsOrReportError(
         attachments: List<DraftMmsAttachment>,
         draft: String,
+        subject: String? = null,
     ): List<com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput>? {
         if (attachments.isEmpty()) {
-            if (draft.isBlank()) {
+            if (draft.isBlank() && subject.isNullOrBlank()) {
                 reportMmsAttachmentLoadError(
                     message =
                         resolveText(
@@ -3077,31 +3304,11 @@ class LiveConversationViewModel(
                 val resolvedTid = resolveBoundOrLookupThreadId(primaryRecipient)
                 boundThreadId = resolvedTid
                 autoUnarchiveThreadIfNeeded(threadId = resolvedTid, address = primaryRecipient)
-                if (isQuickReaction) {
-                    _uiState.update {
-                        it.copy(
-                            isSendingReply = false,
-                            mmsStatusMessage = null,
-                            canRetryReplySend = false,
-                            actionFeedbackMessage =
-                                resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
-                        )
-                    }
-                } else {
-                    clearPersistedDraft(threadId = resolvedTid, address = primaryRecipient)
-                    _replyDraftState.value = ConversationReplyDraftState()
-                    _uiState.update {
-                        it.copy(
-                            replyDraft = "",
-                            isDraftSaved = false,
-                            pendingAttachments = emptyList(),
-                            mmsBudget = null,
-                            isSendingReply = false,
-                            mmsStatusMessage = null,
-                            canRetryReplySend = false,
-                        )
-                    }
-                }
+                applyInFlightMmsUiUpdate(
+                    threadId = resolvedTid,
+                    primaryRecipient = primaryRecipient,
+                    isQuickReaction = isQuickReaction,
+                )
                 refreshThreadFromTelephony(primaryRecipient, resolvedTid)
                 backgroundInboxSorter?.refreshInboxIfAuthorized()
             }
@@ -3114,6 +3321,41 @@ class LiveConversationViewModel(
                     )
                 }
             }
+        }
+    }
+
+    private suspend fun applyInFlightMmsUiUpdate(
+        threadId: Long,
+        primaryRecipient: String,
+        isQuickReaction: Boolean,
+    ) {
+        if (isQuickReaction) {
+            _uiState.update {
+                it.copy(
+                    isSendingReply = false,
+                    mmsStatusMessage = null,
+                    canRetryReplySend = false,
+                    actionFeedbackMessage =
+                        resolveText(R.string.inbox_feedback_reaction_sent, "Reaction sent"),
+                )
+            }
+            return
+        }
+        clearPersistedDraft(threadId = threadId, address = primaryRecipient)
+        _replyDraftState.value = ConversationReplyDraftState()
+        _uiState.update {
+            it.copy(
+                replyDraft = "",
+                replySubject = "",
+                isSubjectFieldVisible = false,
+                forceSmsForLongDraft = false,
+                isDraftSaved = false,
+                pendingAttachments = emptyList(),
+                mmsBudget = null,
+                isSendingReply = false,
+                mmsStatusMessage = null,
+                canRetryReplySend = false,
+            )
         }
     }
 
@@ -4970,7 +5212,10 @@ class LiveConversationViewModel(
         private const val CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS = 150L
         internal const val GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE =
             "Scheduled send isn't supported for Group MMS threads."
+        internal const val SUBJECT_SCHEDULE_UNSUPPORTED_MESSAGE =
+            "Scheduled send isn't supported when an MMS subject is added."
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
+        private const val REPLY_SUBJECT_DRAFT_KEY_PREFIX = "reply_draft_subject:"
         private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"
         private const val CHAT_SNOOZE_METADATA_PREFIX = "chat_snooze:"
         private const val CHAT_NOTIF_MODE_METADATA_PREFIX = "chat_notif_mode:"
@@ -4993,6 +5238,18 @@ class LiveConversationViewModel(
             return when {
                 threadId > 0L -> "${REPLY_DRAFT_KEY_PREFIX}thread:$threadId"
                 trimmed.isNotEmpty() -> "${REPLY_DRAFT_KEY_PREFIX}addr:${trimmed.lowercase(Locale.ROOT)}"
+                else -> null
+            }
+        }
+
+        internal fun replySubjectDraftMetadataKey(
+            threadId: Long,
+            address: String,
+        ): String? {
+            val trimmed = address.trim()
+            return when {
+                threadId > 0L -> "${REPLY_SUBJECT_DRAFT_KEY_PREFIX}thread:$threadId"
+                trimmed.isNotEmpty() -> "${REPLY_SUBJECT_DRAFT_KEY_PREFIX}addr:${trimmed.lowercase(Locale.ROOT)}"
                 else -> null
             }
         }

@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.feature.compose
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -240,7 +239,9 @@ private fun ComposeStatusCounter(uiState: ComposeUiState) {
     val statusCounterText =
         when {
             effectiveMmsBudget != null -> effectiveMmsBudget.formatBudgetLabel()
-            uiState.isMmsMode -> stringResource(R.string.compose_group_mms_label)
+            uiState.hasMultipleRecipients && !uiState.isMassSmsMode ->
+                stringResource(R.string.compose_group_mms_label)
+            uiState.isMmsMode -> stringResource(R.string.compose_mms_mode_label)
             else -> segmentMetrics?.formatUserSummary().orEmpty()
         }
     val warningLevel = segmentMetrics?.let(::resolveSmsSegmentWarningLevel) ?: SmsSegmentWarningLevel.NONE
@@ -370,12 +371,69 @@ internal fun ComposeScheduleAttachmentsNote() {
 }
 
 @Composable
+internal fun ComposeScheduleSubjectNote() {
+    Text(
+        text = stringResource(R.string.compose_schedule_unavailable_with_subject),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(ComposeTestTags.SCHEDULE_SUBJECT_NOTE)
+                .semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
+
+@Composable
+internal fun ComposeLongSmsAutoMmsRow(onSendAsSmsClick: (() -> Unit)?) {
+    val overrideCd = stringResource(R.string.compose_send_as_sms_override_cd)
+    FlowRow(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(ComposeTestTags.LONG_SMS_AUTO_MMS_ROW),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.compose_long_sms_auto_mms_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .testTag(ComposeTestTags.LONG_SMS_AUTO_MMS_NOTE)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        if (onSendAsSmsClick != null) {
+            OutlinedButton(
+                onClick = onSendAsSmsClick,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(ComposeTestTags.FORCE_SMS_OVERRIDE_CHIP)
+                        .semantics { contentDescription = overrideCd },
+            ) {
+                Text(
+                    text = stringResource(R.string.compose_send_as_sms_override_cta),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 internal fun ComposeMultiRecipientModeRow(
     uiState: ComposeUiState,
     onSelectMode: ((MultiRecipientSendMode) -> Unit)?,
 ) {
     if (!uiState.hasMultipleRecipients || uiState.pendingAttachments.isNotEmpty()) return
     val effectiveMode = uiState.effectiveMultiRecipientSendMode
+    val massSmsEnabled = !uiState.hasSubject
     Column(
         modifier =
             Modifier
@@ -403,6 +461,7 @@ internal fun ComposeMultiRecipientModeRow(
             )
             PrivateSmsFilterChip(
                 selected = effectiveMode == MultiRecipientSendMode.MASS_SMS,
+                enabled = massSmsEnabled,
                 onClick = { onSelectMode?.invoke(MultiRecipientSendMode.MASS_SMS) },
                 role = Role.RadioButton,
                 label = {
@@ -414,7 +473,18 @@ internal fun ComposeMultiRecipientModeRow(
                 modifier = Modifier.testTag(ComposeTestTags.MASS_SMS_MODE_CHIP),
             )
         }
-        if (!uiState.isCarrierGroupMmsEnabled) {
+        if (uiState.hasSubject) {
+            Text(
+                text = stringResource(R.string.compose_subject_requires_mms_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(ComposeTestTags.SUBJECT_REQUIRES_MMS_NOTE)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        } else if (!uiState.isCarrierGroupMmsEnabled) {
             Text(
                 text = stringResource(R.string.compose_group_mms_carrier_disabled_note),
                 style = MaterialTheme.typography.bodySmall,
@@ -429,7 +499,6 @@ internal fun ComposeMultiRecipientModeRow(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ComposeSendActionButton(
     uiState: ComposeUiState,
