@@ -724,10 +724,12 @@ class WaveAo2NotificationsSecurityAndRoutingTest {
             }
 
         val resolved =
-            OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySeconds(
-                context = trackingContext,
-                stores = NotificationRoutingStores(),
-            )
+            runBlocking {
+                OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySecondsSuspend(
+                    context = trackingContext,
+                    stores = NotificationRoutingStores(),
+                )
+            }
         assertEquals(45, resolved)
         assertTrue(
             "SharedPreferences fallback must run off the calling thread (Dispatchers.IO)",

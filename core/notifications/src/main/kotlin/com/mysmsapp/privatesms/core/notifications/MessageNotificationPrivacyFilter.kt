@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import kotlinx.coroutines.CancellationException
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -216,7 +217,10 @@ class MessageNotificationPrivacyFilter private constructor(
                 PerThreadNotificationChannelManager
                     .candidateNotificationModeMetadataKeys(threadId = threadId, sender = senderAddress)
                     .firstNotNullOfOrNull { (metadataKey, _) ->
-                        runCatching { metadataDao.getByKey(metadataKey)?.metadataValue }.getOrNull()
+                        runCatching { metadataDao.getByKey(metadataKey)?.metadataValue }
+                            .onFailure { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                            }.getOrNull()
                     }
             }
         if (PerThreadNotificationChannelManager.parseAlertLevel(metadataMode) == ConversationAlertLevel.MUTED) {

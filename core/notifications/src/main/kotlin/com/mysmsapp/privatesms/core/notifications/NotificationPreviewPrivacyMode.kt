@@ -2,11 +2,9 @@ package com.mysmsapp.privatesms.core.notifications
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -145,16 +143,6 @@ internal object NotificationPreviewPrivacyModeResolver {
             NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
         }
     }
-
-    fun resolve(
-        preferencesStore: NotificationPreviewPreferencesStore?,
-        stores: NotificationRoutingStores?,
-    ): NotificationPreviewPrivacyMode =
-        runCatching {
-            runBlocking(Dispatchers.IO) {
-                resolveSuspend(preferencesStore = preferencesStore, stores = stores)
-            }
-        }.getOrElse { NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT }
 
     fun maskOtpCodeInText(
         text: String,

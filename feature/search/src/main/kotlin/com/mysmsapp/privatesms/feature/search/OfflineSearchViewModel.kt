@@ -86,7 +86,6 @@ class OfflineSearchViewModel(
     private val _uiState =
         MutableStateFlow(
             OfflineSearchUiState(
-                isDualSimAvailable = computeDualSimAvailability(),
                 isContactsPermissionGranted = contactsResolver.hasReadContactsPermission(),
             ),
         )
@@ -99,6 +98,31 @@ class OfflineSearchViewModel(
     private var pendingRetryAction: (() -> Unit)? = null
 
     init {
+        viewModelScope.launch {
+            val isDualSim =
+                runCatching {
+                    withContext(ioDispatcher) {
+                        computeDualSimAvailability()
+                    }
+                }.onFailure { error ->
+                    if (error is CancellationException) throw error
+                }.getOrDefault(true)
+            var clearedSimFilter = false
+            _uiState.update { current ->
+                clearedSimFilter = !isDualSim && current.filters.simFilter != SearchSimFilter.ANY
+                if (clearedSimFilter) {
+                    current.copy(
+                        isDualSimAvailable = false,
+                        filters = current.filters.copy(simFilter = SearchSimFilter.ANY),
+                    )
+                } else {
+                    current.copy(isDualSimAvailable = isDualSim)
+                }
+            }
+            if (clearedSimFilter) {
+                scheduleSearch(debounce = false, recordRecent = false)
+            }
+        }
         viewModelScope.launch {
             repository.observeRecentQueries().collect { recents ->
                 _uiState.update { it.copy(recentQueries = recents) }
