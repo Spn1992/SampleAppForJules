@@ -149,28 +149,24 @@ class SwipeGesturePreferencesStore
         fun observePreferences(): Flow<SwipeGesturePreferences> =
             appMetadataDao
                 .observeByKeys(ALL_KEYS)
-                .map { entities ->
-                    val valuesByKey = entities.associateBy({ it.metadataKey }, { it.metadataValue })
-                    SwipeGesturePreferences(
-                        leftSwipeAction =
-                            InboxSwipeAction.fromStorageName(
-                                raw = valuesByKey[KEY_SWIPE_LEFT_ACTION],
-                                defaultValue = InboxSwipeAction.DEFAULT_LEFT,
-                            ),
-                        rightSwipeAction =
-                            InboxSwipeAction.fromStorageName(
-                                raw = valuesByKey[KEY_SWIPE_RIGHT_ACTION],
-                                defaultValue = InboxSwipeAction.DEFAULT_RIGHT,
-                            ),
-                    )
-                }.distinctUntilChanged()
+                .map(::parsePreferences)
+                .distinctUntilChanged()
 
-        suspend fun getPreferences(): SwipeGesturePreferences {
-            val left = appMetadataDao.getByKey(KEY_SWIPE_LEFT_ACTION)?.metadataValue
-            val right = appMetadataDao.getByKey(KEY_SWIPE_RIGHT_ACTION)?.metadataValue
+        suspend fun getPreferences(): SwipeGesturePreferences = parsePreferences(appMetadataDao.getByKeys(ALL_KEYS))
+
+        private fun parsePreferences(entities: List<AppMetadataEntity>): SwipeGesturePreferences {
+            val valuesByKey = entities.associateBy({ it.metadataKey }, { it.metadataValue })
             return SwipeGesturePreferences(
-                leftSwipeAction = InboxSwipeAction.fromStorageName(left, InboxSwipeAction.DEFAULT_LEFT),
-                rightSwipeAction = InboxSwipeAction.fromStorageName(right, InboxSwipeAction.DEFAULT_RIGHT),
+                leftSwipeAction =
+                    InboxSwipeAction.fromStorageName(
+                        raw = valuesByKey[KEY_SWIPE_LEFT_ACTION],
+                        defaultValue = InboxSwipeAction.DEFAULT_LEFT,
+                    ),
+                rightSwipeAction =
+                    InboxSwipeAction.fromStorageName(
+                        raw = valuesByKey[KEY_SWIPE_RIGHT_ACTION],
+                        defaultValue = InboxSwipeAction.DEFAULT_RIGHT,
+                    ),
             )
         }
 

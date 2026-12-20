@@ -31,6 +31,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import net.zetetic.database.sqlcipher.SQLiteDatabase
@@ -74,6 +75,24 @@ fun computeMetadataPrefixUpperBound(prefix: String): String {
     throw IllegalArgumentException("Cannot compute exclusive upper bound for prefix consisting solely of U+FFFF.")
 }
 
+/**
+ * Extracts a literal prefix from a simple SQLite `LIKE` prefix pattern (such as
+ * `"unanswered_nudge_state:%"` or `"reply_draft:%"`) when it can be safely rewritten to an
+ * indexed half-open B-tree range scan.
+ *
+ * Returns `null` if the pattern does not end with `%`, is empty before `%`, contains an interior
+ * `%` wildcard, or has no representable exclusive UTF-16 upper bound.
+ */
+internal fun extractLiteralPrefixFromLikePattern(prefixPattern: String): String? {
+    val candidate = prefixPattern.removeSuffix("%")
+    val isSimpleLiteralPrefix =
+        prefixPattern.endsWith("%") &&
+            candidate.isNotEmpty() &&
+            '%' !in candidate &&
+            candidate.any { it < Char.MAX_VALUE }
+    return candidate.takeIf { isSimpleLiteralPrefix }
+}
+
 @Dao
 @Suppress("TooManyFunctions")
 interface AppMetadataDao {
@@ -85,11 +104,17 @@ interface AppMetadataDao {
         if (distinctKeys.isEmpty()) return flowOf(emptyList())
         return combine(distinctKeys.map { key -> observeByKey(key) }) { entities ->
             entities.filterNotNull()
-        }
+        }.distinctUntilChanged()
     }
 
     @Query("SELECT * FROM app_metadata WHERE metadata_key = :key LIMIT 1")
     suspend fun getByKey(key: String): AppMetadataEntity?
+
+    suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+        val distinctKeys = keys.distinct()
+        if (distinctKeys.isEmpty()) return emptyList()
+        return distinctKeys.mapNotNull { key -> getByKey(key) }
+    }
 
     suspend fun getByKeyPrefixRange(
         prefixStart: String,
@@ -113,6 +138,7 @@ interface AppMetadataDao {
         val prefixEnd = computeMetadataPrefixUpperBound(prefix)
         return observeByKeyPrefixRange(prefixStart = prefix, prefixEnd = prefixEnd)
             .map { rows -> rows.filter { it.metadataKey.startsWith(prefix) } }
+            .distinctUntilChanged()
     }
 
     @Upsert
@@ -147,10 +173,13 @@ interface AppMetadataDao {
 }
 
 @Dao
-@Suppress("OptionalAbstractKeyword")
+@Suppress("OptionalAbstractKeyword", "TooManyFunctions")
 internal interface RoomAppMetadataDao : AppMetadataDao {
-    @Query("SELECT * FROM app_metadata WHERE metadata_key IN (:keys)")
-    abstract override fun observeByKeys(keys: List<String>): Flow<List<AppMetadataEntity>>
+    @Query("SELECT * FROM app_metadata WHERE metadata_key IN (:keys) ORDER BY metadata_key ASC")
+    fun observeByKeysRaw(keys: List<String>): Flow<List<AppMetadataEntity>>
+
+    @Query("SELECT * FROM app_metadata WHERE metadata_key IN (:keys) ORDER BY metadata_key ASC")
+    suspend fun getByKeysChunk(keys: List<String>): List<AppMetadataEntity>
 
     @Query(
         """
@@ -177,7 +206,74 @@ internal interface RoomAppMetadataDao : AppMetadataDao {
     ): Flow<List<AppMetadataEntity>>
 
     @Query("SELECT * FROM app_metadata WHERE metadata_key LIKE :prefixPattern ORDER BY metadata_key ASC")
-    abstract override fun observeByKeyPrefix(prefixPattern: String): Flow<List<AppMetadataEntity>>
+    fun observeByKeyPrefixLike(prefixPattern: String): Flow<List<AppMetadataEntity>>
+}
+
+@Suppress("TooManyFunctions")
+private class DeduplicatingAppMetadataDao(
+    private val delegate: RoomAppMetadataDao,
+) : AppMetadataDao {
+    override fun observeByKey(key: String): Flow<AppMetadataEntity?> = delegate.observeByKey(key).distinctUntilChanged()
+
+    override fun observeByKeys(keys: List<String>): Flow<List<AppMetadataEntity>> {
+        val distinctKeys = keys.distinct()
+        if (distinctKeys.isEmpty()) return flowOf(emptyList())
+        val rawFlow =
+            if (distinctKeys.size <= BATCH_CHUNK_SIZE) {
+                delegate.observeByKeysRaw(distinctKeys)
+            } else {
+                combine(distinctKeys.chunked(BATCH_CHUNK_SIZE).map { delegate.observeByKeysRaw(it) }) { chunks ->
+                    chunks.flatMap { it }
+                }
+            }
+        return rawFlow.distinctUntilChanged()
+    }
+
+    override suspend fun getByKey(key: String): AppMetadataEntity? = delegate.getByKey(key)
+
+    override suspend fun getByKeys(keys: List<String>): List<AppMetadataEntity> {
+        val distinctKeys = keys.distinct()
+        if (distinctKeys.isEmpty()) return emptyList()
+        if (distinctKeys.size <= BATCH_CHUNK_SIZE) {
+            return delegate.getByKeysChunk(distinctKeys)
+        }
+        return distinctKeys.chunked(BATCH_CHUNK_SIZE).flatMap { delegate.getByKeysChunk(it) }
+    }
+
+    override suspend fun getByKeyPrefixRange(
+        prefixStart: String,
+        prefixEnd: String,
+    ): List<AppMetadataEntity> = delegate.getByKeyPrefixRange(prefixStart, prefixEnd)
+
+    override fun observeByKeyPrefixRange(
+        prefixStart: String,
+        prefixEnd: String,
+    ): Flow<List<AppMetadataEntity>> = delegate.observeByKeyPrefixRange(prefixStart, prefixEnd).distinctUntilChanged()
+
+    override suspend fun upsert(entity: AppMetadataEntity) = delegate.upsert(entity)
+
+    override suspend fun upsertValue(
+        key: String,
+        value: String,
+        nowMillis: Long,
+    ) = delegate.upsertValue(key = key, value = value, nowMillis = nowMillis)
+
+    override suspend fun upsertAll(entities: List<AppMetadataEntity>) = delegate.upsertAll(entities)
+
+    override suspend fun deleteByKey(key: String) = delegate.deleteByKey(key)
+
+    override fun observeByKeyPrefix(prefixPattern: String): Flow<List<AppMetadataEntity>> {
+        val literalPrefix = extractLiteralPrefixFromLikePattern(prefixPattern)
+        return if (literalPrefix != null) {
+            observeByKeyPrefixIndexed(literalPrefix)
+        } else {
+            delegate.observeByKeyPrefixLike(prefixPattern).distinctUntilChanged()
+        }
+    }
+
+    private companion object {
+        const val BATCH_CHUNK_SIZE: Int = 500
+    }
 }
 
 /**
@@ -1537,7 +1633,11 @@ object DatabaseMigrations {
 abstract class PrivateSmsDatabase : RoomDatabase() {
     internal abstract fun roomAppMetadataDao(): RoomAppMetadataDao
 
-    open fun appMetadataDao(): AppMetadataDao = roomAppMetadataDao()
+    private val wrappedAppMetadataDao: AppMetadataDao by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        DeduplicatingAppMetadataDao(roomAppMetadataDao())
+    }
+
+    open fun appMetadataDao(): AppMetadataDao = wrappedAppMetadataDao
 
     internal abstract fun roomScopedMoveRuleDao(): RoomScopedMoveRuleDao
 
