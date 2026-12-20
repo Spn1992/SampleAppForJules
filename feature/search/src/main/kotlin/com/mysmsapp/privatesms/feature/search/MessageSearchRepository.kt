@@ -275,28 +275,6 @@ class MessageSearchRepository private constructor(
 
     private val inMemoryRecentQueries = MutableStateFlow<List<String>>(emptyList())
 
-    suspend fun searchInboxMessages(
-        rawQuery: String,
-        limit: Int = DEFAULT_SEARCH_PAGE_LIMIT,
-    ): List<MessageMetaRecord> {
-        val ftsMatchExpression = buildFtsMatchExpression(rawQuery) ?: return emptyList()
-        val boundedDao = boundedQueryDao
-        val rows =
-            if (boundedDao != null) {
-                boundedDao.searchProviderBackedFtsPage(
-                    ftsQuery = ftsMatchExpression,
-                    limit = limit.coerceAtLeast(1),
-                )
-            } else {
-                dao.searchProviderBackedMessages(ftsMatchExpression).take(limit.coerceAtLeast(1))
-            }
-        return rows
-            .asSequence()
-            .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
-            .map { it.toDomainModel() }
-            .toList()
-    }
-
     @Suppress("LongMethod")
     suspend fun searchFilteredInboxMessagesWithMetadata(
         rawQuery: String,
