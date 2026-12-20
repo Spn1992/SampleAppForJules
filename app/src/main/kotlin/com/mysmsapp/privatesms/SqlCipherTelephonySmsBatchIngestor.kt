@@ -336,6 +336,25 @@ class SqlCipherTelephonySmsBatchIngestor(
         finalizePassbookSnapshot(forceFullRebuild = false)
     }
 
+    /**
+     * Marks the supplied SMS IDs dirty and triggers incremental Passbook delta reconciliation
+     * (falling back to a full rebuild only when out-of-order deltas or missing baseline state
+     * require it).
+     */
+    suspend fun reconcilePassbookForSmsIds(
+        smsIds: Collection<String>,
+        forceFullRebuild: Boolean = false,
+    ) {
+        if (smsIds.isEmpty() && !forceFullRebuild) return
+        if (smsIds.isNotEmpty()) {
+            synchronized(dirtyFinancialSmsIdsLock) {
+                dirtyFinancialSmsIds.addAll(smsIds)
+            }
+            passbookDirty.set(true)
+        }
+        finalizePassbookSnapshot(forceFullRebuild = forceFullRebuild)
+    }
+
     suspend fun finalizePassbookSnapshot(forceFullRebuild: Boolean) {
         val prunedHidden = offlinePassbookRepository.pruneHiddenSuppressedMessages()
         if (prunedHidden > 0) {

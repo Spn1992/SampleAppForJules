@@ -15,6 +15,8 @@ import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import kotlinx.coroutines.flow.Flow
 
+private const val REMINDER_SQLITE_IN_CHUNK_SIZE = 500
+
 @Entity(
     tableName = "reminders",
     indices = [
@@ -412,10 +414,36 @@ interface ReminderScheduleDao {
 
     @Transaction
     @Query("SELECT * FROM reminders WHERE source_message_id IN (:sourceMessageIds)")
-    suspend fun getRemindersWithSchedulesBySourceMessageIds(sourceMessageIds: List<Long>): List<ReminderWithSchedules>
+    suspend fun getRemindersWithSchedulesBySourceMessageIdsChunk(sourceMessageIds: List<Long>): List<ReminderWithSchedules>
+
+    @Transaction
+    suspend fun getRemindersWithSchedulesBySourceMessageIds(sourceMessageIds: List<Long>): List<ReminderWithSchedules> {
+        if (sourceMessageIds.isEmpty()) return emptyList()
+        val distinctIds = sourceMessageIds.distinct()
+        if (distinctIds.size <= REMINDER_SQLITE_IN_CHUNK_SIZE) {
+            return getRemindersWithSchedulesBySourceMessageIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(REMINDER_SQLITE_IN_CHUNK_SIZE).flatMap { chunk ->
+            getRemindersWithSchedulesBySourceMessageIdsChunk(chunk)
+        }
+    }
 
     @Query("DELETE FROM reminders WHERE source_message_id IN (:sourceMessageIds)")
-    suspend fun deleteRemindersBySourceMessageIds(sourceMessageIds: List<Long>): Int
+    suspend fun deleteRemindersBySourceMessageIdsChunk(sourceMessageIds: List<Long>): Int
+
+    @Transaction
+    suspend fun deleteRemindersBySourceMessageIds(sourceMessageIds: List<Long>): Int {
+        if (sourceMessageIds.isEmpty()) return 0
+        val distinctIds = sourceMessageIds.distinct()
+        if (distinctIds.size <= REMINDER_SQLITE_IN_CHUNK_SIZE) {
+            return deleteRemindersBySourceMessageIdsChunk(distinctIds)
+        }
+        var totalDeleted = 0
+        for (chunk in distinctIds.chunked(REMINDER_SQLITE_IN_CHUNK_SIZE)) {
+            totalDeleted += deleteRemindersBySourceMessageIdsChunk(chunk)
+        }
+        return totalDeleted
+    }
 
     @Query(
         """

@@ -215,6 +215,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
+import com.mysmsapp.privatesms.core.telephony.ThreadReadTarget
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -464,6 +465,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var telephonySyncReconciler: Lazy<TelephonySyncReconciler>
+
+    @Inject
+    lateinit var smsBatchIngestor: Lazy<SqlCipherTelephonySmsBatchIngestor>
 
     @Inject
     lateinit var messageSearchRepository: Lazy<MessageSearchRepository>
@@ -2472,11 +2476,23 @@ class MainActivity : FragmentActivity() {
                                             onSelectScope = conversationViewModel::selectScope,
                                             onApplyScopedMove = {
                                                 conversationViewModel.applyScopedMove {
+                                                    val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
+                                                    preLockScope.launch(Dispatchers.IO) {
+                                                        runCatching {
+                                                            smsBatchIngestor.get().reconcilePassbookForSmsIds(affectedSmsIds)
+                                                        }
+                                                    }
                                                     backgroundInboxSorter.refreshInboxIfAuthorized()
                                                 }
                                             },
                                             onJustThisMessageClick = {
                                                 conversationViewModel.applyJustThisMessageMove {
+                                                    val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
+                                                    preLockScope.launch(Dispatchers.IO) {
+                                                        runCatching {
+                                                            smsBatchIngestor.get().reconcilePassbookForSmsIds(affectedSmsIds)
+                                                        }
+                                                    }
                                                     backgroundInboxSorter.refreshInboxIfAuthorized()
                                                 }
                                             },
@@ -2484,6 +2500,12 @@ class MainActivity : FragmentActivity() {
                                             onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
                                             onDeleteActiveRule = { ruleId ->
                                                 conversationViewModel.removeRule(ruleId) {
+                                                    val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
+                                                    preLockScope.launch(Dispatchers.IO) {
+                                                        runCatching {
+                                                            smsBatchIngestor.get().reconcilePassbookForSmsIds(affectedSmsIds)
+                                                        }
+                                                    }
                                                     backgroundInboxSorter.refreshInboxIfAuthorized()
                                                 }
                                             },
@@ -3390,16 +3412,18 @@ class MainActivity : FragmentActivity() {
     ): Int {
         if (!smsRoleController.isSmsRoleHeld() || threads.isEmpty()) return 0
         val repo = telephonyThreadRepository.get()
-        var total = 0
-        for (thread in threads) {
-            total +=
-                if (markRead) {
-                    repo.markThreadAsRead(threadId = thread.threadId, fallbackAddress = thread.senderAddress)
-                } else {
-                    repo.markThreadAsUnread(threadId = thread.threadId, fallbackAddress = thread.senderAddress)
-                }
+        val targets =
+            threads.map { thread ->
+                ThreadReadTarget(
+                    threadId = thread.threadId,
+                    fallbackAddress = thread.senderAddress,
+                )
+            }
+        return if (markRead) {
+            repo.markThreadsAsRead(targets)
+        } else {
+            repo.markThreadsAsUnread(targets)
         }
-        return total
     }
 
     private suspend fun applyInboxMoveRule(
@@ -3413,8 +3437,8 @@ class MainActivity : FragmentActivity() {
         val now = System.currentTimeMillis()
         val savedStatusBySender =
             contactsResolver.resolveSavedContactStatus(threads.map { it.senderAddress })
-        for (thread in threads) {
-            val anchorSms =
+        val anchorMessages =
+            threads.map { thread ->
                 IncomingSms(
                     messageId = "thread_anchor:${thread.threadKey}",
                     sender = thread.senderAddress,
@@ -3423,14 +3447,14 @@ class MainActivity : FragmentActivity() {
                     formattedTime = thread.formattedTimestamp,
                     isSavedContact = savedStatusBySender[thread.senderAddress] == true,
                 )
-            repo.applyMoveDecision(
-                anchorSms = anchorSms,
-                targetCategory = destination,
-                scope = scope,
-                nowEpochMs = now,
-                customFolderName = customFolderName,
-            )
-        }
+            }
+        repo.applyMoveDecisions(
+            anchorMessages = anchorMessages,
+            targetCategory = destination,
+            scope = scope,
+            nowEpochMs = now,
+            customFolderName = customFolderName,
+        )
         backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 

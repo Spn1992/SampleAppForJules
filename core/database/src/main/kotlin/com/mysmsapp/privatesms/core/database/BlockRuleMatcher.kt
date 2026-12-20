@@ -197,8 +197,8 @@ class BlockRuleMatcher private constructor(
 
     suspend fun loadCompiledSnapshot(): CompiledBlockRuleSnapshot {
         val compiledRules = loadCompiledRules()
-        if (compiledRules.isEmpty) return CompiledBlockRuleSnapshot.EMPTY
         val trustedKeys = trustedSenderDao?.let { getOrCompileTrustedKeys(it.getAll()) }.orEmpty()
+        if (compiledRules.isEmpty && trustedKeys.isEmpty()) return CompiledBlockRuleSnapshot.EMPTY
         return CompiledBlockRuleSnapshot(
             compiledRules = compiledRules,
             trustedSenderKeys = trustedKeys,
@@ -212,11 +212,20 @@ class BlockRuleMatcher private constructor(
         trustedSenders: List<TrustedSenderEntity>,
     ): CompiledBlockRuleSnapshot {
         val compiledRules = getOrCompile(rules)
-        if (compiledRules.isEmpty) return CompiledBlockRuleSnapshot.EMPTY
+        val trustedKeys = getOrCompileTrustedKeys(trustedSenders)
+        if (compiledRules.isEmpty && trustedKeys.isEmpty()) return CompiledBlockRuleSnapshot.EMPTY
         return CompiledBlockRuleSnapshot(
             compiledRules = compiledRules,
-            trustedSenderKeys = getOrCompileTrustedKeys(trustedSenders),
+            trustedSenderKeys = trustedKeys,
         )
+    }
+
+    fun isTrustedSender(
+        snapshot: CompiledBlockRuleSnapshot,
+        senderAddress: String?,
+    ): Boolean {
+        if (!snapshot.hasTrustedSenders || senderAddress.isNullOrBlank()) return false
+        return matchesTrustedKeys(senderAddress, snapshot.trustedSenderKeys)
     }
 
     suspend fun isTrustedSender(senderAddress: String?): Boolean {

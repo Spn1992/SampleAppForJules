@@ -832,6 +832,38 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
             )
         }
 
+    @Test
+    fun `reconcilePassbookForSmsIds incrementally reconciles moved bank SMS into Passbook`() =
+        runTest {
+            val baseTime = 1_794_200_000_000L
+            val smsId = "sms:move-to-txn-1"
+            val bankSms =
+                IncomingSms(
+                    messageId = smsId,
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "INR 1,850.00 debited from HDFC Bank A/c XX4821 to Swiggy via UPI. " +
+                            "UPI Ref 634011229999. Avl Bal: INR 40,150.00.",
+                    timestampEpochMs = baseTime,
+                )
+            // Persist metadata with persistDerivedLedger=false (simulating conversation re-evaluation after move)
+            scopedInboxRepository.evaluateAndPersistBatch(
+                messages = listOf(bankSms),
+                nowEpochMs = baseTime,
+                persistDerivedLedger = false,
+                extractInMemoryTransactions = true,
+            )
+            assertTrue(passbookDb.passbookDao().getTransactionsSnapshot().isEmpty())
+
+            // Reconcile affected SMS IDs via incremental Passbook sync
+            ingestor.reconcilePassbookForSmsIds(listOf(smsId))
+
+            val txns = passbookDb.passbookDao().getTransactionsSnapshot()
+            assertEquals(1, txns.size)
+            assertEquals(smsId, txns.single().sourceSmsId)
+            assertEquals(185_000L, txns.single().amountPaise)
+        }
+
     private suspend fun assertDerivedParityWithFullCorpus() {
         val persistedTransactions = passbookDb.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
         val persistedAccounts = passbookDb.passbookDao().getAccountsSnapshot().map { it.toDomain() }
