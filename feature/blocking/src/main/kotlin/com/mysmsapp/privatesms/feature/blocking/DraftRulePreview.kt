@@ -3,12 +3,14 @@ package com.mysmsapp.privatesms.feature.blocking
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Preview
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,6 +25,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -31,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import java.util.Locale
@@ -60,10 +65,16 @@ sealed interface DraftRulePreviewState {
         val totalMatchCount: Int,
         val sampleMessages: List<DraftRulePreviewMessage>,
         val scannedMessageCount: Int,
+        val legitimateMatchCount: Int = sampleMessages.count { it.isLikelyLegitimate },
     ) : DraftRulePreviewState {
         val hasLegitimateMatches: Boolean
-            get() = sampleMessages.any { it.isLikelyLegitimate }
+            get() = legitimateMatchCount > 0
     }
+
+    data class Error(
+        val message: String = "",
+        val messageRes: BlockingTextResource? = BlockingTextResource.Plain(R.string.blocking_preview_error),
+    ) : DraftRulePreviewState
 }
 
 internal data class DraftRulePreviewSnapshot(
@@ -224,11 +235,13 @@ internal object DraftRulePreviewEvaluator {
             }
         }
         matched.sortByDescending { it.timestampEpochMillis }
+        val legitimateMatchCount = matched.count { it.isLikelyLegitimate }
 
         return DraftRulePreviewState.Matches(
             totalMatchCount = matched.size,
             sampleMessages = matched.take(MAX_PREVIEW_SAMPLES),
             scannedMessageCount = messages.size,
+            legitimateMatchCount = legitimateMatchCount,
         )
     }
 }
@@ -236,6 +249,7 @@ internal object DraftRulePreviewEvaluator {
 @Composable
 internal fun DraftRulePreviewSection(
     previewState: DraftRulePreviewState,
+    onRetryPreview: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -267,8 +281,8 @@ internal fun DraftRulePreviewSection(
                     tint = colors.primary,
                     modifier = Modifier.size(16.dp),
                 )
-                Text(
-                    text = stringResource(R.string.blocking_preview_title),
+                SectionHeader(
+                    title = stringResource(R.string.blocking_preview_title),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.onSurface,
                 )
@@ -288,10 +302,17 @@ internal fun DraftRulePreviewSection(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.testTag("add_block_rule_preview_loading"),
+                        modifier =
+                            Modifier
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                }.testTag("add_block_rule_preview_loading"),
                     ) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier =
+                                Modifier
+                                    .size(16.dp)
+                                    .clearAndSetSemantics {},
                             strokeWidth = 2.dp,
                         )
                         Text(
@@ -317,7 +338,57 @@ internal fun DraftRulePreviewSection(
                 is DraftRulePreviewState.Matches -> {
                     DraftRulePreviewMatchesContent(previewState)
                 }
+
+                is DraftRulePreviewState.Error -> {
+                    DraftRulePreviewErrorContent(
+                        error = previewState,
+                        onRetryPreview = onRetryPreview,
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun DraftRulePreviewErrorContent(
+    error: DraftRulePreviewState.Error,
+    onRetryPreview: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val resolvedError =
+        error.messageRes?.resolve()
+            ?: error.message.ifBlank { stringResource(R.string.blocking_preview_error) }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier =
+                Modifier
+                    .semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    }.testTag("add_block_rule_preview_error"),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = colors.error,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = resolvedError,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.error,
+            )
+        }
+        PrivateSmsOutlinedButton(
+            onClick = onRetryPreview,
+            modifier = Modifier.testTag("add_block_rule_preview_retry"),
+        ) {
+            Text(stringResource(R.string.blocking_retry))
         }
     }
 }
@@ -367,7 +438,12 @@ private fun DraftRulePreviewMatchesContent(matches: DraftRulePreviewState.Matche
     val remaining = matches.totalMatchCount - matches.sampleMessages.size
     if (remaining > 0) {
         Text(
-            text = stringResource(R.string.blocking_preview_more_count_format, remaining),
+            text =
+                pluralStringResource(
+                    R.plurals.blocking_preview_more_count_format,
+                    remaining,
+                    remaining,
+                ),
             style = MaterialTheme.typography.labelSmall,
             color = colors.onSurfaceVariant,
             modifier = Modifier.testTag("add_block_rule_preview_more"),
@@ -393,18 +469,16 @@ private fun DraftRulePreviewMessageRow(message: DraftRulePreviewMessage) {
                     .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = message.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) },
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = colors.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
                 Surface(
                     color =

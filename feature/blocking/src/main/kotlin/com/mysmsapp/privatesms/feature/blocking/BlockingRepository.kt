@@ -219,9 +219,9 @@ class BlockingRepository internal constructor(
     suspend fun addTrustedSender(
         rawSender: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): Boolean =
-        trustedSenderStore.addTrustedSender(rawSender, nowEpochMillis).also { added ->
-            if (added) {
+    ): TrustedSenderMutationResult =
+        trustedSenderStore.addTrustedSender(rawSender, nowEpochMillis).also { result ->
+            if (result is TrustedSenderMutationResult.Success) {
                 latestPreviewSnapshot = null
             }
         }
@@ -229,9 +229,9 @@ class BlockingRepository internal constructor(
     suspend fun removeTrustedSender(
         rawSender: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): Boolean =
-        trustedSenderStore.removeTrustedSender(rawSender, nowEpochMillis).also { removed ->
-            if (removed) {
+    ): TrustedSenderMutationResult =
+        trustedSenderStore.removeTrustedSender(rawSender, nowEpochMillis).also { result ->
+            if (result is TrustedSenderMutationResult.Success) {
                 latestPreviewSnapshot = null
             }
         }
@@ -490,6 +490,10 @@ class BlockingRepository internal constructor(
 
     suspend fun removeRule(ruleId: String) {
         blockRuleDao.deleteRuleById(ruleId)
+    }
+
+    internal fun invalidateDraftPreviewSnapshot() {
+        latestPreviewSnapshot = null
     }
 
     internal suspend fun loadDraftRulePreviewSnapshot(): DraftRulePreviewSnapshot {

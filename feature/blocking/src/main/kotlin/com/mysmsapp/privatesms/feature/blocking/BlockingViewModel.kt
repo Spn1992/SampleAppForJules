@@ -249,13 +249,25 @@ class BlockingViewModel(
             return
         }
         viewModelScope.launch {
-            val added =
+            val result =
                 runCatching {
                     withContext(ioDispatcher) {
                         repository.addTrustedSender(raw)
                     }
-                }.getOrDefault(false)
-            if (added) {
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    TrustedSenderMutationResult.StorageError(error)
+                }
+            applyAddTrustedSenderResult(raw, result)
+        }
+    }
+
+    private fun applyAddTrustedSenderResult(
+        raw: String,
+        result: TrustedSenderMutationResult,
+    ) {
+        when (result) {
+            TrustedSenderMutationResult.Success -> {
                 invalidateDraftPreviewSnapshot()
                 _uiState.update {
                     it.copy(
@@ -268,7 +280,9 @@ class BlockingViewModel(
                         statusBannerIsError = false,
                     )
                 }
-            } else {
+            }
+
+            TrustedSenderMutationResult.Duplicate -> {
                 _uiState.update {
                     it.copy(
                         trustedSenderInputError = "This sender is already in your trusted list.",
@@ -277,18 +291,56 @@ class BlockingViewModel(
                     )
                 }
             }
+
+            TrustedSenderMutationResult.Invalid -> {
+                _uiState.update {
+                    it.copy(
+                        trustedSenderInputError = "Enter a valid phone number or sender ID.",
+                        trustedSenderInputErrorRes =
+                            BlockingTextResource.Plain(R.string.blocking_error_invalid_trusted_sender),
+                    )
+                }
+            }
+
+            TrustedSenderMutationResult.NotFound,
+            is TrustedSenderMutationResult.StorageError,
+            -> {
+                _uiState.update {
+                    it.copy(
+                        trustedSenderInputError = "Could not save trusted sender. Please try again.",
+                        trustedSenderInputErrorRes =
+                            BlockingTextResource.Plain(R.string.blocking_error_trusted_sender_save),
+                        statusBannerMessage = "Could not save trusted sender. Please try again.",
+                        statusBannerRes =
+                            BlockingTextResource.Plain(R.string.blocking_error_trusted_sender_save),
+                        statusBannerIsError = true,
+                    )
+                }
+            }
         }
     }
 
     fun removeTrustedSender(sender: String) {
         viewModelScope.launch {
-            val removed =
+            val result =
                 runCatching {
                     withContext(ioDispatcher) {
                         repository.removeTrustedSender(sender)
                     }
-                }.getOrDefault(false)
-            if (removed) {
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    TrustedSenderMutationResult.StorageError(error)
+                }
+            applyRemoveTrustedSenderResult(sender, result)
+        }
+    }
+
+    private fun applyRemoveTrustedSenderResult(
+        sender: String,
+        result: TrustedSenderMutationResult,
+    ) {
+        when (result) {
+            TrustedSenderMutationResult.Success -> {
                 invalidateDraftPreviewSnapshot()
                 _uiState.update {
                     it.copy(
@@ -296,6 +348,41 @@ class BlockingViewModel(
                         statusBannerRes =
                             BlockingTextResource.WithArg(R.string.blocking_status_trusted_sender_removed, sender),
                         statusBannerIsError = false,
+                    )
+                }
+            }
+
+            TrustedSenderMutationResult.NotFound -> {
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Trusted sender was not found in your allowlist.",
+                        statusBannerRes =
+                            BlockingTextResource.Plain(R.string.blocking_error_trusted_sender_not_found),
+                        statusBannerIsError = true,
+                    )
+                }
+            }
+
+            TrustedSenderMutationResult.Invalid -> {
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Enter a valid phone number or sender ID.",
+                        statusBannerRes =
+                            BlockingTextResource.Plain(R.string.blocking_error_invalid_trusted_sender),
+                        statusBannerIsError = true,
+                    )
+                }
+            }
+
+            TrustedSenderMutationResult.Duplicate,
+            is TrustedSenderMutationResult.StorageError,
+            -> {
+                _uiState.update {
+                    it.copy(
+                        statusBannerMessage = "Could not remove trusted sender. Please try again.",
+                        statusBannerRes =
+                            BlockingTextResource.Plain(R.string.blocking_error_trusted_sender_remove),
+                        statusBannerIsError = true,
                     )
                 }
             }
@@ -685,7 +772,8 @@ class BlockingViewModel(
                         statusBannerIsError = false,
                     )
                 }
-            }.onFailure {
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Could not restore message. Please try again.",
@@ -722,7 +810,8 @@ class BlockingViewModel(
                         statusBannerIsError = false,
                     )
                 }
-            }.onFailure {
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
                 _uiState.update {
                     it.copy(
                         statusBannerMessage =
@@ -852,6 +941,17 @@ class BlockingViewModel(
         }
     }
 
+    fun retryDraftRulePreview() {
+        val addRule = _uiState.value.activeOverlay as? BlockingOverlayState.AddRule ?: return
+        invalidateDraftPreviewSnapshot()
+        repository.invalidateDraftPreviewSnapshot()
+        refreshDraftRulePreview(
+            kind = addRule.draftRuleKind,
+            rawPattern = addRule.draftPattern,
+            debounce = false,
+        )
+    }
+
     private fun invalidateDraftPreviewSnapshot() {
         activePreviewSnapshot = null
         previewSnapshotGeneration += 1L
@@ -920,10 +1020,9 @@ class BlockingViewModel(
             }.getOrElse { error ->
                 if (error is CancellationException) throw error
                 null to
-                    DraftRulePreviewState.Matches(
-                        totalMatchCount = 0,
-                        sampleMessages = emptyList(),
-                        scannedMessageCount = 0,
+                    DraftRulePreviewState.Error(
+                        message = "Could not preview matching messages. Tap Retry to try again.",
+                        messageRes = BlockingTextResource.Plain(R.string.blocking_preview_error),
                     )
             }
         if (resolvedSnapshot != null &&
@@ -1049,7 +1148,8 @@ class BlockingViewModel(
                         statusBannerIsError = false,
                     )
                 }
-            }.onFailure {
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
                 _uiState.update {
                     it.copy(
                         statusBannerMessage = "Could not remove rule. Please try again.",

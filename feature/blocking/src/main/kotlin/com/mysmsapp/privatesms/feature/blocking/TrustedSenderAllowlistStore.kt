@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,23 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
+
+/**
+ * Typed outcome for mutating the Trusted Senders Allowlist.
+ */
+sealed interface TrustedSenderMutationResult {
+    data object Success : TrustedSenderMutationResult
+
+    data object Duplicate : TrustedSenderMutationResult
+
+    data object Invalid : TrustedSenderMutationResult
+
+    data object NotFound : TrustedSenderMutationResult
+
+    data class StorageError(
+        val cause: Throwable? = null,
+    ) : TrustedSenderMutationResult
+}
 
 /**
  * Immutable pre-normalized index of trusted sender comparison keys for O(1) lookup.
@@ -218,75 +236,120 @@ class TrustedSenderAllowlistStore private constructor(
     suspend fun addTrustedSender(
         rawSender: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): Boolean {
+    ): TrustedSenderMutationResult {
         val normalizedDisplay = TrustedSenderMatcher.normalizeForStorage(rawSender)
         val comparisonKey = TrustedSenderMatcher.normalizeComparisonKey(normalizedDisplay)
-        if (normalizedDisplay.isEmpty() || comparisonKey.isEmpty()) return false
-
-        val dao = trustedSenderDao
-        if (dao != null) {
-            migrateLegacyMetadataIfNeeded(dao)
-            val normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress(normalizedDisplay)
-            if (normalizedAddress.isEmpty()) return false
-            val existing = dao.getAll()
-            val alreadyExists =
-                existing.any {
-                    it.normalizedAddress == normalizedAddress ||
-                        TrustedSenderMatcher.normalizeComparisonKey(it.displayAddress) == comparisonKey
-                }
-            if (alreadyExists) return false
-            dao.upsert(
-                TrustedSenderEntity(
-                    trustedId = UUID.randomUUID().toString(),
-                    displayAddress = normalizedDisplay,
-                    normalizedAddress = normalizedAddress,
-                    createdAtEpochMillis = nowEpochMillis,
-                    updatedAtEpochMillis = nowEpochMillis,
-                ),
-            )
-            return true
+        if (normalizedDisplay.isEmpty() || comparisonKey.isEmpty()) {
+            return TrustedSenderMutationResult.Invalid
         }
+        return runCatching {
+            val dao = trustedSenderDao
+            if (dao != null) {
+                addTrustedSenderWithDao(dao, normalizedDisplay, comparisonKey, nowEpochMillis)
+            } else {
+                addTrustedSenderLegacy(normalizedDisplay, comparisonKey, nowEpochMillis)
+            }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            TrustedSenderMutationResult.StorageError(error)
+        }
+    }
 
+    private suspend fun addTrustedSenderWithDao(
+        dao: TrustedSenderDao,
+        normalizedDisplay: String,
+        comparisonKey: String,
+        nowEpochMillis: Long,
+    ): TrustedSenderMutationResult {
+        migrateLegacyMetadataIfNeeded(dao)
+        val normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress(normalizedDisplay)
+        if (normalizedAddress.isEmpty()) return TrustedSenderMutationResult.Invalid
+        val existing = dao.getAll()
+        val alreadyExists =
+            existing.any {
+                it.normalizedAddress == normalizedAddress ||
+                    TrustedSenderMatcher.normalizeComparisonKey(it.displayAddress) == comparisonKey
+            }
+        if (alreadyExists) return TrustedSenderMutationResult.Duplicate
+        dao.upsert(
+            TrustedSenderEntity(
+                trustedId = UUID.randomUUID().toString(),
+                displayAddress = normalizedDisplay,
+                normalizedAddress = normalizedAddress,
+                createdAtEpochMillis = nowEpochMillis,
+                updatedAtEpochMillis = nowEpochMillis,
+            ),
+        )
+        return TrustedSenderMutationResult.Success
+    }
+
+    private suspend fun addTrustedSenderLegacy(
+        normalizedDisplay: String,
+        comparisonKey: String,
+        nowEpochMillis: Long,
+    ): TrustedSenderMutationResult {
         val current = getTrustedSenders()
         if (current.any { TrustedSenderMatcher.normalizeComparisonKey(it) == comparisonKey }) {
-            return false
+            return TrustedSenderMutationResult.Duplicate
         }
         val updated = (current + normalizedDisplay).sortedBy { it.lowercase(Locale.ROOT) }
         persistLegacy(updated, nowEpochMillis)
-        return true
+        return TrustedSenderMutationResult.Success
     }
 
     suspend fun removeTrustedSender(
         rawSender: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
-    ): Boolean {
+    ): TrustedSenderMutationResult {
         val comparisonKey = TrustedSenderMatcher.normalizeComparisonKey(rawSender)
-        val dao = trustedSenderDao
-        if (dao != null) {
-            migrateLegacyMetadataIfNeeded(dao)
-            val normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress(rawSender)
-            val matches =
-                dao.getAll().filter { entity ->
-                    entity.displayAddress == rawSender ||
-                        (normalizedAddress.isNotEmpty() && entity.normalizedAddress == normalizedAddress) ||
-                        (
-                            comparisonKey.isNotEmpty() &&
-                                TrustedSenderMatcher.normalizeComparisonKey(entity.displayAddress) == comparisonKey
-                        )
-                }
-            if (matches.isEmpty()) return false
-            matches.forEach { entity -> dao.deleteById(entity.trustedId) }
-            return true
+        return runCatching {
+            val dao = trustedSenderDao
+            if (dao != null) {
+                removeTrustedSenderWithDao(dao, rawSender, comparisonKey)
+            } else {
+                removeTrustedSenderLegacy(rawSender, comparisonKey, nowEpochMillis)
+            }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            TrustedSenderMutationResult.StorageError(error)
         }
+    }
 
+    private suspend fun removeTrustedSenderWithDao(
+        dao: TrustedSenderDao,
+        rawSender: String,
+        comparisonKey: String,
+    ): TrustedSenderMutationResult {
+        migrateLegacyMetadataIfNeeded(dao)
+        val normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress(rawSender)
+        val matches =
+            dao.getAll().filter { entity ->
+                entity.displayAddress == rawSender ||
+                    (normalizedAddress.isNotEmpty() && entity.normalizedAddress == normalizedAddress) ||
+                    (
+                        comparisonKey.isNotEmpty() &&
+                            TrustedSenderMatcher.normalizeComparisonKey(entity.displayAddress) == comparisonKey
+                    )
+            }
+        if (matches.isEmpty()) return TrustedSenderMutationResult.NotFound
+        matches.forEach { entity -> dao.deleteById(entity.trustedId) }
+        return TrustedSenderMutationResult.Success
+    }
+
+    private suspend fun removeTrustedSenderLegacy(
+        rawSender: String,
+        comparisonKey: String,
+        nowEpochMillis: Long,
+    ): TrustedSenderMutationResult {
         val current = getTrustedSenders()
         val updated =
             current.filterNot {
-                it == rawSender || (comparisonKey.isNotEmpty() && TrustedSenderMatcher.normalizeComparisonKey(it) == comparisonKey)
+                it == rawSender ||
+                    (comparisonKey.isNotEmpty() && TrustedSenderMatcher.normalizeComparisonKey(it) == comparisonKey)
             }
-        if (updated.size == current.size) return false
+        if (updated.size == current.size) return TrustedSenderMutationResult.NotFound
         persistLegacy(updated, nowEpochMillis)
-        return true
+        return TrustedSenderMutationResult.Success
     }
 
     private suspend fun migrateLegacyMetadataIfNeeded(dao: TrustedSenderDao) {

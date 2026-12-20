@@ -23,7 +23,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -68,11 +67,11 @@ class WaveAs5BlockingFixesTest {
             assertNull(metadataDao.getByKey(TrustedSenderAllowlistStore.KEY_TRUSTED_SENDERS))
             assertEquals(2, trustedDao.getAll().size)
 
-            assertFalse(store.addTrustedSender("9876543210"))
-            assertTrue(store.addTrustedSender("ICICIB"))
+            assertEquals(TrustedSenderMutationResult.Duplicate, store.addTrustedSender("9876543210"))
+            assertEquals(TrustedSenderMutationResult.Success, store.addTrustedSender("ICICIB"))
             assertEquals(listOf("+91 98765-43210", "HDFCBK", "ICICIB"), store.getTrustedSenders())
 
-            assertTrue(store.removeTrustedSender("9876543210"))
+            assertEquals(TrustedSenderMutationResult.Success, store.removeTrustedSender("9876543210"))
             assertEquals(listOf("HDFCBK", "ICICIB"), store.getTrustedSenders())
         }
 
