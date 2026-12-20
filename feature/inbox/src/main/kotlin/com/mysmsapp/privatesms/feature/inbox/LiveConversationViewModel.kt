@@ -312,11 +312,15 @@ class LiveConversationViewModel(
         loadSignatureSettings()
         customFolderDao?.let { dao ->
             viewModelScope.launch {
-                dao.observeAllFolders().collect { folders ->
-                    _uiState.update { current ->
-                        current.copy(customFolders = folders.map { it.displayName })
+                dao
+                    .observeAllFolders()
+                    .map { folders -> folders.map { it.displayName } }
+                    .distinctUntilChanged()
+                    .collect { folderNames ->
+                        _uiState.update { current ->
+                            current.copy(customFolders = folderNames)
+                        }
                     }
-                }
             }
         }
     }
@@ -554,7 +558,8 @@ class LiveConversationViewModel(
         deepLinkHighlightedMessageId = normalizedHighlight
         _replyDraftState.value = ConversationReplyDraftState()
 
-        val initialHeaderDisplay = normalized.ifBlank { "Unknown sender" }
+        val unknownSenderLabel = resolveText(R.string.inbox_unknown_sender, "Unknown sender")
+        val initialHeaderDisplay = normalized.ifBlank { unknownSenderLabel }
         _uiState.update { current ->
             current.copy(
                 threadHeader = TraiHeaderParser.parse(initialHeaderDisplay),
@@ -737,9 +742,13 @@ class LiveConversationViewModel(
         starredMessageDao?.let { dao ->
             starredObserveJob =
                 viewModelScope.launch {
-                    dao.observeStarredMessageIds().collect { starredIds ->
-                        _uiState.update { it.copy(starredMessageIds = starredIds.toSet()) }
-                    }
+                    dao
+                        .observeStarredMessageIds()
+                        .map { it.toSet() }
+                        .distinctUntilChanged()
+                        .collect { starredIds ->
+                            _uiState.update { it.copy(starredMessageIds = starredIds) }
+                        }
                 }
         }
     }
@@ -1148,11 +1157,15 @@ class LiveConversationViewModel(
         expectedGeneration: Long = bindGeneration.get(),
     ) {
         if (bindGeneration.get() != expectedGeneration) return
+        val unknownSenderLabel = resolveText(R.string.inbox_unknown_sender, "Unknown sender")
         val resolvedSender =
             senderAddress
-                .takeIf { it.isNotBlank() && !it.equals("Unknown sender", ignoreCase = true) }
+                .takeIf {
+                    it.isNotBlank() && !it.equals("Unknown sender", ignoreCase = true) &&
+                        !it.equals(unknownSenderLabel, ignoreCase = true)
+                }
                 ?: threadRecords.firstOrNull { it.address.isNotBlank() }?.address
-                ?: senderAddress.ifBlank { "Unknown sender" }
+                ?: senderAddress.ifBlank { unknownSenderLabel }
         if (boundSenderAddress.isNullOrBlank() && resolvedSender.isNotBlank()) {
             boundSenderAddress = resolvedSender
         }

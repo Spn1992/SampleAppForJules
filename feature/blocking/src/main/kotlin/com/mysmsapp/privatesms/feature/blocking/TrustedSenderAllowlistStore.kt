@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
@@ -213,11 +214,12 @@ class TrustedSenderAllowlistStore private constructor(
                 .onStart { migrateLegacyMetadataIfNeeded(dao) }
                 .map { entities ->
                     entities.map { it.displayAddress }.sortedBy { it.lowercase(Locale.ROOT) }
-                }
+                }.distinctUntilChanged()
         }
         return appMetadataDao
             ?.observeByKey(KEY_TRUSTED_SENDERS)
             ?.map { entity -> decodeList(entity?.metadataValue) }
+            ?.distinctUntilChanged()
             ?: fallbackSenders.asStateFlow()
     }
 

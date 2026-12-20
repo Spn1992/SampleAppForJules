@@ -49,6 +49,7 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -67,6 +68,7 @@ class InboxMessagesRepository
             dao
                 .observeMessagesByState(MessageStorageState.PROVIDER_BACKED)
                 .map { rows -> rows.map { it.toDomainModel() } }
+                .distinctUntilChanged()
 
         suspend fun getVisibleInboxMessages(): List<MessageMetaRecord> =
             dao

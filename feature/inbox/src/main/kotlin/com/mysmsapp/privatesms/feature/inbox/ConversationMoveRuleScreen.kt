@@ -1759,10 +1759,20 @@ fun ConversationMoveRuleScreen(
                     )
                 }
                 else -> {
+                    val effectiveHeaderDisplaySubtitle =
+                        if (state.isGroupMmsThread) {
+                            pluralStringResource(
+                                R.plurals.inbox_group_mms_header_subtitle,
+                                state.groupTotalPeopleCount,
+                                state.groupTotalPeopleCount,
+                            )
+                        } else {
+                            state.headerDisplaySubtitle
+                        }
                     ConversationTopBar(
                         header = state.threadHeader,
                         displayTitle = effectiveHeaderDisplayTitle,
-                        displaySubtitle = state.headerDisplaySubtitle,
+                        displaySubtitle = effectiveHeaderDisplaySubtitle,
                         contactPhotoUri = state.contactPhotoUri,
                         isGroupMmsThread = state.isGroupMmsThread,
                         groupParticipants = state.groupParticipants,
@@ -2702,6 +2712,7 @@ private fun ConversationModalSheetOverlay(
 
             ActiveSheetMode.MESSAGE_DETAILS -> {
                 val item = checkNotNull(selectedItem)
+                val detailsContext = LocalContext.current
                 val details =
                     remember(
                         item,
@@ -2709,6 +2720,7 @@ private fun ConversationModalSheetOverlay(
                         state.mmsMetaByMessageId,
                         state.messageSimLabelByMessageId,
                         state.threadHeader.rawSender,
+                        detailsContext,
                     ) {
                         MessageDetailsFormatter.build(
                             item = item,
@@ -2719,6 +2731,7 @@ private fun ConversationModalSheetOverlay(
                                     resolvedSimLabel = state.messageSimLabelByMessageId[item.sms.messageId],
                                     fallbackAddress = state.threadHeader.rawSender,
                                 ),
+                            context = detailsContext,
                         )
                     }
                 MessageDetailsBottomSheetContent(details = details)
