@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -20,14 +21,18 @@ class WholeAppFlagSecurePreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observeWholeAppFlagSecureEnabled(): Flow<Boolean> =
-            appMetadataDao.observeByKey(KEY_WHOLE_APP_FLAG_SECURE_ENABLED).map { entity ->
-                entity?.metadataValue?.toBooleanStrictOrNull() ?: DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED
-            }
+            appMetadataDao
+                .observeByKey(KEY_WHOLE_APP_FLAG_SECURE_ENABLED)
+                .map { entity ->
+                    entity?.metadataValue?.toBooleanStrictOrNull() ?: DEFAULT_WHOLE_APP_FLAG_SECURE_ENABLED
+                }.distinctUntilChanged()
 
         fun observeExplicitWholeAppFlagSecureEnabled(): Flow<Boolean?> =
-            appMetadataDao.observeByKey(KEY_WHOLE_APP_FLAG_SECURE_ENABLED).map { entity ->
-                entity?.metadataValue?.toBooleanStrictOrNull()
-            }
+            appMetadataDao
+                .observeByKey(KEY_WHOLE_APP_FLAG_SECURE_ENABLED)
+                .map { entity ->
+                    entity?.metadataValue?.toBooleanStrictOrNull()
+                }.distinctUntilChanged()
 
         suspend fun getExplicitWholeAppFlagSecureEnabled(): Boolean? =
             appMetadataDao
@@ -54,9 +59,11 @@ class WholeAppFlagSecurePreferencesStore
         }
 
         fun observeRootWarningDismissed(): Flow<Boolean> =
-            appMetadataDao.observeByKey(KEY_ROOT_WARNING_DISMISSED).map { entity ->
-                entity?.metadataValue?.toBooleanStrictOrNull() ?: false
-            }
+            appMetadataDao
+                .observeByKey(KEY_ROOT_WARNING_DISMISSED)
+                .map { entity ->
+                    entity?.metadataValue?.toBooleanStrictOrNull() ?: false
+                }.distinctUntilChanged()
 
         suspend fun isRootWarningDismissed(): Boolean =
             appMetadataDao

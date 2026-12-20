@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,9 +18,11 @@ class SmsDeliveryReportPreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observeEnabled(): Flow<Boolean> =
-            appMetadataDao.observeByKey(KEY_SMS_DELIVERY_REPORTS_ENABLED).map { entity ->
-                entity?.metadataValue?.toBooleanStrictOrNull() ?: DEFAULT_ENABLED
-            }
+            appMetadataDao
+                .observeByKey(KEY_SMS_DELIVERY_REPORTS_ENABLED)
+                .map { entity ->
+                    entity?.metadataValue?.toBooleanStrictOrNull() ?: DEFAULT_ENABLED
+                }.distinctUntilChanged()
 
         suspend fun isEnabled(): Boolean =
             appMetadataDao.getByKey(KEY_SMS_DELIVERY_REPORTS_ENABLED)?.metadataValue?.toBooleanStrictOrNull()

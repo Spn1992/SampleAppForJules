@@ -1,8 +1,10 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -55,43 +57,28 @@ class InboxPreferencesStore
         private val appMetadataDao: AppMetadataDao,
     ) {
         fun observePreferences(): Flow<InboxPreferences> =
-            combine(
-                appMetadataDao.observeByKey(KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI),
-                appMetadataDao.observeByKey(KEY_UNANSWERED_NUDGES_ENABLED),
-                appMetadataDao.observeByKey(KEY_INBOX_PREVIEW_LINES),
-            ) { reactionsEntity, nudgesEntity, densityEntity ->
-                InboxPreferences(
-                    showIphoneReactionsAsEmoji =
-                        parseBooleanPreference(
-                            raw = reactionsEntity?.metadataValue,
-                            defaultValue = DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI,
-                        ),
-                    unansweredNudgesEnabled =
-                        parseBooleanPreference(
-                            raw = nudgesEntity?.metadataValue,
-                            defaultValue = DEFAULT_UNANSWERED_NUDGES_ENABLED,
-                        ),
-                    inboxPreviewLineDensity =
-                        InboxPreviewLineDensityOption.fromStorageValue(densityEntity?.metadataValue),
-                )
-            }
+            appMetadataDao
+                .observeByKeys(ALL_KEYS)
+                .map(::parsePreferences)
+                .distinctUntilChanged()
 
-        suspend fun getPreferences(): InboxPreferences {
-            val reactionsRaw = appMetadataDao.getByKey(KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI)?.metadataValue
-            val nudgesRaw = appMetadataDao.getByKey(KEY_UNANSWERED_NUDGES_ENABLED)?.metadataValue
-            val densityRaw = appMetadataDao.getByKey(KEY_INBOX_PREVIEW_LINES)?.metadataValue
+        suspend fun getPreferences(): InboxPreferences = parsePreferences(appMetadataDao.getByKeys(ALL_KEYS))
+
+        private fun parsePreferences(entities: List<AppMetadataEntity>): InboxPreferences {
+            val valuesByKey = entities.associateBy({ it.metadataKey }, { it.metadataValue })
             return InboxPreferences(
                 showIphoneReactionsAsEmoji =
                     parseBooleanPreference(
-                        raw = reactionsRaw,
+                        raw = valuesByKey[KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI],
                         defaultValue = DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI,
                     ),
                 unansweredNudgesEnabled =
                     parseBooleanPreference(
-                        raw = nudgesRaw,
+                        raw = valuesByKey[KEY_UNANSWERED_NUDGES_ENABLED],
                         defaultValue = DEFAULT_UNANSWERED_NUDGES_ENABLED,
                     ),
-                inboxPreviewLineDensity = InboxPreviewLineDensityOption.fromStorageValue(densityRaw),
+                inboxPreviewLineDensity =
+                    InboxPreviewLineDensityOption.fromStorageValue(valuesByKey[KEY_INBOX_PREVIEW_LINES]),
             )
         }
 
@@ -132,6 +119,12 @@ class InboxPreferencesStore
             const val KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI = "pref_show_iphone_reactions_as_emoji"
             const val KEY_UNANSWERED_NUDGES_ENABLED = "pref_unanswered_nudges_enabled"
             const val KEY_INBOX_PREVIEW_LINES = "pref_inbox_preview_lines"
+            private val ALL_KEYS: List<String> =
+                listOf(
+                    KEY_SHOW_IPHONE_REACTIONS_AS_EMOJI,
+                    KEY_UNANSWERED_NUDGES_ENABLED,
+                    KEY_INBOX_PREVIEW_LINES,
+                )
 
             const val DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI = true
             const val DEFAULT_UNANSWERED_NUDGES_ENABLED = true

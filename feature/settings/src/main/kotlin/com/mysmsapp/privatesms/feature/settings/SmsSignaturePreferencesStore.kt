@@ -4,6 +4,7 @@ import android.telephony.SubscriptionManager
 import com.mysmsapp.privatesms.core.common.SignatureSettings
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -17,11 +18,29 @@ class SmsSignaturePreferencesStore
     constructor(
         private val appMetadataDao: AppMetadataDao,
     ) {
-        suspend fun loadSettings(subscriptionIds: List<Int> = emptyList()): SignatureSettings =
-            SmsSignatureResolver.loadSignatureSettings(
+        suspend fun loadSettings(subscriptionIds: List<Int> = emptyList()): SignatureSettings {
+            val keys =
+                buildList {
+                    add(SmsSignatureResolver.KEY_SIGNATURE_ENABLED)
+                    add(SmsSignatureResolver.KEY_GLOBAL_SIGNATURE)
+                    subscriptionIds
+                        .filter { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
+                        .distinct()
+                        .forEach { subId -> add(SmsSignatureResolver.simSignatureKey(subId)) }
+                }
+            val valuesByKey =
+                runCatching {
+                    appMetadataDao
+                        .getByKeys(keys)
+                        .associateBy({ it.metadataKey }, { it.metadataValue })
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrDefault(emptyMap())
+            return SmsSignatureResolver.loadSignatureSettings(
                 subscriptionIds = subscriptionIds,
-                readMetadata = { key -> appMetadataDao.getByKey(key)?.metadataValue },
+                readMetadata = { key -> valuesByKey[key] },
             )
+        }
 
         suspend fun setSignatureEnabled(
             enabled: Boolean,
