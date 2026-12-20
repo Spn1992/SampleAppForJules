@@ -374,7 +374,7 @@ class OnboardingViewModelTest {
         val counter =
             object : TelephonyInboxCounter {
                 override suspend fun countInboxMessagesReadOnly(): Int {
-                    check(guard.canAccessTelephonyProvider())
+                    check(guard.canReadHistoricalTelephony())
                     providerQueries.incrementAndGet()
                     return 128
                 }
