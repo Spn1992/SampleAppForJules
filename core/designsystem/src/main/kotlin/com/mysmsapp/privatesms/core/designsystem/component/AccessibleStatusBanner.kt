@@ -109,7 +109,7 @@ fun AccessibleStatusBanner(
     trailingContent: (@Composable () -> Unit)? = null,
     progressContent: (@Composable () -> Unit)? = null,
     actionsContent: (@Composable RowScope.() -> Unit)? = null,
-    liveRegionMode: LiveRegionMode = severity.liveRegionMode,
+    liveRegionMode: LiveRegionMode? = severity.liveRegionMode,
 ) {
     val bannerColors = colorsFor(severity)
     val hasTitle = !title.isNullOrBlank()
@@ -127,7 +127,9 @@ fun AccessibleStatusBanner(
             modifier
                 .fillMaxWidth()
                 .semantics(mergeDescendants = !hasActions) {
-                    liveRegion = liveRegionMode
+                    if (liveRegionMode != null) {
+                        liveRegion = liveRegionMode
+                    }
                 },
         shape = bannerShape,
         color = bannerColors.containerColor,

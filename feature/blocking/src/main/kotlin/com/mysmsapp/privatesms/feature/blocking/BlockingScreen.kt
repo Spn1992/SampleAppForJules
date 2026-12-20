@@ -68,9 +68,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -805,16 +807,7 @@ private fun QuarantinedMessageCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .combinedClickable(
-                    onClick = {
-                        if (isSelectionMode) {
-                            onToggleSelect()
-                        } else {
-                            onReviewClick()
-                        }
-                    },
-                    onLongClick = onToggleSelect,
-                ).testTag("quarantined_message_${item.smsId}"),
+                .testTag("quarantined_message_${item.smsId}"),
     ) {
         Column(
             modifier =
@@ -826,7 +819,7 @@ private fun QuarantinedMessageCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
             ) {
                 Checkbox(
                     checked = isSelected,
@@ -837,46 +830,65 @@ private fun QuarantinedMessageCard(
                             .semantics { contentDescription = selectCd }
                             .testTag("quarantined_select_${item.smsId}"),
                 )
-                FlowRow(
-                    modifier = Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .combinedClickable(
+                                role = if (isSelectionMode) Role.Checkbox else Role.Button,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        onToggleSelect()
+                                    } else {
+                                        onReviewClick()
+                                    }
+                                },
+                                onLongClick = onToggleSelect,
+                            ).semantics { selected = isSelected }
+                            .testTag("quarantined_message_content_${item.smsId}"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = senderDisplay,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = formattedTime,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+
+                    Surface(
+                        color = reasonContainerColor,
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = reasonLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = reasonContentColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+
                     Text(
-                        text = senderDisplay,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                    )
-                    Text(
-                        text = formattedTime,
-                        style = MaterialTheme.typography.labelSmall,
+                        text = item.body,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
-
-            Surface(
-                color = reasonContainerColor,
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = reasonLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = reasonContentColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
-
-            Text(
-                text = item.body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
