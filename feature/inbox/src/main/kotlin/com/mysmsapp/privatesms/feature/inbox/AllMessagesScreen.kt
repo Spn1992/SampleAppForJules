@@ -30,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -132,25 +131,23 @@ fun AllMessagesScreen(
     onSelectSimFilter: ((Int?) -> Unit)? = null,
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
 ) {
-    val context = LocalContext.current
     val surfaceColor = MaterialTheme.colorScheme.surface
     val isDarkTheme = surfaceColor.luminance() < 0.5f
-    val subscriptionTints =
-        remember(context, availableSims) {
-            if (availableSims.size > 1) InboxSimColorResolver.readSubscriptionTintMap(context) else emptyMap()
-        }
     val simColorsBySubscriptionId =
-        remember(availableSims, subscriptionTints, surfaceColor, isDarkTheme) {
+        remember(availableSims, surfaceColor, isDarkTheme) {
             if (availableSims.size > 1) {
                 InboxSimColorResolver.resolveColorsForSims(
                     availableSims = availableSims,
-                    subscriptionTints = subscriptionTints,
                     surfaceColor = surfaceColor,
                     isDarkTheme = isDarkTheme,
                 )
             } else {
                 emptyMap()
             }
+        }
+    val subscriptionTints =
+        remember(availableSims) {
+            availableSims.mapNotNull { slot -> slot.iconTintArgb?.let { slot.subscriptionId to it } }.toMap()
         }
     val simBySubscriptionId = remember(availableSims) { availableSims.associateBy { it.subscriptionId } }
     var localSelectedSimId by remember(availableSims) { mutableStateOf<Int?>(null) }

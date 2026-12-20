@@ -7,9 +7,7 @@ import android.content.pm.PackageManager
 import android.telephony.SubscriptionManager
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import kotlinx.coroutines.CancellationException
@@ -21,20 +19,11 @@ internal data class ComposeSimChipColors(
 
 @Composable
 internal fun rememberComposeSimChipColors(uiState: ComposeUiState): ComposeSimChipColors {
-    val context = LocalContext.current
-    val systemSimHighlightColors =
-        remember(context, uiState.hasReadPhoneStatePermission, uiState.availableSims) {
-            if (uiState.hasReadPhoneStatePermission && uiState.availableSims.isNotEmpty()) {
-                ComposeSimHighlightColors.readSystemSimHighlightColors(context)
-            } else {
-                emptyMap()
-            }
-        }
+    val selectedSim = uiState.selectedSim
     val selectedSimTintArgb =
-        uiState.selectedSim?.subscriptionId?.let { subId ->
+        selectedSim?.subscriptionId?.let { subId ->
             uiState.simHighlightColors[subId]?.takeIf { it != 0 }
-                ?: systemSimHighlightColors[subId]?.takeIf { it != 0 }
-        }
+        } ?: selectedSim?.iconTintArgb?.takeIf { it != 0 }
     return ComposeSimHighlightColors.resolveChipColors(
         simTintArgb = selectedSimTintArgb,
         containerColor = MaterialTheme.colorScheme.secondaryContainer,
