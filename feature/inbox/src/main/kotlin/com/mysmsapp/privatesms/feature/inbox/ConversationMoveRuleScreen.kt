@@ -118,7 +118,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -281,6 +283,7 @@ enum class OutboundMessageStatus {
     FAILED,
 }
 
+@Immutable
 data class OutboundMessageMeta(
     val providerUri: String,
     val status: OutboundMessageStatus,
@@ -294,6 +297,7 @@ data class OutboundMessageMeta(
 /**
  * MMS media parts and inbound download state metadata associated with a conversation bubble.
  */
+@Immutable
 data class MmsMessageMeta(
     val mmsId: Long,
     val parts: List<ThreadMmsPart> = emptyList(),
@@ -1166,6 +1170,14 @@ fun ConversationMoveRuleScreen(
                     .filter { MmsPduStagingStore.normalizeBaseMimeType(it.contentType).startsWith("image/") }
             }
         }
+    val threadImageIndexByUri =
+        remember(allThreadImageParts) {
+            buildMap(allThreadImageParts.size) {
+                allThreadImageParts.forEachIndexed { index, part ->
+                    putIfAbsent(part.partUri, index)
+                }
+            }
+        }
 
     val createDocumentLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { destinationUri ->
@@ -1477,6 +1489,62 @@ fun ConversationMoveRuleScreen(
             }
         }
     }
+
+    val currentEffectiveSelectedIdsState = rememberUpdatedState(effectiveSelectedIds)
+    val currentEffectiveMultiSelectActive by rememberUpdatedState(effectiveMultiSelectActive)
+    val currentHandleToggleSelection by rememberUpdatedState(handleToggleSelection)
+    val currentOnSelectMessage by rememberUpdatedState(onSelectMessage)
+    val currentOnLongPressMessage by rememberUpdatedState(onLongPressMessage)
+    val currentOnCopyOtp by rememberUpdatedState(onCopyOtp)
+    val currentOnRetryFailedMessage by rememberUpdatedState(onRetryFailedMessage)
+    val currentOnRetryMmsDownload by rememberUpdatedState(onRetryMmsDownload)
+    val currentAllThreadImageParts by rememberUpdatedState(allThreadImageParts)
+    val currentThreadImageIndexByUri by rememberUpdatedState(threadImageIndexByUri)
+    val currentHandleMediaLaunch by rememberUpdatedState(handleMediaLaunch)
+    val currentHandleBubbleUrlClick by rememberUpdatedState(handleBubbleUrlClick)
+    val currentHandleDialPhone by rememberUpdatedState(handleDialPhone)
+    val currentHandleSendEmail by rememberUpdatedState(handleSendEmail)
+    val rowCallbacks =
+        remember(context) {
+            ConversationRowCallbacks(
+                onSelectMessage = { id ->
+                    if (currentEffectiveMultiSelectActive) {
+                        currentHandleToggleSelection(id)
+                    } else {
+                        currentOnSelectMessage(id)
+                    }
+                },
+                onLongPressMessage = { id -> currentOnLongPressMessage(id) },
+                onToggleSelectionAction = { id -> currentHandleToggleSelection(id) },
+                onCopyOtp = { otpCode ->
+                    copyTextToClipboard(
+                        context = context,
+                        label = SensitiveClipboardCopier.OTP_CLIP_LABEL,
+                        text = otpCode,
+                        isSensitive = true,
+                    )
+                    currentOnCopyOtp(otpCode)
+                },
+                onRetryFailedMessage = { uri -> currentOnRetryFailedMessage(uri) },
+                onRetryMmsDownload = { mmsId -> currentOnRetryMmsDownload(mmsId) },
+                onOpenMmsImage = { part ->
+                    val parts = currentAllThreadImageParts
+                    val idx = currentThreadImageIndexByUri[part.partUri] ?: -1
+                    viewerPhotoSession =
+                        if (idx >= 0 && parts.isNotEmpty()) {
+                            parts to idx
+                        } else {
+                            listOf(part) to 0
+                        }
+                },
+                onOpenMmsAttachment = { part -> currentHandleMediaLaunch(part, MmsMediaAction.VIEW) },
+                onSaveMmsAttachment = { part -> currentHandleMediaLaunch(part, MmsMediaAction.SAVE) },
+                onUrlClick = { url, isOtp -> currentHandleBubbleUrlClick(url, isOtp) },
+                onPhoneClick = { phone -> currentHandleDialPhone(phone) },
+                onEmailClick = { email -> currentHandleSendEmail(email) },
+                onReactionClick = { id -> localReactionDetailMessageId = id },
+            )
+        }
 
     if (showBatchDeleteDialog && effectiveMultiSelectActive) {
         ConversationBatchDeleteDialog(
@@ -2017,10 +2085,8 @@ fun ConversationMoveRuleScreen(
 
                                     is ConversationTimelineItem.MessageItem -> {
                                         val messageId = timelineItem.entry.item.sms.messageId
-                                        val isItemSelected = messageId in effectiveSelectedIds
-                                        val isItemHighlighted =
-                                            isItemSelected ||
-                                                messageId == effectiveHighlightedMessageId ||
+                                        val isNonSelectionHighlighted =
+                                            messageId == effectiveHighlightedMessageId ||
                                                 (
                                                     state.activeSheetMode != ActiveSheetMode.NONE &&
                                                         messageId == selectedItem?.sms?.messageId
@@ -2059,11 +2125,11 @@ fun ConversationMoveRuleScreen(
                                             } else {
                                                 null
                                             }
-                                        ConversationMessageListItem(
+                                        ConversationMessageSelectionSlot(
                                             entry = timelineItem.entry,
+                                            selectedIdsState = currentEffectiveSelectedIdsState,
+                                            isNonSelectionHighlighted = isNonSelectionHighlighted,
                                             mmsMeta = mmsMeta,
-                                            isHighlighted = isItemHighlighted,
-                                            isSelected = isItemSelected,
                                             isStarred = isItemStarred,
                                             senderAttributionLabel = senderAttributionLabel,
                                             incomingSimLabel = incomingSimLabel,
@@ -2071,46 +2137,7 @@ fun ConversationMoveRuleScreen(
                                             searchQuery = if (effectiveSearchOpen) effectiveSearchQuery else "",
                                             chatFontScale = localChatFontScale,
                                             chatBubblePalette = chatBubblePalette,
-                                            onSelectMessage = { id ->
-                                                if (effectiveMultiSelectActive) {
-                                                    handleToggleSelection(id)
-                                                } else {
-                                                    onSelectMessage(id)
-                                                }
-                                            },
-                                            onLongPressMessage = onLongPressMessage,
-                                            onToggleSelectionAction = handleToggleSelection,
-                                            onCopyOtp = { otpCode ->
-                                                copyTextToClipboard(
-                                                    context = context,
-                                                    label = SensitiveClipboardCopier.OTP_CLIP_LABEL,
-                                                    text = otpCode,
-                                                    isSensitive = true,
-                                                )
-                                                onCopyOtp(otpCode)
-                                            },
-                                            onRetryFailedMessage = onRetryFailedMessage,
-                                            onRetryMmsDownload = onRetryMmsDownload,
-                                            onOpenMmsImage = { part ->
-                                                val idx = allThreadImageParts.indexOfFirst { it.partUri == part.partUri }
-                                                viewerPhotoSession =
-                                                    if (idx >= 0 && allThreadImageParts.isNotEmpty()) {
-                                                        allThreadImageParts to idx
-                                                    } else {
-                                                        listOf(part) to 0
-                                                    }
-                                            },
-                                            onOpenMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.VIEW) },
-                                            onSaveMmsAttachment = { part -> handleMediaLaunch(part, MmsMediaAction.SAVE) },
-                                            onUrlClick = { url ->
-                                                val isOtp = MessageLabel.OTP in timelineItem.entry.item.decision.labels
-                                                handleBubbleUrlClick(url, isOtp)
-                                            },
-                                            onPhoneClick = handleDialPhone,
-                                            onEmailClick = handleSendEmail,
-                                            onReactionClick = {
-                                                localReactionDetailMessageId = messageId
-                                            },
+                                            callbacks = rowCallbacks,
                                         )
                                     }
                                 }
@@ -2994,6 +3021,24 @@ private fun GroupParticipantRow(
     }
 }
 
+@Immutable
+private data class ConversationRowCallbacks(
+    val onSelectMessage: (String) -> Unit,
+    val onLongPressMessage: (String) -> Unit,
+    val onToggleSelectionAction: (String) -> Unit,
+    val onCopyOtp: (String) -> Unit,
+    val onRetryFailedMessage: (String) -> Unit,
+    val onRetryMmsDownload: (Long) -> Unit,
+    val onOpenMmsImage: (ThreadMmsPart) -> Unit,
+    val onOpenMmsAttachment: (ThreadMmsPart) -> Unit,
+    val onSaveMmsAttachment: (ThreadMmsPart) -> Unit,
+    val onUrlClick: (String, Boolean) -> Unit,
+    val onPhoneClick: (String) -> Unit,
+    val onEmailClick: (String) -> Unit,
+    val onReactionClick: (String) -> Unit,
+)
+
+@Immutable
 private data class ConversationMessageEntry(
     val item: EvaluatedSmsMessage,
     val outboundMeta: OutboundMessageMeta?,
@@ -3004,9 +3049,11 @@ private data class ConversationMessageEntry(
     val reactions: List<MessageReactionGroup> = emptyList(),
 )
 
+@Immutable
 private sealed interface ConversationTimelineItem {
     val key: String
 
+    @Immutable
     data class DayHeader(
         val dateKey: String,
         val label: String,
@@ -3015,12 +3062,14 @@ private sealed interface ConversationTimelineItem {
         override val key: String = "day_header_$dateKey"
     }
 
+    @Immutable
     data class UnreadDivider(
         val unreadCount: Int,
     ) : ConversationTimelineItem {
         override val key: String = "unread_messages_divider"
     }
 
+    @Immutable
     data class MessageItem(
         val entry: ConversationMessageEntry,
     ) : ConversationTimelineItem {
@@ -3907,7 +3956,7 @@ private fun Modifier.messageSelectionSemantics(
 
 @Composable
 private fun IncomingSmsBubble(
-    item: EvaluatedSmsMessage,
+    entry: ConversationMessageEntry,
     mmsMeta: MmsMessageMeta? = null,
     senderAttributionLabel: String? = null,
     incomingSimLabel: String? = null,
@@ -3918,21 +3967,18 @@ private fun IncomingSmsBubble(
     isHighlighted: Boolean,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
-    isFirstInGroup: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit = {},
-    onToggleSelectionAction: (() -> Unit)? = null,
-    onCopyOtp: (String) -> Unit = {},
-    onRetryMmsDownload: () -> Unit = {},
-    onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
-    onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
-    onSaveMmsAttachment: (ThreadMmsPart) -> Unit = {},
-    onUrlClick: (String) -> Unit = {},
-    onPhoneClick: (String) -> Unit = {},
-    onEmailClick: (String) -> Unit = {},
-    reactions: List<MessageReactionGroup> = emptyList(),
-    onReactionClick: () -> Unit = {},
+    callbacks: ConversationRowCallbacks,
 ) {
+    val item = entry.item
+    val isFirstInGroup = entry.isFirstInGroup
+    val reactions = entry.reactions
+    val messageId = item.sms.messageId
+    val isOtpMessage = MessageLabel.OTP in item.decision.labels
+    val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
+    val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
+    val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
+    val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
+    val onReactionClick = remember(messageId, callbacks) { { callbacks.onReactionClick(messageId) } }
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
     val baseBubbleShape = MaterialTheme.shapes.large
@@ -3943,7 +3989,11 @@ private fun IncomingSmsBubble(
             baseBubbleShape
         }
 
-    if (mmsMeta.isPendingOrFailedDownload() && mmsMeta != null) {
+    if (mmsMeta != null && mmsMeta.isPendingOrFailedDownload()) {
+        val onRetryMmsDownload =
+            remember(mmsMeta.mmsId, callbacks) {
+                { callbacks.onRetryMmsDownload(mmsMeta.mmsId) }
+            }
         Column(modifier = Modifier.fillMaxWidth()) {
             IncomingSenderAttributionLabel(
                 label = senderAttributionLabel,
@@ -3982,7 +4032,6 @@ private fun IncomingSmsBubble(
             messageId = item.sms.messageId,
         )
         val hasMmsParts = !mmsMeta?.parts.isNullOrEmpty()
-        val isOtpMessage = MessageLabel.OTP in item.decision.labels
         val extractedOtpCode =
             remember(item.sms.body, isOtpMessage) {
                 if (isOtpMessage) extractOtpCodeForBubble(item.sms.body) else null
@@ -4018,11 +4067,9 @@ private fun IncomingSmsBubble(
             ) {
                 if (hasMmsParts && mmsMeta != null) {
                     MmsPartsBlock(
-                        parts = mmsMeta.parts,
+                        mmsMeta = mmsMeta,
                         isOutbound = false,
-                        onOpenMmsImage = onOpenMmsImage,
-                        onOpenMmsAttachment = onOpenMmsAttachment,
-                        onSaveMmsAttachment = onSaveMmsAttachment,
+                        callbacks = callbacks,
                     )
                 }
 
@@ -4034,6 +4081,8 @@ private fun IncomingSmsBubble(
                             colors.primary,
                             colors.tertiaryContainer,
                             colors.onTertiaryContainer,
+                            onUrlClick,
+                            callbacks,
                         ) {
                             buildMessageBodyAnnotatedString(
                                 body = item.sms.body,
@@ -4047,8 +4096,8 @@ private fun IncomingSmsBubble(
                                 callbacks =
                                     MessageLinkCallbacks(
                                         onUrlClick = onUrlClick,
-                                        onPhoneClick = onPhoneClick,
-                                        onEmailClick = onEmailClick,
+                                        onPhoneClick = callbacks.onPhoneClick,
+                                        onEmailClick = callbacks.onEmailClick,
                                     ),
                             )
                         }
@@ -4074,7 +4123,7 @@ private fun IncomingSmsBubble(
                     metaColor = metaColor,
                     onCopyOtpClick = { code ->
                         otpCopied = true
-                        onCopyOtp(code)
+                        callbacks.onCopyOtp(code)
                     },
                     simLabel = incomingSimLabel,
                     bubbleContainerColor = bgColor,
@@ -4093,7 +4142,7 @@ private fun IncomingSmsBubble(
 
 @Composable
 private fun OutboundSmsBubble(
-    item: EvaluatedSmsMessage,
+    entry: ConversationMessageEntry,
     meta: OutboundMessageMeta,
     mmsMeta: MmsMessageMeta? = null,
     resolvedSimColors: SimChipColors? = null,
@@ -4103,20 +4152,19 @@ private fun OutboundSmsBubble(
     isHighlighted: Boolean = false,
     isSelected: Boolean = false,
     isStarred: Boolean = false,
-    isFirstInGroup: Boolean,
-    onClick: () -> Unit = {},
-    onLongClick: () -> Unit = {},
-    onToggleSelectionAction: (() -> Unit)? = null,
-    onRetryClick: () -> Unit,
-    onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
-    onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
-    onSaveMmsAttachment: (ThreadMmsPart) -> Unit = {},
-    onUrlClick: (String) -> Unit = {},
-    onPhoneClick: (String) -> Unit = {},
-    onEmailClick: (String) -> Unit = {},
-    reactions: List<MessageReactionGroup> = emptyList(),
-    onReactionClick: () -> Unit = {},
+    callbacks: ConversationRowCallbacks,
 ) {
+    val item = entry.item
+    val isFirstInGroup = entry.isFirstInGroup
+    val reactions = entry.reactions
+    val messageId = item.sms.messageId
+    val isOtpMessage = MessageLabel.OTP in item.decision.labels
+    val onClick = remember(messageId, callbacks) { { callbacks.onSelectMessage(messageId) } }
+    val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
+    val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
+    val onRetryClick = remember(meta.providerUri, callbacks) { { callbacks.onRetryFailedMessage(meta.providerUri) } }
+    val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
+    val onReactionClick = remember(messageId, callbacks) { { callbacks.onReactionClick(messageId) } }
     val colors = MaterialTheme.colorScheme
     val outboundColors = LocalPrivateSmsExtendedColors.current.prominentContainer
     val isFailed = meta.status == OutboundMessageStatus.FAILED
@@ -4152,15 +4200,13 @@ private fun OutboundSmsBubble(
                     .widthIn(max = if (isFailed) 296.dp else 288.dp)
                     .semantics {
                         selected = isSelected
-                        onToggleSelectionAction?.let { toggle ->
-                            customActions =
-                                listOf(
-                                    CustomAccessibilityAction(label = selectActionLabel) {
-                                        toggle()
-                                        true
-                                    },
-                                )
-                        }
+                        customActions =
+                            listOf(
+                                CustomAccessibilityAction(label = selectActionLabel) {
+                                    onToggleSelectionAction()
+                                    true
+                                },
+                            )
                     }.combinedClickable(
                         role = Role.Button,
                         onClick = onClick,
@@ -4174,11 +4220,9 @@ private fun OutboundSmsBubble(
             ) {
                 if (hasMmsParts) {
                     MmsPartsBlock(
-                        parts = mmsMeta.parts,
+                        mmsMeta = mmsMeta,
                         isOutbound = true,
-                        onOpenMmsImage = onOpenMmsImage,
-                        onOpenMmsAttachment = onOpenMmsAttachment,
-                        onSaveMmsAttachment = onSaveMmsAttachment,
+                        callbacks = callbacks,
                     )
                 }
 
@@ -4190,6 +4234,8 @@ private fun OutboundSmsBubble(
                             bodyColor,
                             colors.tertiaryContainer,
                             colors.onTertiaryContainer,
+                            onUrlClick,
+                            callbacks,
                         ) {
                             buildMessageBodyAnnotatedString(
                                 body = item.sms.body,
@@ -4203,8 +4249,8 @@ private fun OutboundSmsBubble(
                                 callbacks =
                                     MessageLinkCallbacks(
                                         onUrlClick = onUrlClick,
-                                        onPhoneClick = onPhoneClick,
-                                        onEmailClick = onEmailClick,
+                                        onPhoneClick = callbacks.onPhoneClick,
+                                        onEmailClick = callbacks.onEmailClick,
                                     ),
                             )
                         }
@@ -4252,12 +4298,14 @@ private fun OutboundSmsBubble(
 
 @Composable
 private fun MmsPartsBlock(
-    parts: List<ThreadMmsPart>,
+    mmsMeta: MmsMessageMeta,
     isOutbound: Boolean,
-    onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
-    onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
-    onSaveMmsAttachment: (ThreadMmsPart) -> Unit = {},
+    callbacks: ConversationRowCallbacks,
 ) {
+    val parts = mmsMeta.parts
+    val onOpenMmsImage = callbacks.onOpenMmsImage
+    val onOpenMmsAttachment = callbacks.onOpenMmsAttachment
+    val onSaveMmsAttachment = callbacks.onSaveMmsAttachment
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -4899,6 +4947,41 @@ internal fun formatAttachmentSizeText(sizeBytes: Long): String? =
     }
 
 @Composable
+private fun ConversationMessageSelectionSlot(
+    entry: ConversationMessageEntry,
+    selectedIdsState: State<Set<String>>,
+    isNonSelectionHighlighted: Boolean,
+    mmsMeta: MmsMessageMeta?,
+    isStarred: Boolean,
+    senderAttributionLabel: String?,
+    incomingSimLabel: String?,
+    resolvedSimColors: SimChipColors?,
+    searchQuery: String,
+    chatFontScale: Float,
+    chatBubblePalette: ResolvedChatBubblePalette?,
+    callbacks: ConversationRowCallbacks,
+) {
+    val messageId = entry.item.sms.messageId
+    val isSelected by remember(messageId, selectedIdsState) {
+        derivedStateOf { messageId in selectedIdsState.value }
+    }
+    ConversationMessageListItem(
+        entry = entry,
+        mmsMeta = mmsMeta,
+        isHighlighted = isSelected || isNonSelectionHighlighted,
+        isSelected = isSelected,
+        isStarred = isStarred,
+        senderAttributionLabel = senderAttributionLabel,
+        incomingSimLabel = incomingSimLabel,
+        resolvedSimColors = resolvedSimColors,
+        searchQuery = searchQuery,
+        chatFontScale = chatFontScale,
+        chatBubblePalette = chatBubblePalette,
+        callbacks = callbacks,
+    )
+}
+
+@Composable
 private fun ConversationMessageListItem(
     entry: ConversationMessageEntry,
     mmsMeta: MmsMessageMeta?,
@@ -4911,21 +4994,8 @@ private fun ConversationMessageListItem(
     searchQuery: String,
     chatFontScale: Float = 1.0f,
     chatBubblePalette: ResolvedChatBubblePalette? = null,
-    onSelectMessage: (String) -> Unit,
-    onLongPressMessage: (String) -> Unit,
-    onToggleSelectionAction: ((String) -> Unit)? = null,
-    onCopyOtp: (String) -> Unit,
-    onRetryFailedMessage: (String) -> Unit,
-    onRetryMmsDownload: (Long) -> Unit,
-    onOpenMmsImage: (ThreadMmsPart) -> Unit = {},
-    onOpenMmsAttachment: (ThreadMmsPart) -> Unit = {},
-    onSaveMmsAttachment: (ThreadMmsPart) -> Unit = {},
-    onUrlClick: (String) -> Unit = {},
-    onPhoneClick: (String) -> Unit = {},
-    onEmailClick: (String) -> Unit = {},
-    onReactionClick: () -> Unit = {},
+    callbacks: ConversationRowCallbacks,
 ) {
-    val messageId = entry.item.sms.messageId
     Column(modifier = Modifier.fillMaxWidth()) {
         if (entry.topGapDp > 0) {
             Spacer(modifier = Modifier.height(entry.topGapDp.dp))
@@ -4934,7 +5004,7 @@ private fun ConversationMessageListItem(
         val outboundMeta = entry.outboundMeta
         if (outboundMeta != null) {
             OutboundSmsBubble(
-                item = entry.item,
+                entry = entry,
                 meta = outboundMeta,
                 mmsMeta = mmsMeta,
                 resolvedSimColors = resolvedSimColors,
@@ -4944,23 +5014,11 @@ private fun ConversationMessageListItem(
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
-                isFirstInGroup = entry.isFirstInGroup,
-                onClick = { onSelectMessage(messageId) },
-                onLongClick = { onLongPressMessage(messageId) },
-                onToggleSelectionAction = onToggleSelectionAction?.let { toggle -> { toggle(messageId) } },
-                onRetryClick = { onRetryFailedMessage(outboundMeta.providerUri) },
-                onOpenMmsImage = onOpenMmsImage,
-                onOpenMmsAttachment = onOpenMmsAttachment,
-                onSaveMmsAttachment = onSaveMmsAttachment,
-                onUrlClick = onUrlClick,
-                onPhoneClick = onPhoneClick,
-                onEmailClick = onEmailClick,
-                reactions = entry.reactions,
-                onReactionClick = onReactionClick,
+                callbacks = callbacks,
             )
         } else {
             IncomingSmsBubble(
-                item = entry.item,
+                entry = entry,
                 mmsMeta = mmsMeta,
                 senderAttributionLabel = senderAttributionLabel,
                 incomingSimLabel = incomingSimLabel,
@@ -4971,22 +5029,7 @@ private fun ConversationMessageListItem(
                 isHighlighted = isHighlighted,
                 isSelected = isSelected,
                 isStarred = isStarred,
-                isFirstInGroup = entry.isFirstInGroup,
-                onClick = { onSelectMessage(messageId) },
-                onLongClick = { onLongPressMessage(messageId) },
-                onToggleSelectionAction = onToggleSelectionAction?.let { toggle -> { toggle(messageId) } },
-                onCopyOtp = onCopyOtp,
-                onRetryMmsDownload = {
-                    if (mmsMeta != null) onRetryMmsDownload(mmsMeta.mmsId)
-                },
-                onOpenMmsImage = onOpenMmsImage,
-                onOpenMmsAttachment = onOpenMmsAttachment,
-                onSaveMmsAttachment = onSaveMmsAttachment,
-                onUrlClick = onUrlClick,
-                onPhoneClick = onPhoneClick,
-                onEmailClick = onEmailClick,
-                reactions = entry.reactions,
-                onReactionClick = onReactionClick,
+                callbacks = callbacks,
             )
         }
     }
@@ -5523,14 +5566,16 @@ private fun ConversationReplyBar(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 // Metadata Row: Dual-SIM chip + quick-reply toggle + live GSM-7/UCS-2 segment counter or MMS byte budget
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         ConversationReplySimChip(
                             selectedSimLabel = selectedSimLabel,
@@ -5549,14 +5594,10 @@ private fun ConversationReplyBar(
                         }
                     }
 
-                    Spacer(modifier = Modifier.weight(1f))
-
                     Text(
                         text = replyBarStatus.text,
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = replyBarStatus.fontWeight),
                         color = replyBarStatus.color,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("conversation_segment_counter"),
                     )
                 }
@@ -6048,8 +6089,6 @@ private fun ConversationScheduleMetadataChip(onClick: () -> Unit) {
                 text = stringResource(R.string.inbox_schedule_chip_label),
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSecondaryContainer,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }

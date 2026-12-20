@@ -313,10 +313,55 @@ class ConversationLinksAndTopBarActionsTest {
 
         composeRule.onNodeWithTag("conversation_url_safety_dialog").assertIsDisplayed()
         composeRule.onNodeWithText("https://bit.ly/suspicious-link").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_url_safety_destination_host").assertIsDisplayed()
+        composeRule.onNodeWithText("bit.ly").assertIsDisplayed()
         composeRule.onNodeWithTag("conversation_url_safety_copy").performClick()
         assertTrue(copied)
         composeRule.onNodeWithTag("conversation_url_safety_open").performClick()
         assertTrue(opened)
+    }
+
+    @Test
+    fun `assessUrlSafety detects URI userinfo spoofing on ordinary hosts even for saved contacts`() {
+        val spoofed = assessSavedUrl("https://sbi.co.in@evil.example/kyc")
+        assertTrue(spoofed.requiresConfirmation)
+        assertTrue(UrlRiskSignal.USERINFO_SPOOF in spoofed.riskSignals)
+        assertEquals("evil.example", spoofed.destinationHost)
+
+        val atInPathAndQuery = assessSavedUrl("https://example.com/profile/@alice?email=a@b.com")
+        assertFalse(atInPathAndQuery.requiresConfirmation)
+        assertFalse(UrlRiskSignal.USERINFO_SPOOF in atInPathAndQuery.riskSignals)
+        assertEquals("example.com", atInPathAndQuery.destinationHost)
+    }
+
+    @Test
+    fun `assessUrlSafety detects raw non-ASCII homoglyph hosts even for saved contacts`() {
+        val homoglyph = assessSavedUrl("https://\u0430\u0440\u0440\u04CF\u0435.com/login")
+        assertTrue(homoglyph.requiresConfirmation)
+        assertTrue(UrlRiskSignal.HOMOGLYPH_HOST in homoglyph.riskSignals)
+        assertEquals("\u0430\u0440\u0440\u04CF\u0435.com", homoglyph.destinationHost)
+    }
+
+    @Test
+    fun `UrlSafetyConfirmationDialog highlights actual destination host and spoof warning chips`() {
+        val spoofedAssessment = assessSavedUrl("https://sbi.co.in@evil.example/kyc")
+
+        composeRule.setContent {
+            MySmsTheme {
+                UrlSafetyConfirmationDialog(
+                    assessment = spoofedAssessment,
+                    onOpenInBrowser = {},
+                    onCopyLink = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_url_safety_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("conversation_url_safety_destination_host").assertIsDisplayed()
+        composeRule.onNodeWithText("Actual destination").assertIsDisplayed()
+        composeRule.onNodeWithText("evil.example").assertIsDisplayed()
+        composeRule.onNodeWithText("Deceptive @ link prefix").assertIsDisplayed()
     }
 
     private fun sampleEvaluatedMessage(

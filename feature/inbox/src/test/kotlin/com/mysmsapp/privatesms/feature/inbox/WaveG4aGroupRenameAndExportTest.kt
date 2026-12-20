@@ -7,7 +7,13 @@ import android.provider.Telephony
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -411,13 +417,26 @@ class WaveG4aGroupRenameAndExportTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("export_scope_full").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_scope_loaded").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("export_scope_group")
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+        composeRule
+            .onNodeWithTag("export_scope_full")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+        composeRule
+            .onNodeWithTag("export_scope_loaded")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
         assertEquals(ChatExportScope.FULL_CONVERSATION, selectedScope)
 
         composeRule.onNodeWithTag("export_scope_loaded").performClick()
         composeRule.waitForIdle()
         assertEquals(ChatExportScope.LOADED_ONLY, selectedScope)
+        composeRule.onNodeWithTag("export_scope_full").assertIsNotSelected()
+        composeRule.onNodeWithTag("export_scope_loaded").assertIsSelected()
     }
 
     @Test

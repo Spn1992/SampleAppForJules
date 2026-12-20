@@ -9,6 +9,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
+import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +32,7 @@ internal data class MmsMediaStoreDestination(
     val collectionUri: Uri,
     val relativePath: String,
     val destinationLabel: String,
+    @StringRes val destinationLabelResId: Int,
 )
 
 internal fun resolveSaveFilename(
@@ -67,31 +69,38 @@ internal fun resolveExtensionForMimeType(normalizedMime: String): String {
 }
 
 @RequiresApi(Build.VERSION_CODES.Q)
-internal fun resolveMediaStoreDestination(normalizedMime: String): MmsMediaStoreDestination =
+internal fun resolveMediaStoreDestination(
+    normalizedMime: String,
+    context: Context? = null,
+): MmsMediaStoreDestination =
     when {
         normalizedMime.startsWith("image/") ->
             MmsMediaStoreDestination(
                 collectionUri = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 relativePath = Environment.DIRECTORY_PICTURES,
-                destinationLabel = "Gallery",
+                destinationLabel = context?.getString(R.string.inbox_media_save_destination_gallery) ?: "Gallery",
+                destinationLabelResId = R.string.inbox_media_save_destination_gallery,
             )
         normalizedMime.startsWith("video/") ->
             MmsMediaStoreDestination(
                 collectionUri = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 relativePath = Environment.DIRECTORY_MOVIES,
-                destinationLabel = "Gallery",
+                destinationLabel = context?.getString(R.string.inbox_media_save_destination_gallery) ?: "Gallery",
+                destinationLabelResId = R.string.inbox_media_save_destination_gallery,
             )
         normalizedMime.startsWith("audio/") ->
             MmsMediaStoreDestination(
                 collectionUri = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 relativePath = Environment.DIRECTORY_MUSIC,
-                destinationLabel = "Music",
+                destinationLabel = context?.getString(R.string.inbox_media_save_destination_music) ?: "Music",
+                destinationLabelResId = R.string.inbox_media_save_destination_music,
             )
         else ->
             MmsMediaStoreDestination(
                 collectionUri = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
                 relativePath = Environment.DIRECTORY_DOWNLOADS,
-                destinationLabel = "Downloads",
+                destinationLabel = context?.getString(R.string.inbox_media_save_destination_downloads) ?: "Downloads",
+                destinationLabelResId = R.string.inbox_media_save_destination_downloads,
             )
     }
 
@@ -104,16 +113,16 @@ internal suspend fun saveMmsMediaToDevice(
     part: ThreadMmsPart,
 ): MmsMediaSaveResult {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-        return MmsMediaSaveResult.Error("Use the file picker to choose where to save this attachment.")
+        return MmsMediaSaveResult.Error(context.getString(R.string.inbox_media_save_error_use_picker))
     }
     val normalizedMime =
         MmsPduStagingStore.normalizeBaseMimeType(part.contentType).ifBlank { "application/octet-stream" }
-    val destination = resolveMediaStoreDestination(normalizedMime)
+    val destination = resolveMediaStoreDestination(normalizedMime, context)
     val displayName = resolveSaveFilename(part.filename, normalizedMime)
 
     return withContext(Dispatchers.IO) {
         insertAndCopyToMediaStore(
-            resolver = context.contentResolver,
+            context = context,
             sourceUri = part.partUri,
             destination = destination,
             displayName = displayName,
@@ -124,12 +133,13 @@ internal suspend fun saveMmsMediaToDevice(
 
 @RequiresApi(Build.VERSION_CODES.Q)
 private fun insertAndCopyToMediaStore(
-    resolver: ContentResolver,
+    context: Context,
     sourceUri: Uri,
     destination: MmsMediaStoreDestination,
     displayName: String,
     normalizedMime: String,
 ): MmsMediaSaveResult {
+    val resolver = context.contentResolver
     val values =
         ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -141,7 +151,7 @@ private fun insertAndCopyToMediaStore(
     return try {
         insertedUri =
             resolver.insert(destination.collectionUri, values)
-                ?: return MmsMediaSaveResult.Error("Unable to save this attachment right now.")
+                ?: return MmsMediaSaveResult.Error(context.getString(R.string.inbox_media_save_error_unavailable_now))
         copyStreamsOrThrow(resolver, sourceUri, insertedUri)
         val finalizeValues =
             ContentValues().apply {
@@ -151,13 +161,13 @@ private fun insertAndCopyToMediaStore(
         MmsMediaSaveResult.Success(displayName = displayName, destinationLabel = destination.destinationLabel)
     } catch (_: IOException) {
         deletePendingRow(resolver, insertedUri)
-        MmsMediaSaveResult.Error("Unable to save this attachment. The file may no longer be available.")
+        MmsMediaSaveResult.Error(context.getString(R.string.inbox_media_save_error_file_unavailable))
     } catch (_: SecurityException) {
         deletePendingRow(resolver, insertedUri)
-        MmsMediaSaveResult.Error("Unable to access this attachment right now.")
+        MmsMediaSaveResult.Error(context.getString(R.string.inbox_media_save_error_access_denied))
     } catch (_: IllegalArgumentException) {
         deletePendingRow(resolver, insertedUri)
-        MmsMediaSaveResult.Error("Unable to save this attachment.")
+        MmsMediaSaveResult.Error(context.getString(R.string.inbox_media_save_error_generic))
     }
 }
 
@@ -203,11 +213,11 @@ internal suspend fun copyMmsPartToUri(
             copyStreamsOrThrow(context.contentResolver, sourceUri, destinationUri)
             null
         } catch (_: IOException) {
-            "Unable to save this attachment. The file may no longer be available."
+            context.getString(R.string.inbox_media_save_error_file_unavailable)
         } catch (_: SecurityException) {
-            "Unable to access this attachment right now."
+            context.getString(R.string.inbox_media_save_error_access_denied)
         } catch (_: IllegalArgumentException) {
-            "Unable to save this attachment."
+            context.getString(R.string.inbox_media_save_error_generic)
         }
     }
 

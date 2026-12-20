@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -689,20 +691,29 @@ internal fun ChatExportFormatDialog(
             }
 
             if (hasMoreOlderMessages) {
-                ChatExportScopeOptionRow(
-                    title = stringResource(R.string.inbox_export_scope_full_title),
-                    subtitle = stringResource(R.string.inbox_export_scope_full_subtitle),
-                    selected = selectedScope == ChatExportScope.FULL_CONVERSATION,
-                    testTag = "export_scope_full",
-                    onClick = { onSelectScope(ChatExportScope.FULL_CONVERSATION) },
-                )
-                ChatExportScopeOptionRow(
-                    title = stringResource(R.string.inbox_export_scope_loaded_title, messageCount),
-                    subtitle = stringResource(R.string.inbox_export_scope_loaded_subtitle),
-                    selected = selectedScope == ChatExportScope.LOADED_ONLY,
-                    testTag = "export_scope_loaded",
-                    onClick = { onSelectScope(ChatExportScope.LOADED_ONLY) },
-                )
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .selectableGroup()
+                            .testTag("export_scope_group"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ChatExportScopeOptionRow(
+                        title = stringResource(R.string.inbox_export_scope_full_title),
+                        subtitle = stringResource(R.string.inbox_export_scope_full_subtitle),
+                        selected = selectedScope == ChatExportScope.FULL_CONVERSATION,
+                        testTag = "export_scope_full",
+                        onClick = { onSelectScope(ChatExportScope.FULL_CONVERSATION) },
+                    )
+                    ChatExportScopeOptionRow(
+                        title = stringResource(R.string.inbox_export_scope_loaded_title, messageCount),
+                        subtitle = stringResource(R.string.inbox_export_scope_loaded_subtitle),
+                        selected = selectedScope == ChatExportScope.LOADED_ONLY,
+                        testTag = "export_scope_loaded",
+                        onClick = { onSelectScope(ChatExportScope.LOADED_ONLY) },
+                    )
+                }
             }
 
             options.forEach { (format, title, subtitle) ->
@@ -774,7 +785,11 @@ private fun ChatExportScopeOptionRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 52.dp)
-                .clickable(role = Role.RadioButton, onClick = onClick)
+                .selectable(
+                    selected = selected,
+                    onClick = onClick,
+                    role = Role.RadioButton,
+                ).semantics(mergeDescendants = true) {}
                 .testTag(testTag),
     ) {
         Row(
