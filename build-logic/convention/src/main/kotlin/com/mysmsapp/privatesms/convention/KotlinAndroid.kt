@@ -16,6 +16,21 @@ internal const val DEFAULT_UNIT_TEST_FORK_EVERY: Long = 15L
 internal const val UNIT_TEST_FORK_EVERY_PROPERTY: String = "privatesms.unitTest.forkEvery"
 internal const val ROBORAZZI_ONLY_ENV_VAR: String = "ROBORAZZI_ONLY"
 internal const val ROBORAZZI_ONLY_PROPERTY: String = "roborazziOnly"
+internal const val SKIP_ROBORAZZI_ENV_VAR: String = "SKIP_ROBORAZZI"
+internal const val SKIP_ROBORAZZI_PROPERTY: String = "skipRoborazzi"
+
+internal val ROBORAZZI_VERIFIED_DEBUG_TEST_TASKS: Set<String> =
+    setOf(
+        ":feature:inbox:testDebugUnitTest",
+        ":feature:finance:testDebugUnitTest",
+        ":feature:settings:testStandardDebugUnitTest",
+    )
+
+internal fun shouldExcludeRoborazziTestsFromTask(
+    taskPath: String,
+    isRoborazziOnly: Boolean,
+    isSkipRoborazzi: Boolean,
+): Boolean = !isRoborazziOnly && isSkipRoborazzi && taskPath in ROBORAZZI_VERIFIED_DEBUG_TEST_TASKS
 
 internal fun resolveUnitTestForkEvery(rawProperty: String?): Long =
     rawProperty
@@ -35,13 +50,34 @@ fun Project.configureRoborazziTestScoping(vararg screenshotTestClasses: String) 
             .gradleProperty(ROBORAZZI_ONLY_PROPERTY)
             .map { it.trim().equals("true", ignoreCase = true) }
             .getOrElse(false)
+    val isRoborazziOnly = isRoborazziOnlyEnv || isRoborazziOnlyProp
 
-    if (isRoborazziOnlyEnv || isRoborazziOnlyProp) {
-        val patterns = screenshotTestClasses.toList()
+    val isSkipRoborazziEnv =
+        providers
+            .environmentVariable(SKIP_ROBORAZZI_ENV_VAR)
+            .map { it.trim().equals("true", ignoreCase = true) }
+            .getOrElse(false)
+    val isSkipRoborazziProp =
+        providers
+            .gradleProperty(SKIP_ROBORAZZI_PROPERTY)
+            .map { it.trim().equals("true", ignoreCase = true) }
+            .getOrElse(false)
+    val isSkipRoborazzi = isSkipRoborazziEnv || isSkipRoborazziProp
+
+    val patterns = screenshotTestClasses.toList()
+    if (isRoborazziOnly) {
         tasks.withType<Test>().configureEach {
             filter {
                 isFailOnNoMatchingTests = false
                 patterns.forEach { includeTestsMatching(it) }
+            }
+        }
+    } else if (isSkipRoborazzi) {
+        tasks.withType<Test>().configureEach {
+            if (shouldExcludeRoborazziTestsFromTask(path, isRoborazziOnly = false, isSkipRoborazzi = true)) {
+                filter {
+                    patterns.forEach { excludeTestsMatching(it) }
+                }
             }
         }
     }
