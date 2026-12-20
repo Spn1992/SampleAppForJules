@@ -40,6 +40,7 @@ import java.io.OutputStream
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -144,6 +145,9 @@ class PassbookDerivedCache {
         val searchQuery: String,
         val directionFilter: PassbookDirectionFilter,
         val selectedCategoryKey: PassbookCategoryKey?,
+        val selectedMerchantKey: String?,
+        val selectedTrendYearMonth: YearMonth?,
+        val selectedRecurringMerchantKey: String?,
         val minAmountPaise: Long?,
         val maxAmountPaise: Long?,
         val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
@@ -412,6 +416,9 @@ class PassbookDerivedCache {
                 searchQuery = state.searchQuery,
                 directionFilter = state.directionFilter,
                 selectedCategoryKey = effectiveCategoryKey,
+                selectedMerchantKey = state.selectedMerchantKey,
+                selectedTrendYearMonth = state.selectedTrendYearMonth,
+                selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
                 minAmountPaise = state.minAmountPaise,
                 maxAmountPaise = state.maxAmountPaise,
                 categoryKeyOverrides = effectiveKeyOverrides,
@@ -421,7 +428,9 @@ class PassbookDerivedCache {
                 transactionAnnotations = state.transactionAnnotations,
             )
         cachedFilteredResult?.takeIf { it.key == key }?.let { return it }
-        val periodBounds = activePeriodBounds(state)
+        val periodBounds =
+            state.selectedTrendYearMonth?.let(SmsDateFormatter::monthEpochBounds)
+                ?: activePeriodBounds(state)
         val trimmedQuery = state.searchQuery.trim()
         val settled =
             filterList(
@@ -431,6 +440,8 @@ class PassbookDerivedCache {
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
                 selectedCategoryKey = effectiveCategoryKey,
+                selectedMerchantKey = state.selectedMerchantKey,
+                selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
                 minAmountPaise = state.minAmountPaise,
                 maxAmountPaise = state.maxAmountPaise,
                 trimmedQuery = trimmedQuery,
@@ -448,6 +459,8 @@ class PassbookDerivedCache {
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
                 selectedCategoryKey = effectiveCategoryKey,
+                selectedMerchantKey = state.selectedMerchantKey,
+                selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
                 minAmountPaise = state.minAmountPaise,
                 maxAmountPaise = state.maxAmountPaise,
                 trimmedQuery = trimmedQuery,
@@ -625,6 +638,8 @@ class PassbookDerivedCache {
         selectedAccountId: String?,
         directionFilter: PassbookDirectionFilter,
         selectedCategoryKey: PassbookCategoryKey?,
+        selectedMerchantKey: String?,
+        selectedRecurringMerchantKey: String?,
         minAmountPaise: Long?,
         maxAmountPaise: Long?,
         trimmedQuery: String,
@@ -641,6 +656,8 @@ class PassbookDerivedCache {
                     periodBounds = periodBounds,
                     selectedAccountId = selectedAccountId,
                     directionFilter = directionFilter,
+                    selectedMerchantKey = selectedMerchantKey,
+                    selectedRecurringMerchantKey = selectedRecurringMerchantKey,
                     minAmountPaise = minAmountPaise,
                     maxAmountPaise = maxAmountPaise,
                 )
@@ -757,12 +774,19 @@ private fun buildPeriodSpendBuckets(
     }
 }
 
-@Suppress("LongParameterList", "ReturnCount")
+internal fun resolvePassbookMerchantKey(txn: FinancialTransaction): String {
+    val display = txn.merchantDisplayName.trim().ifEmpty { txn.merchantRaw.trim() }
+    return txn.merchantNormalized.trim().ifEmpty { display.lowercase(Locale.ROOT) }
+}
+
+@Suppress("LongParameterList", "ReturnCount", "CyclomaticComplexMethod")
 private fun matchesCheapTransactionFilters(
     txn: FinancialTransaction,
     periodBounds: Pair<Long, Long>?,
     selectedAccountId: String?,
     directionFilter: PassbookDirectionFilter,
+    selectedMerchantKey: String?,
+    selectedRecurringMerchantKey: String?,
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
 ): Boolean {
@@ -770,6 +794,12 @@ private fun matchesCheapTransactionFilters(
         return false
     }
     if (selectedAccountId != null && txn.accountId != selectedAccountId) {
+        return false
+    }
+    if (selectedMerchantKey != null && resolvePassbookMerchantKey(txn) != selectedMerchantKey) {
+        return false
+    }
+    if (selectedRecurringMerchantKey != null && resolvePassbookMerchantKey(txn) != selectedRecurringMerchantKey) {
         return false
     }
     if (minAmountPaise != null && txn.amountPaise < minAmountPaise) {
@@ -835,6 +865,11 @@ data class PassbookUiState(
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     val selectedCategory: PassbookExpenseCategory? = null,
     val selectedCategoryKey: PassbookCategoryKey? = null,
+    val selectedMerchantKey: String? = null,
+    val selectedMerchantLabel: String? = null,
+    val selectedTrendYearMonth: YearMonth? = null,
+    val selectedRecurringMerchantKey: String? = null,
+    val selectedRecurringMerchantLabel: String? = null,
     val periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
     val minAmountPaise: Long? = null,
     val maxAmountPaise: Long? = null,
@@ -950,7 +985,11 @@ data class PassbookUiState(
                 searchQuery.isNotBlank() ||
                 directionFilter != PassbookDirectionFilter.ALL ||
                 effectiveSelectedCategoryKey != null ||
-                hasActiveAmountFilter
+                selectedMerchantKey != null ||
+                selectedTrendYearMonth != null ||
+                selectedRecurringMerchantKey != null ||
+                hasActiveAmountFilter ||
+                periodScope is PassbookPeriodScope.CustomRange
 
     val filteredSettledActivity: List<FinancialTransaction>
         get() = derivedCache.filteredSettledActivity(this)
@@ -1484,6 +1523,75 @@ class PassbookViewModel(
         }
     }
 
+    fun toggleMerchantFilter(
+        merchantKey: String,
+        merchantLabel: String? = null,
+    ) {
+        _uiState.update { current ->
+            if (current.selectedMerchantKey == merchantKey) {
+                current.copy(
+                    selectedMerchantKey = null,
+                    selectedMerchantLabel = null,
+                )
+            } else {
+                current.copy(
+                    selectedMerchantKey = merchantKey,
+                    selectedMerchantLabel = merchantLabel?.takeIf { it.isNotBlank() } ?: merchantKey,
+                )
+            }
+        }
+    }
+
+    fun clearMerchantFilter() {
+        _uiState.update { current ->
+            current.copy(
+                selectedMerchantKey = null,
+                selectedMerchantLabel = null,
+            )
+        }
+    }
+
+    fun toggleTrendMonthFilter(yearMonth: YearMonth) {
+        _uiState.update { current ->
+            val next = if (current.selectedTrendYearMonth == yearMonth) null else yearMonth
+            current.copy(selectedTrendYearMonth = next)
+        }
+    }
+
+    fun clearTrendMonthFilter() {
+        _uiState.update { current ->
+            current.copy(selectedTrendYearMonth = null)
+        }
+    }
+
+    fun toggleRecurringBillFilter(
+        merchantKey: String,
+        merchantLabel: String? = null,
+    ) {
+        _uiState.update { current ->
+            if (current.selectedRecurringMerchantKey == merchantKey) {
+                current.copy(
+                    selectedRecurringMerchantKey = null,
+                    selectedRecurringMerchantLabel = null,
+                )
+            } else {
+                current.copy(
+                    selectedRecurringMerchantKey = merchantKey,
+                    selectedRecurringMerchantLabel = merchantLabel?.takeIf { it.isNotBlank() } ?: merchantKey,
+                )
+            }
+        }
+    }
+
+    fun clearRecurringBillFilter() {
+        _uiState.update { current ->
+            current.copy(
+                selectedRecurringMerchantKey = null,
+                selectedRecurringMerchantLabel = null,
+            )
+        }
+    }
+
     fun setCategoryOverride(
         transactionId: String,
         category: PassbookExpenseCategory?,
@@ -1711,8 +1819,19 @@ class PassbookViewModel(
                 directionFilter = PassbookDirectionFilter.ALL,
                 selectedCategory = null,
                 selectedCategoryKey = null,
+                selectedMerchantKey = null,
+                selectedMerchantLabel = null,
+                selectedTrendYearMonth = null,
+                selectedRecurringMerchantKey = null,
+                selectedRecurringMerchantLabel = null,
                 minAmountPaise = null,
                 maxAmountPaise = null,
+                periodScope =
+                    if (current.periodScope is PassbookPeriodScope.CustomRange) {
+                        PassbookPeriodScope.Month
+                    } else {
+                        current.periodScope
+                    },
             )
         }
     }

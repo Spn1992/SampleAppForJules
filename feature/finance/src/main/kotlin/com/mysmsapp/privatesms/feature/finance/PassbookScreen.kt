@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -101,6 +102,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
@@ -124,8 +126,15 @@ import kotlinx.coroutines.withContext
 import java.io.OutputStream
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneOffset
 import kotlin.math.roundToInt
+
+object PassbookCustomCategoryDeleteTestTags {
+    const val DIALOG = "custom_category_delete_confirm_dialog"
+    const val CONFIRM_BUTTON = "custom_category_delete_confirm_button"
+    const val CANCEL_BUTTON = "custom_category_delete_cancel_button"
+}
 
 @Suppress("LongMethod", "CyclomaticComplexMethod")
 @Composable
@@ -175,6 +184,9 @@ fun PassbookScreen(
     onPreviousPeriodClick: (() -> Unit)? = null,
     onNextPeriodClick: (() -> Unit)? = null,
     onSetAmountRangeFilter: ((Long?, Long?) -> Unit)? = null,
+    onToggleMerchantFilter: ((String, String?) -> Unit)? = null,
+    onToggleTrendMonthFilter: ((YearMonth) -> Unit)? = null,
+    onToggleRecurringBillFilter: ((String, String?) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -301,6 +313,11 @@ fun PassbookScreen(
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
     var localCustomCategoryFilter by remember { mutableStateOf<PassbookCategoryKey?>(null) }
+    var localSelectedMerchantKey by remember { mutableStateOf<String?>(null) }
+    var localSelectedMerchantLabel by remember { mutableStateOf<String?>(null) }
+    var localSelectedTrendYearMonth by remember { mutableStateOf<YearMonth?>(null) }
+    var localSelectedRecurringMerchantKey by remember { mutableStateOf<String?>(null) }
+    var localSelectedRecurringMerchantLabel by remember { mutableStateOf<String?>(null) }
     var localPeriodScope by remember { mutableStateOf<PassbookPeriodScope?>(null) }
     var localMinAmountPaise by remember { mutableStateOf<Long?>(null) }
     var localMaxAmountPaise by remember { mutableStateOf<Long?>(null) }
@@ -321,21 +338,56 @@ fun PassbookScreen(
             hasLocalAmountFilter -> localMaxAmountPaise
             else -> state.maxAmountPaise
         }
+    val effectiveSelectedMerchantKey =
+        if (onToggleMerchantFilter != null) state.selectedMerchantKey else (localSelectedMerchantKey ?: state.selectedMerchantKey)
+    val effectiveSelectedMerchantLabel =
+        if (onToggleMerchantFilter != null) {
+            state.selectedMerchantLabel
+        } else {
+            localSelectedMerchantLabel ?: state.selectedMerchantLabel
+        }
+    val effectiveSelectedTrendYearMonth =
+        if (onToggleTrendMonthFilter != null) {
+            state.selectedTrendYearMonth
+        } else {
+            localSelectedTrendYearMonth ?: state.selectedTrendYearMonth
+        }
+    val effectiveSelectedRecurringMerchantKey =
+        if (onToggleRecurringBillFilter != null) {
+            state.selectedRecurringMerchantKey
+        } else {
+            localSelectedRecurringMerchantKey ?: state.selectedRecurringMerchantKey
+        }
+    val effectiveSelectedRecurringMerchantLabel =
+        if (onToggleRecurringBillFilter != null) {
+            state.selectedRecurringMerchantLabel
+        } else {
+            localSelectedRecurringMerchantLabel ?: state.selectedRecurringMerchantLabel
+        }
     val effectiveState =
-        remember(state, effectivePeriodScope, effectiveMinAmountPaise, effectiveMaxAmountPaise) {
-            if (
-                effectivePeriodScope == state.periodScope &&
-                effectiveMinAmountPaise == state.minAmountPaise &&
-                effectiveMaxAmountPaise == state.maxAmountPaise
-            ) {
-                state
-            } else {
+        remember(
+            state,
+            effectivePeriodScope,
+            effectiveMinAmountPaise,
+            effectiveMaxAmountPaise,
+            effectiveSelectedMerchantKey,
+            effectiveSelectedMerchantLabel,
+            effectiveSelectedTrendYearMonth,
+            effectiveSelectedRecurringMerchantKey,
+            effectiveSelectedRecurringMerchantLabel,
+        ) {
+            val merged =
                 state.copy(
                     periodScope = effectivePeriodScope,
                     minAmountPaise = effectiveMinAmountPaise,
                     maxAmountPaise = effectiveMaxAmountPaise,
+                    selectedMerchantKey = effectiveSelectedMerchantKey,
+                    selectedMerchantLabel = effectiveSelectedMerchantLabel,
+                    selectedTrendYearMonth = effectiveSelectedTrendYearMonth,
+                    selectedRecurringMerchantKey = effectiveSelectedRecurringMerchantKey,
+                    selectedRecurringMerchantLabel = effectiveSelectedRecurringMerchantLabel,
                 )
-            }
+            if (merged == state) state else merged
         }
     val effectiveOnSelectPeriodScope: (PassbookPeriodScope) -> Unit = { scope ->
         if (onSelectPeriodScope != null) {
@@ -434,6 +486,35 @@ fun PassbookScreen(
             localCustomCategoryFilter = if (localCustomCategoryFilter == key) null else key
         }
     }
+    val effectiveOnToggleMerchantFilter: (String, String?) -> Unit = { merchantKey, merchantLabel ->
+        if (onToggleMerchantFilter != null) {
+            onToggleMerchantFilter(merchantKey, merchantLabel)
+        } else if (localSelectedMerchantKey == merchantKey) {
+            localSelectedMerchantKey = null
+            localSelectedMerchantLabel = null
+        } else {
+            localSelectedMerchantKey = merchantKey
+            localSelectedMerchantLabel = merchantLabel?.takeIf { it.isNotBlank() } ?: merchantKey
+        }
+    }
+    val effectiveOnToggleTrendMonthFilter: (YearMonth) -> Unit = { yearMonth ->
+        if (onToggleTrendMonthFilter != null) {
+            onToggleTrendMonthFilter(yearMonth)
+        } else {
+            localSelectedTrendYearMonth = if (localSelectedTrendYearMonth == yearMonth) null else yearMonth
+        }
+    }
+    val effectiveOnToggleRecurringBillFilter: (String, String?) -> Unit = { merchantKey, merchantLabel ->
+        if (onToggleRecurringBillFilter != null) {
+            onToggleRecurringBillFilter(merchantKey, merchantLabel)
+        } else if (localSelectedRecurringMerchantKey == merchantKey) {
+            localSelectedRecurringMerchantKey = null
+            localSelectedRecurringMerchantLabel = null
+        } else {
+            localSelectedRecurringMerchantKey = merchantKey
+            localSelectedRecurringMerchantLabel = merchantLabel?.takeIf { it.isNotBlank() } ?: merchantKey
+        }
+    }
     val summary = effectiveState.summary
     val hideBalances = effectiveState.hideBalances
     val selectedAccount = remember(summary, effectiveState.selectedAccountId) { effectiveState.selectedAccount }
@@ -448,6 +529,9 @@ fun PassbookScreen(
             effectiveState.directionFilter,
             effectiveState.selectedCategory,
             effectiveState.selectedCategoryKey,
+            effectiveState.selectedMerchantKey,
+            effectiveState.selectedTrendYearMonth,
+            effectiveState.selectedRecurringMerchantKey,
             effectiveState.categoryOverrides,
             effectiveState.categoryKeyOverrides,
             effectiveState.merchantCategoryRules,
@@ -561,6 +645,9 @@ fun PassbookScreen(
             effectiveState.directionFilter,
             effectiveState.selectedCategory,
             effectiveState.selectedCategoryKey,
+            effectiveState.selectedMerchantKey,
+            effectiveState.selectedTrendYearMonth,
+            effectiveState.selectedRecurringMerchantKey,
             effectiveState.categoryOverrides,
             effectiveState.categoryKeyOverrides,
             effectiveState.merchantCategoryRules,
@@ -665,7 +752,27 @@ fun PassbookScreen(
                 }
             val hasUpcomingMandates = activeUpcomingMandates.isNotEmpty()
             val settledTopPadding = if (hasUpcomingMandates) 14.dp else 16.dp
+            val listState = rememberLazyListState()
+            val budgetSummary = effectiveState.budgetSummary
+            val settledActivityHeaderIndex =
+                1 +
+                    (if (resolvedLoadErrorMessage != null) 1 else 0) +
+                    (if (state.isFinanceLockEnabled) 1 else 0) +
+                    (if (!authFeedbackMessage.isNullOrBlank()) 1 else 0) +
+                    (if (state.isExportingCsv) 1 else 0) +
+                    (if (!effectiveCsvFeedback.isNullOrBlank()) 1 else 0) +
+                    (if (effectiveState.isMonthlyBudgetScope) budgetSummary.activeAlerts.size else 0) +
+                    1 +
+                    (if (effectiveState.isMonthlyBudgetScope && budgetSummary.categoryProgresses.isNotEmpty()) 1 else 0) +
+                    (if (summary.accounts.isNotEmpty() || state.hiddenAccounts.isNotEmpty()) 1 else 0) +
+                    (if (hasUpcomingMandates) 1 else 0)
+            val scrollToSettledActivity: () -> Unit = {
+                coroutineScope.launch {
+                    listState.animateScrollToItem(settledActivityHeaderIndex)
+                }
+            }
             LazyColumn(
+                state = listState,
                 modifier =
                     Modifier
                         .fillMaxSize()
@@ -803,7 +910,6 @@ fun PassbookScreen(
                     }
                 }
 
-                val budgetSummary = effectiveState.budgetSummary
                 if (effectiveState.isMonthlyBudgetScope && budgetSummary.activeAlerts.isNotEmpty()) {
                     budgetSummary.activeAlerts.forEach { alert ->
                         item(key = "budget_alert_${alert.scopeKey}_${alert.yearMonth}") {
@@ -909,6 +1015,12 @@ fun PassbookScreen(
                     directionFilter = state.directionFilter,
                     selectedCategory = state.selectedCategory,
                     selectedCategoryKey = effectiveSelectedCategoryKey,
+                    selectedMerchantKey = effectiveState.selectedMerchantKey,
+                    selectedMerchantLabel = effectiveState.selectedMerchantLabel,
+                    selectedTrendYearMonth = effectiveState.selectedTrendYearMonth,
+                    selectedRecurringMerchantKey = effectiveState.selectedRecurringMerchantKey,
+                    selectedRecurringMerchantLabel = effectiveState.selectedRecurringMerchantLabel,
+                    periodScope = effectiveState.periodScope,
                     customCategories = state.customCategories,
                     categoryOverrides = state.categoryOverrides,
                     categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
@@ -921,12 +1033,35 @@ fun PassbookScreen(
                     onSelectDirectionFilter = onSelectDirectionFilter,
                     onToggleCategoryFilter = onToggleCategoryFilter,
                     onToggleCategoryKeyFilter = effectiveOnToggleCategoryKeyFilter,
+                    onClearMerchantFilter = {
+                        effectiveState.selectedMerchantKey?.let { key ->
+                            effectiveOnToggleMerchantFilter(key, effectiveState.selectedMerchantLabel)
+                        }
+                    },
+                    onClearTrendMonthFilter = {
+                        effectiveState.selectedTrendYearMonth?.let(effectiveOnToggleTrendMonthFilter)
+                    },
+                    onClearRecurringBillFilter = {
+                        effectiveState.selectedRecurringMerchantKey?.let { key ->
+                            effectiveOnToggleRecurringBillFilter(key, effectiveState.selectedRecurringMerchantLabel)
+                        }
+                    },
+                    onClearAmountFilter = { effectiveOnSetAmountRangeFilter(null, null) },
+                    onClearDateRangeFilter = { effectiveOnSelectPeriodScope(PassbookPeriodScope.Month) },
                     onOpenAmountFilterClick = { showAmountFilterDialog = true },
                     onClearAccountFilter = {
                         effectiveState.selectedAccountId?.let(onToggleAccountFilter)
                     },
                     onClearAllFilters = {
                         localCustomCategoryFilter = null
+                        localSelectedMerchantKey = null
+                        localSelectedMerchantLabel = null
+                        localSelectedTrendYearMonth = null
+                        localSelectedRecurringMerchantKey = null
+                        localSelectedRecurringMerchantLabel = null
+                        if (localPeriodScope is PassbookPeriodScope.CustomRange) {
+                            localPeriodScope = PassbookPeriodScope.Month
+                        }
                         hasLocalAmountFilter = false
                         localMinAmountPaise = null
                         localMaxAmountPaise = null
@@ -951,8 +1086,15 @@ fun PassbookScreen(
                     PassbookCategorySpendBreakdownCard(
                         items = effectiveState.categorySpendBreakdown,
                         hideBalances = hideBalances,
-                        onSelectCategory = onToggleCategoryFilter,
-                        onSelectCategoryKey = effectiveOnToggleCategoryKeyFilter,
+                        selectedCategoryKey = effectiveSelectedCategoryKey,
+                        onSelectCategory = { category ->
+                            onToggleCategoryFilter(category)
+                            scrollToSettledActivity()
+                        },
+                        onSelectCategoryKey = { key ->
+                            effectiveOnToggleCategoryKeyFilter(key)
+                            scrollToSettledActivity()
+                        },
                         modifier =
                             Modifier
                                 .padding(horizontal = 16.dp)
@@ -964,6 +1106,11 @@ fun PassbookScreen(
                     PassbookTopMerchantsCard(
                         items = effectiveState.topMerchantSpends,
                         hideBalances = hideBalances,
+                        selectedMerchantKey = effectiveState.selectedMerchantKey,
+                        onSelectMerchant = { item ->
+                            effectiveOnToggleMerchantFilter(item.merchantKey, item.merchantDisplayName)
+                            scrollToSettledActivity()
+                        },
                         modifier =
                             Modifier
                                 .padding(horizontal = 16.dp)
@@ -975,6 +1122,11 @@ fun PassbookScreen(
                     PassbookSpendTrendsCard(
                         trend = effectiveState.spendTrendComparison,
                         hideBalances = hideBalances,
+                        selectedTrendYearMonth = effectiveState.selectedTrendYearMonth,
+                        onSelectTrendMonth = { point ->
+                            effectiveOnToggleTrendMonthFilter(point.yearMonth)
+                            scrollToSettledActivity()
+                        },
                         modifier =
                             Modifier
                                 .padding(horizontal = 16.dp)
@@ -986,6 +1138,11 @@ fun PassbookScreen(
                     PassbookRecurringBillsCard(
                         summary = effectiveState.recurringBillsSummary,
                         hideBalances = hideBalances,
+                        selectedRecurringMerchantKey = effectiveState.selectedRecurringMerchantKey,
+                        onSelectRecurringBill = { item ->
+                            effectiveOnToggleRecurringBillFilter(item.merchantKey, item.merchantDisplayName)
+                            scrollToSettledActivity()
+                        },
                         modifier =
                             Modifier
                                 .padding(horizontal = 16.dp)
@@ -2736,6 +2893,7 @@ private fun CategoryOverrideSelector(
     var showCreator by remember(transaction.id) { mutableStateOf(false) }
     var newCategoryName by remember(transaction.id) { mutableStateOf("") }
     var creatorError by remember(transaction.id) { mutableStateOf<PassbookCustomCategoryValidationError?>(null) }
+    var pendingDeleteCustomCategory by remember(transaction.id) { mutableStateOf<PassbookCustomCategory?>(null) }
 
     SectionHeader(
         title = stringResource(R.string.passbook_detail_category_header),
@@ -2773,7 +2931,7 @@ private fun CategoryOverrideSelector(
                     onClick = { onSelectCategoryKeyOverride(customCategory.key) },
                 )
                 IconButton(
-                    onClick = { onDeleteCustomCategory(customCategory.id) },
+                    onClick = { pendingDeleteCustomCategory = customCategory },
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -2812,6 +2970,28 @@ private fun CategoryOverrideSelector(
                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                 ),
             modifier = Modifier.testTag("category_add_custom_chip"),
+        )
+    }
+
+    val categoryPendingDelete = pendingDeleteCustomCategory
+    if (categoryPendingDelete != null) {
+        DestructiveActionConfirmDialog(
+            title = stringResource(R.string.passbook_custom_category_delete_confirm_title, categoryPendingDelete.label),
+            impactSummary =
+                stringResource(
+                    R.string.passbook_custom_category_delete_confirm_body,
+                    categoryPendingDelete.label,
+                ),
+            confirmLabel = stringResource(R.string.passbook_custom_category_delete_confirm_action),
+            cancelLabel = stringResource(R.string.passbook_cancel),
+            onConfirm = {
+                pendingDeleteCustomCategory = null
+                onDeleteCustomCategory(categoryPendingDelete.id)
+            },
+            onDismiss = { pendingDeleteCustomCategory = null },
+            dialogTestTag = PassbookCustomCategoryDeleteTestTags.DIALOG,
+            confirmTestTag = PassbookCustomCategoryDeleteTestTags.CONFIRM_BUTTON,
+            dismissTestTag = PassbookCustomCategoryDeleteTestTags.CANCEL_BUTTON,
         )
     }
 

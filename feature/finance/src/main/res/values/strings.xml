@@ -289,4 +289,17 @@
     <string name="passbook_budget_clear_confirm_impact_recurring">This removes the recurring monthly budget target for %1$s.</string>
     <string name="passbook_budget_clear_confirm_impact_month">This removes the %2$s budget override for %1$s.</string>
     <string name="passbook_budget_clear_confirm_action">Clear budget</string>
+
+    <!-- Active filter summary chips & analytics drill-downs -->
+    <string name="passbook_active_filter_merchant">Merchant: %1$s</string>
+    <string name="passbook_active_filter_trend_month">Month: %1$s</string>
+    <string name="passbook_active_filter_recurring">Recurring: %1$s</string>
+    <string name="passbook_active_filter_search">Search: %1$s</string>
+    <string name="passbook_active_filter_remove_cd">Remove filter: %1$s</string>
+    <string name="passbook_insights_row_selected_state">Selected</string>
+
+    <!-- Custom category deletion confirmation -->
+    <string name="passbook_custom_category_delete_confirm_title">Delete \"%1$s\" category?</string>
+    <string name="passbook_custom_category_delete_confirm_body">Deleting \"%1$s\" will also clear its associated transaction category overrides, merchant rules, and monthly budgets.</string>
+    <string name="passbook_custom_category_delete_confirm_action">Delete</string>
 </resources>
