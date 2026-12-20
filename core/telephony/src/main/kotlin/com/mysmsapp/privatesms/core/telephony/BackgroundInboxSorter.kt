@@ -76,8 +76,6 @@ class TelephonyAccessGuard
         fun canReadHistoricalTelephony(): Boolean =
             onboardingStateStore.completionStateSync() == OnboardingCompletionState.Completed &&
                 smsRoleController.isSmsRoleHeld()
-
-        fun canAccessTelephonyProvider(): Boolean = canReadHistoricalTelephony()
     }
 
 interface TelephonyInboxCounter {
