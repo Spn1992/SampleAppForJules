@@ -89,8 +89,10 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -114,6 +116,7 @@ import java.util.Collections
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 
 /**
@@ -245,6 +248,7 @@ class LiveConversationViewModel(
     private var simRefreshJob: Job? = null
     private var galleryLoadJob: Job? = null
     private var pendingSendCountdownJob: Job? = null
+    private val pendingDelayedSendRef = AtomicReference<PendingDelayedSmsSend?>(null)
     private var manualSelectedSubscriptionId: Int? = null
     private var persistedThreadSubscriptionId: Int? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
@@ -281,6 +285,8 @@ class LiveConversationViewModel(
             onForceSmsForLongDraft = { onForceSmsForLongDraftClicked() },
             onRetryFailedMessageWithSim = { uri, subId -> onRetryFailedMessageWithSim(uri, subId) },
             onCancelDelayedSend = { cancelPendingDelayedSend() },
+            onSendDelayedNow = { sendPendingDelayedSendNow() },
+            onFlushDelayedSendOnExit = { flushPendingDelayedSendOnExit() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -571,8 +577,7 @@ class LiveConversationViewModel(
         loadOlderJob?.cancel()
         simRefreshJob?.cancel()
         galleryLoadJob?.cancel()
-        pendingSendCountdownJob?.cancel()
-        pendingSendCountdownJob = null
+        flushPendingDelayedSendOnExit()
     }
 
     private fun resetConversationLocalCaches() {
@@ -3092,6 +3097,7 @@ class LiveConversationViewModel(
                 totalSeconds = delaySeconds,
                 remainingSeconds = delaySeconds,
             )
+        pendingDelayedSendRef.set(initialPending)
         _replyDraftState.update { current ->
             if (current.draft == draft) ConversationReplyDraftState() else current
         }
@@ -3107,12 +3113,14 @@ class LiveConversationViewModel(
         pendingSendCountdownJob =
             viewModelScope.launch {
                 for (remaining in delaySeconds downTo 1) {
+                    if (pendingDelayedSendRef.get() !== initialPending) return@launch
                     _uiState.update { current ->
                         val active = current.pendingDelayedSend ?: return@update current
                         current.copy(pendingDelayedSend = active.copy(remainingSeconds = remaining))
                     }
                     delay(sendDelayTickMs)
                 }
+                if (!pendingDelayedSendRef.compareAndSet(initialPending, null)) return@launch
                 _uiState.update { it.copy(pendingDelayedSend = null) }
                 pendingSendCountdownJob = null
                 sendSmsReply(
@@ -3125,7 +3133,7 @@ class LiveConversationViewModel(
     }
 
     fun cancelPendingDelayedSend() {
-        val pending = _uiState.value.pendingDelayedSend ?: return
+        val pending = pendingDelayedSendRef.getAndSet(null) ?: _uiState.value.pendingDelayedSend ?: return
         pendingSendCountdownJob?.cancel()
         pendingSendCountdownJob = null
         val cancelledText = resolveText(R.string.inbox_send_delay_cancelled_feedback, "Send cancelled")
@@ -3138,6 +3146,62 @@ class LiveConversationViewModel(
                 replyDraft = if (current.replyDraft.isEmpty()) pending.draft else current.replyDraft,
                 actionFeedbackMessage = cancelledText,
             )
+        }
+        if (pending.draft.isNotEmpty()) {
+            val address = boundSenderAddress?.trim().orEmpty()
+            val threadId = boundThreadId
+            draftSaveJob?.cancel()
+            draftSaveJob =
+                viewModelScope.launch {
+                    persistReplyDraft(threadId = threadId, address = address, draft = pending.draft)
+                }
+        }
+    }
+
+    fun sendPendingDelayedSendNow() {
+        val pending = pendingDelayedSendRef.getAndSet(null) ?: return
+        pendingSendCountdownJob?.cancel()
+        pendingSendCountdownJob = null
+        _uiState.update { it.copy(pendingDelayedSend = null) }
+        sendSmsReply(
+            recipient = pending.recipient,
+            draft = pending.draft,
+            bodyToSend = pending.bodyToSend,
+            subId = pending.subscriptionId,
+        )
+    }
+
+    /**
+     * Flushes any active delayed SMS send immediately when navigating away, rebinding threads, or
+     * clearing the ViewModel so the user's message is never silently dropped. Atomic claiming
+     * guarantees the message cannot be dispatched twice.
+     */
+    fun flushPendingDelayedSendOnExit() {
+        val pending = pendingDelayedSendRef.getAndSet(null) ?: return
+        pendingSendCountdownJob?.cancel()
+        pendingSendCountdownJob = null
+        _uiState.update { it.copy(pendingDelayedSend = null) }
+        val targetThreadId = boundThreadId
+        CoroutineScope(SupervisorJob() + ioDispatcher).launch {
+            val result =
+                runCatching {
+                    outboundSmsCustodyHandler.sendAndPersistSms(
+                        recipients = listOf(pending.recipient),
+                        body = pending.bodyToSend,
+                        subId = pending.subscriptionId,
+                    )
+                }.getOrNull()
+            if (result is OutboundSmsResult.Sent) {
+                runCatching {
+                    val resolvedTid =
+                        if (targetThreadId > 0L) {
+                            targetThreadId
+                        } else {
+                            resolveBoundOrLookupThreadId(pending.recipient)
+                        }
+                    clearPersistedDraft(threadId = resolvedTid, address = pending.recipient)
+                }
+            }
         }
     }
 
@@ -5391,8 +5455,7 @@ class LiveConversationViewModel(
     }
 
     override fun onCleared() {
-        pendingSendCountdownJob?.cancel()
-        pendingSendCountdownJob = null
+        flushPendingDelayedSendOnExit()
         galleryLoadJob?.cancel()
         super.onCleared()
     }

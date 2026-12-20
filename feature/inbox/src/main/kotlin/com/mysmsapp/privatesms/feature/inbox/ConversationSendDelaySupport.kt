@@ -1,33 +1,24 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 
 internal const val KEY_SMS_SEND_DELAY_SECONDS = "sms_send_delay_seconds"
 private const val SEND_DELAY_THREE_SECONDS = 3
@@ -71,9 +62,9 @@ data class PendingDelayedSmsSend(
 internal fun ConversationDelayedSendBanner(
     pendingSend: PendingDelayedSmsSend,
     onCancelClick: () -> Unit,
+    onSendNowClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val colors = MaterialTheme.colorScheme
     val remaining = pendingSend.remainingSeconds.coerceAtLeast(1)
     val countdownText =
         pluralStringResource(
@@ -82,52 +73,40 @@ internal fun ConversationDelayedSendBanner(
             remaining,
         )
     val cancelCd = stringResource(R.string.inbox_send_delay_cancel_cd)
+    val sendNowCd = stringResource(R.string.inbox_send_delay_send_now_cd)
 
-    Surface(
-        color = colors.secondaryContainer,
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+    AccessibleStatusBanner(
+        message = countdownText,
+        severity = AccessibleStatusBannerSeverity.Info,
         modifier =
             modifier
-                .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 4.dp)
-                .semantics { liveRegion = LiveRegionMode.Polite }
                 .testTag("conversation_delayed_send_banner"),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Schedule,
-                contentDescription = null,
-                tint = colors.onSecondaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = countdownText,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = colors.onSecondaryContainer,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(
+        actionsContent = {
+            OutlinedButton(
                 onClick = onCancelClick,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)
                         .semantics { contentDescription = cancelCd }
                         .testTag("conversation_delayed_send_cancel_button"),
             ) {
-                Text(
-                    text = stringResource(R.string.inbox_send_delay_cancel_cta),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.primary,
-                )
+                Text(stringResource(R.string.inbox_send_delay_cancel_cta))
             }
-        }
-    }
+            if (onSendNowClick != null) {
+                TextButton(
+                    onClick = onSendNowClick,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics { contentDescription = sendNowCd }
+                            .testTag("conversation_delayed_send_now_button"),
+                ) {
+                    Text(stringResource(R.string.inbox_send_delay_send_now_cta))
+                }
+            }
+        },
+    )
 }

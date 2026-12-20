@@ -434,7 +434,7 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
         }
 
     @Test
-    fun liveConversationViewModel_rebindCancelsPendingDelayedSendWithoutDispatch() =
+    fun liveConversationViewModel_rebindFlushesPendingDelayedSendToOriginalRecipientOnce() =
         runBlocking {
             val gateway = RecordingSmsTransportGateway()
             val handler = createCustodyHandler(gateway = gateway)
@@ -453,9 +453,10 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
 
             viewModel.bindConversation(senderAddress = "+15550002222", threadId = 12L)
             viewModel.setSmsSendDelaySeconds(3)
-            viewModel.onReplyDraftChanged("Do not leak across threads")
+            viewModel.onReplyDraftChanged("Deliver to original thread")
             viewModel.onSendReply()
             assertNotNull(viewModel.uiState.value.pendingDelayedSend)
+            assertTrue(gateway.sentMessages.isEmpty())
 
             viewModel.bindConversation(senderAddress = "+15550003333", threadId = 13L)
             repeat(4) {
@@ -464,7 +465,83 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
             }
 
             assertNull(viewModel.uiState.value.pendingDelayedSend)
-            assertTrue(gateway.sentMessages.isEmpty())
+            assertEquals(1, gateway.sentMessages.size)
+            assertEquals("+15550002222", gateway.sentMessages.single().destinationAddress)
+            assertEquals("Deliver to original thread", gateway.sentMessages.single().body)
+        }
+
+    @Test
+    fun liveConversationViewModel_sendNowDispatchesImmediatelyWithoutDoubleSend() =
+        runBlocking {
+            val gateway = RecordingSmsTransportGateway()
+            val handler = createCustodyHandler(gateway = gateway)
+            val telephonyRepo = FakeInMemoryTelephonyThreadRepository(emptyList(), resolvedThreadId = 14L)
+            val viewModel =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    telephonyThreadRepository = telephonyRepo,
+                    outboundSmsCustodyHandler = handler,
+                    appMetadataDao = db.appMetadataDao(),
+                    appContext = context,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                    sendDelayTickMs = 50L,
+                )
+
+            viewModel.bindConversation(senderAddress = "+15550004444", threadId = 14L)
+            viewModel.setSmsSendDelaySeconds(5)
+            viewModel.onReplyDraftChanged("Send immediately")
+            viewModel.onSendReply()
+            assertNotNull(viewModel.uiState.value.pendingDelayedSend)
+
+            viewModel.sendPendingDelayedSendNow()
+            viewModel.sendPendingDelayedSendNow()
+            repeat(4) {
+                delay(20L)
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60L))
+            }
+
+            assertNull(viewModel.uiState.value.pendingDelayedSend)
+            assertEquals(1, gateway.sentMessages.size)
+            assertEquals("+15550004444", gateway.sentMessages.single().destinationAddress)
+            assertEquals("Send immediately", gateway.sentMessages.single().body)
+        }
+
+    @Test
+    fun liveConversationViewModel_flushOnBackNavigationDispatchesOnceWithoutDropping() =
+        runBlocking {
+            val gateway = RecordingSmsTransportGateway()
+            val handler = createCustodyHandler(gateway = gateway)
+            val telephonyRepo = FakeInMemoryTelephonyThreadRepository(emptyList(), resolvedThreadId = 15L)
+            val viewModel =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    telephonyThreadRepository = telephonyRepo,
+                    outboundSmsCustodyHandler = handler,
+                    appMetadataDao = db.appMetadataDao(),
+                    appContext = context,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                    sendDelayTickMs = 50L,
+                )
+
+            viewModel.bindConversation(senderAddress = "+15550005555", threadId = 15L)
+            viewModel.setSmsSendDelaySeconds(5)
+            viewModel.onReplyDraftChanged("Back during countdown")
+            viewModel.onSendReply()
+            assertNotNull(viewModel.uiState.value.pendingDelayedSend)
+
+            viewModel.flushPendingDelayedSendOnExit()
+            viewModel.flushPendingDelayedSendOnExit()
+            repeat(4) {
+                delay(20L)
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60L))
+            }
+
+            assertNull(viewModel.uiState.value.pendingDelayedSend)
+            assertEquals(1, gateway.sentMessages.size)
+            assertEquals("+15550005555", gateway.sentMessages.single().destinationAddress)
+            assertEquals("Back during countdown", gateway.sentMessages.single().body)
         }
 
     @Test
@@ -530,8 +607,9 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
     }
 
     @Test
-    fun conversationDelayedSendBanner_displaysCountdownAndInvokesCancel() {
+    fun conversationDelayedSendBanner_displaysCountdownAndInvokesCancelAndSendNow() {
         var cancelled = false
+        var sentNow = false
         val pending =
             PendingDelayedSmsSend(
                 recipient = "+15551234567",
@@ -547,6 +625,7 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
                 ConversationDelayedSendBanner(
                     pendingSend = pending,
                     onCancelClick = { cancelled = true },
+                    onSendNowClick = { sentNow = true },
                 )
             }
         }
@@ -559,5 +638,10 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
             .assertIsDisplayed()
             .performClick()
         assertTrue(cancelled)
+        composeRule
+            .onNodeWithTag("conversation_delayed_send_now_button")
+            .assertIsDisplayed()
+            .performClick()
+        assertTrue(sentNow)
     }
 }

@@ -12,5 +12,7 @@
     </plurals>
     <string name="inbox_send_delay_cancel_cta">Undo</string>
     <string name="inbox_send_delay_cancel_cd">Cancel sending message</string>
+    <string name="inbox_send_delay_send_now_cta">Send now</string>
+    <string name="inbox_send_delay_send_now_cd">Send message now</string>
     <string name="inbox_send_delay_cancelled_feedback">Send cancelled</string>
 </resources>

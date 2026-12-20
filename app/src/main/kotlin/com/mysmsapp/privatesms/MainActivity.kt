@@ -4848,12 +4848,20 @@ fun InboxHomeScreen(
 
                 if (visibleThreads.isEmpty()) {
                     item(key = "empty_threads_card") {
+                        val activeSimFilterLabel =
+                            remember(activeSimFilterId, availableSims) {
+                                activeSimFilterId?.let { filterId ->
+                                    availableSims.firstOrNull { it.subscriptionId == filterId }?.chipLabel
+                                }
+                            }
                         InboxEmptyThreadsCard(
                             activeFilterLabel = selectedCustomFolder ?: selectedTab.label,
                             isAllMessagesSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ALL_MESSAGES,
                             isStarredSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED,
                             isArchivedSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ARCHIVED,
                             unreadOnly = unreadOnly,
+                            isSimFilterActive = activeSimFilterId != null,
+                            activeSimFilterLabel = activeSimFilterLabel,
                             onShowAllClick = {
                                 selectedCustomFolder = null
                                 selectedTab = InboxFilterTab.ALL_MESSAGES
@@ -5762,15 +5770,66 @@ private fun InboxThreadBadge(
 }
 
 @Composable
-private fun InboxEmptyThreadsCard(
+private fun resolveInboxEmptyTitle(
+    activeFilterLabel: String,
+    unreadOnly: Boolean,
+    isSimFilterActive: Boolean,
+    resolvedSimLabel: String?,
+): String =
+    when {
+        isSimFilterActive && unreadOnly && resolvedSimLabel != null ->
+            stringResource(R.string.inbox_empty_unread_sim_title, activeFilterLabel, resolvedSimLabel)
+        isSimFilterActive && unreadOnly ->
+            stringResource(R.string.inbox_empty_unread_selected_sim_title, activeFilterLabel)
+        isSimFilterActive && resolvedSimLabel != null ->
+            stringResource(R.string.inbox_empty_sim_title, activeFilterLabel, resolvedSimLabel)
+        isSimFilterActive ->
+            stringResource(R.string.inbox_empty_selected_sim_title, activeFilterLabel)
+        unreadOnly -> stringResource(R.string.inbox_empty_unread_title, activeFilterLabel)
+        else -> stringResource(R.string.inbox_empty_title, activeFilterLabel)
+    }
+
+@Composable
+private fun resolveInboxEmptySubtitle(
+    isStarredSelected: Boolean,
+    isArchivedSelected: Boolean,
+    unreadOnly: Boolean,
+    isSimFilterActive: Boolean,
+    resolvedSimLabel: String?,
+): String =
+    when {
+        isSimFilterActive && resolvedSimLabel != null ->
+            stringResource(R.string.inbox_empty_sim_subtitle, resolvedSimLabel)
+        isSimFilterActive -> stringResource(R.string.inbox_empty_selected_sim_subtitle)
+        isStarredSelected && !unreadOnly -> stringResource(R.string.inbox_empty_starred_subtitle)
+        isArchivedSelected && !unreadOnly -> stringResource(R.string.inbox_empty_archived_subtitle)
+        else -> stringResource(R.string.inbox_empty_default_subtitle)
+    }
+
+@Suppress("LongParameterList")
+@Composable
+internal fun InboxEmptyThreadsCard(
     activeFilterLabel: String,
     isAllMessagesSelected: Boolean,
     isStarredSelected: Boolean = false,
     isArchivedSelected: Boolean = false,
     unreadOnly: Boolean = false,
+    isSimFilterActive: Boolean = false,
+    activeSimFilterLabel: String? = null,
     onShowAllClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val resolvedSimLabel = activeSimFilterLabel?.trim()?.takeIf { it.isNotEmpty() }
+    val titleText = resolveInboxEmptyTitle(activeFilterLabel, unreadOnly, isSimFilterActive, resolvedSimLabel)
+    val subtitleText =
+        resolveInboxEmptySubtitle(isStarredSelected, isArchivedSelected, unreadOnly, isSimFilterActive, resolvedSimLabel)
+    val showResetButton = !isAllMessagesSelected || unreadOnly || isSimFilterActive
+    val emptyIcon =
+        when {
+            isStarredSelected && !unreadOnly && !isSimFilterActive -> Icons.Outlined.StarOutline
+            isArchivedSelected && !unreadOnly && !isSimFilterActive -> Icons.Outlined.Archive
+            else -> Icons.Outlined.Sms
+        }
     Surface(
         modifier =
             modifier
@@ -5784,44 +5843,30 @@ private fun InboxEmptyThreadsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
-                imageVector =
-                    when {
-                        isStarredSelected && !unreadOnly -> Icons.Outlined.StarOutline
-                        isArchivedSelected && !unreadOnly -> Icons.Outlined.Archive
-                        else -> Icons.Outlined.Sms
-                    },
+                imageVector = emptyIcon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp),
             )
             Text(
-                text =
-                    if (unreadOnly) {
-                        stringResource(R.string.inbox_empty_unread_title, activeFilterLabel)
-                    } else {
-                        stringResource(R.string.inbox_empty_title, activeFilterLabel)
-                    },
+                text = titleText,
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text =
-                    when {
-                        isStarredSelected && !unreadOnly -> stringResource(R.string.inbox_empty_starred_subtitle)
-                        isArchivedSelected && !unreadOnly -> stringResource(R.string.inbox_empty_archived_subtitle)
-                        else -> stringResource(R.string.inbox_empty_default_subtitle)
-                    },
+                text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
                 color = LocalPrivateSmsExtendedColors.current.subtleText,
             )
-            if (!isAllMessagesSelected || unreadOnly) {
+            if (showResetButton) {
                 FilledTonalButton(
                     onClick = onShowAllClick,
                     modifier =
                         Modifier
                             .padding(top = 4.dp)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp)
+                            .testTag("inbox_empty_view_all_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.inbox_empty_view_all),

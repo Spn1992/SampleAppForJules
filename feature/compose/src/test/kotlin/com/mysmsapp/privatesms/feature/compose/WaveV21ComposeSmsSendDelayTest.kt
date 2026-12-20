@@ -258,7 +258,7 @@ class WaveV21ComposeSmsSendDelayTest {
     }
 
     @Test
-    fun onCleared_cancelsActiveCountdownAndPreventsOrphanedBackgroundDispatch() {
+    fun onCleared_flushesActiveCountdownWithoutDroppingOrDoubleSending() {
         val sent = mutableListOf<DispatchedSms>()
         val dao = createSendDelayDao("3")
         val store = ViewModelStore()
@@ -274,14 +274,51 @@ class WaveV21ComposeSmsSendDelayTest {
         ShadowLooper.idleMainLooper()
 
         viewModel.onRecipientsChanged("+919876543210")
-        viewModel.onBodyChanged("Do not send after leaving")
+        viewModel.onBodyChanged("Deliver when leaving")
         viewModel.onSendClicked()
         assertEquals(3, viewModel.uiState.value.pendingSmsSendCountdownSeconds)
+        assertTrue(sent.isEmpty())
 
         store.clear()
         ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
 
-        assertTrue("Navigating away / clearing ViewModel must not send SMS", sent.isEmpty())
+        assertEquals(
+            "Navigating away / clearing ViewModel must flush pending SMS once without dropping it",
+            listOf(DispatchedSms(1, "+919876543210", "Deliver when leaving")),
+            sent,
+        )
+    }
+
+    @Test
+    fun flushPendingSmsSendOnExit_dispatchesOnceAndSubsequentOnClearedDoesNotDoubleSend() {
+        val sent = mutableListOf<DispatchedSms>()
+        val dao = createSendDelayDao("5")
+        val store = ViewModelStore()
+        val factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    buildViewModel(appMetadataDao = dao, onSendSms = { subId, addr, body ->
+                        sent += DispatchedSms(subId, addr, body)
+                    }) as T
+            }
+        val viewModel = ViewModelProvider(store, factory)[ComposeViewModel::class.java]
+        ShadowLooper.idleMainLooper()
+
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Back navigation flush")
+        viewModel.onSendClicked()
+        assertEquals(5, viewModel.uiState.value.pendingSmsSendCountdownSeconds)
+
+        // Back button flushes immediately, then ViewModel disposal calls onCleared().
+        viewModel.flushPendingSmsSendOnExit()
+        viewModel.flushPendingSmsSendOnExit()
+        store.clear()
+        ShadowLooper.idleMainLooper(6, TimeUnit.SECONDS)
+
+        assertFalse(viewModel.uiState.value.isSendCountdownActive)
+        assertEquals(1, sent.size)
+        assertEquals(DispatchedSms(1, "+919876543210", "Back navigation flush"), sent.single())
     }
 
     @Test

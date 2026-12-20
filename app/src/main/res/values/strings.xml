@@ -86,6 +86,12 @@
     <!-- Inbox empty state -->
     <string name="inbox_empty_unread_title">No unread conversations in %1$s</string>
     <string name="inbox_empty_title">No conversations in %1$s</string>
+    <string name="inbox_empty_unread_sim_title">No unread conversations in %1$s on %2$s</string>
+    <string name="inbox_empty_unread_selected_sim_title">No unread conversations in %1$s on selected SIM</string>
+    <string name="inbox_empty_sim_title">No conversations in %1$s on %2$s</string>
+    <string name="inbox_empty_selected_sim_title">No conversations in %1$s on selected SIM</string>
+    <string name="inbox_empty_sim_subtitle">Showing conversations for %1$s only. View All Messages to see conversations from all SIMs.</string>
+    <string name="inbox_empty_selected_sim_subtitle">Showing conversations for the selected SIM only. View All Messages to see conversations from all SIMs.</string>
     <string name="inbox_empty_starred_subtitle">Star a conversation or long-press any message to keep it handy here.</string>
     <string name="inbox_empty_archived_subtitle">Conversations you archive appear here and automatically return when you reply or receive a new message.</string>
     <string name="inbox_empty_default_subtitle">Incoming SMS and MMS messages on this device appear here automatically.</string>
