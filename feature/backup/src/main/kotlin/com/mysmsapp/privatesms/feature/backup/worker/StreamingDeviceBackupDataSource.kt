@@ -784,9 +784,12 @@ private fun loadSourceMmsAddressesFromContentResolver(
             if (idCol < 0 || threadIdCol < 0) return@use
             while (cursor.moveToNext()) {
                 val (mmsId, threadId) = readValidMmsThreadRow(cursor, idCol, threadIdCol) ?: continue
-                if (threadId in destination) continue
+                val existing = destination[threadId]
+                if (existing != null && existing.contains(',')) continue
                 readMmsThreadAddressKeyFromResolver(context, mmsId, normalizer)?.let { key ->
-                    destination[threadId] = key
+                    if (existing == null || key.contains(',')) {
+                        destination[threadId] = key
+                    }
                 }
             }
         }

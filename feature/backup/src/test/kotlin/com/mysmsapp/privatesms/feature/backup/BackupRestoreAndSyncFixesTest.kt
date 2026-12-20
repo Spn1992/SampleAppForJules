@@ -527,6 +527,180 @@ class BackupRestoreAndSyncFixesTest {
             )
         }
 
+    @Test
+    fun passbookMetadataKeys_excludedOnExportAndRestoreWhenIncludeSettingsTrueAndIncludeFinanceFalse() =
+        runBlocking {
+            val remoteCategoriesJson = """[{"id":"remote","label":"Remote","createdAtEpochMillis":1}]"""
+            val remoteRulesJson = """{"coffee_shop":"DINING"}"""
+
+            // Part 1: Export opt-out (includeSettings = true, includeFinance = false)
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = BackupSettingsAllowlist.PASSBOOK_CUSTOM_CATEGORIES_KEY,
+                    metadataValue = remoteCategoriesJson,
+                    createdAtEpochMillis = 1_766_310_001_000L,
+                    updatedAtEpochMillis = 1_766_310_001_000L,
+                ),
+            )
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = BackupSettingsAllowlist.PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
+                    metadataValue = remoteRulesJson,
+                    createdAtEpochMillis = 1_766_310_002_000L,
+                    updatedAtEpochMillis = 1_766_310_002_000L,
+                ),
+            )
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = "default_inbox_tab",
+                    metadataValue = "PROMOTIONS",
+                    createdAtEpochMillis = 1_766_310_003_000L,
+                    updatedAtEpochMillis = 1_766_310_003_000L,
+                ),
+            )
+
+            val exportOptOutDir = tempFolder.newFolder("issue3_export_opt_out")
+            val exportOptOutArchive =
+                runBackupToSaf(
+                    safDir = exportOptOutDir,
+                    providerGateway = FakeTelephonyProviderGateway(),
+                    contentSelection =
+                        BackupContentSelection(
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = false,
+                            includeSettings = true,
+                        ),
+                )
+
+            database.clearAllTables()
+
+            val exportOptOutOutcome =
+                restoreFromSafArchive(
+                    archiveUri = exportOptOutArchive,
+                    safDir = exportOptOutDir,
+                    providerGateway = FakeTelephonyProviderGateway(),
+                    restoreSelection =
+                        RestoreContentSelection(
+                            includeSms = false,
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = true,
+                            includeSettings = true,
+                        ),
+                )
+            assertTrue("Expected Completed outcome, got $exportOptOutOutcome", exportOptOutOutcome is RestoreOutcome.Completed)
+            assertEquals("PROMOTIONS", database.appMetadataDao().getByKey("default_inbox_tab")?.metadataValue)
+            assertNull(
+                "Passbook custom categories must not be exported when includeFinance=false",
+                database.appMetadataDao().getByKey(BackupSettingsAllowlist.PASSBOOK_CUSTOM_CATEGORIES_KEY),
+            )
+            assertNull(
+                "Passbook merchant rules must not be exported when includeFinance=false",
+                database.appMetadataDao().getByKey(BackupSettingsAllowlist.PASSBOOK_MERCHANT_CATEGORY_RULES_KEY),
+            )
+
+            // Part 2: Restore opt-out (includeSettings = true, includeFinance = false) must not overwrite local Passbook metadata
+            database.clearAllTables()
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = BackupSettingsAllowlist.PASSBOOK_CUSTOM_CATEGORIES_KEY,
+                    metadataValue = remoteCategoriesJson,
+                    createdAtEpochMillis = 1_766_320_001_000L,
+                    updatedAtEpochMillis = 1_766_320_001_000L,
+                ),
+            )
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = BackupSettingsAllowlist.PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
+                    metadataValue = remoteRulesJson,
+                    createdAtEpochMillis = 1_766_320_002_000L,
+                    updatedAtEpochMillis = 1_766_320_002_000L,
+                ),
+            )
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = "default_inbox_tab",
+                    metadataValue = "PROMOTIONS",
+                    createdAtEpochMillis = 1_766_320_003_000L,
+                    updatedAtEpochMillis = 1_766_320_003_000L,
+                ),
+            )
+
+            val fullBackupDir = tempFolder.newFolder("issue3_restore_opt_out")
+            val fullBackupArchive =
+                runBackupToSaf(
+                    safDir = fullBackupDir,
+                    providerGateway = FakeTelephonyProviderGateway(),
+                    contentSelection =
+                        BackupContentSelection(
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = true,
+                            includeSettings = true,
+                        ),
+                )
+
+            val localCategoriesJson = """[{"id":"local","label":"Local","createdAtEpochMillis":2}]"""
+            val localRulesJson = """{"local_grocer":"GROCERIES"}"""
+            database.clearAllTables()
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = BackupSettingsAllowlist.PASSBOOK_CUSTOM_CATEGORIES_KEY,
+                    metadataValue = localCategoriesJson,
+                    createdAtEpochMillis = 1_766_330_001_000L,
+                    updatedAtEpochMillis = 1_766_330_001_000L,
+                ),
+            )
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = BackupSettingsAllowlist.PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
+                    metadataValue = localRulesJson,
+                    createdAtEpochMillis = 1_766_330_002_000L,
+                    updatedAtEpochMillis = 1_766_330_002_000L,
+                ),
+            )
+            database.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = "default_inbox_tab",
+                    metadataValue = "PERSONAL",
+                    createdAtEpochMillis = 1_766_330_003_000L,
+                    updatedAtEpochMillis = 1_766_330_003_000L,
+                ),
+            )
+
+            val restoreOptOutOutcome =
+                restoreFromSafArchive(
+                    archiveUri = fullBackupArchive,
+                    safDir = fullBackupDir,
+                    providerGateway = FakeTelephonyProviderGateway(),
+                    restoreSelection =
+                        RestoreContentSelection(
+                            includeSms = false,
+                            includeMmsAttachments = false,
+                            includeRules = false,
+                            includeReminders = false,
+                            includeFinance = false,
+                            includeSettings = true,
+                        ),
+                )
+            assertTrue("Expected Completed outcome, got $restoreOptOutOutcome", restoreOptOutOutcome is RestoreOutcome.Completed)
+            assertEquals("PROMOTIONS", database.appMetadataDao().getByKey("default_inbox_tab")?.metadataValue)
+            assertEquals(
+                "Local Passbook custom categories must not be overwritten when includeFinance=false",
+                localCategoriesJson,
+                database.appMetadataDao().getByKey(BackupSettingsAllowlist.PASSBOOK_CUSTOM_CATEGORIES_KEY)?.metadataValue,
+            )
+            assertEquals(
+                "Local Passbook merchant rules must not be overwritten when includeFinance=false",
+                localRulesJson,
+                database.appMetadataDao().getByKey(BackupSettingsAllowlist.PASSBOOK_MERCHANT_CATEGORY_RULES_KEY)?.metadataValue,
+            )
+        }
+
     // -------------------------------------------------------------------------
     // Issue 4: MMS-only and group MMS thread preferences survive restore
     // without colliding with 1:1 chats
@@ -713,13 +887,86 @@ class BackupRestoreAndSyncFixesTest {
             assertTrue(groupPref.bypassDnd)
         }
 
+    @Test
+    fun groupMmsContentResolverUpgradeAndMixedAlphanumericEmailLookup_roundTripsPreferences() =
+        runBlocking {
+            // Source device ContentResolver has two MMS PDUs in the same thread 404:
+            // 1) An earlier single-address PDU (e.g., undownloaded M-Notification.ind) with only AX-BANK
+            // 2) A later multi-participant group PDU with AX-BANK + Alice@Example.com
+            mmsProvider.clear()
+            mmsProvider.seedMmsThread(
+                mmsId = 10L,
+                threadId = 404L,
+                addresses = listOf("AX-BANK", "insert-address-token"),
+            )
+            mmsProvider.seedMmsThread(
+                mmsId = 11L,
+                threadId = 404L,
+                addresses = listOf("AX-BANK", "Alice@Example.com", "insert-address-token"),
+            )
+            database.threadTriageStateDao().upsertAll(
+                listOf(
+                    ThreadTriageStateEntity(
+                        threadKey = "thread:404",
+                        isPinned = true,
+                        pinnedAtMillis = 1_766_410_000_000L,
+                        isStarred = false,
+                        isArchived = false,
+                        isMuted = true,
+                        updatedAtMillis = 1_766_410_000_000L,
+                    ),
+                ),
+            )
+
+            // Verify ContentResolver fallback upgrades thread 404 from single-address AX-BANK to mixed group key
+            val exportedTriage =
+                StreamingDeviceBackupDataSource(
+                    context = application,
+                    database = database,
+                    providerGateway = null,
+                    attachmentCrypto = null,
+                    createdAtEpochMs = 1_766_410_010_000L,
+                ).use { ds ->
+                    ds.threadTriageStates().toList()
+                }.associateBy { it.threadKey }
+
+            assertEquals(
+                "AX-BANK,alice@example.com",
+                exportedTriage.getValue("thread:404").normalizedAddressKey,
+            )
+
+            val safDir = tempFolder.newFolder("issue4_mixed_group_mms")
+            val archiveFile = runBackupToSaf(safDir, providerGateway = null)
+
+            // Target device has the mixed alphanumeric + email group MMS thread under a new thread ID 808
+            mmsProvider.clear()
+            mmsProvider.seedMmsThread(
+                mmsId = 99L,
+                threadId = 808L,
+                addresses = listOf("Alice@Example.com", "AX-BANK", "insert-address-token"),
+            )
+            database.clearAllTables()
+
+            val outcome = restoreFromSafArchive(archiveFile, safDir, providerGateway = null)
+            assertTrue("Expected Completed outcome, got $outcome", outcome is RestoreOutcome.Completed)
+
+            val restoredTriage = database.threadTriageStateDao().getAll().associateBy { it.threadKey }
+            val mixedGroupTriage = restoredTriage["thread:808"]
+            assertNotNull(
+                "Expected mixed alphanumeric+email group MMS thread 808 triage to resolve without lowercasing AX-BANK",
+                mixedGroupTriage,
+            )
+            assertTrue(mixedGroupTriage!!.isPinned)
+            assertTrue(mixedGroupTriage.isMuted)
+        }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
 
     private suspend fun runBackupToSaf(
         safDir: File,
-        providerGateway: FakeTelephonyProviderGateway,
+        providerGateway: FakeTelephonyProviderGateway?,
         contentSelection: BackupContentSelection = BackupContentSelection(),
     ): String {
         val logger = PrivacySafeLogger()
@@ -775,7 +1022,7 @@ class BackupRestoreAndSyncFixesTest {
     private suspend fun restoreFromSafArchive(
         archiveUri: String,
         safDir: File,
-        providerGateway: FakeTelephonyProviderGateway,
+        providerGateway: FakeTelephonyProviderGateway?,
         conflictPolicy: ConflictResolutionPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
         restoreSelection: RestoreContentSelection = RestoreContentSelection(),
     ): RestoreOutcome {

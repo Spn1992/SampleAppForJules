@@ -816,12 +816,15 @@ internal fun enrichFinanceRecord(
 private suspend fun filterSettingsForBackup(
     dataSource: StreamingBackupDataSource,
     contentSelection: BackupContentSelection,
-): Map<String, String> =
-    when {
-        contentSelection.includeSettings -> BackupSettingsAllowlist.filterAllowed(dataSource.loadSettings())
-        contentSelection.includeFinance ->
-            BackupSettingsAllowlist
-                .filterAllowed(dataSource.loadSettings())
-                .filterKeys { it in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS }
-        else -> emptyMap()
-    }
+): Map<String, String> {
+    if (!contentSelection.includeSettings && !contentSelection.includeFinance) return emptyMap()
+    return BackupSettingsAllowlist
+        .filterAllowed(dataSource.loadSettings())
+        .filterKeys { key ->
+            if (key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS) {
+                contentSelection.includeFinance
+            } else {
+                contentSelection.includeSettings
+            }
+        }
+}

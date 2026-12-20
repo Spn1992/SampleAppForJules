@@ -238,4 +238,97 @@ class StandardDriveFolderResolutionConcurrencyTest {
                 assertTrue("Leader coroutine must respect cancellation during HTTP call", leaderCancelled.get())
             }
         }
+
+    @Test
+    fun stripedMutexes_preserveSingleFlightAcrossMoreThan64TokenRotations() =
+        runBlocking {
+            val activeTokenQueryCount = AtomicInteger(0)
+            val activeTokenInFlight = AtomicInteger(0)
+            val maxConcurrentForActiveToken = AtomicInteger(0)
+            val leaderEntered = CountDownLatch(1)
+            val releaseLeader = CountDownLatch(1)
+            val rotationsCompleted = CountDownLatch(65)
+
+            server.dispatcher =
+                object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val auth = request.getHeader("Authorization").orEmpty()
+                        val q = request.requestUrl?.queryParameter("q").orEmpty()
+                        if (auth == "Bearer token-active" && q.contains(DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME)) {
+                            val concurrent = activeTokenInFlight.incrementAndGet()
+                            maxConcurrentForActiveToken.accumulateAndGet(concurrent, Math::max)
+                            try {
+                                if (activeTokenQueryCount.incrementAndGet() == 1) {
+                                    leaderEntered.countDown()
+                                    releaseLeader.await(10, TimeUnit.SECONDS)
+                                }
+                                return MockResponse()
+                                    .setResponseCode(200)
+                                    .setBody("""{"files":[{"id":"root-active","name":"${DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME}"}]}""")
+                            } finally {
+                                activeTokenInFlight.decrementAndGet()
+                            }
+                        }
+                        if (q.contains(DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME)) {
+                            return MockResponse()
+                                .setResponseCode(200)
+                                .setBody("""{"files":[{"id":"root-rot","name":"${DriveSyncClient.VISIBLE_BACKUP_FOLDER_NAME}"}]}""")
+                        }
+                        return MockResponse()
+                            .setResponseCode(200)
+                            .setBody("""{"files":[]}""")
+                    }
+                }
+
+            val client =
+                OkHttpGoogleDriveSyncClient(
+                    logger = PrivacySafeLogger(),
+                    baseApiUrl = server.url("").toString().trimEnd('/'),
+                    httpClient = OkHttpClient.Builder().build(),
+                )
+
+            coroutineScope {
+                val leaderJob =
+                    async(Dispatchers.IO) {
+                        client.listRemoteArchives("token-active", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                    }
+                assertTrue("Active leader must reach server", leaderEntered.await(5, TimeUnit.SECONDS))
+
+                // Rotate > 64 distinct tokens while token-active holds its striped Mutex
+                val rotationJobs =
+                    (0 until 80).map { idx ->
+                        async(Dispatchers.IO) {
+                            val outcome = client.listRemoteArchives("token-rot-$idx", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                            rotationsCompleted.countDown()
+                            outcome
+                        }
+                    }
+                assertTrue(
+                    "At least 65 rotated tokens should complete while leader is active",
+                    rotationsCompleted.await(5, TimeUnit.SECONDS),
+                )
+
+                // Launch a second coroutine for token-active; striped Mutex must never be evicted
+                val waiterJob =
+                    async(Dispatchers.IO) {
+                        client.listRemoteArchives("token-active", DriveSyncScopeMode.DRIVE_FILE_VISIBLE)
+                    }
+                Thread.sleep(100)
+                assertEquals(
+                    "Waiter must remain blocked on the same striped Mutex after >64 token rotations",
+                    1,
+                    activeTokenQueryCount.get(),
+                )
+
+                releaseLeader.countDown()
+                assertTrue(leaderJob.await() is DriveArchiveListOutcome.Success)
+                assertTrue(waiterJob.await() is DriveArchiveListOutcome.Success)
+                assertTrue(rotationJobs.awaitAll().all { it is DriveArchiveListOutcome.Success })
+            }
+            assertEquals(
+                "Active token folder queries must never overlap concurrently",
+                1,
+                maxConcurrentForActiveToken.get(),
+            )
+        }
 }

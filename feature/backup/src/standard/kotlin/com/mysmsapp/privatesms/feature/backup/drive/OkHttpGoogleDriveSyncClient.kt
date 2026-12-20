@@ -94,8 +94,8 @@ class OkHttpGoogleDriveSyncClient(
             logger = logger,
             executeCancellable = ::executeCancellable,
         )
-    private val rootFolderMutexes = ConcurrentHashMap<FolderCacheKey, Mutex>()
-    private val subfolderMutexes = ConcurrentHashMap<SubfolderCacheKey, Mutex>()
+    private val rootFolderMutexes = Array(MAX_FOLDER_MUTEX_ENTRIES) { Mutex() }
+    private val subfolderMutexes = Array(MAX_FOLDER_MUTEX_ENTRIES) { Mutex() }
     private val rootFolderCache = ConcurrentHashMap<FolderCacheKey, String>()
     private val subfolderCache = ConcurrentHashMap<SubfolderCacheKey, String>()
     private val blobFileIdCache = ConcurrentHashMap<FolderCacheKey, ConcurrentHashMap<String, String>>()
@@ -1359,15 +1359,10 @@ class OkHttpGoogleDriveSyncClient(
         cache[key] = value
     }
 
-    private fun <K> mutexForKey(
-        mutexes: ConcurrentHashMap<K, Mutex>,
+    private fun <K : Any> mutexForKey(
+        mutexes: Array<Mutex>,
         key: K,
-    ): Mutex {
-        if (mutexes.size >= MAX_FOLDER_MUTEX_ENTRIES && !mutexes.containsKey(key)) {
-            mutexes.clear()
-        }
-        return mutexes.computeIfAbsent(key) { Mutex() }
-    }
+    ): Mutex = mutexes[(key.hashCode() and Int.MAX_VALUE) % mutexes.size]
 
     private fun tokenFingerprint(accessToken: String): String {
         val digest =

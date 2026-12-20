@@ -1853,15 +1853,18 @@ private fun accumulateHeaderSettings(
     acc: StreamingApplyAccumulator,
     contentSelection: RestoreContentSelection,
 ) {
-    if (settings.isEmpty()) return
-    val allowed = BackupSettingsAllowlist.filterAllowed(settings)
-    when {
-        contentSelection.includeSettings -> acc.incomingSettings.putAll(allowed)
-        contentSelection.includeFinance ->
-            acc.incomingSettings.putAll(
-                allowed.filterKeys { it in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS },
-            )
-    }
+    if (settings.isEmpty() || (!contentSelection.includeSettings && !contentSelection.includeFinance)) return
+    val filtered =
+        BackupSettingsAllowlist
+            .filterAllowed(settings)
+            .filterKeys { key ->
+                if (key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS) {
+                    contentSelection.includeFinance
+                } else {
+                    contentSelection.includeSettings
+                }
+            }
+    acc.incomingSettings.putAll(filtered)
 }
 
 private fun bufferSecondaryOrganizationRecord(

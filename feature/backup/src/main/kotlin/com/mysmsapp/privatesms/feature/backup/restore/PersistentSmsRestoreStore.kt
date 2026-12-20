@@ -292,7 +292,12 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         override fun resolveSmsProviderIdByFingerprint(fingerprint: String): Long? = index?.providerIdByFingerprint?.get(fingerprint)
 
         override fun resolveThreadIdByNormalizedAddress(normalizedAddress: String): Long? {
-            val normalized = addressNormalizer.normalize(normalizedAddress)
+            val normalized =
+                if (normalizedAddress.contains(',')) {
+                    canonicalMmsThreadAddressKey(normalizedAddress.split(','), addressNormalizer).orEmpty()
+                } else {
+                    addressNormalizer.normalize(normalizedAddress)
+                }
             if (normalized.isEmpty()) return null
             val activeIndex = index ?: buildStreamingSessionIndex().also { index = it }
             activeIndex.threadIdByNormalizedAddress[normalized]?.let { return it }
