@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -365,7 +366,8 @@ private fun resolveOptionalLabel(
 @Composable
 private fun resolvePayloadSizeText(details: MessageDetailsUiModel): String? {
     val context = LocalContext.current
+    val locale = LocalLocale.current.platformLocale
     return details.payloadSizeBytes?.let {
-        MessageDetailsFormatter.formatPayloadSize(bytes = it, context = context)
+        MessageDetailsFormatter.formatPayloadSize(bytes = it, locale = locale, context = context)
     } ?: details.payloadSizeLabel
 }

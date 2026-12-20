@@ -743,6 +743,7 @@ private fun ThreadGalleryLinksTab(
         return
     }
     val colors = MaterialTheme.colorScheme
+    val locale = LocalLocale.current.platformLocale
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -799,7 +800,7 @@ private fun ThreadGalleryLinksTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs)
+                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
                         Text(
                             text =
                                 if (item.requiresConfirmation && dateText.isNotEmpty()) {
@@ -899,7 +900,7 @@ private fun ThreadGalleryFilesTab(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs)
+                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
                         val subtitle =
                             if (dateText.isNotEmpty()) "$resolvedTypeLabel · $dateText" else resolvedTypeLabel
                         Text(
@@ -941,6 +942,7 @@ private fun ThreadGalleryStarredTab(
     }
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
+    val locale = LocalLocale.current.platformLocale
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1002,7 +1004,7 @@ private fun ThreadGalleryStarredTab(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs)
+                        val dateText = ThreadGalleryExtractor.formatShortDate(item.timestampEpochMs, locale = locale)
                         if (dateText.isNotEmpty()) {
                             Text(
                                 text = dateText,
