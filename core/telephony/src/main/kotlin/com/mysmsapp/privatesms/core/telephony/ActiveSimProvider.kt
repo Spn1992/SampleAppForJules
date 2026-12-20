@@ -128,6 +128,36 @@ interface ActiveSimProvider {
         )
     }
 
+    /**
+     * Resolves an unambiguous fallback [ActiveSimSlot] when a stored subscription ID is no longer
+     * active (for example, after restoring a backup onto a single-SIM device with a new
+     * `subscriptionId`).
+     *
+     * Returns the sole active [ActiveSimSlot] only when `READ_PHONE_STATE` is granted, exactly one
+     * active SIM is present, and that SIM matches the system default SMS subscription. Returns
+     * `null` when permission is missing, zero SIMs are active, multiple SIMs are active
+     * (ambiguous), or the sole active SIM does not match the default SMS subscription.
+     */
+    fun resolveUnambiguousFallbackSim(): ActiveSimSlot? {
+        if (!hasReadPhoneStatePermission()) return null
+        val activeSims = getActiveSims()
+        if (activeSims.size != 1) return null
+        val onlySim = activeSims.single()
+        if (onlySim.subscriptionId < 0 || onlySim.subscriptionId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+            return null
+        }
+        val defaultSmsSubId = getDefaultSmsSubscriptionId()
+        val hasValidDefaultSmsSubId =
+            defaultSmsSubId >= 0 && defaultSmsSubId != SubscriptionManager.INVALID_SUBSCRIPTION_ID
+        val matchesDefaultSms =
+            if (hasValidDefaultSmsSubId) {
+                defaultSmsSubId == onlySim.subscriptionId
+            } else {
+                onlySim.isDefaultSms
+            }
+        return onlySim.takeIf { matchesDefaultSms }
+    }
+
     companion object {
         fun normalizePhoneKey(address: String): String {
             val trimmed = address.trim()
