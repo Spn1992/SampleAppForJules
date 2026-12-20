@@ -128,13 +128,18 @@ object OffersTestTags {
     const val SHEET_REMINDER_SUCCESS = "offer_sheet_reminder_success"
     const val SHEET_REMINDER_ERROR = "offer_sheet_reminder_error"
     const val SHEET_OPEN_DEAL_BUTTON = "offer_sheet_open_deal"
+    const val SHEET_ORIGINAL_SMS_BODY = "offer_sheet_original_sms_body"
     const val SHEET_DEAL_LINK_ERROR = "offer_sheet_deal_link_error"
     const val SHEET_EXPIRED_NOTICE = "offer_sheet_expired_notice"
     const val DEAL_LINK_CONFIRM_DIALOG = "offer_deal_link_confirm_dialog"
+    const val DEAL_LINK_CONFIRM_DESTINATION_HOST = "offer_deal_link_confirm_destination_host"
     const val DEAL_LINK_CONFIRM_URL = "offer_deal_link_confirm_url"
+    const val DEAL_LINK_CONFIRM_RISK_SIGNALS = "offer_deal_link_confirm_risk_signals"
     const val DEAL_LINK_CONFIRM_OPEN = "offer_deal_link_confirm_open"
     const val DEAL_LINK_CONFIRM_OPEN_ONLY = "offer_deal_link_confirm_open_only"
     const val DEAL_LINK_CONFIRM_CANCEL = "offer_deal_link_confirm_cancel"
+
+    fun dealLinkRiskChip(signal: OfferDealUrlRiskSignal): String = "offer_deal_link_risk_${signal.name.lowercase(Locale.ROOT)}"
 
     fun brandFilterChip(normalizedKey: String): String = "offers_brand_chip_$normalizedKey"
 
@@ -417,19 +422,19 @@ private fun OfferDetailSheetHost(
     var isSchedulingReminder by remember { mutableStateOf(false) }
     var reminderSuccessMessage by remember { mutableStateOf<String?>(null) }
     var reminderErrorMessage by remember { mutableStateOf<String?>(null) }
-    var pendingDealUrl by remember { mutableStateOf<String?>(null) }
+    var pendingDealUrlAssessment by remember { mutableStateOf<OfferDealUrlAssessment?>(null) }
     var dealLinkErrorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(selectedOffer.offerId) {
         reminderSuccessMessage = null
         reminderErrorMessage = null
         isSchedulingReminder = false
-        pendingDealUrl = null
+        pendingDealUrlAssessment = null
         dealLinkErrorMessage = null
     }
 
     val openVerifiedDealUrl: (String) -> Unit = { url ->
-        pendingDealUrl = null
+        pendingDealUrlAssessment = null
         val launched = OfferDealLinkHelper.launchDealUrlIntent(context, url)
         dealLinkErrorMessage =
             if (launched) {
@@ -508,25 +513,25 @@ private fun OfferDetailSheetHost(
         },
         dealLinkErrorMessage = dealLinkErrorMessage,
         onRequestOpenDealUrl = { candidateUrl ->
-            val safeUrl = OfferDealLinkHelper.normalizeSafeDealUrl(candidateUrl)
-            if (safeUrl != null) {
+            val assessment = OfferDealLinkHelper.assessDealUrl(candidateUrl)
+            if (assessment != null) {
                 dealLinkErrorMessage = null
-                pendingDealUrl = safeUrl
+                pendingDealUrlAssessment = assessment
             }
         },
     )
 
-    val urlToConfirm = pendingDealUrl
-    if (urlToConfirm != null) {
+    val assessmentToConfirm = pendingDealUrlAssessment
+    if (assessmentToConfirm != null) {
         OfferDealLinkConfirmationDialog(
-            url = urlToConfirm,
+            assessment = assessmentToConfirm,
             couponCode = selectedOffer.couponCode,
-            onOpenLink = { openVerifiedDealUrl(urlToConfirm) },
+            onOpenLink = { openVerifiedDealUrl(assessmentToConfirm.normalizedUrl) },
             onCopyCodeAndOpen = {
                 selectedOffer.couponCode?.takeIf { it.isNotBlank() }?.let(onCopyCode)
-                openVerifiedDealUrl(urlToConfirm)
+                openVerifiedDealUrl(assessmentToConfirm.normalizedUrl)
             },
-            onDismiss = { pendingDealUrl = null },
+            onDismiss = { pendingDealUrlAssessment = null },
         )
     }
 }
