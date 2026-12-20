@@ -1,8 +1,5 @@
 package com.mysmsapp.privatesms.feature.reminders
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ColorScheme
@@ -38,9 +35,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.io.FileOutputStream
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -225,9 +219,8 @@ class RemindersFormatterCopyAndContrastTest {
     }
 
     @Test
-    @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers = "w390dp-h920dp-xxhdpi")
-    @Suppress("LongMethod", "UNCHECKED_CAST")
+    @Suppress("LongMethod")
     fun billsTab_showsUnpaidBillsSummaryCardAndOverdueBadgeOnPastDueBillsOnly() {
         val overdueBillId = "bill-overdue-1"
         val upcomingBillId = "bill-upcoming-2"
@@ -296,22 +289,6 @@ class RemindersFormatterCopyAndContrastTest {
         composeRule.onNodeWithTag(RemindersTestTags.OVERDUE_SECTION_HEADER).assertIsDisplayed()
         composeRule.onNodeWithTag(RemindersTestTags.overdueBadge(overdueBillId)).assertIsDisplayed()
         composeRule.onNodeWithTag(RemindersTestTags.overdueBadge(upcomingBillId)).assertDoesNotExist()
-
-        val views =
-            runCatching {
-                val wmgClass = Class.forName("android.view.WindowManagerGlobal")
-                val instance = wmgClass.getMethod("getInstance").invoke(null)
-                val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
-                (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
-            }.getOrDefault(emptyList())
-        if (views.isNotEmpty()) {
-            val baseView = views.first().findViewById<View>(android.R.id.content) ?: views.first()
-            val bitmap = Bitmap.createBitmap(baseView.width.coerceAtLeast(1), baseView.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-            views.forEach { it.draw(canvas) }
-            val screenshotFile = File("/tmp/reminders_bills_overdue_summary.png")
-            FileOutputStream(screenshotFile).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        }
     }
 
     @Test
