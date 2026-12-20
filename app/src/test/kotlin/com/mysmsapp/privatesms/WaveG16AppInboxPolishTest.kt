@@ -149,16 +149,25 @@ class WaveG16AppInboxPolishTest {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val db = PrivateSmsDatabase.buildInMemoryForTest(context)
             try {
-                val store = InboxPreviewDensityStore(db.appMetadataDao())
+                val dao = db.appMetadataDao()
+                val store = InboxPreviewDensityStore(dao)
                 assertEquals(InboxPreviewDensity.BALANCED, store.observePreviewDensity().first())
 
-                store.setPreviewDensity(InboxPreviewDensity.COMPACT)
+                dao.upsertValue(
+                    com.mysmsapp.privatesms.feature.inbox.PREF_INBOX_PREVIEW_LINES,
+                    InboxPreviewDensity.COMPACT.maxLines.toString(),
+                    1_000L,
+                )
                 assertEquals(InboxPreviewDensity.COMPACT, store.observePreviewDensity().first())
-                assertEquals(1, store.getPreviewDensity().maxLines)
+                assertEquals(1, store.observePreviewDensity().first().maxLines)
 
-                store.setPreviewDensity(InboxPreviewDensity.COMFORTABLE)
+                dao.upsertValue(
+                    com.mysmsapp.privatesms.feature.inbox.PREF_INBOX_PREVIEW_LINES,
+                    InboxPreviewDensity.COMFORTABLE.maxLines.toString(),
+                    2_000L,
+                )
                 assertEquals(InboxPreviewDensity.COMFORTABLE, store.observePreviewDensity().first())
-                assertEquals(3, store.getPreviewDensity().maxLines)
+                assertEquals(3, store.observePreviewDensity().first().maxLines)
             } finally {
                 db.close()
             }

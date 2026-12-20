@@ -56,6 +56,7 @@ import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.SmsSendFailureDetails
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
@@ -173,6 +174,7 @@ class LiveConversationViewModel(
         ) -> ScheduledMessageWithParts?
     )? = null,
     private val mmsSmsManagerGateway: MmsSmsManagerGateway? = null,
+    private val sendDelayTickMs: Long = DEFAULT_SEND_DELAY_TICK_MS,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -242,6 +244,7 @@ class LiveConversationViewModel(
     private var loadOlderJob: Job? = null
     private var simRefreshJob: Job? = null
     private var galleryLoadJob: Job? = null
+    private var pendingSendCountdownJob: Job? = null
     private var manualSelectedSubscriptionId: Int? = null
     private var persistedThreadSubscriptionId: Int? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
@@ -276,6 +279,8 @@ class LiveConversationViewModel(
             onToggleSubjectField = { onToggleSubjectFieldVisibility() },
             onSubjectChanged = { subject -> onReplySubjectChanged(subject) },
             onForceSmsForLongDraft = { onForceSmsForLongDraftClicked() },
+            onRetryFailedMessageWithSim = { uri, subId -> onRetryFailedMessageWithSim(uri, subId) },
+            onCancelDelayedSend = { cancelPendingDelayedSend() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -310,6 +315,7 @@ class LiveConversationViewModel(
 
     init {
         loadSignatureSettings()
+        observeSmsSendDelaySetting()
         customFolderDao?.let { dao ->
             viewModelScope.launch {
                 dao
@@ -322,6 +328,38 @@ class LiveConversationViewModel(
                         }
                     }
             }
+        }
+    }
+
+    private fun observeSmsSendDelaySetting() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            dao
+                .observeByKey(KEY_SMS_SEND_DELAY_SECONDS)
+                .map { entity -> parseSmsSendDelaySeconds(entity?.metadataValue) }
+                .distinctUntilChanged()
+                .collect { delaySeconds ->
+                    _uiState.update { current ->
+                        current.copy(smsSendDelaySeconds = delaySeconds)
+                    }
+                }
+        }
+    }
+
+    fun setSmsSendDelaySeconds(seconds: Int) {
+        val normalized = parseSmsSendDelaySeconds(seconds.toString())
+        _uiState.update { it.copy(smsSendDelaySeconds = normalized) }
+    }
+
+    private fun resolveMmsErrorMessage(error: MmsUiErrorState): String = appContext?.let { error.resolveMessage(it) } ?: error.userMessage
+
+    private fun localizeMmsError(error: MmsUiErrorState): MmsUiErrorState = appContext?.let { MmsErrorMapper.localize(it, error) } ?: error
+
+    private fun resolveSmsFailureDetailsMessage(details: SmsSendFailureDetails?): String? {
+        val failure = details ?: return null
+        if (failure.messageResId == 0) return null
+        return appContext?.let { ctx ->
+            runCatching { failure.resolveMessage(ctx) }.getOrNull()?.takeIf { it.isNotBlank() }
         }
     }
 
@@ -533,12 +571,16 @@ class LiveConversationViewModel(
         loadOlderJob?.cancel()
         simRefreshJob?.cancel()
         galleryLoadJob?.cancel()
+        pendingSendCountdownJob?.cancel()
+        pendingSendCountdownJob = null
     }
 
     private fun resetConversationLocalCaches() {
         manualSelectedSubscriptionId = null
         persistedThreadSubscriptionId = null
         loadedThreadRecords = emptyList()
+        cachedUnansweredNudgesEnabled = true
+        cachedUnansweredNudgeSuppression = null
         rawThreadParticipantAddresses = emptyList()
         resolvedGroupContactCache.clear()
         hasMoreOlderMessages = false
@@ -593,6 +635,7 @@ class LiveConversationViewModel(
                 activeThreadSearchMatchIndex = -1,
                 selectedMessageIds = emptySet(),
                 pendingUndoAction = null,
+                pendingDelayedSend = null,
                 isMarkedNotSpam = false,
                 snoozedUntilEpochMillis = null,
                 isSpamThread = false,
@@ -608,8 +651,6 @@ class LiveConversationViewModel(
                 customGroupName = null,
             )
         }
-        cachedUnansweredNudgesEnabled = true
-        cachedUnansweredNudgeSuppression = null
         cachedThreadArchived = false
     }
 
@@ -1161,7 +1202,8 @@ class LiveConversationViewModel(
         val resolvedSender =
             senderAddress
                 .takeIf {
-                    it.isNotBlank() && !it.equals("Unknown sender", ignoreCase = true) &&
+                    it.isNotBlank() &&
+                        !it.equals("Unknown sender", ignoreCase = true) &&
                         !it.equals(unknownSenderLabel, ignoreCase = true)
                 }
                 ?: threadRecords.firstOrNull { it.address.isNotBlank() }?.address
@@ -1189,6 +1231,10 @@ class LiveConversationViewModel(
                 threadRecords = threadRecords,
                 availableSims = _uiState.value.availableSims,
             )
+        val smsFailureDetailsByMessageId =
+            withContext(ioDispatcher) {
+                loadSmsFailureDetailsByMessageId(threadRecords)
+            }
         if (bindGeneration.get() != expectedGeneration) return
 
         updateUiStateWithLoadedThread(
@@ -1198,9 +1244,21 @@ class LiveConversationViewModel(
             latestDateLabel = latestDateLabel,
             evaluated = evaluated,
             groupState = groupState,
+            smsFailureDetailsByMessageId = smsFailureDetailsByMessageId,
             hasMoreOlder = hasMoreOlder,
             isLoadingOlder = isLoadingOlder,
         )
+    }
+
+    private fun loadSmsFailureDetailsByMessageId(threadRecords: List<ThreadSmsRecord>): Map<String, SmsSendFailureDetails> {
+        val result = LinkedHashMap<String, SmsSendFailureDetails>()
+        for (rec in threadRecords) {
+            if (rec.isMms || rec.outboundState != OutboundDeliveryState.FAILED) continue
+            outboundSmsCustodyHandler.getRecordedSendFailure(rec.providerUri)?.let { details ->
+                result[rec.stableMessageId] = details
+            }
+        }
+        return result
     }
 
     private fun captureInitialUnreadBoundaryIfNeeded(threadRecords: List<ThreadSmsRecord>) {
@@ -1219,12 +1277,13 @@ class LiveConversationViewModel(
         latestDateLabel: String,
         evaluated: List<EvaluatedSmsMessage>,
         groupState: ResolvedGroupThreadState,
+        smsFailureDetailsByMessageId: Map<String, SmsSendFailureDetails> = emptyMap(),
         hasMoreOlder: Boolean,
         isLoadingOlder: Boolean,
     ) {
         captureInitialUnreadBoundaryIfNeeded(threadRecords)
         _uiState.update { current ->
-            val outboundMeta = buildOutboundMetaMap(threadRecords, current.availableSims)
+            val outboundMeta = buildOutboundMetaMap(threadRecords, current.availableSims, smsFailureDetailsByMessageId)
             val mmsMeta = buildMmsMetaMap(threadRecords, current.availableSims)
             val messageSubIds = buildMessageSubIdMap(threadRecords)
             val messageSimLabels = buildMessageSimLabelMap(messageSubIds, current.availableSims)
@@ -1283,7 +1342,7 @@ class LiveConversationViewModel(
         currentStatusMessage: String?,
     ): String? =
         if (isGroupMmsThread && !groupMmsSupported) {
-            MmsErrorMapper.groupMmsUnsupported().userMessage
+            resolveMmsErrorMessage(MmsErrorMapper.groupMmsUnsupported())
         } else {
             currentStatusMessage
         }
@@ -1704,6 +1763,7 @@ class LiveConversationViewModel(
     private fun buildOutboundMetaMap(
         records: List<ThreadSmsRecord>,
         activeSims: List<ActiveSimSlot>,
+        smsFailureDetailsByMessageId: Map<String, SmsSendFailureDetails> = emptyMap(),
     ): Map<String, OutboundMessageMeta> {
         val result = LinkedHashMap<String, OutboundMessageMeta>()
         for (rec in records) {
@@ -1724,6 +1784,12 @@ class LiveConversationViewModel(
                     deliveryReportStatus = rec.deliveryReportStatus,
                     simIconTint = matchedSim?.iconTintArgb,
                     simSlotIndex = matchedSim?.simSlotIndex,
+                    smsFailureDetails =
+                        if (uiStatus == OutboundMessageStatus.FAILED) {
+                            smsFailureDetailsByMessageId[rec.stableMessageId]
+                        } else {
+                            null
+                        },
                 )
         }
         return result
@@ -1886,7 +1952,7 @@ class LiveConversationViewModel(
         val groupMmsSupported = !nextIsGroup || resolveCarrierGroupMmsEnabled(resolvedSubId)
         val nextStatusMessage =
             if (nextIsGroup && !groupMmsSupported) {
-                MmsErrorMapper.groupMmsUnsupported().userMessage
+                resolveMmsErrorMessage(MmsErrorMapper.groupMmsUnsupported())
             } else {
                 current.mmsStatusMessage
             }
@@ -2705,6 +2771,8 @@ class LiveConversationViewModel(
         persistedThreadSubscriptionId = subscriptionId.takeIf { it >= 0 }
         val isGroup = _uiState.value.isGroupMmsThread
         val groupMmsSupported = if (isGroup) resolveCarrierGroupMmsEnabled(subscriptionId) else true
+        val groupUnsupportedError = MmsErrorMapper.groupMmsUnsupported()
+        val resolvedGroupUnsupportedMessage = resolveMmsErrorMessage(groupUnsupportedError)
         _uiState.update { current ->
             val simState = current.toDualSimSelectionState().selectSim(subscriptionId)
             current.copy(
@@ -2712,8 +2780,9 @@ class LiveConversationViewModel(
                 isGroupMmsSupportedByCarrier = groupMmsSupported,
                 mmsStatusMessage =
                     when {
-                        isGroup && !groupMmsSupported -> MmsErrorMapper.groupMmsUnsupported().userMessage
-                        current.mmsStatusMessage == MmsErrorMapper.groupMmsUnsupported().userMessage -> null
+                        isGroup && !groupMmsSupported -> resolvedGroupUnsupportedMessage
+                        current.mmsStatusMessage == resolvedGroupUnsupportedMessage ||
+                            current.mmsStatusMessage == groupUnsupportedError.userMessage -> null
                         else -> current.mmsStatusMessage
                     },
             )
@@ -2952,11 +3021,11 @@ class LiveConversationViewModel(
         val groupRecipients = if (isGroupThread) resolveGroupReplyRecipients(snapshot) else emptyList()
         val hasRecipient = if (isGroupThread) groupRecipients.isNotEmpty() else recipient.isNotEmpty()
         val hasPayload = draft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty() || normalizedSubject != null
-        val readyToSend = hasRecipient && hasPayload && !snapshot.isSendingReply
+        val readyToSend = hasRecipient && hasPayload && !snapshot.isSendingReply && snapshot.pendingDelayedSend == null
         if (readyToSend && !snapshot.isSmsRoleHeld) {
             _uiState.update {
                 it.copy(
-                    mmsStatusMessage = MmsErrorMapper.defaultSmsRoleRequired().userMessage,
+                    mmsStatusMessage = resolveMmsErrorMessage(MmsErrorMapper.defaultSmsRoleRequired()),
                     canRetryReplySend = false,
                 )
             }
@@ -2986,12 +3055,90 @@ class LiveConversationViewModel(
             return
         }
 
+        val delaySeconds = snapshot.smsSendDelaySeconds
+        if (delaySeconds > 0) {
+            startDelayedSmsSend(
+                recipient = recipient,
+                draft = draft,
+                bodyToSend = bodyToSend,
+                subId = snapshot.selectedSubscriptionId,
+                delaySeconds = delaySeconds,
+            )
+            return
+        }
+
         sendSmsReply(
             recipient = recipient,
             draft = draft,
             bodyToSend = bodyToSend,
             subId = snapshot.selectedSubscriptionId,
         )
+    }
+
+    private fun startDelayedSmsSend(
+        recipient: String,
+        draft: String,
+        bodyToSend: String,
+        subId: Int,
+        delaySeconds: Int,
+    ) {
+        pendingSendCountdownJob?.cancel()
+        val initialPending =
+            PendingDelayedSmsSend(
+                recipient = recipient,
+                draft = draft,
+                bodyToSend = bodyToSend,
+                subscriptionId = subId,
+                totalSeconds = delaySeconds,
+                remainingSeconds = delaySeconds,
+            )
+        _replyDraftState.update { current ->
+            if (current.draft == draft) ConversationReplyDraftState() else current
+        }
+        _uiState.update { current ->
+            current.copy(
+                replyDraft = if (current.replyDraft == draft) "" else current.replyDraft,
+                isDraftSaved = false,
+                mmsStatusMessage = null,
+                canRetryReplySend = false,
+                pendingDelayedSend = initialPending,
+            )
+        }
+        pendingSendCountdownJob =
+            viewModelScope.launch {
+                for (remaining in delaySeconds downTo 1) {
+                    _uiState.update { current ->
+                        val active = current.pendingDelayedSend ?: return@update current
+                        current.copy(pendingDelayedSend = active.copy(remainingSeconds = remaining))
+                    }
+                    delay(sendDelayTickMs)
+                }
+                _uiState.update { it.copy(pendingDelayedSend = null) }
+                pendingSendCountdownJob = null
+                sendSmsReply(
+                    recipient = recipient,
+                    draft = draft,
+                    bodyToSend = bodyToSend,
+                    subId = subId,
+                )
+            }
+    }
+
+    fun cancelPendingDelayedSend() {
+        val pending = _uiState.value.pendingDelayedSend ?: return
+        pendingSendCountdownJob?.cancel()
+        pendingSendCountdownJob = null
+        val cancelledText = resolveText(R.string.inbox_send_delay_cancelled_feedback, "Send cancelled")
+        _replyDraftState.update { current ->
+            if (current.draft.isEmpty()) current.copy(draft = pending.draft) else current
+        }
+        _uiState.update { current ->
+            current.copy(
+                pendingDelayedSend = null,
+                replyDraft = if (current.replyDraft.isEmpty()) pending.draft else current.replyDraft,
+                actionFeedbackMessage = cancelledText,
+            )
+        }
     }
 
     private fun resolveOutboundReplyBody(
@@ -3091,10 +3238,11 @@ class LiveConversationViewModel(
             }
             is OutboundSmsResult.Failed -> {
                 val feedbackMessage =
-                    mapOutboundSmsFailureMessage(
-                        rawReason = sendResult.reason,
-                        resolveText = { resId, fallback -> resolveText(resId, fallback) },
-                    )
+                    resolveSmsFailureDetailsMessage(sendResult.failureDetails)
+                        ?: mapOutboundSmsFailureMessage(
+                            rawReason = sendResult.reason,
+                            resolveText = { resId, fallback -> resolveText(resId, fallback) },
+                        )
                 _uiState.update {
                     it.copy(
                         mmsStatusMessage = feedbackMessage,
@@ -3114,7 +3262,7 @@ class LiveConversationViewModel(
     ): Boolean {
         val hasRecipient = if (snapshot.isGroupMmsThread) groupRecipients.isNotEmpty() else recipient.isNotEmpty()
         val hasPayload = draft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty() || normalizedSubject != null
-        return hasRecipient && hasPayload && !snapshot.isSendingReply && snapshot.isSmsRoleHeld
+        return hasRecipient && hasPayload && !snapshot.isSendingReply && snapshot.pendingDelayedSend == null && snapshot.isSmsRoleHeld
     }
 
     private fun resolveGroupReplyRecipients(snapshot: ConversationMoveUiState): List<String> {
@@ -3261,7 +3409,7 @@ class LiveConversationViewModel(
             _uiState.update {
                 it.copy(
                     isSmsRoleHeld = false,
-                    mmsStatusMessage = MmsErrorMapper.defaultSmsRoleRequired().userMessage,
+                    mmsStatusMessage = resolveMmsErrorMessage(MmsErrorMapper.defaultSmsRoleRequired()),
                     canRetryReplySend = false,
                 )
             }
@@ -3285,7 +3433,7 @@ class LiveConversationViewModel(
             _uiState.update {
                 it.copy(
                     isGroupMmsSupportedByCarrier = false,
-                    mmsStatusMessage = MmsErrorMapper.groupMmsUnsupported().userMessage,
+                    mmsStatusMessage = resolveMmsErrorMessage(MmsErrorMapper.groupMmsUnsupported()),
                     canRetryReplySend = false,
                 )
             }
@@ -3329,7 +3477,7 @@ class LiveConversationViewModel(
                 _uiState.update {
                     it.copy(
                         isSendingReply = false,
-                        mmsStatusMessage = result.error.userMessage,
+                        mmsStatusMessage = resolveMmsErrorMessage(result.error),
                         canRetryReplySend = !isQuickReaction,
                     )
                 }
@@ -3385,7 +3533,7 @@ class LiveConversationViewModel(
             _uiState.update {
                 it.copy(
                     isSmsRoleHeld = false,
-                    mmsStatusMessage = MmsErrorMapper.defaultSmsRoleRequired().userMessage,
+                    mmsStatusMessage = resolveMmsErrorMessage(MmsErrorMapper.defaultSmsRoleRequired()),
                 )
             }
             return
@@ -3423,28 +3571,52 @@ class LiveConversationViewModel(
                     )
                 }
             if (result is MmsSubmissionResult.Rejected) {
-                _uiState.update { current ->
-                    val updated = current.mmsMetaByMessageId.toMutableMap()
-                    updated[messageKey] =
-                        meta.copy(
-                            downloadState = MmsDownloadState.RETRYABLE_FAILURE,
-                            errorState = result.error,
-                        )
-                    current.copy(
-                        mmsMetaByMessageId = updated,
-                        mmsStatusMessage = result.error.userMessage,
-                    )
-                }
+                applyMmsDownloadRetryFailure(messageKey, meta, result.error)
             } else {
                 backgroundInboxSorter?.refreshInboxIfAuthorized()
             }
         }
     }
 
+    private fun applyMmsDownloadRetryFailure(
+        messageKey: String,
+        meta: MmsMessageMeta,
+        error: MmsUiErrorState,
+    ) {
+        val localizedError = localizeMmsError(error)
+        _uiState.update { current ->
+            val updated = current.mmsMetaByMessageId.toMutableMap()
+            updated[messageKey] =
+                meta.copy(
+                    downloadState = MmsDownloadState.RETRYABLE_FAILURE,
+                    errorState = localizedError,
+                )
+            current.copy(
+                mmsMetaByMessageId = updated,
+                mmsStatusMessage = resolveMmsErrorMessage(localizedError),
+            )
+        }
+    }
+
     fun onRetryFailedMessage(providerUriString: String) {
-        val uri = runCatching { Uri.parse(providerUriString) }.getOrNull() ?: return
         val selectedSubId = _uiState.value.selectedSubscriptionId
         val subIdOverride = selectedSubId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+        retryFailedMessageInternal(providerUriString = providerUriString, subIdOverride = subIdOverride)
+    }
+
+    fun onRetryFailedMessageWithSim(
+        providerUriString: String,
+        subscriptionId: Int,
+    ) {
+        val subIdOverride = subscriptionId.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
+        retryFailedMessageInternal(providerUriString = providerUriString, subIdOverride = subIdOverride)
+    }
+
+    private fun retryFailedMessageInternal(
+        providerUriString: String,
+        subIdOverride: Int?,
+    ) {
+        val uri = runCatching { Uri.parse(providerUriString) }.getOrNull() ?: return
         val recipient = boundSenderAddress?.trim().orEmpty()
         val mmsId = parseMmsIdFromProviderUri(uri)
 
@@ -3467,7 +3639,10 @@ class LiveConversationViewModel(
                     )
                 }
             if (result is OutboundSmsResult.Failed) {
-                _uiState.update { it.copy(mmsStatusMessage = result.reason) }
+                val failureMessage =
+                    resolveSmsFailureDetailsMessage(result.failureDetails)
+                        ?: result.reason
+                _uiState.update { it.copy(mmsStatusMessage = failureMessage) }
             }
             if (recipient.isNotEmpty()) {
                 refreshThreadFromTelephony(recipient, boundThreadId)
@@ -3544,6 +3719,7 @@ class LiveConversationViewModel(
         mmsId: Long,
         error: MmsUiErrorState,
     ) {
+        val localizedError = localizeMmsError(error)
         val messageKey = "mms:$mmsId"
         _uiState.update { current ->
             val updatedOutbound = current.outboundMetaByMessageId.toMutableMap()
@@ -3553,16 +3729,16 @@ class LiveConversationViewModel(
             val updatedMms = current.mmsMetaByMessageId.toMutableMap()
             val existingMms = updatedMms[messageKey]
             updatedMms[messageKey] =
-                existingMms?.copy(errorState = error)
+                existingMms?.copy(errorState = localizedError)
                     ?: MmsMessageMeta(
                         mmsId = mmsId,
                         parts = emptyList(),
-                        errorState = error,
+                        errorState = localizedError,
                     )
             current.copy(
                 outboundMetaByMessageId = updatedOutbound,
                 mmsMetaByMessageId = updatedMms,
-                mmsStatusMessage = error.userMessage,
+                mmsStatusMessage = resolveMmsErrorMessage(localizedError),
             )
         }
     }
@@ -5215,6 +5391,8 @@ class LiveConversationViewModel(
     }
 
     override fun onCleared() {
+        pendingSendCountdownJob?.cancel()
+        pendingSendCountdownJob = null
         galleryLoadJob?.cancel()
         super.onCleared()
     }
@@ -5222,6 +5400,7 @@ class LiveConversationViewModel(
     companion object {
         private const val GROUPING_PHONE_DIGITS = 10
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
+        private const val DEFAULT_SEND_DELAY_TICK_MS = 1_000L
         private const val CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS = 150L
         internal const val GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE =
             "Scheduled send isn't supported for Group MMS threads."

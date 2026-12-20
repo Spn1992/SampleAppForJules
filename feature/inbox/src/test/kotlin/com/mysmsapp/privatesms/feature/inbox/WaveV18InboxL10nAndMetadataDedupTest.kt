@@ -80,7 +80,7 @@ class WaveV18InboxL10nAndMetadataDedupTest {
             assertEquals(listOf(InboxPreviewDensity.BALANCED), emissions)
 
             // Changing to COMPACT emits once; subsequent unrelated writes do not re-emit.
-            store.setPreviewDensity(InboxPreviewDensity.COMPACT, nowMillis = 4_000L)
+            dao.upsertValue(PREF_INBOX_PREVIEW_LINES, InboxPreviewDensity.COMPACT.maxLines.toString(), 4_000L)
             dao.upsertValue("unrelated_key_3", "baz", 5_000L)
             assertEquals(
                 listOf(InboxPreviewDensity.BALANCED, InboxPreviewDensity.COMPACT),

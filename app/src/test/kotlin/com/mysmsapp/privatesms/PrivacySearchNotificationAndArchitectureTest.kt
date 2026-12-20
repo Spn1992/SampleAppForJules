@@ -15,7 +15,6 @@ import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
-import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import com.mysmsapp.privatesms.feature.search.MessageSearchRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -69,12 +68,11 @@ class PrivacySearchNotificationAndArchitectureTest {
             val stateMachine = VaultTrashStateMachine(dao, provider, crypto)
             val reconciler = TelephonySyncReconciler(dao, provider, stateMachine)
             val searchRepo = MessageSearchRepository(dao)
-            val inboxRepo = InboxMessagesRepository(dao)
             val notificationFilter = MessageNotificationPrivacyFilter(dao)
 
             reconciler.reconcileWithProvider()
             assertEquals(3, searchRepo.searchFilteredInboxMessagesWithMetadata("emerald").records.size)
-            assertEquals(3, inboxRepo.getVisibleInboxMessages().size)
+            assertEquals(3, dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED).size)
 
             val meta1 = dao.findByProviderMessage(MessageProtocol.SMS, s1)!!
             val meta2 = dao.findByProviderMessage(MessageProtocol.SMS, s2)!!
@@ -92,7 +90,7 @@ class PrivacySearchNotificationAndArchitectureTest {
             assertTrue(searchRepo.searchFilteredInboxMessagesWithMetadata("obsolete").records.isEmpty())
 
             // Inbox visible list contains only PROVIDER_BACKED
-            val visibleInbox = inboxRepo.getVisibleInboxMessages()
+            val visibleInbox = dao.getMessagesByState(MessageStorageState.PROVIDER_BACKED)
             assertEquals(1, visibleInbox.size)
             assertEquals(meta1.messageMetaId, visibleInbox.single().messageMetaId)
 
