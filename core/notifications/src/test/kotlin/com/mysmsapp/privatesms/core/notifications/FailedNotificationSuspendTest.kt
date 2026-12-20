@@ -9,7 +9,11 @@ import android.net.Uri
 import android.os.Build
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -153,6 +157,93 @@ class FailedNotificationSuspendTest {
                 assertEquals("caller cancelled", expected.message)
             }
         }
+
+    @Test
+    fun `OtpClipboardAutoClearDelayResolver propagates CancellationException from AppMetadataDao`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val realDao = db.appMetadataDao()
+            val cancellingDao =
+                object : AppMetadataDao by realDao {
+                    override suspend fun getByKey(key: String): AppMetadataEntity? {
+                        yield()
+                        throw CancellationException("otp delay lookup cancelled")
+                    }
+                }
+            val stores = NotificationRoutingStores(appMetadataDao = cancellingDao)
+
+            try {
+                OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySecondsSuspend(
+                    context = context,
+                    stores = stores,
+                )
+                fail("Expected CancellationException to propagate out of OtpClipboardAutoClearDelayResolver")
+            } catch (expected: CancellationException) {
+                assertEquals("otp delay lookup cancelled", expected.message)
+            }
+        }
+
+    @Test
+    fun `NotificationSafetyAndRoutingResolver propagates CancellationException from override DAO`() =
+        runTest {
+            val realOverrideDao = db.singleMessageOverrideDao()
+            val cancellingOverrideDao =
+                object : SingleMessageOverrideDao by realOverrideDao {
+                    override suspend fun getByMessageIds(messageIds: List<String>): List<SingleMessageOverrideEntity> {
+                        yield()
+                        throw CancellationException("routing override lookup cancelled")
+                    }
+                }
+            val stores = NotificationRoutingStores(singleMessageOverrideDao = cancellingOverrideDao)
+
+            try {
+                NotificationSafetyAndRoutingResolver.resolveSuspend(
+                    messageUri = Uri.parse("content://sms/404"),
+                    sender = "+15550002222",
+                    body = "Hello",
+                    category = null,
+                    categoryOverride = null,
+                    isScamFlagged = false,
+                    phishingBanner = null,
+                    stores = stores,
+                )
+                fail("Expected CancellationException to propagate out of NotificationSafetyAndRoutingResolver")
+            } catch (expected: CancellationException) {
+                assertEquals("routing override lookup cancelled", expected.message)
+            }
+        }
+
+    @Test
+    fun `synchronous notifyFailedMessage compatibility wrapper delegates to suspending privacy mode read`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val notificationManager = context.getSystemService(NotificationManager::class.java)!!
+        val suspendingStore = SuspendingPreviewPreferencesStore(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+        val dispatcher =
+            AndroidSmsNotificationDispatcher(
+                context = context,
+                privacyFilter = privacyFilter,
+                previewPreferencesStore = suspendingStore,
+            )
+
+        dispatcher.notifyFailedMessage(
+            messageUri = Uri.parse("content://sms/405"),
+            recipient = "+15551112222",
+            threadId = 45L,
+            recipientDisplayName = "Kiran",
+        )
+
+        val notifications = shadowOf(notificationManager).allNotifications
+        assertEquals(1, notifications.size)
+        val text =
+            notifications
+                .single()
+                .extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                ?.toString()
+                .orEmpty()
+        assertFalse("Recipient display name must be redacted via sync wrapper, got: $text", text.contains("Kiran"))
+        assertEquals(1, suspendingStore.getModeCalls)
+    }
 
     private class SuspendingPreviewPreferencesStore(
         private val mode: NotificationPreviewPrivacyMode,

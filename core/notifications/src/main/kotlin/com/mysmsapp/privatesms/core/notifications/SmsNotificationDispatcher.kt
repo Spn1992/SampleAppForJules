@@ -28,6 +28,7 @@ import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import java.lang.ref.WeakReference
@@ -791,7 +792,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                 allowSystemGeneratedContextualActions = isPersonalReplyEligible,
                 previewPrivacyMode = previewPrivacyMode,
                 preResolvedClipboardDelaySeconds = configuredClipboardDelaySeconds,
-                clipboardDelayAlreadyResolved = true,
                 allowBubble =
                     otpCode == null &&
                         !scamOrPhishing &&
@@ -1056,7 +1056,6 @@ class AndroidSmsNotificationDispatcher private constructor(
                 allowSystemGeneratedContextualActions = false,
                 previewPrivacyMode = previewPrivacyMode,
                 preResolvedClipboardDelaySeconds = configuredClipboardDelaySeconds,
-                clipboardDelayAlreadyResolved = true,
                 allowBubble =
                     otpCode == null &&
                         !scamOrPhishing &&
@@ -1076,19 +1075,16 @@ class AndroidSmsNotificationDispatcher private constructor(
         subId: Int,
         senderDisplayName: String?,
     ) {
-        if (replyText.isBlank()) return
-        ensureChannelsRegistered()
-        if (!NotificationChannelSupport.canPostNotifications(context)) return
-        val previewPrivacyMode = resolveEffectivePreviewPrivacyMode()
-        postInlineReplyNotification(
-            notificationId = notificationId,
-            sender = sender,
-            replyText = replyText,
-            threadId = threadId,
-            subId = subId,
-            senderDisplayName = senderDisplayName,
-            previewPrivacyMode = previewPrivacyMode,
-        )
+        runBlocking(Dispatchers.IO) {
+            appendInlineReplySuspend(
+                notificationId = notificationId,
+                sender = sender,
+                replyText = replyText,
+                threadId = threadId,
+                subId = subId,
+                senderDisplayName = senderDisplayName,
+            )
+        }
     }
 
     override suspend fun appendInlineReplySuspend(
@@ -1240,19 +1236,14 @@ class AndroidSmsNotificationDispatcher private constructor(
         threadId: Long?,
         recipientDisplayName: String?,
     ) {
-        ensureChannelsRegistered()
-        if (!NotificationChannelSupport.canPostNotifications(context)) return
-
-        val isRedacted =
-            isWholeAppLocked() ||
-                resolvePreviewPrivacyMode() == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
-        postFailedMessageNotification(
-            messageUri = messageUri,
-            recipient = recipient,
-            threadId = threadId,
-            recipientDisplayName = recipientDisplayName,
-            isRedacted = isRedacted,
-        )
+        runBlocking(Dispatchers.IO) {
+            notifyFailedMessageSuspend(
+                messageUri = messageUri,
+                recipient = recipient,
+                threadId = threadId,
+                recipientDisplayName = recipientDisplayName,
+            )
+        }
     }
 
     override suspend fun notifyFailedMessageSuspend(
@@ -1408,13 +1399,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         )
     }
 
-    private fun resolveEffectivePreviewPrivacyMode(): NotificationPreviewPrivacyMode =
-        if (isWholeAppLocked()) {
-            NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
-        } else {
-            resolvePreviewPrivacyMode()
-        }
-
     private suspend fun resolveEffectivePreviewPrivacyModeSuspend(): NotificationPreviewPrivacyMode =
         if (isWholeAppLocked()) {
             NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
@@ -1432,22 +1416,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         } else {
             text
         }
-
-    private fun resolvePreviewPrivacyMode(): NotificationPreviewPrivacyMode {
-        val provider = previewPreferencesStoreProvider
-        val store =
-            if (provider != null) {
-                runCatching { provider.invoke() }.getOrElse {
-                    return NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
-                }
-            } else {
-                null
-            }
-        return NotificationPreviewPrivacyModeResolver.resolve(
-            preferencesStore = store,
-            stores = resolveRoutingStores(),
-        )
-    }
 
     private suspend fun resolvePreviewPrivacyModeSuspend(): NotificationPreviewPrivacyMode {
         val provider = previewPreferencesStoreProvider
@@ -1487,7 +1455,6 @@ class AndroidSmsNotificationDispatcher private constructor(
         allowSystemGeneratedContextualActions: Boolean = allowGeneratedReplies,
         previewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
         preResolvedClipboardDelaySeconds: Int? = null,
-        clipboardDelayAlreadyResolved: Boolean = false,
         allowBubble: Boolean = false,
     ): Notification {
         val publicRedacted =
@@ -1560,19 +1527,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         if (otpCode != null) {
             val effectiveReceivedAt = otpMetadata.receivedAtEpochMs ?: receivedAtEpochMs
             val expiresAtEpochMs = otpMetadata.resolveExpiresAtEpochMs(effectiveReceivedAt)
-            val resolvedClipboardDelaySeconds =
-                when {
-                    clipboardDelayAlreadyResolved -> preResolvedClipboardDelaySeconds
-                    preResolvedClipboardDelaySeconds != null -> preResolvedClipboardDelaySeconds
-                    !otpMetadata.clipboardAutoClearExplicitlyConfigured ->
-                        OtpClipboardAutoClearDelayResolver.resolveConfiguredDelaySeconds(
-                            context = context,
-                            stores = resolveRoutingStores(),
-                        )
-                    else -> null
-                }
             val effectiveAutoClearSeconds =
-                otpMetadata.resolveClipboardAutoClearSeconds(resolvedClipboardDelaySeconds)
+                otpMetadata.resolveClipboardAutoClearSeconds(preResolvedClipboardDelaySeconds)
             val otpExtras =
                 Bundle().apply {
                     putInt(
@@ -2145,6 +2101,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                 providerMessageUri = messageUri?.toString(),
                 messageBody = messageBody,
             )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }.getOrDefault(false)
     }
 

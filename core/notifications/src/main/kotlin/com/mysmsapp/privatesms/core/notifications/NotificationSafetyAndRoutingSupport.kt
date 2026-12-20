@@ -22,8 +22,9 @@ import com.mysmsapp.privatesms.intelligence.rules.KeywordSortingRuleMatcher
 import com.mysmsapp.privatesms.intelligence.rules.SmsTemplateNormalizer
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.Lazy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -113,49 +114,46 @@ internal object OtpClipboardAutoClearDelayResolver {
     suspend fun resolveConfiguredDelaySecondsSuspend(
         context: Context,
         stores: NotificationRoutingStores?,
-    ): Int? =
-        runCatching {
-            val dao = stores?.appMetadataDaoOrNull()
-            val persistedFromDb =
-                if (dao != null) {
-                    runCatching {
-                        dao
-                            .getByKey(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
-                            ?.metadataValue
-                            ?.toIntOrNull()
-                            ?.coerceAtLeast(0)
-                    }.getOrNull()
-                } else {
-                    null
-                }
-            if (persistedFromDb != null) {
-                return@runCatching persistedFromDb
-            }
-            val prefs =
-                context.getSharedPreferences(
-                    NotificationActionContract.SECURITY_PREFS_NAME,
-                    Context.MODE_PRIVATE,
-                )
-            if (prefs.contains(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)) {
-                prefs
-                    .getInt(
-                        NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                        NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                    ).coerceAtLeast(0)
+    ): Int? {
+        val dao = stores?.appMetadataDaoOrNull()
+        val persistedFromDb =
+            if (dao != null) {
+                runCatching {
+                    dao
+                        .getByKey(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
+                        ?.metadataValue
+                        ?.toIntOrNull()
+                        ?.coerceAtLeast(0)
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrNull()
             } else {
                 null
             }
-        }.getOrNull()
-
-    fun resolveConfiguredDelaySeconds(
-        context: Context,
-        stores: NotificationRoutingStores?,
-    ): Int? =
-        runCatching {
-            runBlocking(Dispatchers.IO) {
-                resolveConfiguredDelaySecondsSuspend(context = context, stores = stores)
+        if (persistedFromDb != null) {
+            return persistedFromDb
+        }
+        return runCatching {
+            withContext(Dispatchers.IO) {
+                val prefs =
+                    context.getSharedPreferences(
+                        NotificationActionContract.SECURITY_PREFS_NAME,
+                        Context.MODE_PRIVATE,
+                    )
+                if (prefs.contains(NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)) {
+                    prefs
+                        .getInt(
+                            NotificationActionContract.METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                            NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
+                        ).coerceAtLeast(0)
+                } else {
+                    null
+                }
             }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }.getOrNull()
+    }
 }
 
 @Suppress("TooManyFunctions")
@@ -232,30 +230,6 @@ internal object NotificationSafetyAndRoutingResolver {
         )
     }
 
-    @Suppress("LongParameterList")
-    fun resolve(
-        messageUri: Uri?,
-        sender: String,
-        body: String,
-        category: SmsCategory?,
-        categoryOverride: SmsCategory?,
-        isScamFlagged: Boolean,
-        phishingBanner: PhishingBanner?,
-        stores: NotificationRoutingStores?,
-    ): ResolvedNotificationRouting =
-        runBlocking(Dispatchers.IO) {
-            resolveSuspend(
-                messageUri = messageUri,
-                sender = sender,
-                body = body,
-                category = category,
-                categoryOverride = categoryOverride,
-                isScamFlagged = isScamFlagged,
-                phishingBanner = phishingBanner,
-                stores = stores,
-            )
-        }
-
     internal fun candidateMessageIds(messageUri: Uri?): List<String> {
         val raw = messageUri?.toString()?.trim().orEmpty()
         if (raw.isEmpty()) return emptyList()
@@ -329,7 +303,10 @@ internal object NotificationSafetyAndRoutingResolver {
                     ?: callerCategory
             val auditPhishingOrSpam = isAuditPhishingOrSpam(candidateIds, stores)
             resolvedCategory to auditPhishingOrSpam
-        }.getOrElse { (categoryOverride ?: callerCategory) to false }
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            (categoryOverride ?: callerCategory) to false
+        }
     }
 
     private suspend fun findSingleMessageOverride(
@@ -344,6 +321,8 @@ internal object NotificationSafetyAndRoutingResolver {
                 .firstNotNullOfOrNull { id -> overridesById[id] }
                 ?.toModel()
                 ?.targetCategory
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }.getOrNull()
     }
 
@@ -370,7 +349,10 @@ internal object NotificationSafetyAndRoutingResolver {
                 lookupKeys.firstNotNullOfOrNull { key ->
                     rulesBySender[key]?.takeIf { it.isNotEmpty() }?.map { it.toModel() }
                 }
-            }.getOrNull().orEmpty()
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrNull()
+                .orEmpty()
         if (rules.isEmpty()) return null
         return matchScopedRule(rules, body)?.targetCategory
     }
@@ -399,7 +381,10 @@ internal object NotificationSafetyAndRoutingResolver {
         val specs =
             runCatching {
                 dao.getEnabledSnapshot().map { it.toMatchSpec() }
-            }.getOrNull().orEmpty()
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrNull()
+                .orEmpty()
         if (specs.isEmpty()) return null
         val matchedCategory =
             KeywordSortingRuleMatcher.compile(specs).findFirstMatch(body)?.targetCategory
@@ -434,6 +419,8 @@ internal object NotificationSafetyAndRoutingResolver {
             dao
                 .getByMessageIds(candidateIds)
                 .any { audit -> audit.phishingFlagged || audit.category == SmsCategory.SPAM.name }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }.getOrDefault(false)
     }
 }

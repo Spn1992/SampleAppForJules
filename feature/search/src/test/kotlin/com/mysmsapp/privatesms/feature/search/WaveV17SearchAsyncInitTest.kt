@@ -1,0 +1,249 @@
+package com.mysmsapp.privatesms.feature.search
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+class WaveV17SearchAsyncInitTest {
+    private lateinit var db: PrivateSmsDatabase
+
+    @Before
+    fun setUp() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `OfflineSearchViewModel does not call getActiveSims synchronously during construction`() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(testDispatcher)
+            try {
+                val getActiveSimsCalls = AtomicInteger(0)
+                val singleSimProvider =
+                    object : ActiveSimProvider {
+                        override fun hasReadPhoneStatePermission(): Boolean = true
+
+                        override fun getActiveSims(): List<ActiveSimSlot> {
+                            getActiveSimsCalls.incrementAndGet()
+                            return listOf(ActiveSimSlot(1, 0, "Jio", "SIM 1"))
+                        }
+
+                        override fun getDefaultSmsSubscriptionId(): Int = 1
+                    }
+                val repo =
+                    MessageSearchRepository(
+                        dao = db.vaultTrashDao(),
+                        recentSearchQueryDao = db.recentSearchQueryDao(),
+                        classificationAuditDao = db.classificationAuditDao(),
+                        activeSimProvider = singleSimProvider,
+                    )
+
+                val vm =
+                    OfflineSearchViewModel(
+                        repository = repo,
+                        activeSimProvider = singleSimProvider,
+                        ioDispatcher = testDispatcher,
+                        debounceMillis = 0L,
+                    )
+
+                assertEquals(
+                    "Active SIM IPC must not run synchronously on the calling thread during ViewModel construction",
+                    0,
+                    getActiveSimsCalls.get(),
+                )
+                assertTrue(vm.uiState.value.isDualSimAvailable)
+
+                advanceUntilIdle()
+
+                assertEquals(1, getActiveSimsCalls.get())
+                assertFalse(vm.uiState.value.isDualSimAvailable)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun `OfflineSearchViewModel queries active SIMs on injected IO dispatcher thread`() =
+        runTest {
+            val mainDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(mainDispatcher)
+            val ioExecutor =
+                Executors.newSingleThreadExecutor { runnable ->
+                    Thread(runnable, "search-sim-io-test-thread")
+                }
+            val ioDispatcher = ioExecutor.asCoroutineDispatcher()
+            try {
+                val callingThreadId = Thread.currentThread().id
+                val simQueryThreadId = AtomicReference<Long?>(null)
+                val simQueryThreadName = AtomicReference<String?>(null)
+                val latch = CountDownLatch(1)
+                val singleSimProvider =
+                    object : ActiveSimProvider {
+                        override fun hasReadPhoneStatePermission(): Boolean = true
+
+                        override fun getActiveSims(): List<ActiveSimSlot> {
+                            simQueryThreadId.set(Thread.currentThread().id)
+                            simQueryThreadName.set(Thread.currentThread().name)
+                            latch.countDown()
+                            return listOf(ActiveSimSlot(1, 0, "Airtel", "SIM 1"))
+                        }
+
+                        override fun getDefaultSmsSubscriptionId(): Int = 1
+                    }
+                val repo =
+                    MessageSearchRepository(
+                        dao = db.vaultTrashDao(),
+                        recentSearchQueryDao = db.recentSearchQueryDao(),
+                        classificationAuditDao = db.classificationAuditDao(),
+                        activeSimProvider = singleSimProvider,
+                    )
+
+                val vm =
+                    OfflineSearchViewModel(
+                        repository = repo,
+                        activeSimProvider = singleSimProvider,
+                        ioDispatcher = ioDispatcher,
+                        debounceMillis = 0L,
+                    )
+                advanceUntilIdle()
+
+                assertTrue("Timed out waiting for IO active SIM query", latch.await(5, TimeUnit.SECONDS))
+                val actualThreadName = simQueryThreadName.get().orEmpty()
+                assertTrue(
+                    "Expected IO test thread, got: $actualThreadName",
+                    actualThreadName.startsWith("search-sim-io-test-thread"),
+                )
+                assertTrue(
+                    "SIM query must run off the calling/main thread",
+                    simQueryThreadId.get() != callingThreadId,
+                )
+
+                // Wait for the state update to propagate back on the main test dispatcher
+                repeat(20) {
+                    advanceUntilIdle()
+                    if (!vm.uiState.value.isDualSimAvailable) return@repeat
+                    Thread.sleep(10L)
+                }
+                assertFalse(vm.uiState.value.isDualSimAvailable)
+            } finally {
+                ioDispatcher.close()
+                ioExecutor.shutdownNow()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun `OfflineSearchViewModel clears active SIM filter if async SIM query resolves to single-SIM`() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(testDispatcher)
+            try {
+                val singleSimProvider =
+                    object : ActiveSimProvider {
+                        override fun hasReadPhoneStatePermission(): Boolean = true
+
+                        override fun getActiveSims(): List<ActiveSimSlot> = listOf(ActiveSimSlot(1, 0, "Jio", "SIM 1"))
+
+                        override fun getDefaultSmsSubscriptionId(): Int = 1
+                    }
+                val repo =
+                    MessageSearchRepository(
+                        dao = db.vaultTrashDao(),
+                        recentSearchQueryDao = db.recentSearchQueryDao(),
+                        classificationAuditDao = db.classificationAuditDao(),
+                        activeSimProvider = singleSimProvider,
+                    )
+                val vm =
+                    OfflineSearchViewModel(
+                        repository = repo,
+                        activeSimProvider = singleSimProvider,
+                        ioDispatcher = testDispatcher,
+                        debounceMillis = 0L,
+                    )
+
+                // User selects SIM filter before async SIM detection finishes
+                vm.setSimFilter(SearchSimFilter.SIM_2)
+                assertEquals(SearchSimFilter.SIM_2, vm.uiState.value.filters.simFilter)
+
+                advanceUntilIdle()
+
+                assertFalse(vm.uiState.value.isDualSimAvailable)
+                assertEquals(SearchSimFilter.ANY, vm.uiState.value.filters.simFilter)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun `OfflineSearchViewModel degrades safely to dual-SIM default when activeSimProvider throws`() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(testDispatcher)
+            try {
+                val failingSimProvider =
+                    object : ActiveSimProvider {
+                        override fun hasReadPhoneStatePermission(): Boolean = true
+
+                        override fun getActiveSims(): List<ActiveSimSlot> = throw SecurityException("IPC failure")
+
+                        override fun getDefaultSmsSubscriptionId(): Int = -1
+                    }
+                val repo =
+                    MessageSearchRepository(
+                        dao = db.vaultTrashDao(),
+                        recentSearchQueryDao = db.recentSearchQueryDao(),
+                        classificationAuditDao = db.classificationAuditDao(),
+                        activeSimProvider = failingSimProvider,
+                    )
+                val vm =
+                    OfflineSearchViewModel(
+                        repository = repo,
+                        activeSimProvider = failingSimProvider,
+                        ioDispatcher = testDispatcher,
+                        debounceMillis = 0L,
+                    )
+
+                advanceUntilIdle()
+
+                assertTrue(vm.uiState.value.isDualSimAvailable)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+}

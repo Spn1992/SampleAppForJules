@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceE
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.Locale
@@ -277,6 +278,8 @@ class PerThreadNotificationChannelManager
                     preferenceDao?.let { dao ->
                         runCatching {
                             resolvePreferenceForConversation(dao = dao, threadId = threadId, sender = sender)
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
                         }.getOrNull()
                     }
                 val metadataMatch =
@@ -286,6 +289,8 @@ class PerThreadNotificationChannelManager
                                 .firstNotNullOfOrNull { (metadataKey, canonicalKey) ->
                                     dao.getByKey(metadataKey)?.let { entity -> canonicalKey to entity }
                                 }
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
                         }.getOrNull()
                     } ?: return dbPref
                 return mergePreferenceWithMetadata(
@@ -367,6 +372,8 @@ class PerThreadNotificationChannelManager
                                 ?.metadataValue
                                 ?.trim()
                                 ?.toLongOrNull()
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
                         }.getOrNull() ?: continue
                     if (storedUntil > nowMillis) {
                         hasActiveSnooze = true
@@ -383,6 +390,9 @@ class PerThreadNotificationChannelManager
 
                 for (expiredKey in expiredKeys) {
                     runCatching { metadataDao.deleteByKey(expiredKey) }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }
                 }
                 clearLeakedSnoozeMuteState(
                     threadTriageStateDao = threadTriageStateDao,
@@ -427,10 +437,16 @@ class PerThreadNotificationChannelManager
             ) {
                 val clearedKeys = HashSet<String>()
                 for (key in candidateKeys) {
-                    val existing = runCatching { threadTriageStateDao.getByThreadKey(key) }.getOrNull()
+                    val existing =
+                        runCatching { threadTriageStateDao.getByThreadKey(key) }
+                            .onFailure { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                            }.getOrNull()
                     if (existing != null && existing.isMuted) {
                         runCatching {
                             threadTriageStateDao.upsert(existing.copy(isMuted = false, updatedAtMillis = nowMillis))
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
                         }
                         clearedKeys.add(existing.threadKey)
                     }
@@ -439,12 +455,18 @@ class PerThreadNotificationChannelManager
                 if (trimmedSender.isEmpty()) return
                 val lowerSender = trimmedSender.lowercase(Locale.ROOT)
                 val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-                val mutedRows = runCatching { threadTriageStateDao.getMutedStates() }.getOrDefault(emptyList())
+                val mutedRows =
+                    runCatching { threadTriageStateDao.getMutedStates() }
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.getOrDefault(emptyList())
                 for (row in mutedRows) {
                     if (row.threadKey in clearedKeys) continue
                     if (matchesSenderTriageKey(row.threadKey, lowerSender, normalizedSender)) {
                         runCatching {
                             threadTriageStateDao.upsert(row.copy(isMuted = false, updatedAtMillis = nowMillis))
+                        }.onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
                         }
                     }
                 }
@@ -457,7 +479,9 @@ class PerThreadNotificationChannelManager
             ) {
                 val prefs =
                     runCatching { conversationNotificationPreferenceDao.getByThreadKeys(candidateKeys) }
-                        .getOrDefault(emptyList())
+                        .onFailure { throwable ->
+                            if (throwable is CancellationException) throw throwable
+                        }.getOrDefault(emptyList())
                 for (pref in prefs) {
                     if (resolveEffectiveAlertLevel(pref) != ConversationAlertLevel.MUTED && !pref.isMuted) continue
                     val updatedAlertLevel =
@@ -474,6 +498,8 @@ class PerThreadNotificationChannelManager
                                 updatedAtEpochMillis = nowMillis,
                             ),
                         )
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
                     }
                 }
             }
