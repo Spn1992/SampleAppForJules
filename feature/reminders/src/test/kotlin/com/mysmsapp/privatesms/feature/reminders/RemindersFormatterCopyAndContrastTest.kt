@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms.feature.reminders
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.ColorScheme
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
@@ -34,6 +38,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
@@ -194,6 +201,142 @@ class RemindersFormatterCopyAndContrastTest {
             R.string.reminder_repeat_custom,
             ReminderRecurrencePreset.formatLabelRes("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR"),
         )
+    }
+
+    @Test
+    fun overdueBadge_meetsWcagAaContrastAcrossLightDarkAndAmoledThemes() {
+        val schemes = linkedMapOf<ThemePreference, ColorScheme>()
+        composeRule.setContent {
+            for (preference in listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED)) {
+                MySmsTheme(themePreference = preference) {
+                    schemes[preference] = MaterialTheme.colorScheme
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        for ((preference, scheme) in schemes) {
+            val ratio = contrastRatio(scheme.onErrorContainer, scheme.errorContainer)
+            assertTrue(
+                "Expected onErrorContainer vs errorContainer >= 4.5:1 in $preference, got $ratio",
+                ratio >= 4.5,
+            )
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w390dp-h920dp-xxhdpi")
+    @Suppress("LongMethod", "UNCHECKED_CAST")
+    fun billsTab_showsUnpaidBillsSummaryCardAndOverdueBadgeOnPastDueBillsOnly() {
+        val overdueBillId = "bill-overdue-1"
+        val upcomingBillId = "bill-upcoming-2"
+        val travelId = "travel-1"
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        RemindersUiState(
+                            unpaidBillsTotalPaise = 309_000L,
+                            unpaidBillsCount = 2,
+                            overdueBillsCount = 1,
+                            activeReminders =
+                                listOf(
+                                    ReminderCardUiModel(
+                                        reminderId = overdueBillId,
+                                        reminderType = ReminderType.BILL,
+                                        title = "HDFC Credit Card",
+                                        subtitle = "HDFC Bank",
+                                        scheduleSummary = "Dec 14, 9:00 AM · Exact time",
+                                        providerName = "HDFC Bank",
+                                        amountPaise = 125_000L,
+                                        isOverdue = true,
+                                    ),
+                                    ReminderCardUiModel(
+                                        reminderId = upcomingBillId,
+                                        reminderType = ReminderType.BILL,
+                                        title = "BESCOM Electricity",
+                                        subtitle = "BESCOM",
+                                        scheduleSummary = "Dec 22, 9:00 AM · Exact time",
+                                        providerName = "BESCOM",
+                                        amountPaise = 184_000L,
+                                        isOverdue = false,
+                                    ),
+                                    ReminderCardUiModel(
+                                        reminderId = travelId,
+                                        reminderType = ReminderType.TRAVEL,
+                                        title = "Shatabdi Express",
+                                        subtitle = "IRCTC",
+                                        scheduleSummary = "Dec 23, 6:00 AM · Exact time",
+                                        providerName = "IRCTC",
+                                        isOverdue = false,
+                                    ),
+                                ),
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Summary card is hidden on the default All tab; overdue badge renders only on the past-due bill
+        composeRule.onNodeWithTag(RemindersTestTags.UNPAID_BILLS_SUMMARY_CARD).assertDoesNotExist()
+        composeRule.onNodeWithTag(RemindersTestTags.overdueBadge(overdueBillId)).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.overdueBadge(upcomingBillId)).assertDoesNotExist()
+        composeRule.onNodeWithTag(RemindersTestTags.overdueBadge(travelId)).assertDoesNotExist()
+
+        // Switch to Bills tab: summary card and overdue section header appear
+        composeRule.onNodeWithTag("reminders_filter_BILLS").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.UNPAID_BILLS_SUMMARY_CARD).assertIsDisplayed()
+        composeRule.onNodeWithText("₹3,090").assertIsDisplayed()
+        composeRule.onNodeWithText("2 unpaid bills").assertIsDisplayed()
+        composeRule.onNodeWithText("1 overdue").assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.OVERDUE_SECTION_HEADER).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.overdueBadge(overdueBillId)).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.overdueBadge(upcomingBillId)).assertDoesNotExist()
+
+        val views =
+            runCatching {
+                val wmgClass = Class.forName("android.view.WindowManagerGlobal")
+                val instance = wmgClass.getMethod("getInstance").invoke(null)
+                val mViewsField = wmgClass.getDeclaredField("mViews").apply { isAccessible = true }
+                (mViewsField.get(instance) as List<View>).filter { it.isShown && it.width > 0 && it.height > 0 }
+            }.getOrDefault(emptyList())
+        if (views.isNotEmpty()) {
+            val baseView = views.first().findViewById<View>(android.R.id.content) ?: views.first()
+            val bitmap = Bitmap.createBitmap(baseView.width.coerceAtLeast(1), baseView.height.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            views.forEach { it.draw(canvas) }
+            val screenshotFile = File("/tmp/reminders_bills_overdue_summary.png")
+            FileOutputStream(screenshotFile).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @Test
+    fun unpaidBillsSummaryCard_rendersCountOnlyFallbackWhenTotalIsZero_andReflowsAt200PercentFontScale() {
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    Box(modifier = Modifier.width(260.dp)) {
+                        UnpaidBillsSummaryCard(
+                            unpaidBillsTotalPaise = 0L,
+                            unpaidBillsCount = 2,
+                            overdueBillsCount = 1,
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.UNPAID_BILLS_SUMMARY_CARD).assertIsDisplayed()
+        composeRule.onNodeWithText("2 unpaid bills").assertIsDisplayed()
+        composeRule.onNodeWithText("No bill amounts recorded").assertIsDisplayed()
+        composeRule.onNodeWithText("1 overdue").assertIsDisplayed()
+        composeRule.onNodeWithText("₹0").assertDoesNotExist()
     }
 
     private fun contrastRatio(
