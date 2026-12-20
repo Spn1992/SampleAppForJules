@@ -467,6 +467,8 @@ class WaveJm0InboxA11yContrastUxParityTest {
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("conversation_menu_export_chat").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
