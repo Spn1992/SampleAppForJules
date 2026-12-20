@@ -1079,6 +1079,7 @@ interface ReminderDao {
 }
 
 @Dao
+@Suppress("TooManyFunctions")
 interface ExtractedOfferDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAllIgnore(offers: List<ExtractedOfferEntity>)
@@ -1130,6 +1131,8 @@ interface ExtractedOfferDao {
         """,
     )
     suspend fun getAllOffersSnapshot(): List<ExtractedOfferEntity>
+
+    suspend fun getSavedOffersSnapshot(): List<ExtractedOfferEntity> = getAllOffersSnapshot().filter { it.isSaved }
 
     @Query("SELECT * FROM extracted_offers WHERE offer_id = :offerId LIMIT 1")
     suspend fun getById(offerId: String): ExtractedOfferEntity?
@@ -1212,4 +1215,16 @@ internal interface RoomExtractedOfferDao : ExtractedOfferDao {
         nowMillis: Long,
         limit: Int,
     ): Flow<List<ExtractedOfferEntity>>
+
+    @Query(
+        """
+        SELECT * FROM extracted_offers
+        WHERE is_saved = 1
+        ORDER BY
+            CASE WHEN expiry_epoch_millis IS NULL THEN 1 ELSE 0 END ASC,
+            expiry_epoch_millis ASC,
+            received_at_epoch_millis DESC
+        """,
+    )
+    abstract override suspend fun getSavedOffersSnapshot(): List<ExtractedOfferEntity>
 }

@@ -578,8 +578,7 @@ internal class StreamingDeviceBackupDataSource(
             val offers =
                 database
                     .extractedOfferDao()
-                    .getAllOffersSnapshot()
-                    .filter { it.isSaved }
+                    .getSavedOffersSnapshot()
             for (entity in offers) {
                 currentCoroutineContext().ensureActive()
                 emit(
