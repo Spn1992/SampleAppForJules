@@ -224,6 +224,7 @@ import com.mysmsapp.privatesms.feature.compose.resolveSmsSegmentWarningLevel
 import com.mysmsapp.privatesms.feature.compose.sanitizeMmsSubjectInput
 import com.mysmsapp.privatesms.feature.compose.stripDuplicatedMmsSubjectFromBody
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -1574,14 +1575,18 @@ fun ConversationMoveRuleScreen(
                 showLockToVaultDialog = false
                 if (onLockConversationToVaultResult != null) {
                     coroutineScope.launch {
-                        val result = runCatching { onLockConversationToVaultResult() }.getOrElse { Result.failure(it) }
+                        val result =
+                            runCatching { onLockConversationToVaultResult() }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrElse { Result.failure(it) }
                         if (result.isFailure) {
-                            reportActionFeedback(result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() } ?: vaultLockErrorFallback)
+                            reportActionFeedback(vaultLockErrorFallback)
                         }
                     }
                 } else {
                     runCatching { onLockConversationToVault() }.onFailure { err ->
-                        reportActionFeedback(err.message?.takeIf { it.isNotBlank() } ?: vaultLockErrorFallback)
+                        if (err is CancellationException) throw err
+                        reportActionFeedback(vaultLockErrorFallback)
                     }
                 }
             },
