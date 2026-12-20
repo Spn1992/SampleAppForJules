@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.search
 
 import androidx.compose.foundation.layout.Arrangement
@@ -21,16 +23,23 @@ import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -42,12 +51,41 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.flow.collectLatest
+
+internal sealed interface OfflineSearchResultsState {
+    data object Idle : OfflineSearchResultsState
+
+    data object Loading : OfflineSearchResultsState
+
+    data object Error : OfflineSearchResultsState
+
+    data object Empty : OfflineSearchResultsState
+
+    data object Results : OfflineSearchResultsState
+}
+
+internal fun resolveOfflineSearchResultsState(
+    showSearchResultsMode: Boolean,
+    isLoading: Boolean,
+    errorMessage: String?,
+    resultsEmpty: Boolean,
+): OfflineSearchResultsState =
+    when {
+        !showSearchResultsMode -> OfflineSearchResultsState.Idle
+        isLoading && resultsEmpty -> OfflineSearchResultsState.Loading
+        errorMessage != null && resultsEmpty -> OfflineSearchResultsState.Error
+        !isLoading && resultsEmpty -> OfflineSearchResultsState.Empty
+        else -> OfflineSearchResultsState.Results
+    }
 
 @Composable
 fun OfflineSearchRoute(
@@ -56,12 +94,58 @@ fun OfflineSearchRoute(
     viewModel: OfflineSearchViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val resources = LocalResources.current
     val launchContactsPermissionOrSettings =
         rememberContactsPermissionState(
             isPermanentlyDenied = state.isContactsPermissionPermanentlyDenied,
             onPermissionResult = viewModel::onContactsPermissionResult,
             onResumeRefresh = viewModel::refreshContactsPermission,
         )
+
+    LaunchedEffect(viewModel, snackbarHostState) {
+        viewModel.uiEvents.collectLatest { event ->
+            when (event) {
+                is OfflineSearchUiEvent.PresetSaved -> {
+                    snackbarHostState.showSnackbar(
+                        message = resources.getString(R.string.offline_search_preset_saved_snackbar, event.presetName),
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+                is OfflineSearchUiEvent.PresetDeleted -> {
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message =
+                                resources.getString(
+                                    R.string.offline_search_preset_deleted_snackbar,
+                                    event.preset.name,
+                                ),
+                            actionLabel = resources.getString(R.string.offline_search_undo_cta),
+                            duration = SnackbarDuration.Short,
+                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.restoreSavedSearch(event.preset)
+                    }
+                }
+                is OfflineSearchUiEvent.PersistenceError -> {
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message = resources.getString(event.messageRes),
+                            actionLabel =
+                                if (event.canRetry) {
+                                    resources.getString(R.string.offline_search_retry_cta)
+                                } else {
+                                    null
+                                },
+                            duration = SnackbarDuration.Long,
+                        )
+                    if (result == SnackbarResult.ActionPerformed && event.canRetry) {
+                        viewModel.retrySearch()
+                    }
+                }
+            }
+        }
+    }
 
     OfflineSearchTab(
         results = state.results,
@@ -115,6 +199,7 @@ fun OfflineSearchRoute(
         onClearFilters = viewModel::clearFilters,
         onRetrySearch = viewModel::retrySearch,
         onSubmitSearch = viewModel::submitSearch,
+        snackbarHostState = snackbarHostState,
         modifier = modifier,
     )
 }
@@ -165,6 +250,7 @@ fun OfflineSearchTab(
     onSaveCurrentSearch: ((String?) -> Unit)? = null,
     onApplySavedSearch: ((SavedSearchPreset) -> Unit)? = null,
     onDeleteSavedSearch: ((String) -> Unit)? = null,
+    snackbarHostState: SnackbarHostState? = null,
 ) {
     val filterCallbacks =
         OfflineSearchFilterCallbacks(
@@ -185,82 +271,137 @@ fun OfflineSearchTab(
             onClearFilters = onClearFilters,
         )
     val showSearchResultsMode = query.isNotBlank() || filters.hasActiveFilters
-    var showFiltersSheet by rememberSaveable { mutableStateOf(false) }
-    var showSaveSearchDialog by rememberSaveable { mutableStateOf(false) }
-
-    Column(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .imePadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        OfflineSearchHeader()
-
-        OfflineSearchInputField(
-            query = query,
-            isLoading = isLoading,
-            onQueryChange = onQueryChange,
-            onClearQuery = onClearQuery,
-            onSubmitSearch = onSubmitSearch,
-        )
-
-        if (filterCallbacks.hasAnyFilterCallback || (showSearchResultsMode && onSaveCurrentSearch != null)) {
-            OfflineSearchCompactFilterBar(
-                filters = filters,
-                callbacks = filterCallbacks,
-                onOpenFiltersSheet = { showFiltersSheet = true },
-                canSaveCurrentSearch = showSearchResultsMode,
-                onSaveCurrentSearch = onSaveCurrentSearch?.let { { showSaveSearchDialog = true } },
-            )
-        }
-
-        if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY && !isContactsPermissionGranted) {
-            ContactsPermissionGuidanceNote(
-                isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
-                onRequestContactsPermission = onRequestContactsPermission,
-            )
-        }
-
-        if (errorMessage != null) {
-            OfflineSearchErrorBanner(
-                errorMessage = errorMessage,
-                onRetry = onRetrySearch,
-            )
-        }
-
-        OfflineSearchBodyContent(
+    val resultsState =
+        resolveOfflineSearchResultsState(
             showSearchResultsMode = showSearchResultsMode,
             isLoading = isLoading,
             errorMessage = errorMessage,
-            results = results,
-            query = query,
-            categoriesByMetaId = categoriesByMetaId,
-            filters = filters,
-            filterCallbacks = filterCallbacks,
-            savedSearches = savedSearches,
-            onApplySavedSearch = onApplySavedSearch,
-            onDeleteSavedSearch = onDeleteSavedSearch,
-            recentQueries = recentQueries,
-            isSearchHistoryEnabled = isSearchHistoryEnabled,
-            onToggleSearchHistoryEnabled = onToggleSearchHistoryEnabled,
-            onSelectRecentQuery = onSelectRecentQuery,
-            onDeleteRecentQuery = onDeleteRecentQuery,
-            onClearAllRecentQueries = onClearAllRecentQueries,
-            onClearFilters = onClearFilters,
-            onResultClick = { item ->
-                dispatchOpenResult(
-                    item = item,
-                    onOpenConversation = onOpenConversation,
-                    onOpenConversationThread = onOpenConversationThread,
-                    onOpenConversationResult = onOpenConversationResult,
-                )
-            },
-            modifier = Modifier.weight(1f),
+            resultsEmpty = results.isEmpty(),
         )
+    val isCurrentSearchAlreadySaved = isCurrentSearchSaved(query, filters, savedSearches)
+    var showFiltersSheet by rememberSaveable { mutableStateOf(false) }
+    var showSaveSearchDialog by rememberSaveable { mutableStateOf(false) }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            OfflineSearchHeader()
+
+            OfflineSearchInputField(
+                query = query,
+                isLoading = isLoading && resultsState != OfflineSearchResultsState.Loading,
+                onQueryChange = onQueryChange,
+                onClearQuery = onClearQuery,
+                onSubmitSearch = onSubmitSearch,
+            )
+
+            if (filterCallbacks.hasAnyFilterCallback || (showSearchResultsMode && onSaveCurrentSearch != null)) {
+                OfflineSearchCompactFilterBar(
+                    filters = filters,
+                    callbacks = filterCallbacks,
+                    onOpenFiltersSheet = { showFiltersSheet = true },
+                    canSaveCurrentSearch = showSearchResultsMode,
+                    isCurrentSearchSaved = isCurrentSearchAlreadySaved,
+                    onSaveCurrentSearch = onSaveCurrentSearch?.let { { showSaveSearchDialog = true } },
+                )
+            }
+
+            if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY && !isContactsPermissionGranted) {
+                ContactsPermissionGuidanceNote(
+                    isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
+                    onRequestContactsPermission = onRequestContactsPermission,
+                )
+            }
+
+            if (errorMessage != null) {
+                OfflineSearchErrorBanner(
+                    errorMessage = errorMessage,
+                    onRetry = onRetrySearch,
+                )
+            }
+
+            OfflineSearchBodyContent(
+                resultsState = resultsState,
+                results = results,
+                query = query,
+                categoriesByMetaId = categoriesByMetaId,
+                filters = filters,
+                filterCallbacks = filterCallbacks,
+                savedSearches = savedSearches,
+                onApplySavedSearch = onApplySavedSearch,
+                onDeleteSavedSearch = onDeleteSavedSearch,
+                recentQueries = recentQueries,
+                isSearchHistoryEnabled = isSearchHistoryEnabled,
+                onToggleSearchHistoryEnabled = onToggleSearchHistoryEnabled,
+                onSelectRecentQuery = onSelectRecentQuery,
+                onDeleteRecentQuery = onDeleteRecentQuery,
+                onClearAllRecentQueries = onClearAllRecentQueries,
+                onClearFilters = onClearFilters,
+                onResultClick = { item ->
+                    dispatchOpenResult(
+                        item = item,
+                        onOpenConversation = onOpenConversation,
+                        onOpenConversationThread = onOpenConversationThread,
+                        onOpenConversationResult = onOpenConversationResult,
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        if (snackbarHostState != null) {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .imePadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("offline_search_snackbar_host"),
+            )
+        }
     }
 
+    OfflineSearchDialogs(
+        showFiltersSheet = showFiltersSheet,
+        showSaveSearchDialog = showSaveSearchDialog,
+        showSearchResultsMode = showSearchResultsMode,
+        query = query,
+        filters = filters,
+        isDualSimAvailable = isDualSimAvailable,
+        isContactsPermissionGranted = isContactsPermissionGranted,
+        isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
+        onRequestContactsPermission = onRequestContactsPermission,
+        filterCallbacks = filterCallbacks,
+        onSaveCurrentSearch = onSaveCurrentSearch,
+        onDismissFiltersSheet = { showFiltersSheet = false },
+        onDismissSaveDialog = { showSaveSearchDialog = false },
+    )
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun OfflineSearchDialogs(
+    showFiltersSheet: Boolean,
+    showSaveSearchDialog: Boolean,
+    showSearchResultsMode: Boolean,
+    query: String,
+    filters: SearchFilterCriteria,
+    isDualSimAvailable: Boolean,
+    isContactsPermissionGranted: Boolean,
+    isContactsPermissionPermanentlyDenied: Boolean,
+    onRequestContactsPermission: (() -> Unit)?,
+    filterCallbacks: OfflineSearchFilterCallbacks,
+    onSaveCurrentSearch: ((String?) -> Unit)?,
+    onDismissFiltersSheet: () -> Unit,
+    onDismissSaveDialog: () -> Unit,
+) {
     if (showFiltersSheet && filterCallbacks.hasAnyFilterCallback) {
         OfflineSearchFiltersBottomSheet(
             filters = filters,
@@ -269,7 +410,7 @@ fun OfflineSearchTab(
             isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
             onRequestContactsPermission = onRequestContactsPermission,
             callbacks = filterCallbacks,
-            onDismissRequest = { showFiltersSheet = false },
+            onDismissRequest = onDismissFiltersSheet,
         )
     }
 
@@ -281,9 +422,9 @@ fun OfflineSearchTab(
             summaryText = formatSavedSearchSubtitle(previewPreset),
             onConfirm = { chosenName ->
                 onSaveCurrentSearch(chosenName)
-                showSaveSearchDialog = false
+                onDismissSaveDialog()
             },
-            onDismissRequest = { showSaveSearchDialog = false },
+            onDismissRequest = onDismissSaveDialog,
         )
     }
 }
@@ -291,9 +432,7 @@ fun OfflineSearchTab(
 @Suppress("LongParameterList")
 @Composable
 private fun OfflineSearchBodyContent(
-    showSearchResultsMode: Boolean,
-    isLoading: Boolean,
-    errorMessage: String?,
+    resultsState: OfflineSearchResultsState,
     results: List<MessageMetaRecord>,
     query: String,
     categoriesByMetaId: Map<Long, SmsCategory>,
@@ -312,8 +451,8 @@ private fun OfflineSearchBodyContent(
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    when {
-        !showSearchResultsMode ->
+    when (resultsState) {
+        OfflineSearchResultsState.Idle ->
             OfflineSearchEmptyAndHistoryContent(
                 filterCallbacks = filterCallbacks,
                 savedSearches = savedSearches,
@@ -327,15 +466,17 @@ private fun OfflineSearchBodyContent(
                 onClearAllRecentQueries = onClearAllRecentQueries,
                 modifier = modifier,
             )
-        errorMessage != null && results.isEmpty() ->
+        OfflineSearchResultsState.Loading ->
+            OfflineSearchLoadingState(modifier = modifier)
+        OfflineSearchResultsState.Error ->
             Spacer(modifier = modifier)
-        !isLoading && results.isEmpty() ->
+        OfflineSearchResultsState.Empty ->
             OfflineSearchEmptyResults(
                 hasActiveFilters = filters.hasActiveFilters && onClearFilters != null,
                 onClearFilters = { onClearFilters?.invoke() },
                 modifier = modifier,
             )
-        else ->
+        OfflineSearchResultsState.Results ->
             OfflineSearchResultsList(
                 results = results,
                 query = query,
@@ -343,6 +484,24 @@ private fun OfflineSearchBodyContent(
                 onResultClick = onResultClick,
                 modifier = modifier,
             )
+    }
+}
+
+@Composable
+private fun OfflineSearchLoadingState(modifier: Modifier = Modifier) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(vertical = 32.dp)
+                .testTag("offline_search_loading_state"),
+        contentAlignment = Alignment.Center,
+    ) {
+        AccessibleProgressIndicator(
+            contentDescription = stringResource(R.string.offline_search_loading_cd),
+            variant = AccessibleProgressIndicatorVariant.Circular,
+            modifier = Modifier.testTag("offline_search_loading_indicator"),
+        )
     }
 }
 

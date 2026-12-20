@@ -155,45 +155,49 @@ class StarredOfflineSearchTest {
                 )
 
             val allStarred =
-                fallbackRepo.searchFilteredInboxMessages(
-                    rawQuery = "",
-                    filters = SearchFilterCriteria(starredOnly = true),
-                    nowMillis = now + 5_000L,
-                )
+                fallbackRepo
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "",
+                        filters = SearchFilterCriteria(starredOnly = true),
+                        nowMillis = now + 5_000L,
+                    ).records
             assertEquals(listOf(101L, 102L), allStarred.map { it.providerMessageId })
             assertTrue(allStarred.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
 
             val starredWithQueryAndCategory =
-                fallbackRepo.searchFilteredInboxMessages(
-                    rawQuery = "PNR",
-                    filters =
-                        SearchFilterCriteria(
-                            starredOnly = true,
-                            category = SmsCategory.TRANSACTIONS,
-                            amountOnly = true,
-                        ),
-                    nowMillis = now + 5_000L,
-                )
+                fallbackRepo
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "PNR",
+                        filters =
+                            SearchFilterCriteria(
+                                starredOnly = true,
+                                category = SmsCategory.TRANSACTIONS,
+                                amountOnly = true,
+                            ),
+                        nowMillis = now + 5_000L,
+                    ).records
             assertEquals(listOf(101L), starredWithQueryAndCategory.map { it.providerMessageId })
 
             // Unstarring immediately removes the message in fallback mode
             db.starredMessageDao().unstar("sms:101")
             val afterUnstar =
-                fallbackRepo.searchFilteredInboxMessages(
-                    rawQuery = "",
-                    filters = SearchFilterCriteria(starredOnly = true),
-                    nowMillis = now + 5_000L,
-                )
+                fallbackRepo
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "",
+                        filters = SearchFilterCriteria(starredOnly = true),
+                        nowMillis = now + 5_000L,
+                    ).records
             assertEquals(listOf(102L), afterUnstar.map { it.providerMessageId })
 
             // Legacy caller without StarredMessageDao safely returns empty for starredOnly
             val repoWithoutStarredDao = MessageSearchRepository(dao = db.vaultTrashDao())
             val noDaoStarred =
-                repoWithoutStarredDao.searchFilteredInboxMessages(
-                    rawQuery = "",
-                    filters = SearchFilterCriteria(starredOnly = true),
-                    nowMillis = now + 5_000L,
-                )
+                repoWithoutStarredDao
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "",
+                        filters = SearchFilterCriteria(starredOnly = true),
+                        nowMillis = now + 5_000L,
+                    ).records
             assertTrue(noDaoStarred.isEmpty())
         }
 
@@ -304,10 +308,10 @@ class StarredOfflineSearchTest {
                         .map { it.providerMessageId },
                 )
 
-                // Combine Starred + attachmentsOnly with empty query -> only starred MMS 202L
+                // Combine Starred + attachments media filter with empty query -> only starred MMS 202L
                 vm.clearQuery()
                 vm.toggleStarredOnly()
-                vm.toggleAttachmentsOnly()
+                vm.setMediaFilter(SearchMediaFilter.ATTACHMENTS)
                 advanceUntilIdle()
                 assertEquals(
                     listOf(202L),

@@ -121,21 +121,23 @@ class WaveG13SearchFixesTest {
                 )
 
             val starredResults =
-                repo.searchFilteredInboxMessages(
-                    rawQuery = "",
-                    filters = SearchFilterCriteria(starredOnly = true),
-                    nowMillis = now,
-                )
+                repo
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "",
+                        filters = SearchFilterCriteria(starredOnly = true),
+                        nowMillis = now,
+                    ).records
             assertEquals(listOf(102L, 101L), starredResults.map { it.providerMessageId })
             assertEquals(0, countingBoundedDao.fullPageScanCount)
             assertTrue(countingBoundedDao.directLookupCount > 0)
 
             val starredAmountResults =
-                repo.searchFilteredInboxMessages(
-                    rawQuery = "",
-                    filters = SearchFilterCriteria(starredOnly = true, amountOnly = true),
-                    nowMillis = now,
-                )
+                repo
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "",
+                        filters = SearchFilterCriteria(starredOnly = true, amountOnly = true),
+                        nowMillis = now,
+                    ).records
             assertEquals(listOf(101L), starredAmountResults.map { it.providerMessageId })
             assertEquals(0, countingBoundedDao.fullBodyPageScanCount)
             assertTrue(countingBoundedDao.directWithBodyLookupCount > 0)
@@ -160,11 +162,12 @@ class WaveG13SearchFixesTest {
 
             val repo = MessageSearchRepository(dao = countingDao, starredMessageDao = db.starredMessageDao())
             val results =
-                repo.searchFilteredInboxMessages(
-                    rawQuery = "",
-                    filters = SearchFilterCriteria(starredOnly = true),
-                    nowMillis = now,
-                )
+                repo
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "",
+                        filters = SearchFilterCriteria(starredOnly = true),
+                        nowMillis = now,
+                    ).records
             assertEquals(listOf(202L), results.map { it.providerMessageId })
             assertEquals(0, getByStateCalls)
         }

@@ -297,19 +297,6 @@ class MessageSearchRepository private constructor(
             .toList()
     }
 
-    suspend fun searchFilteredInboxMessages(
-        rawQuery: String,
-        filters: SearchFilterCriteria = SearchFilterCriteria(),
-        nowMillis: Long = System.currentTimeMillis(),
-        pageSize: Int = DEFAULT_SEARCH_PAGE_LIMIT,
-    ): List<MessageMetaRecord> =
-        searchFilteredInboxMessagesWithMetadata(
-            rawQuery = rawQuery,
-            filters = filters,
-            nowMillis = nowMillis,
-            pageSize = pageSize,
-        ).records
-
     @Suppress("LongMethod")
     suspend fun searchFilteredInboxMessagesWithMetadata(
         rawQuery: String,

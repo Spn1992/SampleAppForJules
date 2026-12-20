@@ -166,17 +166,19 @@ class OfflineSearchFiltersAndErrorRecoveryTest {
                 )
 
             val sim2Results =
-                repo.searchFilteredInboxMessages(
-                    rawQuery = "debited",
-                    filters = SearchFilterCriteria(simFilter = SearchSimFilter.SIM_2),
-                )
+                repo
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "debited",
+                        filters = SearchFilterCriteria(simFilter = SearchSimFilter.SIM_2),
+                    ).records
             assertEquals(listOf(id1), sim2Results.map { it.messageMetaId })
 
             val sim1Results =
-                repo.searchFilteredInboxMessages(
-                    rawQuery = "debited",
-                    filters = SearchFilterCriteria(simFilter = SearchSimFilter.SIM_1),
-                )
+                repo
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "debited",
+                        filters = SearchFilterCriteria(simFilter = SearchSimFilter.SIM_1),
+                    ).records
             assertEquals(listOf(id2), sim1Results.map { it.messageMetaId })
         }
 

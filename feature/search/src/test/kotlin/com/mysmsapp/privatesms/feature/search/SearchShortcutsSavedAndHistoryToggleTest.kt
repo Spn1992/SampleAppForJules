@@ -9,11 +9,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -32,6 +35,7 @@ import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -41,6 +45,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -52,11 +57,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
+@Suppress("TooManyFunctions")
 class SearchShortcutsSavedAndHistoryToggleTest {
     @get:Rule(order = 0)
     val registerComponentActivityRule =
@@ -435,6 +442,270 @@ class SearchShortcutsSavedAndHistoryToggleTest {
 
         composeRule.onNodeWithTag("search_history_toggle").assertIsDisplayed().assertIsOn()
         composeRule.onNodeWithTag("search_history_paused_notice").assertDoesNotExist()
+    }
+
+    @Test
+    fun ui_saveSearchPresetChip_satisfiesLabelInNameForUnsavedAndSavedStates() {
+        val matchingPreset =
+            SavedSearchPreset(
+                id = "preset-match",
+                name = "Invoice unread",
+                query = "invoice",
+                filters = SearchFilterCriteria(unreadOnly = true),
+                createdAtEpochMillis = 5_000L,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchTab(
+                    results = emptyList(),
+                    query = "invoice",
+                    onQueryChange = {},
+                    onOpenConversation = {},
+                    filters = SearchFilterCriteria(unreadOnly = true),
+                    onToggleUnreadOnly = {},
+                    onSaveCurrentSearch = {},
+                    savedSearches = emptyList(),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertSaveChipLabelInName(expectedVisibleLabel = "Save search", expectedCdPrefix = "Save search")
+
+        composeRule.activityRule.scenario.recreate()
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchTab(
+                    results = emptyList(),
+                    query = "invoice",
+                    onQueryChange = {},
+                    onOpenConversation = {},
+                    filters = SearchFilterCriteria(unreadOnly = true),
+                    onToggleUnreadOnly = {},
+                    onSaveCurrentSearch = {},
+                    savedSearches = listOf(matchingPreset),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertSaveChipLabelInName(expectedVisibleLabel = "Saved", expectedCdPrefix = "Saved")
+    }
+
+    private fun assertSaveChipLabelInName(
+        expectedVisibleLabel: String,
+        expectedCdPrefix: String,
+    ) {
+        val node = composeRule.onNodeWithTag("search_save_preset_button").assertIsDisplayed().fetchSemanticsNode()
+        val visibleText =
+            node.config
+                .getOrElseNullable(SemanticsProperties.Text) { null }
+                ?.joinToString(" ") { it.text }
+                .orEmpty()
+        val contentDescription =
+            node.config
+                .getOrElseNullable(SemanticsProperties.ContentDescription) { null }
+                ?.joinToString(" ")
+                .orEmpty()
+        assertEquals(expectedVisibleLabel, visibleText)
+        assertTrue(
+            "Expected ContentDescription '$contentDescription' to start with visible label '$expectedCdPrefix'",
+            contentDescription.startsWith(expectedCdPrefix, ignoreCase = false),
+        )
+        assertTrue(
+            "Expected ContentDescription '$contentDescription' to contain visible label '$visibleText'",
+            contentDescription.contains(visibleText, ignoreCase = false),
+        )
+    }
+
+    @Test
+    fun store_restoreSavedSearch_preservesOriginalMetadata() =
+        runTest {
+            val store = SearchPreferencesAndSavedSearchStore(db.appMetadataDao())
+            val original =
+                checkNotNull(
+                    store.saveSearch(
+                        name = "Bank alerts",
+                        query = "UPI",
+                        filters = SearchFilterCriteria(unreadOnly = true, amountOnly = true),
+                        nowMillis = 4_200L,
+                    ),
+                )
+            store.deleteSavedSearch(original.id, nowMillis = 5_000L)
+            assertTrue(store.getSavedSearches().isEmpty())
+
+            store.restoreSavedSearch(original, nowMillis = 6_000L)
+            val restored = store.getSavedSearches().single()
+            assertEquals(original.id, restored.id)
+            assertEquals(original.name, restored.name)
+            assertEquals(original.query, restored.query)
+            assertEquals(original.filters, restored.filters)
+            assertEquals(original.createdAtEpochMillis, restored.createdAtEpochMillis)
+        }
+
+    @Test
+    fun viewModel_persistenceErrorsRollBackToggleEmitEventsAndRecoverOnRetry() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val flakyDao = FlakyAppMetadataDao(db.appMetadataDao())
+                val viewModel = createViewModel(dispatcher, SearchPreferencesAndSavedSearchStore(flakyDao))
+                val events = mutableListOf<OfflineSearchUiEvent>()
+                val collector = backgroundScope.launch(dispatcher) { viewModel.uiEvents.collect { events += it } }
+                advanceUntilIdle()
+
+                flakyDao.failNextWrite = true
+                viewModel.setSearchHistoryEnabled(false)
+                advanceUntilIdle()
+                assertTrue("Failed toggle must roll back to prior persisted value", viewModel.uiState.value.isSearchHistoryEnabled)
+                assertEquals(OfflineSearchViewModel.HISTORY_TOGGLE_ERROR_MESSAGE, viewModel.uiState.value.errorMessage)
+                assertTrue(events.last() is OfflineSearchUiEvent.PersistenceError)
+
+                viewModel.retrySearch()
+                advanceUntilIdle()
+                assertFalse(viewModel.uiState.value.isSearchHistoryEnabled)
+                assertNull(viewModel.uiState.value.errorMessage)
+
+                viewModel.onQueryChange("invoice")
+                flakyDao.failNextWrite = true
+                viewModel.saveCurrentSearch("Bills")
+                advanceUntilIdle()
+                assertEquals(OfflineSearchViewModel.SAVE_PRESET_ERROR_MESSAGE, viewModel.uiState.value.errorMessage)
+                assertTrue(events.last() is OfflineSearchUiEvent.PersistenceError)
+
+                viewModel.retrySearch()
+                advanceUntilIdle()
+                assertNull(viewModel.uiState.value.errorMessage)
+                assertEquals(OfflineSearchUiEvent.PresetSaved("Bills"), events.last())
+                val savedPreset =
+                    viewModel.uiState.value.savedSearches
+                        .single()
+
+                flakyDao.failNextWrite = true
+                viewModel.deleteSavedSearch(savedPreset.id)
+                advanceUntilIdle()
+                assertEquals(OfflineSearchViewModel.DELETE_PRESET_ERROR_MESSAGE, viewModel.uiState.value.errorMessage)
+
+                viewModel.retrySearch()
+                advanceUntilIdle()
+                assertTrue(
+                    viewModel.uiState.value.savedSearches
+                        .isEmpty(),
+                )
+                assertEquals(OfflineSearchUiEvent.PresetDeleted(savedPreset), events.last())
+
+                viewModel.restoreSavedSearch(savedPreset)
+                advanceUntilIdle()
+                assertEquals(listOf(savedPreset), viewModel.uiState.value.savedSearches)
+                collector.cancel()
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun route_showsSaveConfirmationAndDeleteUndoSnackbar() =
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val viewModel = createViewModel(dispatcher, SearchPreferencesAndSavedSearchStore(db.appMetadataDao()))
+                composeRule.setContent {
+                    MySmsTheme {
+                        OfflineSearchRoute(
+                            onOpenConversation = { _, _, _ -> },
+                            viewModel = viewModel,
+                        )
+                    }
+                }
+                composeRule.waitForIdle()
+
+                viewModel.onQueryChange("invoice")
+                viewModel.saveCurrentSearch("Monthly bills")
+                advanceUntilIdle()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithText("Saved “Monthly bills”").assertIsDisplayed()
+
+                val savedId =
+                    viewModel.uiState.value.savedSearches
+                        .single()
+                        .id
+                viewModel.deleteSavedSearch(savedId)
+                advanceUntilIdle()
+                composeRule.waitForIdle()
+                composeRule.onNodeWithText("Deleted “Monthly bills”").assertIsDisplayed()
+                composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+                advanceUntilIdle()
+                composeRule.waitForIdle()
+
+                assertEquals(
+                    listOf(savedId),
+                    viewModel.uiState.value.savedSearches
+                        .map { it.id },
+                )
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun ui_loadingStateWithEmptyResults_showsProgressWithoutZeroMatchFlashOrBlockingInput() {
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchTab(
+                    results = emptyList(),
+                    query = "invoice",
+                    onQueryChange = {},
+                    onOpenConversation = {},
+                    isLoading = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("offline_search_loading_state").assertIsDisplayed()
+        composeRule.onNodeWithTag("offline_search_match_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("offline_search_empty_results").assertDoesNotExist()
+        composeRule.onNodeWithTag("offline_search_input").assertIsDisplayed().assertIsEnabled()
+    }
+
+    private fun createViewModel(
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        store: SearchPreferencesAndSavedSearchStore,
+    ): OfflineSearchViewModel {
+        val repository =
+            MessageSearchRepository(
+                dao = db.vaultTrashDao(),
+                boundedQueryDao = db.boundedMessageQueryDao(),
+                recentSearchQueryDao = db.recentSearchQueryDao(),
+                classificationAuditDao = db.classificationAuditDao(),
+                activeSimProvider = EmptyActiveSimProvider,
+            )
+        return OfflineSearchViewModel(
+            repository = repository,
+            activeSimProvider = EmptyActiveSimProvider,
+            ioDispatcher = dispatcher,
+            debounceMillis = 0L,
+            savedSearchStore = store,
+        )
+    }
+
+    private class FlakyAppMetadataDao(
+        private val delegate: AppMetadataDao,
+    ) : AppMetadataDao by delegate {
+        var failNextWrite = false
+
+        override suspend fun upsertValue(
+            key: String,
+            value: String,
+            nowMillis: Long,
+        ) {
+            if (failNextWrite) {
+                failNextWrite = false
+                throw IOException("Simulated SQLCipher persistence error")
+            }
+            delegate.upsertValue(key, value, nowMillis)
+        }
     }
 
     private suspend fun seedMessage(

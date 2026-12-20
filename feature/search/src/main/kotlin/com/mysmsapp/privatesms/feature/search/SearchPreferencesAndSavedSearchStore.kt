@@ -130,6 +130,18 @@ class SearchPreferencesAndSavedSearchStore private constructor(
         persistSavedSearches(updated, nowMillis)
     }
 
+    suspend fun restoreSavedSearch(
+        preset: SavedSearchPreset,
+        nowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val current = getSavedSearches()
+        val updated =
+            (listOf(preset) + current.filterNot { it.id == preset.id })
+                .sortedByDescending { it.createdAtEpochMillis }
+                .take(MAX_SAVED_SEARCHES)
+        persistSavedSearches(updated, nowMillis)
+    }
+
     private suspend fun persistSavedSearches(
         presets: List<SavedSearchPreset>,
         nowMillis: Long,
@@ -256,6 +268,18 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 customEndMillis = customEndMillis,
             )
         }
+    }
+}
+
+internal fun isCurrentSearchSaved(
+    query: String,
+    filters: SearchFilterCriteria,
+    savedSearches: List<SavedSearchPreset>,
+): Boolean {
+    val normalizedQuery = query.trim().lowercase(Locale.ROOT)
+    if (normalizedQuery.isEmpty() && !filters.hasActiveFilters) return false
+    return savedSearches.any { preset ->
+        preset.query.trim().lowercase(Locale.ROOT) == normalizedQuery && preset.filters == filters
     }
 }
 

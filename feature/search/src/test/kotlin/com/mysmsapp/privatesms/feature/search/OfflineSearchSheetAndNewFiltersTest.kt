@@ -153,12 +153,14 @@ class OfflineSearchSheetAndNewFiltersTest {
 
             val boundedIds =
                 boundedRepo
-                    .searchFilteredInboxMessages(rawQuery = "", filters = videoCriteria)
+                    .searchFilteredInboxMessagesWithMetadata(rawQuery = "", filters = videoCriteria)
+                    .records
                     .map { it.messageMetaId }
                     .toSet()
             val unboundedIds =
                 unboundedRepo
-                    .searchFilteredInboxMessages(rawQuery = "", filters = videoCriteria)
+                    .searchFilteredInboxMessagesWithMetadata(rawQuery = "", filters = videoCriteria)
+                    .records
                     .map { it.messageMetaId }
                     .toSet()
 
@@ -213,11 +215,13 @@ class OfflineSearchSheetAndNewFiltersTest {
                 )
             val knownIds =
                 grantedRepo
-                    .searchFilteredInboxMessages("", SearchFilterCriteria(senderTypeFilter = SearchSenderTypeFilter.KNOWN))
+                    .searchFilteredInboxMessagesWithMetadata("", SearchFilterCriteria(senderTypeFilter = SearchSenderTypeFilter.KNOWN))
+                    .records
                     .map { it.messageMetaId }
             val unknownIds =
                 grantedRepo
-                    .searchFilteredInboxMessages("", SearchFilterCriteria(senderTypeFilter = SearchSenderTypeFilter.UNKNOWN))
+                    .searchFilteredInboxMessagesWithMetadata("", SearchFilterCriteria(senderTypeFilter = SearchSenderTypeFilter.UNKNOWN))
+                    .records
                     .map { it.messageMetaId }
             assertEquals(listOf(savedId), knownIds)
             assertEquals(listOf(unknownId), unknownIds)
@@ -225,12 +229,14 @@ class OfflineSearchSheetAndNewFiltersTest {
             val deniedRepo = createBoundedRepository(FakeContactsResolver(permissionGranted = false))
             assertTrue(
                 deniedRepo
-                    .searchFilteredInboxMessages("", SearchFilterCriteria(senderTypeFilter = SearchSenderTypeFilter.KNOWN))
+                    .searchFilteredInboxMessagesWithMetadata("", SearchFilterCriteria(senderTypeFilter = SearchSenderTypeFilter.KNOWN))
+                    .records
                     .isEmpty(),
             )
             assertTrue(
                 deniedRepo
-                    .searchFilteredInboxMessages("", SearchFilterCriteria(senderTypeFilter = SearchSenderTypeFilter.UNKNOWN))
+                    .searchFilteredInboxMessagesWithMetadata("", SearchFilterCriteria(senderTypeFilter = SearchSenderTypeFilter.UNKNOWN))
+                    .records
                     .isEmpty(),
             )
         }
@@ -267,14 +273,15 @@ class OfflineSearchSheetAndNewFiltersTest {
             val repo = createBoundedRepository(FakeContactsResolver(permissionGranted = true))
             // Inverted bounds (jan20 .. jan15) must normalize to (jan15 .. jan20)
             val results =
-                repo.searchFilteredInboxMessages(
-                    rawQuery = "",
-                    filters =
-                        SearchFilterCriteria(
-                            customStartMillis = jan20,
-                            customEndMillis = jan15,
-                        ),
-                )
+                repo
+                    .searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "",
+                        filters =
+                            SearchFilterCriteria(
+                                customStartMillis = jan20,
+                                customEndMillis = jan15,
+                            ),
+                    ).records
             assertEquals(setOf(midId, endId), results.map { it.messageMetaId }.toSet())
         }
 
@@ -478,21 +485,20 @@ class OfflineSearchSheetAndNewFiltersTest {
                 .toInstant()
                 .toEpochMilli()
 
-        val localStart = utcDateMillisToLocalStartMillis(utcJan10, zone)
-        val localEnd = utcDateMillisToLocalEndMillis(utcJan20, zone)
+        val (onlyStart, noEnd) = resolvePickedCustomDateBounds(CustomDatePickerTarget.START, utcJan10, null, null, zone)
+        val localStart = checkNotNull(onlyStart)
+        assertNull(noEnd)
         assertEquals(LocalDate.of(2026, 1, 10), Instant.ofEpochMilli(localStart).atZone(zone).toLocalDate())
-        assertEquals(LocalDate.of(2026, 1, 20), Instant.ofEpochMilli(localEnd).atZone(zone).toLocalDate())
         assertEquals(utcJan10, toUtcDatePickerInitialMillis(localStart, zone))
+
+        val (startWithEnd, resolvedEnd) = resolvePickedCustomDateBounds(CustomDatePickerTarget.END, utcJan20, localStart, null, zone)
+        val localEnd = checkNotNull(resolvedEnd)
+        assertEquals(localStart, startWithEnd)
+        assertEquals(LocalDate.of(2026, 1, 20), Instant.ofEpochMilli(localEnd).atZone(zone).toLocalDate())
         assertEquals(utcJan20, toUtcDatePickerInitialMillis(localEnd, zone))
 
-        // Single-bound and inverted-bound resolution
-        val (onlyStart, noEnd) =
-            resolvePickedCustomDateBounds(CustomDatePickerTarget.START, utcJan10, null, null, zone)
-        assertEquals(localStart, onlyStart)
-        assertNull(noEnd)
-
-        val (invStart, invEnd) =
-            resolvePickedCustomDateBounds(CustomDatePickerTarget.END, utcJan10, utcDateMillisToLocalStartMillis(utcJan20, zone), null, zone)
+        val (jan20Start, _) = resolvePickedCustomDateBounds(CustomDatePickerTarget.START, utcJan20, null, null, zone)
+        val (invStart, invEnd) = resolvePickedCustomDateBounds(CustomDatePickerTarget.END, utcJan10, jan20Start, null, zone)
         assertEquals(localStart, invStart)
         assertEquals(localEnd, invEnd)
 

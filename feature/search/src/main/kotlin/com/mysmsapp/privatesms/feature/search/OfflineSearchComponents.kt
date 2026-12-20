@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
@@ -101,12 +102,14 @@ internal fun OfflineSearchHeader() {
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun OfflineSearchCompactFilterBar(
     filters: SearchFilterCriteria,
     callbacks: OfflineSearchFilterCallbacks,
     onOpenFiltersSheet: () -> Unit,
     canSaveCurrentSearch: Boolean = false,
+    isCurrentSearchSaved: Boolean = false,
     onSaveCurrentSearch: (() -> Unit)? = null,
 ) {
     val activeCount = filters.activeFilterCount
@@ -145,6 +148,7 @@ internal fun OfflineSearchCompactFilterBar(
         WrappedCompactFilterBar(
             triggerContent = triggerContent,
             summaryItems = summaryItems,
+            isCurrentSearchSaved = isCurrentSearchSaved,
             onSaveCurrentSearch = if (showSaveChip) onSaveCurrentSearch else null,
             onClearFilters = clearAction,
         )
@@ -152,6 +156,7 @@ internal fun OfflineSearchCompactFilterBar(
         SingleRowCompactFilterBar(
             triggerContent = triggerContent,
             summaryItems = summaryItems,
+            isCurrentSearchSaved = isCurrentSearchSaved,
             onSaveCurrentSearch = if (showSaveChip) onSaveCurrentSearch else null,
             onClearFilters = clearAction,
         )
@@ -162,6 +167,7 @@ internal fun OfflineSearchCompactFilterBar(
 private fun WrappedCompactFilterBar(
     triggerContent: (@Composable () -> Unit)?,
     summaryItems: List<ActiveFilterSummaryItem>,
+    isCurrentSearchSaved: Boolean,
     onSaveCurrentSearch: (() -> Unit)?,
     onClearFilters: (() -> Unit)?,
 ) {
@@ -175,7 +181,7 @@ private fun WrappedCompactFilterBar(
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         triggerContent?.invoke()
-        onSaveCurrentSearch?.let { SaveSearchPresetChip(onClick = it) }
+        onSaveCurrentSearch?.let { SaveSearchPresetChip(isSaved = isCurrentSearchSaved, onClick = it) }
         for (item in summaryItems) {
             ActiveFilterSummaryChip(item = item, maxLines = 2)
         }
@@ -187,6 +193,7 @@ private fun WrappedCompactFilterBar(
 private fun SingleRowCompactFilterBar(
     triggerContent: (@Composable () -> Unit)?,
     summaryItems: List<ActiveFilterSummaryItem>,
+    isCurrentSearchSaved: Boolean,
     onSaveCurrentSearch: (() -> Unit)?,
     onClearFilters: (() -> Unit)?,
 ) {
@@ -208,7 +215,7 @@ private fun SingleRowCompactFilterBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                onSaveCurrentSearch?.let { SaveSearchPresetChip(onClick = it) }
+                onSaveCurrentSearch?.let { SaveSearchPresetChip(isSaved = isCurrentSearchSaved, onClick = it) }
                 for (item in summaryItems) {
                     ActiveFilterSummaryChip(item = item, maxLines = 1)
                 }
@@ -219,20 +226,37 @@ private fun SingleRowCompactFilterBar(
 }
 
 @Composable
-private fun SaveSearchPresetChip(onClick: () -> Unit) {
-    val description = stringResource(R.string.offline_search_save_preset_cd)
+private fun SaveSearchPresetChip(
+    isSaved: Boolean,
+    onClick: () -> Unit,
+) {
+    val labelText =
+        if (isSaved) {
+            stringResource(R.string.offline_search_saved_preset_button)
+        } else {
+            stringResource(R.string.offline_search_save_preset_button)
+        }
+    val description =
+        if (isSaved) {
+            stringResource(R.string.offline_search_saved_preset_cd)
+        } else {
+            stringResource(R.string.offline_search_save_preset_cd)
+        }
+    val iconVector = if (isSaved) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder
+    val chipIcon: @Composable () -> Unit = {
+        Icon(
+            imageVector = iconVector,
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+        )
+    }
     PrivateSmsFilterChip(
-        selected = false,
+        selected = isSaved,
         onClick = onClick,
         role = Role.Button,
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Outlined.BookmarkBorder,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-            )
-        },
-        label = { Text(stringResource(R.string.offline_search_save_preset_button)) },
+        leadingIcon = chipIcon,
+        selectedLeadingIcon = chipIcon,
+        label = { Text(labelText) },
         modifier =
             Modifier
                 .semantics { contentDescription = description }
