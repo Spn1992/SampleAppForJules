@@ -65,6 +65,9 @@ class PrivateSmsApplication :
     @Inject
     lateinit var backgroundInboxSorter: Lazy<BackgroundInboxSorter>
 
+    @Inject
+    lateinit var foregroundActivityTracker: AppForegroundActivityTracker
+
     override val workManagerConfiguration: Configuration
         get() {
             val compositeFactory =
@@ -123,6 +126,9 @@ class PrivateSmsApplication :
 
     override fun onCreate() {
         super.onCreate()
+        if (::foregroundActivityTracker.isInitialized) {
+            registerActivityLifecycleCallbacks(foregroundActivityTracker)
+        }
         if (::notificationDispatcher.isInitialized) {
             runCatching { notificationDispatcher.ensureChannelsRegistered() }
         }
