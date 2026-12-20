@@ -156,7 +156,46 @@ class WaveAk2InboxMultiSelectAndVaultTest {
         composeRule.onNodeWithTag("conversation_menu_lock_to_vault").performClick()
         composeRule.onNodeWithTag("vault_lock_confirm_btn").performClick()
         assertEquals(1, lockAttempts)
-        composeRule.onNodeWithText("Vault key unavailable").assertIsDisplayed()
+        val expectedFallback =
+            ApplicationProvider.getApplicationContext<Context>().getString(R.string.inbox_vault_lock_error_fallback)
+        composeRule.onNodeWithText(expectedFallback).assertIsDisplayed()
+        composeRule.onNodeWithText("Vault key unavailable").assertDoesNotExist()
+    }
+
+    @Test
+    fun vaultLockConfirmDialog_syncCallbackExceptionSurfacesLocalizedFallbackInsteadOfRawMessage() {
+        val evaluated =
+            evaluateMessages(
+                IncomingSms("m1", "+919876543210", "Private message", 1_764_920_000_000L, "10:00 AM"),
+            )
+        var lockAttempts = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(
+                    state =
+                        ConversationMoveUiState(
+                            threadHeader = TraiHeaderParser.parse("+919876543210"),
+                            messages = evaluated,
+                            selectedMessageId = "m1",
+                            activeSheetMode = ActiveSheetMode.NONE,
+                        ),
+                    onLockConversationToVault = {
+                        lockAttempts++
+                        throw IllegalStateException("Keystore AEADTagMismatch")
+                    },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_lock_to_vault").performClick()
+        composeRule.onNodeWithTag("vault_lock_confirm_btn").performClick()
+        assertEquals(1, lockAttempts)
+        val expectedFallback =
+            ApplicationProvider.getApplicationContext<Context>().getString(R.string.inbox_vault_lock_error_fallback)
+        composeRule.onNodeWithText(expectedFallback).assertIsDisplayed()
+        composeRule.onNodeWithText("Keystore AEADTagMismatch").assertDoesNotExist()
     }
 
     @Test
