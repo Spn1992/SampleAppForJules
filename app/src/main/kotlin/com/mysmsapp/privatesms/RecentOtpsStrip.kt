@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
@@ -78,6 +79,10 @@ object RecentOtpsTestTags {
     fun deleteButton(threadKey: String): String = "recent_otp_delete_btn_$threadKey"
 
     fun expiredBadge(threadKey: String): String = "recent_otp_expired_badge_$threadKey"
+
+    fun senderTarget(threadKey: String): String = "recent_otp_sender_$threadKey"
+
+    fun codeTarget(threadKey: String): String = "recent_otp_code_$threadKey"
 }
 
 data class RecentOtpItem(
@@ -437,27 +442,36 @@ private fun RecentOtpCard(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = item.senderTitle,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = primaryTextColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                Box(
+                    contentAlignment = Alignment.CenterStart,
                     modifier =
                         Modifier
                             .let { base ->
                                 if (onOpenThreadClick != null) {
-                                    base.clickable(
-                                        onClickLabel = openThreadLabel,
-                                        onClick = onOpenThreadClick,
-                                    )
+                                    base
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = openThreadLabel,
+                                            onClick = onOpenThreadClick,
+                                        )
                                 } else {
                                     base
                                 }
-                            }.clearAndSetSemantics {
+                            }.testTag(RecentOtpsTestTags.senderTarget(item.threadKey)),
+                ) {
+                    Text(
+                        text = item.senderTitle,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = primaryTextColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier =
+                            Modifier.clearAndSetSemantics {
                                 contentDescription = senderDescription
                             },
-                )
+                    )
+                }
                 if (expired) {
                     Surface(
                         shape = CircleShape,
@@ -490,27 +504,37 @@ private fun RecentOtpCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = item.code,
-                    style =
-                        MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            fontFeatureSettings = "tnum",
-                            textDecoration = if (expired) TextDecoration.LineThrough else TextDecoration.None,
-                        ),
-                    color = primaryTextColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                Box(
+                    contentAlignment = Alignment.CenterStart,
                     modifier =
-                        if (onOpenThreadClick != null) {
-                            Modifier.clickable(
-                                onClickLabel = openThreadLabel,
-                                onClick = onOpenThreadClick,
-                            )
-                        } else {
-                            Modifier
-                        },
-                )
+                        Modifier
+                            .let { base ->
+                                if (onOpenThreadClick != null) {
+                                    base
+                                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = openThreadLabel,
+                                            onClick = onOpenThreadClick,
+                                        )
+                                } else {
+                                    base
+                                }
+                            }.testTag(RecentOtpsTestTags.codeTarget(item.threadKey)),
+                ) {
+                    Text(
+                        text = item.code,
+                        style =
+                            MaterialTheme.typography.headlineSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                                textDecoration = if (expired) TextDecoration.LineThrough else TextDecoration.None,
+                            ),
+                        color = primaryTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Button(
                     onClick = onCopyClick,
                     enabled = !expired,

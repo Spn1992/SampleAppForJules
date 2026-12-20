@@ -149,6 +149,7 @@ import androidx.navigation.navArgument
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.DatabaseKeyRecoveryState
@@ -191,6 +192,7 @@ import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
@@ -269,6 +271,7 @@ import com.mysmsapp.privatesms.feature.settings.VaultPinSheet
 import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesStore
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -695,6 +698,8 @@ class MainActivity : FragmentActivity() {
                 DisposableEffect(securityPreferencesStore, otpExpiryStore, authSessionManager) {
                     val erasureListener: () -> Unit = {
                         InboxAvatarBitmapCache.clear()
+                        InboxUnreadWidgetProvider.clearWidgetsForErasure(this@MainActivity)
+                        ConversationShortcutManager.clearAllShortcuts(this@MainActivity)
                         securityPreferencesStore.clearAll()
                         otpExpiryStore.clearAll()
                         authSessionManager.lockSession()
@@ -1381,6 +1386,20 @@ class MainActivity : FragmentActivity() {
                                                 customGroupNamesByKey = customGroupNamesByKey,
                                             )
                                         }
+
+                                    LaunchedEffect(
+                                        displayThreads,
+                                        isAppLockRequired,
+                                        isAuthStateHydrated,
+                                    ) {
+                                        withContext(Dispatchers.IO) {
+                                            syncLauncherShortcutsAndWidget(
+                                                threads = displayThreads,
+                                                isAppLockEnabled = isAppLockRequired,
+                                                isAuthStateHydrated = isAuthStateHydrated,
+                                            )
+                                        }
+                                    }
 
                                     val unansweredNudgesEnabled by produceState(initialValue = true) {
                                         val db = withContext(Dispatchers.IO) { privateSmsDatabase.get() }
@@ -3500,6 +3519,63 @@ class MainActivity : FragmentActivity() {
     private fun clearNotificationDestinationExtras(target: Intent?) {
         target?.removeExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION)
     }
+
+    private suspend fun syncLauncherShortcutsAndWidget(
+        threads: List<InboxThreadSummary>,
+        isAppLockEnabled: Boolean,
+        isAuthStateHydrated: Boolean,
+    ) {
+        fun failClosed() {
+            ConversationShortcutManager.clearAllShortcuts(this)
+            InboxUnreadWidgetProvider.requestRefresh(this)
+        }
+        if (!isAuthStateHydrated || isAppLockEnabled) {
+            failClosed()
+            return
+        }
+        val db =
+            runCatching { privateSmsDatabase.get() }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrNull()
+                ?: return failClosed()
+        val vaultedThreads =
+            runCatching { db.vaultTrashDao().getAllVaultedThreads() }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrNull()
+                ?: return failClosed()
+        val matcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao())
+        val blockSnapshot =
+            runCatching { matcher.loadCompiledSnapshot() }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrNull()
+                ?: return failClosed()
+        val vaultedIds = vaultedThreads.mapTo(HashSet()) { it.threadId }
+        val vaultedAddresses =
+            vaultedThreads
+                .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey).ifEmpty { null } }
+                .toHashSet()
+        val candidates =
+            ConversationShortcutManager.selectCandidates(
+                threads = threads,
+                isAppLockEnabled = false,
+                isAuthStateHydrated = true,
+                vaultedThreadIds = vaultedIds,
+                vaultedNormalizedAddresses = vaultedAddresses,
+                isBlocked = { thread ->
+                    matcher.isBlocked(blockSnapshot, thread.senderAddress, thread.snippet)
+                },
+            )
+        ConversationShortcutManager.syncDynamicShortcuts(
+            context = this,
+            candidates = candidates,
+            isAppLockEnabled = false,
+            isAuthStateHydrated = true,
+        )
+        InboxUnreadWidgetProvider.requestRefresh(this)
+    }
 }
 
 internal fun extractComposeDraftFromActivityIntent(
@@ -3608,13 +3684,6 @@ private fun emptyVaultTrashInventory(): VaultTrashInventory =
         recycleBinLeadItemTitle = null,
         hiddenThreads = emptyList(),
     )
-
-internal fun hiddenMessageIdSet(inventory: VaultTrashInventory): Set<Long> =
-    buildSet {
-        for (thread in inventory.hiddenThreads) {
-            addAll(thread.messageIds)
-        }
-    }
 
 @Composable
 private fun rememberHasExistingProtectedVaultItems(database: Lazy<PrivateSmsDatabase>): Boolean {
@@ -3762,6 +3831,7 @@ internal fun MainWorkspaceShell(
     onHighlightSms: (String?) -> Unit = {},
     visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>>? = null,
     financeContent: @Composable () -> Unit = {},
+    remindersContent: (@Composable () -> Unit)? = null,
     highlightedAllMessagesContent: @Composable (String) -> Unit = {},
     onOpenSettingsClick: () -> Unit,
     onRequestDefaultSmsRole: () -> Unit = onOpenSettingsClick,
@@ -3817,6 +3887,9 @@ internal fun MainWorkspaceShell(
     onDismissDeviceIntegrityWarning: () -> Unit = {},
     onUnlockFinanceClick: (() -> Unit)? = null,
 ) {
+    BackHandler(enabled = activeSection != PrimarySectionTab.MESSAGES) {
+        onSelectSection(PrimarySectionTab.MESSAGES)
+    }
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -3911,17 +3984,21 @@ internal fun MainWorkspaceShell(
                     PrimarySectionTab.FINANCE -> financeContent()
 
                     PrimarySectionTab.REMINDERS ->
-                        RemindersRoute(
-                            viewModel = hiltViewModel(),
-                            onOpenSchedulerClick = onOpenSchedulerClick,
-                            onOpenSchedulerForSchedule = onOpenSchedulerForSchedule,
-                            capabilities = capabilities,
-                            onOpenSourceSms = { smsId ->
-                                onHighlightSms(smsId)
-                                onSelectSection(PrimarySectionTab.MESSAGES)
-                            },
-                            onUnlockFinanceClick = onUnlockFinanceClick,
-                        )
+                        if (remindersContent != null) {
+                            remindersContent()
+                        } else {
+                            RemindersRoute(
+                                viewModel = hiltViewModel(),
+                                onOpenSchedulerClick = onOpenSchedulerClick,
+                                onOpenSchedulerForSchedule = onOpenSchedulerForSchedule,
+                                capabilities = capabilities,
+                                onOpenSourceSms = { smsId ->
+                                    onHighlightSms(smsId)
+                                    onSelectSection(PrimarySectionTab.MESSAGES)
+                                },
+                                onUnlockFinanceClick = onUnlockFinanceClick,
+                            )
+                        }
 
                     PrimarySectionTab.SEARCH -> {
                         if (visibleInboxMessagesFlow != null) {
@@ -4426,10 +4503,13 @@ fun InboxHomeScreen(
                 ) {
                     Text(
                         text = appName,
-                        modifier = Modifier.semantics { heading() },
+                        modifier =
+                            Modifier
+                                .padding(end = 8.dp)
+                                .semantics { heading() },
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     FlowRow(
@@ -4894,6 +4974,7 @@ private fun InboxDualSimFilterRow(
     onSelectSim: (Int?) -> Unit,
 ) {
     val rowDescription = stringResource(R.string.inbox_sim_filter_row_cd)
+    val extended = LocalPrivateSmsExtendedColors.current
     Row(
         modifier =
             Modifier
@@ -4910,6 +4991,7 @@ private fun InboxDualSimFilterRow(
             label = stringResource(R.string.inbox_sim_filter_all),
             isSelected = selectedSimSubscriptionId == null,
             onClick = { onSelectSim(null) },
+            role = Role.RadioButton,
             modifier = Modifier.testTag(InboxTestTags.SIM_FILTER_ALL),
         )
         availableSims.forEach { sim ->
@@ -4926,7 +5008,7 @@ private fun InboxDualSimFilterRow(
                 border =
                     BorderStroke(
                         width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) simColors.borderColor else MaterialTheme.colorScheme.outlineVariant,
+                        color = if (isSelected) simColors.borderColor else extended.controlBorder,
                     ),
                 modifier =
                     Modifier
@@ -5055,6 +5137,7 @@ private fun InboxCategoryChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     unreadCount: Int = 0,
+    role: Role = Role.Tab,
 ) {
     val extended = LocalPrivateSmsExtendedColors.current
     val chipContentDescription =
@@ -5071,7 +5154,7 @@ private fun InboxCategoryChip(
                     contentDescription = chipContentDescription
                 }.selectable(
                     selected = isSelected,
-                    role = Role.Tab,
+                    role = role,
                     onClick = onClick,
                 ),
         shape = CircleShape,

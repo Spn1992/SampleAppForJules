@@ -1,0 +1,130 @@
+package com.mysmsapp.privatesms
+
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.UserManager
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.ContactsResolver
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/**
+ * Zero-dependency `RemoteViews` Home Screen App Widget displaying up to 5 unread non-vaulted,
+ * non-trashed, non-blocked conversations plus a quick Compose shortcut.
+ *
+ * Strictly redacts all sender names and message snippets whenever Whole-App Lock is enabled,
+ * auth state is not yet hydrated, or credential-encrypted storage is locked.
+ */
+class InboxUnreadWidgetProvider : AppWidgetProvider() {
+    override fun onUpdate(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetIds: IntArray,
+    ) {
+        if (appWidgetIds.isEmpty()) return
+        val isUserUnlocked = isUserCredentialStorageUnlocked(context)
+        if (!isUserUnlocked) {
+            val lockedViews = InboxUnreadWidgetRenderer.buildRemoteViews(context, InboxUnreadWidgetState.Locked)
+            appWidgetManager.updateAppWidget(appWidgetIds, lockedViews)
+            return
+        }
+
+        val pendingResult = goAsync()
+        val appContext = context.applicationContext
+        widgetScope.launch {
+            try {
+                val state = resolveWidgetState(appContext, isUserUnlocked = true)
+                val views = InboxUnreadWidgetRenderer.buildRemoteViews(appContext, state)
+                appWidgetManager.updateAppWidget(appWidgetIds, views)
+            } finally {
+                runCatching { pendingResult?.finish() }
+            }
+        }
+    }
+
+    private suspend fun resolveWidgetState(
+        context: Context,
+        isUserUnlocked: Boolean,
+    ): InboxUnreadWidgetState {
+        testStateLoader?.let { loader ->
+            return loader(context)
+        }
+        return runCatching {
+            val entryPoint =
+                EntryPointAccessors.fromApplication(
+                    context,
+                    InboxUnreadWidgetEntryPoint::class.java,
+                )
+            loadInboxUnreadWidgetState(
+                isUserUnlocked = isUserUnlocked,
+                authSessionManager = entryPoint.vaultAuthSessionManager(),
+                inboxThreadSummaryDao = entryPoint.inboxThreadSummaryDao(),
+                privacyFilter = entryPoint.messageNotificationPrivacyFilter(),
+                contactsResolver = entryPoint.contactsResolver(),
+            )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }.getOrDefault(InboxUnreadWidgetState.Locked)
+    }
+
+    companion object {
+        private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        internal var testStateLoader: (suspend (Context) -> InboxUnreadWidgetState)? = null
+
+        fun requestRefresh(context: Context) {
+            runCatching {
+                val appContext = context.applicationContext
+                val manager = AppWidgetManager.getInstance(appContext) ?: return
+                val ids = manager.getAppWidgetIds(ComponentName(appContext, InboxUnreadWidgetProvider::class.java))
+                if (ids.isEmpty()) return
+                val updateIntent =
+                    Intent(appContext, InboxUnreadWidgetProvider::class.java).apply {
+                        action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                        putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids)
+                    }
+                appContext.sendBroadcast(updateIntent)
+            }
+        }
+
+        fun clearWidgetsForErasure(context: Context) {
+            runCatching {
+                val appContext = context.applicationContext
+                val manager = AppWidgetManager.getInstance(appContext) ?: return
+                val ids = manager.getAppWidgetIds(ComponentName(appContext, InboxUnreadWidgetProvider::class.java))
+                if (ids.isEmpty()) return
+                val emptyViews = InboxUnreadWidgetRenderer.buildRemoteViews(appContext, InboxUnreadWidgetState.Empty)
+                manager.updateAppWidget(ids, emptyViews)
+            }
+        }
+
+        private fun isUserCredentialStorageUnlocked(context: Context): Boolean =
+            runCatching {
+                context.getSystemService(UserManager::class.java)?.isUserUnlocked ?: true
+            }.getOrDefault(true)
+    }
+}
+
+@EntryPoint
+@InstallIn(SingletonComponent::class)
+interface InboxUnreadWidgetEntryPoint {
+    fun vaultAuthSessionManager(): VaultAuthSessionManager
+
+    fun inboxThreadSummaryDao(): InboxThreadSummaryDao
+
+    fun messageNotificationPrivacyFilter(): MessageNotificationPrivacyFilter
+
+    fun contactsResolver(): ContactsResolver
+}

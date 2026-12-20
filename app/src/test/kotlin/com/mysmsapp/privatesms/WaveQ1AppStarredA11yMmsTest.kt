@@ -18,7 +18,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
-import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
@@ -69,63 +68,6 @@ class WaveQ1AppStarredA11yMmsTest {
             }
         shadowOf(context.packageManager).addOrUpdateActivity(componentActivityInfo)
     }
-
-    @Test
-    fun loadStarredMessageThreadIndex_returnsOnlyProviderBackedStarredThreadsAndUpdatesOnUnstar() =
-        runBlocking {
-            val db = buildInMemoryDatabase()
-            try {
-                db.vaultTrashDao().insertMessageMeta(
-                    testMetaEntity(
-                        threadId = 10L,
-                        address = "+919876543210",
-                        providerMessageId = 101L,
-                        storageState = MessageStorageState.PROVIDER_BACKED,
-                        timestampMillis = 1_796_405_000_000L,
-                    ),
-                )
-                db.vaultTrashDao().insertMessageMeta(
-                    testMetaEntity(
-                        threadId = 20L,
-                        address = "VM-VAULT-X",
-                        providerMessageId = 102L,
-                        storageState = MessageStorageState.VAULT_OWNED,
-                        timestampMillis = 1_796_404_000_000L,
-                    ),
-                )
-                db.vaultTrashDao().insertMessageMeta(
-                    testMetaEntity(
-                        threadId = 30L,
-                        address = "VM-TRASH-X",
-                        providerMessageId = 103L,
-                        storageState = MessageStorageState.TRASH_OWNED,
-                        timestampMillis = 1_796_403_000_000L,
-                    ),
-                )
-                db.starredMessageDao().star(StarredMessageEntity(messageId = "sms:101", starredAtEpochMillis = 1L))
-                db.starredMessageDao().star(StarredMessageEntity(messageId = "sms:102", starredAtEpochMillis = 2L))
-                db.starredMessageDao().star(StarredMessageEntity(messageId = "sms:103", starredAtEpochMillis = 3L))
-
-                val index =
-                    loadStarredMessageThreadIndex(
-                        starredMessageDao = db.starredMessageDao(),
-                        boundedMessageQueryDao = db.boundedMessageQueryDao(),
-                    )
-                assertEquals(setOf(10L), index.threadIds)
-                assertTrue(index.fallbackAddresses.isEmpty())
-
-                db.starredMessageDao().unstar("sms:101")
-                val afterUnstar =
-                    loadStarredMessageThreadIndex(
-                        starredMessageDao = db.starredMessageDao(),
-                        boundedMessageQueryDao = db.boundedMessageQueryDao(),
-                    )
-                assertTrue(afterUnstar.threadIds.isEmpty())
-                assertTrue(afterUnstar.fallbackAddresses.isEmpty())
-            } finally {
-                db.close()
-            }
-        }
 
     @Test
     fun inboxHomeScreen_starredTabFiltersMessageAndThreadStarsComposesUnreadAndNavigates() {

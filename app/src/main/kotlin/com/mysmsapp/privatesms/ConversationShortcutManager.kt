@@ -1,0 +1,244 @@
+package com.mysmsapp.privatesms
+
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.Locale
+
+internal const val MAX_DYNAMIC_CONVERSATION_SHORTCUTS = 4
+internal const val LAUNCHER_CONVERSATION_SHORTCUT_PREFIX = "chat_"
+private const val NOTIFICATION_CONVERSATION_SHORTCUT_PREFIX = "conv_"
+private const val SHORTCUT_HASH_HEX_LENGTH = 16
+
+internal data class ConversationShortcutCandidate(
+    val shortcutId: String,
+    val threadId: Long,
+    val senderAddress: String,
+    val displayTitle: String,
+    val isPinned: Boolean,
+    val timestampEpochMs: Long,
+)
+
+/**
+ * Manages Android dynamic and pinned launcher conversation shortcuts via [ShortcutManagerCompat]
+ * without any new permissions or dependencies.
+ *
+ * Enforces Vault/Trash/Blocked exclusion and suppresses/clears dynamic shortcuts whenever
+ * Whole-App Lock is enabled or auth state is not yet hydrated so private conversation names
+ * are never leaked on the home screen or launcher.
+ */
+internal object ConversationShortcutManager {
+    fun shortcutIdForConversation(
+        threadId: Long,
+        senderAddress: String,
+    ): String? {
+        val canonicalKey =
+            if (threadId > 0L) {
+                "thread:$threadId"
+            } else {
+                val normalized = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
+                val fallback = senderAddress.trim().lowercase(Locale.ROOT)
+                val key = normalized.ifEmpty { fallback }
+                if (key.isEmpty()) return null else "sender:$key"
+            }
+        val digest =
+            MessageDigest
+                .getInstance("SHA-256")
+                .digest(canonicalKey.toByteArray(StandardCharsets.UTF_8))
+        val hex =
+            buildString(SHORTCUT_HASH_HEX_LENGTH) {
+                for (i in 0 until SHORTCUT_HASH_HEX_LENGTH / 2) {
+                    append(String.format(Locale.ROOT, "%02x", digest[i].toInt() and 0xFF))
+                }
+            }
+        return "$LAUNCHER_CONVERSATION_SHORTCUT_PREFIX$hex"
+    }
+
+    private fun areShortcutsSuppressed(
+        isAppLockEnabled: Boolean,
+        isAuthStateHydrated: Boolean,
+        hasPinStorageReadError: Boolean,
+    ): Boolean = !isAuthStateHydrated || isAppLockEnabled || hasPinStorageReadError
+
+    @Suppress("LongParameterList")
+    fun selectCandidates(
+        threads: List<InboxThreadSummary>,
+        isAppLockEnabled: Boolean,
+        isAuthStateHydrated: Boolean,
+        hasPinStorageReadError: Boolean = false,
+        vaultedThreadIds: Set<Long> = emptySet(),
+        vaultedNormalizedAddresses: Set<String> = emptySet(),
+        trashedThreadIds: Set<Long> = emptySet(),
+        isBlocked: (InboxThreadSummary) -> Boolean = { false },
+        maxCount: Int = MAX_DYNAMIC_CONVERSATION_SHORTCUTS,
+    ): List<ConversationShortcutCandidate> {
+        val suppressed = areShortcutsSuppressed(isAppLockEnabled, isAuthStateHydrated, hasPinStorageReadError)
+        if (suppressed || maxCount <= 0) {
+            return emptyList()
+        }
+        val seenIds = LinkedHashSet<String>()
+        return threads
+            .asSequence()
+            .filter { !it.isArchived }
+            .filter { it.senderAddress.isNotBlank() }
+            .filter { thread ->
+                isEligibleForShortcut(
+                    thread = thread,
+                    vaultedThreadIds = vaultedThreadIds,
+                    vaultedNormalizedAddresses = vaultedNormalizedAddresses,
+                    trashedThreadIds = trashedThreadIds,
+                    isBlocked = isBlocked,
+                )
+            }.sortedWith(
+                compareByDescending<InboxThreadSummary> { it.isPinned }
+                    .thenByDescending { it.timestampEpochMs },
+            ).mapNotNull { thread ->
+                val shortcutId = shortcutIdForConversation(thread.threadId, thread.senderAddress) ?: return@mapNotNull null
+                if (!seenIds.add(shortcutId)) return@mapNotNull null
+                val title = thread.displayTitle.trim().ifBlank { thread.senderAddress.trim() }
+                ConversationShortcutCandidate(
+                    shortcutId = shortcutId,
+                    threadId = thread.threadId,
+                    senderAddress = thread.senderAddress.trim(),
+                    displayTitle = title,
+                    isPinned = thread.isPinned,
+                    timestampEpochMs = thread.timestampEpochMs,
+                )
+            }.take(maxCount)
+            .toList()
+    }
+
+    fun buildConversationShortcutIntent(
+        context: Context,
+        threadId: Long,
+        senderAddress: String,
+    ): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, true)
+            putExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, threadId)
+            putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, senderAddress)
+        }
+
+    fun syncDynamicShortcuts(
+        context: Context,
+        candidates: List<ConversationShortcutCandidate>,
+        isAppLockEnabled: Boolean,
+        isAuthStateHydrated: Boolean,
+        hasPinStorageReadError: Boolean = false,
+    ): Boolean {
+        val suppressed = areShortcutsSuppressed(isAppLockEnabled, isAuthStateHydrated, hasPinStorageReadError)
+        if (suppressed || candidates.isEmpty()) {
+            clearAllShortcuts(context)
+            return false
+        }
+        val maxAllowed =
+            runCatching { ShortcutManagerCompat.getMaxShortcutCountPerActivity(context) }
+                .getOrDefault(MAX_DYNAMIC_CONVERSATION_SHORTCUTS)
+                .coerceIn(1, MAX_DYNAMIC_CONVERSATION_SHORTCUTS)
+        val shortcuts =
+            candidates
+                .take(maxAllowed)
+                .mapIndexed { rank, candidate ->
+                    buildShortcutInfo(context, candidate, rank)
+                }
+        return runCatching {
+            ShortcutManagerCompat.setDynamicShortcuts(context, shortcuts)
+        }.getOrDefault(false)
+    }
+
+    fun requestPinConversationShortcut(
+        context: Context,
+        candidate: ConversationShortcutCandidate,
+        isAppLockEnabled: Boolean,
+        isAuthStateHydrated: Boolean,
+        hasPinStorageReadError: Boolean = false,
+    ): Boolean {
+        if (!isAuthStateHydrated || isAppLockEnabled || hasPinStorageReadError) {
+            return false
+        }
+        val supported = runCatching { ShortcutManagerCompat.isRequestPinShortcutSupported(context) }.getOrDefault(false)
+        if (!supported) return false
+        val shortcut = buildShortcutInfo(context, candidate, rank = 0)
+        return runCatching {
+            ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+        }.getOrDefault(false)
+    }
+
+    fun clearAllShortcuts(context: Context) {
+        val isConversationShortcutId: (String) -> Boolean = { id ->
+            id.startsWith(LAUNCHER_CONVERSATION_SHORTCUT_PREFIX) ||
+                id.startsWith(NOTIFICATION_CONVERSATION_SHORTCUT_PREFIX)
+        }
+        runCatching {
+            val launcherIds =
+                ShortcutManagerCompat
+                    .getShortcuts(
+                        context,
+                        ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_CACHED,
+                    ).map { it.id }
+                    .filter(isConversationShortcutId)
+            if (launcherIds.isNotEmpty()) {
+                ShortcutManagerCompat.removeLongLivedShortcuts(context, launcherIds)
+            }
+        }
+        runCatching {
+            val pinnedIds =
+                ShortcutManagerCompat
+                    .getShortcuts(
+                        context,
+                        ShortcutManagerCompat.FLAG_MATCH_PINNED,
+                    ).map { it.id }
+                    .filter(isConversationShortcutId)
+            if (pinnedIds.isNotEmpty()) {
+                ShortcutManagerCompat.disableShortcuts(
+                    context,
+                    pinnedIds,
+                    context.getString(R.string.widget_locked_title),
+                )
+            }
+        }
+        runCatching {
+            ShortcutManagerCompat.removeAllDynamicShortcuts(context)
+        }
+    }
+
+    private fun isEligibleForShortcut(
+        thread: InboxThreadSummary,
+        vaultedThreadIds: Set<Long>,
+        vaultedNormalizedAddresses: Set<String>,
+        trashedThreadIds: Set<Long>,
+        isBlocked: (InboxThreadSummary) -> Boolean,
+    ): Boolean {
+        if (thread.threadId > 0L && thread.threadId in vaultedThreadIds) return false
+        if (thread.threadId > 0L && thread.threadId in trashedThreadIds) return false
+        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(thread.senderAddress)
+        if (normalizedSender.isNotEmpty() && normalizedSender in vaultedNormalizedAddresses) return false
+        return !isBlocked(thread)
+    }
+
+    private fun buildShortcutInfo(
+        context: Context,
+        candidate: ConversationShortcutCandidate,
+        rank: Int,
+    ): ShortcutInfoCompat {
+        val intent = buildConversationShortcutIntent(context, candidate.threadId, candidate.senderAddress)
+        val icon = IconCompat.createWithResource(context, android.R.drawable.sym_action_chat)
+        return ShortcutInfoCompat
+            .Builder(context, candidate.shortcutId)
+            .setShortLabel(candidate.displayTitle)
+            .setLongLabel(candidate.displayTitle)
+            .setIcon(icon)
+            .setRank(rank)
+            .setIntent(intent)
+            .build()
+    }
+}

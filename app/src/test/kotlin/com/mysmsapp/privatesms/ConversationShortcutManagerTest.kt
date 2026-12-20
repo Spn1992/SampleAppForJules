@@ -1,0 +1,237 @@
+package com.mysmsapp.privatesms
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ShortcutManager
+import android.os.Build
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class ConversationShortcutManagerTest {
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        ConversationShortcutManager.clearAllShortcuts(context)
+    }
+
+    @After
+    fun tearDown() {
+        ConversationShortcutManager.clearAllShortcuts(context)
+    }
+
+    @Test
+    fun selectCandidatesPrioritizesPinnedThenRecencyAndExcludesVaultedTrashedBlockedArchived() {
+        val now = 1_760_000_000_000L
+        val threads =
+            listOf(
+                sampleThread(threadId = 1L, sender = "+15550001", title = "Recent 1", ts = now + 1000L),
+                sampleThread(threadId = 2L, sender = "+15550002", title = "Pinned Old", ts = now - 5000L, isPinned = true),
+                sampleThread(threadId = 3L, sender = "+15550003", title = "Vaulted ID", ts = now + 9000L),
+                sampleThread(threadId = 4L, sender = "+15550004", title = "Vaulted Addr", ts = now + 8000L),
+                sampleThread(threadId = 5L, sender = "+15550005", title = "Trashed", ts = now + 7000L),
+                sampleThread(threadId = 6L, sender = "+15550006", title = "Blocked", ts = now + 6000L),
+                sampleThread(threadId = 7L, sender = "+15550007", title = "Archived", ts = now + 5000L).copy(isArchived = true),
+                sampleThread(threadId = 8L, sender = "+15550008", title = "Recent 2", ts = now + 2000L),
+                sampleThread(threadId = 9L, sender = "+15550009", title = "Recent 3", ts = now + 3000L),
+                sampleThread(threadId = 10L, sender = "+15550010", title = "Recent 4", ts = now + 4000L),
+            )
+
+        val candidates =
+            ConversationShortcutManager.selectCandidates(
+                threads = threads,
+                isAppLockEnabled = false,
+                isAuthStateHydrated = true,
+                vaultedThreadIds = setOf(3L),
+                vaultedNormalizedAddresses = setOf(SenderAddressNormalizer.DEFAULT.normalize("+15550004")),
+                trashedThreadIds = setOf(5L),
+                isBlocked = { it.threadId == 6L },
+                maxCount = 4,
+            )
+
+        assertEquals(listOf(2L, 10L, 9L, 8L), candidates.map { it.threadId })
+        assertTrue(candidates.all { it.shortcutId.startsWith(LAUNCHER_CONVERSATION_SHORTCUT_PREFIX) })
+    }
+
+    @Test
+    fun wholeAppLockOrUnhydratedAuthSuppressesAndClearsDynamicShortcuts() {
+        val threads =
+            listOf(
+                sampleThread(threadId = 11L, sender = "+15550011", title = "Alice", ts = 1_760_000_000_000L),
+            )
+
+        val unlockedCandidates =
+            ConversationShortcutManager.selectCandidates(
+                threads = threads,
+                isAppLockEnabled = false,
+                isAuthStateHydrated = true,
+            )
+        assertEquals(1, unlockedCandidates.size)
+        assertTrue(
+            ConversationShortcutManager.syncDynamicShortcuts(
+                context = context,
+                candidates = unlockedCandidates,
+                isAppLockEnabled = false,
+                isAuthStateHydrated = true,
+            ),
+        )
+        assertEquals(1, ShortcutManagerCompat.getDynamicShortcuts(context).size)
+
+        // Enabling Whole-App Lock suppresses selection and clears published shortcuts.
+        assertTrue(
+            ConversationShortcutManager
+                .selectCandidates(
+                    threads = threads,
+                    isAppLockEnabled = true,
+                    isAuthStateHydrated = true,
+                ).isEmpty(),
+        )
+        assertTrue(
+            ConversationShortcutManager
+                .selectCandidates(
+                    threads = threads,
+                    isAppLockEnabled = false,
+                    isAuthStateHydrated = false,
+                ).isEmpty(),
+        )
+        assertFalse(
+            ConversationShortcutManager.syncDynamicShortcuts(
+                context = context,
+                candidates = unlockedCandidates,
+                isAppLockEnabled = true,
+                isAuthStateHydrated = true,
+            ),
+        )
+        assertTrue(ShortcutManagerCompat.getDynamicShortcuts(context).isEmpty())
+    }
+
+    @Test
+    fun shortcutIntentTargetsMainActivityWithExtraOpenConversation() {
+        val intent =
+            ConversationShortcutManager.buildConversationShortcutIntent(
+                context = context,
+                threadId = 77L,
+                senderAddress = "+15559990000",
+            )
+        assertEquals(ComponentName(context, MainActivity::class.java), intent.component)
+        assertTrue(intent.getBooleanExtra(NotificationActionContract.EXTRA_OPEN_CONVERSATION, false))
+        assertEquals(77L, intent.getLongExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, -1L))
+        assertEquals("+15559990000", intent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
+    }
+
+    @Test
+    fun requestPinShortcutRefusesWhenAppLockEnabled() {
+        val candidate =
+            ConversationShortcutCandidate(
+                shortcutId = "chat_test",
+                threadId = 99L,
+                senderAddress = "+15558887777",
+                displayTitle = "Private",
+                isPinned = false,
+                timestampEpochMs = 1_760_000_000_000L,
+            )
+        assertFalse(
+            ConversationShortcutManager.requestPinConversationShortcut(
+                context = context,
+                candidate = candidate,
+                isAppLockEnabled = true,
+                isAuthStateHydrated = true,
+            ),
+        )
+    }
+
+    @Test
+    fun clearAllShortcutsRemovesChatAndConvShortcutsAndDisablesPinnedShortcuts() {
+        val shortcutManager = context.getSystemService(ShortcutManager::class.java)!!
+        val dynamicChat = buildTestShortcut(id = "chat_dyn_1", label = "Alice Dynamic", longLived = true)
+        val dynamicConv = buildTestShortcut(id = "conv_dyn_1", label = "Bob Dynamic", longLived = true)
+        val pinnedChat = buildTestShortcut(id = "chat_pin_1", label = "Alice Pinned")
+        val pinnedConv = buildTestShortcut(id = "conv_pin_1", label = "Bob Pinned")
+        val otherPinned = buildTestShortcut(id = "other_9999", label = "Compose")
+
+        ShortcutManagerCompat.pushDynamicShortcut(context, dynamicChat)
+        ShortcutManagerCompat.pushDynamicShortcut(context, dynamicConv)
+        ShortcutManagerCompat.requestPinShortcut(context, pinnedChat, null)
+        ShortcutManagerCompat.requestPinShortcut(context, pinnedConv, null)
+        ShortcutManagerCompat.requestPinShortcut(context, otherPinned, null)
+
+        ConversationShortcutManager.clearAllShortcuts(context)
+
+        assertTrue(ShortcutManagerCompat.getDynamicShortcuts(context).isEmpty())
+
+        // In Robolectric's ShadowShortcutManager, disabled pinned shortcuts are moved into
+        // disabledPinnedShortcuts, causing subsequent requestPinShortcut calls for those IDs
+        // to throw IllegalArgumentException while active pinned shortcuts continue to succeed.
+        assertTrue(
+            "chat_ pinned shortcut must be disabled by clearAllShortcuts",
+            runCatching {
+                shortcutManager.requestPinShortcut(pinnedChat.toShortcutInfo(), null)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            "conv_ pinned shortcut must be disabled by clearAllShortcuts",
+            runCatching {
+                shortcutManager.requestPinShortcut(pinnedConv.toShortcutInfo(), null)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            "Non-conversation pinned shortcut should remain active",
+            shortcutManager.requestPinShortcut(otherPinned.toShortcutInfo(), null),
+        )
+    }
+
+    private fun buildTestShortcut(
+        id: String,
+        label: String,
+        longLived: Boolean = false,
+    ): ShortcutInfoCompat =
+        ShortcutInfoCompat
+            .Builder(context, id)
+            .setShortLabel(label)
+            .setIcon(IconCompat.createWithResource(context, android.R.drawable.sym_action_chat))
+            .setIntent(Intent(context, MainActivity::class.java).setAction(Intent.ACTION_VIEW))
+            .setLongLived(longLived)
+            .build()
+
+    private fun sampleThread(
+        threadId: Long,
+        sender: String,
+        title: String,
+        ts: Long,
+        isPinned: Boolean = false,
+    ): InboxThreadSummary =
+        InboxThreadSummary(
+            threadKey = "thread:$threadId",
+            threadId = threadId,
+            senderAddress = sender,
+            displayTitle = title,
+            avatarInitials = title.take(2).uppercase(),
+            snippet = "Snippet $threadId",
+            timestampEpochMs = ts,
+            formattedTimestamp = "10:00 AM",
+            category = SmsCategory.PERSONAL,
+            unreadCount = 1,
+            isMms = false,
+            isPinned = isPinned,
+            isArchived = false,
+        )
+}

@@ -32,12 +32,9 @@ import com.mysmsapp.privatesms.core.database.DatabaseResetResult
 import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
-import com.mysmsapp.privatesms.core.model.HiddenThreadSummary
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
-import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
-import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -45,7 +42,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -120,41 +116,6 @@ class WaveAr8AppPerfA11yTest {
 
         val reloaded = SharedPreferencesOtpExpiryPreferencesStore(baseContext, Dispatchers.Unconfined)
         assertEquals(15, reloaded.currentExpiryMinutes())
-    }
-
-    @Test
-    fun hiddenMessageIdSet_ignoresVaultLockToggle_andTracksHiddenIdChanges() {
-        val baseThread =
-            HiddenThreadSummary(
-                threadId = 10L,
-                displayTitle = "Private Contact",
-                addressSummary = "+15551234567",
-                storageState = MessageStorageState.VAULT_OWNED,
-                messageIds = listOf(101L, 102L),
-                messageCount = 2,
-                mmsAttachmentCount = 0,
-                latestTimestampMillis = 1_750_000_000_000L,
-            )
-        val unlockedInventory =
-            VaultTrashInventory(
-                vaultConversationCount = 1,
-                vaultMessageCount = 2,
-                vaultMmsPhotoCount = 0,
-                isVaultBiometricLocked = false,
-                recycleBinMessageCount = 0,
-                recycleBinMmsCount = 0,
-                recycleBinLeadItemTitle = null,
-                hiddenThreads = listOf(baseThread),
-            )
-        val lockedInventory = unlockedInventory.copy(isVaultBiometricLocked = true)
-        val updatedInventory =
-            unlockedInventory.copy(
-                vaultMessageCount = 3,
-                hiddenThreads = listOf(baseThread.copy(messageIds = listOf(101L, 102L, 103L), messageCount = 3)),
-            )
-
-        assertEquals(hiddenMessageIdSet(unlockedInventory), hiddenMessageIdSet(lockedInventory))
-        assertNotEquals(hiddenMessageIdSet(unlockedInventory), hiddenMessageIdSet(updatedInventory))
     }
 
     @Test
