@@ -151,38 +151,6 @@ internal suspend fun resolveTrashedMetaIdsForUndo(
         .orEmpty()
 }
 
-/**
- * Resolves `PROVIDER_BACKED` [MessageMetaEntity.messageMetaId] values for a batch of canonical
- * provider message IDs so bulk delete in a conversation can execute a single batched
- * `VaultTrashStateMachine.moveToTrash(metaIds)` transition and a single inbox refresh rather than
- * N+1 individual transitions and refreshes.
- */
-internal suspend fun resolveBatchMessageMetaIdsForTrash(
-    messageIds: Collection<String>,
-    vaultTrashDao: VaultTrashDao,
-    reconcileSingleUri: suspend (String) -> Unit,
-): Map<String, Long> {
-    if (messageIds.isEmpty()) return emptyMap()
-    val resolved = LinkedHashMap<String, Long>(messageIds.size)
-    for (messageId in messageIds.distinct()) {
-        val (protocol, providerId) = parseCanonicalProviderMessageId(messageId) ?: continue
-        val existingMeta = vaultTrashDao.findByProviderMessage(protocol, providerId)
-        val meta =
-            if (existingMeta != null) {
-                existingMeta
-            } else {
-                val canonicalUri = buildCanonicalProviderMessageUri(protocol, providerId) ?: continue
-                runCatching { reconcileSingleUri(canonicalUri) }
-                vaultTrashDao.findByProviderMessage(protocol, providerId)
-            }
-        val metaId = meta?.takeIf { it.storageState == MessageStorageState.PROVIDER_BACKED }?.messageMetaId
-        if (metaId != null) {
-            resolved[messageId] = metaId
-        }
-    }
-    return resolved
-}
-
 private fun isSingleAddressMatch(
     candidateAddress: String,
     targetAddress: String,

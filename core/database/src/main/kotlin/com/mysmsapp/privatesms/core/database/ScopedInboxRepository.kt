@@ -149,6 +149,21 @@ class ScopedInboxRepository(
                     category = decision.category.name,
                 )
             }
+        if (!persistDerivedLedger) {
+            val suppressedIds = suppressedSmsIds ?: passbookRepository.getSuppressedPassbookSmsIds()
+            val visibleSmsRecords =
+                if (suppressedIds.isEmpty()) {
+                    smsRecords
+                } else {
+                    smsRecords.filter { it.smsId !in suppressedIds }
+                }
+            passbookRepository.upsertSmsMessages(
+                messages = visibleSmsRecords,
+                nowMillis = nowEpochMs,
+            )
+            return emptyMap()
+        }
+
         val ledgerSummary =
             passbookLedgerEngine.processClassifiedBatch(
                 items = decisions,
@@ -163,27 +178,13 @@ class ScopedInboxRepository(
                 }
             }
 
-        if (persistDerivedLedger) {
-            passbookRepository.persistComputedLedger(
-                messages = smsRecords,
-                summary = ledgerSummary,
-                nowMillis = nowEpochMs,
-                suppressedSmsIds = suppressedSmsIds,
-                pruneHiddenSuppressed = pruneHiddenSuppressed,
-            )
-        } else {
-            val suppressedIds = suppressedSmsIds ?: passbookRepository.getSuppressedPassbookSmsIds()
-            val visibleSmsRecords =
-                if (suppressedIds.isEmpty()) {
-                    smsRecords
-                } else {
-                    smsRecords.filter { it.smsId !in suppressedIds }
-                }
-            passbookRepository.upsertSmsMessages(
-                messages = visibleSmsRecords,
-                nowMillis = nowEpochMs,
-            )
-        }
+        passbookRepository.persistComputedLedger(
+            messages = smsRecords,
+            summary = ledgerSummary,
+            nowMillis = nowEpochMs,
+            suppressedSmsIds = suppressedSmsIds,
+            pruneHiddenSuppressed = pruneHiddenSuppressed,
+        )
         val nonTransactionIds =
             decisions.mapNotNull { (sms, _) ->
                 sms.messageId.takeIf { it !in linkedSmsIds }
