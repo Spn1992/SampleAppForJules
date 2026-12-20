@@ -13,6 +13,7 @@ internal data class RestoredComposeDraft(
     val recipients: String,
     val body: String,
     val attachments: List<DraftMmsAttachment> = emptyList(),
+    val subject: String = "",
 )
 
 /**
@@ -43,11 +44,18 @@ internal class ComposeDraftStorage(
                 runCatching {
                     dao.getByKey(KEY_ATTACHMENTS)?.metadataValue
                 }.getOrNull().orEmpty().let(::decodeAttachments)
-            if (savedRecipients.isNotBlank() || savedBody.isNotBlank() || savedAttachments.isNotEmpty()) {
+            val savedSubject =
+                runCatching {
+                    dao.getByKey(KEY_SUBJECT)?.metadataValue
+                }.getOrNull().orEmpty().let(::sanitizeMmsSubjectInput)
+            val hasRestoredContent =
+                savedRecipients.isNotBlank() || savedBody.isNotBlank() || savedSubject.isNotBlank()
+            if (hasRestoredContent || savedAttachments.isNotEmpty()) {
                 RestoredComposeDraft(
                     recipients = savedRecipients,
                     body = savedBody,
                     attachments = savedAttachments,
+                    subject = savedSubject,
                 )
             } else {
                 null
@@ -55,23 +63,30 @@ internal class ComposeDraftStorage(
         }
     }
 
+    @Suppress("LongParameterList")
     suspend fun persist(
         recipients: String,
         parsedRecipients: List<String>,
         body: String,
         roleHeld: Boolean,
         attachments: List<DraftMmsAttachment> = emptyList(),
+        subject: String = "",
     ): Boolean {
         if (appMetadataDao == null && telephonyThreadRepository == null) return false
         val trimmedRecipients = recipients.trim()
         val trimmedBody = body.trim()
-        val hasContent = trimmedRecipients.isNotEmpty() || trimmedBody.isNotEmpty() || attachments.isNotEmpty()
+        val sanitizedSubject = sanitizeMmsSubjectInput(subject)
+        val hasContent =
+            trimmedRecipients.isNotEmpty() ||
+                trimmedBody.isNotEmpty() ||
+                attachments.isNotEmpty() ||
+                sanitizedSubject.isNotBlank()
         withContext(ioDispatcher) {
             if (!hasContent) {
                 clearInternal(lastPersistedSingleRecipient, roleHeld)
                 lastPersistedSingleRecipient = null
             } else {
-                upsertMetadataDraft(recipients, body, attachments)
+                upsertMetadataDraft(recipients, body, attachments, sanitizedSubject)
                 syncProviderDraft(roleHeld, parsedRecipients, body, trimmedBody)
             }
         }
@@ -96,6 +111,7 @@ internal class ComposeDraftStorage(
         recipients: String,
         body: String,
         attachments: List<DraftMmsAttachment>,
+        subject: String,
     ) {
         val dao = appMetadataDao ?: return
         val now = nowEpochMillis()
@@ -116,6 +132,15 @@ internal class ComposeDraftStorage(
                 dao.upsertValue(
                     key = KEY_ATTACHMENTS,
                     value = encodeAttachments(attachments),
+                    nowMillis = now,
+                )
+            }
+            if (subject.isBlank()) {
+                dao.deleteByKey(KEY_SUBJECT)
+            } else {
+                dao.upsertValue(
+                    key = KEY_SUBJECT,
+                    value = subject,
                     nowMillis = now,
                 )
             }
@@ -154,6 +179,7 @@ internal class ComposeDraftStorage(
         runCatching { appMetadataDao?.deleteByKey(KEY_RECIPIENTS) }
         runCatching { appMetadataDao?.deleteByKey(KEY_BODY) }
         runCatching { appMetadataDao?.deleteByKey(KEY_ATTACHMENTS) }
+        runCatching { appMetadataDao?.deleteByKey(KEY_SUBJECT) }
         if (roleHeld && !singleRecipient.isNullOrBlank()) {
             runCatching {
                 telephonyThreadRepository?.clearDraft(threadId = -1L, fallbackAddress = singleRecipient)
@@ -165,6 +191,7 @@ internal class ComposeDraftStorage(
         const val KEY_RECIPIENTS = "compose_draft_recipients"
         const val KEY_BODY = "compose_draft_body"
         const val KEY_ATTACHMENTS = "compose_draft_attachments_v1"
+        const val KEY_SUBJECT = "compose_draft_subject_v1"
 
         internal fun encodeAttachments(attachments: List<DraftMmsAttachment>): String =
             attachments.joinToString("\n") { item ->

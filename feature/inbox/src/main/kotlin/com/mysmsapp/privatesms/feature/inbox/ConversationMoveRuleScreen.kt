@@ -107,6 +107,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SnackbarHost
@@ -215,8 +216,13 @@ import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
 import com.mysmsapp.privatesms.core.telephony.mms.MmsDraftBudgetState
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
+import com.mysmsapp.privatesms.feature.compose.MMS_SUBJECT_MAX_LENGTH
 import com.mysmsapp.privatesms.feature.compose.SmsSegmentWarningLevel
+import com.mysmsapp.privatesms.feature.compose.normalizeMmsSubjectForSend
 import com.mysmsapp.privatesms.feature.compose.resolveSmsSegmentWarningLevel
+import com.mysmsapp.privatesms.feature.compose.sanitizeMmsSubjectInput
+import com.mysmsapp.privatesms.feature.compose.stripDuplicatedMmsSubjectFromBody
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -308,6 +314,7 @@ data class MmsMessageMeta(
     val subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     val errorState: MmsUiErrorState? = null,
     val simLabel: String? = null,
+    val subject: String? = null,
 )
 
 internal const val CHAT_FONT_SCALE_MIN = 0.85f
@@ -342,6 +349,9 @@ class ConversationActionBridge(
     val onSnoozeUnansweredNudge: (() -> Unit)? = null,
     val onRenameGroup: ((String?) -> Unit)? = null,
     val onLoadFullExportMessages: (suspend () -> List<ExportableChatMessage>)? = null,
+    val onToggleSubjectField: (() -> Unit)? = null,
+    val onSubjectChanged: ((String) -> Unit)? = null,
+    val onForceSmsForLongDraft: (() -> Unit)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -369,6 +379,10 @@ data class ConversationMoveUiState(
     val threadGalleryContent: ThreadGalleryContent = ThreadGalleryContent(),
     val starredMessageIds: Set<String> = emptySet(),
     val replyDraft: String = "",
+    val replySubject: String = "",
+    val isSubjectFieldVisible: Boolean = false,
+    val smsToMmsThreshold: CarrierSmsToMmsThreshold = CarrierSmsToMmsThreshold.None,
+    val forceSmsForLongDraft: Boolean = false,
     val isDraftSaved: Boolean = false,
     val pendingAttachments: List<DraftMmsAttachment> = emptyList(),
     val mmsBudget: MmsDraftBudgetState? = null,
@@ -1786,6 +1800,9 @@ fun ConversationMoveRuleScreen(
                                     } else {
                                         null
                                     },
+                                isSubjectFieldVisible =
+                                    state.isSubjectFieldVisible || state.replySubject.isNotBlank(),
+                                onToggleSubjectField = state.actionBridge?.onToggleSubjectField,
                             ),
                     )
                 }
@@ -2364,6 +2381,12 @@ fun ConversationMoveRuleScreen(
                 onDisableSignatureClick = onToggleSignatureEnabled?.let { toggle -> { toggle(false) } },
                 simpleCharactersEnabled = state.simpleCharactersEnabled,
                 onToggleSimpleCharacters = onToggleSimpleCharacters,
+                fallbackSubject = state.replySubject,
+                isSubjectFieldVisible = state.isSubjectFieldVisible,
+                onSubjectChanged = state.actionBridge?.onSubjectChanged,
+                smsToMmsThreshold = state.smsToMmsThreshold,
+                forceSmsForLongDraft = state.forceSmsForLongDraft,
+                onForceSmsForLongDraft = state.actionBridge?.onForceSmsForLongDraft,
             )
         }
 
@@ -3514,6 +3537,8 @@ private data class ConversationTopBarTriageActions(
     val onOpenRemindMeSheet: () -> Unit = {},
     val onRequestEmptySpam: () -> Unit = {},
     val onExportChat: (() -> Unit)? = null,
+    val isSubjectFieldVisible: Boolean = false,
+    val onToggleSubjectField: (() -> Unit)? = null,
 )
 
 @Composable
@@ -3954,6 +3979,7 @@ private fun Modifier.messageSelectionSemantics(
         }
     }
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 private fun IncomingSmsBubble(
     entry: ConversationMessageEntry,
@@ -4073,10 +4099,30 @@ private fun IncomingSmsBubble(
                     )
                 }
 
-                if (item.sms.body.isNotBlank()) {
+                val mmsSubject = mmsMeta?.subject?.trim()?.takeIf { it.isNotEmpty() }
+                val displayBody =
+                    remember(item.sms.body, mmsSubject) {
+                        stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject)
+                    }
+                if (mmsSubject != null) {
+                    val baseSubjectStyle = MaterialTheme.typography.titleSmall
+                    Text(
+                        text = mmsSubject,
+                        style =
+                            baseSubjectStyle.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = baseSubjectStyle.fontSize * chatFontScale,
+                                lineHeight = 20.sp * chatFontScale,
+                            ),
+                        color = textColor,
+                        modifier = Modifier.testTag("mms_bubble_subject_${item.sms.messageId}"),
+                    )
+                }
+
+                if (displayBody.isNotBlank()) {
                     val annotatedBody =
                         remember(
-                            item.sms.body,
+                            displayBody,
                             searchQuery,
                             colors.primary,
                             colors.tertiaryContainer,
@@ -4085,7 +4131,7 @@ private fun IncomingSmsBubble(
                             callbacks,
                         ) {
                             buildMessageBodyAnnotatedString(
-                                body = item.sms.body,
+                                body = displayBody,
                                 searchQuery = searchQuery,
                                 highlightColors =
                                     MessageBodyHighlightColors(
@@ -4226,10 +4272,30 @@ private fun OutboundSmsBubble(
                     )
                 }
 
-                if (item.sms.body.isNotBlank()) {
+                val mmsSubject = mmsMeta?.subject?.trim()?.takeIf { it.isNotEmpty() }
+                val displayBody =
+                    remember(item.sms.body, mmsSubject) {
+                        stripDuplicatedMmsSubjectFromBody(item.sms.body, mmsSubject)
+                    }
+                if (mmsSubject != null) {
+                    val baseSubjectStyle = MaterialTheme.typography.titleSmall
+                    Text(
+                        text = mmsSubject,
+                        style =
+                            baseSubjectStyle.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontSize = baseSubjectStyle.fontSize * chatFontScale,
+                                lineHeight = 20.sp * chatFontScale,
+                            ),
+                        color = bodyColor,
+                        modifier = Modifier.testTag("mms_bubble_subject_${item.sms.messageId}"),
+                    )
+                }
+
+                if (displayBody.isNotBlank()) {
                     val annotatedBody =
                         remember(
-                            item.sms.body,
+                            displayBody,
                             searchQuery,
                             bodyColor,
                             colors.tertiaryContainer,
@@ -4238,7 +4304,7 @@ private fun OutboundSmsBubble(
                             callbacks,
                         ) {
                             buildMessageBodyAnnotatedString(
-                                body = item.sms.body,
+                                body = displayBody,
                                 searchQuery = searchQuery,
                                 highlightColors =
                                     MessageBodyHighlightColors(
@@ -4417,7 +4483,7 @@ private fun MmsVideoPosterTile(
                     width = 1.dp,
                     color =
                         if (isOutbound) {
-                            outboundAttachment.content.copy(alpha = 0.25f)
+                            LocalPrivateSmsExtendedColors.current.outboundAttachmentBorder
                         } else {
                             LocalPrivateSmsExtendedColors.current.controlBorder
                         },
@@ -5230,6 +5296,7 @@ private data class ReplyBarStatusDisplay(
     val fontWeight: FontWeight,
 )
 
+@Suppress("CyclomaticComplexMethod")
 @Composable
 private fun rememberReplyBarStatus(
     draft: String,
@@ -5240,14 +5307,21 @@ private fun rememberReplyBarStatus(
     groupTotalPeopleCount: Int = 0,
     activeSignature: String? = null,
     simpleCharactersEnabled: Boolean = false,
+    hasSubject: Boolean = false,
+    isLongSmsAutoMms: Boolean = false,
 ): ReplyBarStatusDisplay {
+    val isMmsMode = isGroupMmsThread || pendingAttachments.isNotEmpty() || hasSubject || isLongSmsAutoMms
     val signedDraft =
         remember(draft, activeSignature) {
             SmsSignatureResolver.applySignatureToBody(body = draft, activeSignature = activeSignature)
         }
     val effectiveDraft =
-        remember(signedDraft, simpleCharactersEnabled) {
-            if (simpleCharactersEnabled) SmsSimpleCharacterTransliterator.transliterate(signedDraft) else signedDraft
+        remember(signedDraft, simpleCharactersEnabled, isMmsMode) {
+            if (simpleCharactersEnabled && !isMmsMode) {
+                SmsSimpleCharacterTransliterator.transliterate(signedDraft)
+            } else {
+                signedDraft
+            }
         }
     val segmentMetrics = remember(effectiveDraft) { SmsSegmentCounter.calculate(effectiveDraft) }
     val segmentWarningLevel = remember(segmentMetrics) { resolveSmsSegmentWarningLevel(segmentMetrics) }
@@ -5276,18 +5350,20 @@ private fun rememberReplyBarStatus(
                 stringResource(R.string.inbox_reply_group_mms_status, groupTotalPeopleCount)
             effectiveMmsBudget != null ->
                 effectiveMmsBudget.formatBudgetLabel()
+            hasSubject || isLongSmsAutoMms ->
+                stringResource(R.string.inbox_reply_mms_status)
             else ->
                 segmentMetrics.formatUserSummary(includeRemaining = true)
         }
     val (statusColor, statusFontWeight) =
         resolveReplyBarStatusStyle(
             isOverMmsBudget = effectiveMmsBudget?.isOverBudget == true,
-            isMmsStatus = isGroupMmsThread || effectiveMmsBudget != null,
+            isMmsStatus = isMmsMode,
             segmentWarningLevel = segmentWarningLevel,
             isNearSegmentBoundary = isNearSegmentBoundary,
         )
     val statusText =
-        if (isDraftSaved && draft.isNotBlank()) {
+        if (isDraftSaved && (draft.isNotBlank() || hasSubject)) {
             stringResource(R.string.inbox_reply_draft_saved_status_format, baseStatusText)
         } else {
             baseStatusText
@@ -5468,6 +5544,112 @@ private fun ConversationSimpleCharactersChip(
 }
 
 @Composable
+private fun ConversationLongSmsAutoMmsRow(onSendAsSmsClick: (() -> Unit)?) {
+    val colors = MaterialTheme.colorScheme
+    val sendAsSmsCd = stringResource(R.string.inbox_send_as_sms_override_cd)
+    FlowRow(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("conversation_long_sms_auto_mms_row"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.inbox_long_sms_auto_mms_note),
+            style = MaterialTheme.typography.labelMedium,
+            color = colors.onSurfaceVariant,
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("conversation_long_sms_auto_mms_note"),
+        )
+        if (onSendAsSmsClick != null) {
+            OutlinedButton(
+                onClick = onSendAsSmsClick,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { contentDescription = sendAsSmsCd }
+                        .testTag("conversation_force_sms_chip"),
+            ) {
+                Text(
+                    text = stringResource(R.string.inbox_send_as_sms_override_cta),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConversationReplySubjectField(
+    subject: String,
+    onSubjectChanged: ((String) -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val clearCd = stringResource(R.string.inbox_reply_subject_clear_cd)
+    OutlinedTextField(
+        value = subject,
+        onValueChange = { next ->
+            onSubjectChanged?.invoke(sanitizeMmsSubjectInput(next))
+        },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("conversation_subject_input"),
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyMedium,
+        label = { Text(stringResource(R.string.inbox_reply_subject_label)) },
+        placeholder = {
+            Text(
+                text = stringResource(R.string.inbox_reply_subject_placeholder),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        supportingText = {
+            Text(
+                text =
+                    stringResource(
+                        R.string.inbox_reply_subject_counter_format,
+                        subject.length,
+                        MMS_SUBJECT_MAX_LENGTH,
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.testTag("conversation_subject_counter"),
+            )
+        },
+        trailingIcon =
+            if (subject.isNotEmpty() && onSubjectChanged != null) {
+                {
+                    IconButton(
+                        onClick = { onSubjectChanged("") },
+                        modifier =
+                            Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("conversation_subject_clear_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = clearCd,
+                            tint = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
+        shape = MaterialTheme.shapes.large,
+        colors = PrivateSmsTextFieldDefaults.outlinedColors(),
+    )
+}
+
+@Suppress("CyclomaticComplexMethod")
+@Composable
 private fun ConversationReplyBar(
     threadKey: String,
     replyDraftStateFlow: StateFlow<ConversationReplyDraftState>?,
@@ -5502,6 +5684,12 @@ private fun ConversationReplyBar(
     onDisableSignatureClick: (() -> Unit)? = null,
     simpleCharactersEnabled: Boolean = false,
     onToggleSimpleCharacters: ((Boolean) -> Unit)? = null,
+    fallbackSubject: String = "",
+    isSubjectFieldVisible: Boolean = false,
+    onSubjectChanged: ((String) -> Unit)? = null,
+    smsToMmsThreshold: CarrierSmsToMmsThreshold = CarrierSmsToMmsThreshold.None,
+    forceSmsForLongDraft: Boolean = false,
+    onForceSmsForLongDraft: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var showQuickReplyStrip by remember(threadKey) { mutableStateOf(false) }
@@ -5513,6 +5701,27 @@ private fun ConversationReplyBar(
             fallbackIsDraftSaved = fallbackIsDraftSaved,
             isSendingReply = isSendingReply,
         )
+    val collectedDraftState = replyDraftStateFlow?.collectAsStateWithLifecycle()?.value
+    val subject = collectedDraftState?.subject ?: fallbackSubject
+    val hasSubject = normalizeMmsSubjectForSend(subject) != null
+    val signedDraftForThreshold =
+        remember(draft, activeSignature) {
+            SmsSignatureResolver.applySignatureToBody(body = draft, activeSignature = activeSignature)
+        }
+    val smsCandidateForThreshold =
+        remember(signedDraftForThreshold, simpleCharactersEnabled) {
+            if (simpleCharactersEnabled) {
+                SmsSimpleCharacterTransliterator.transliterate(signedDraftForThreshold)
+            } else {
+                signedDraftForThreshold
+            }
+        }
+    val isLongSmsAutoMms =
+        !isGroupMmsThread &&
+            pendingAttachments.isEmpty() &&
+            !hasSubject &&
+            !forceSmsForLongDraft &&
+            smsToMmsThreshold.exceedsThreshold(smsCandidateForThreshold)
     val handleVoiceTypingClick =
         rememberReplyBarVoiceTypingClick(
             draft = draft,
@@ -5522,10 +5731,16 @@ private fun ConversationReplyBar(
             onVoiceTypingResult = onVoiceTypingResult,
             onVoiceTypingUnavailable = onVoiceTypingUnavailable,
         )
-    val isMms = pendingAttachments.isNotEmpty() || isGroupMmsThread
-    val canSend = isSmsRoleHeld && !isSendingReply && (draft.isNotBlank() || pendingAttachments.isNotEmpty())
+    val isMms = pendingAttachments.isNotEmpty() || isGroupMmsThread || hasSubject || isLongSmsAutoMms
+    val canSend =
+        isSmsRoleHeld && !isSendingReply && (draft.isNotBlank() || pendingAttachments.isNotEmpty() || hasSubject)
     val canSchedule =
-        isSmsRoleHeld && !isSendingReply && draft.isNotBlank() && pendingAttachments.isEmpty() && !isGroupMmsThread
+        isSmsRoleHeld &&
+            !isSendingReply &&
+            draft.isNotBlank() &&
+            pendingAttachments.isEmpty() &&
+            !isGroupMmsThread &&
+            !hasSubject
     val replyBarStatus =
         rememberReplyBarStatus(
             draft = draft,
@@ -5536,6 +5751,8 @@ private fun ConversationReplyBar(
             groupTotalPeopleCount = groupTotalPeopleCount,
             activeSignature = activeSignature,
             simpleCharactersEnabled = simpleCharactersEnabled,
+            hasSubject = hasSubject,
+            isLongSmsAutoMms = isLongSmsAutoMms,
         )
 
     Surface(
@@ -5610,6 +5827,12 @@ private fun ConversationReplyBar(
                     onToggleSimpleCharacters = onToggleSimpleCharacters,
                 )
 
+                if (isLongSmsAutoMms) {
+                    ConversationLongSmsAutoMmsRow(
+                        onSendAsSmsClick = onForceSmsForLongDraft,
+                    )
+                }
+
                 val visibleSmartReplies =
                     if (draft.isBlank()) contextualSmartReplies else emptyList()
                 val applySuggestedText: (String) -> Unit = { suggestion ->
@@ -5638,6 +5861,13 @@ private fun ConversationReplyBar(
                         onRemoveAttachment = onRemoveAttachment,
                         stripTestTag = "conversation_attachment_strip",
                         removeButtonTestTag = { index -> "remove_attachment_$index" },
+                    )
+                }
+
+                if (isSubjectFieldVisible || subject.isNotBlank()) {
+                    ConversationReplySubjectField(
+                        subject = subject,
+                        onSubjectChanged = onSubjectChanged,
                     )
                 }
 
@@ -6134,6 +6364,27 @@ private fun ConversationTopBarThreadMenuSection(
                 onOpenOrAddContact()
             },
             modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_contact_action"),
+        )
+    }
+    if (triageActions.onToggleSubjectField != null) {
+        DropdownMenuItem(
+            text = {
+                Text(
+                    stringResource(
+                        if (triageActions.isSubjectFieldVisible) {
+                            R.string.inbox_menu_hide_subject
+                        } else {
+                            R.string.inbox_menu_show_subject
+                        },
+                    ),
+                )
+            },
+            leadingIcon = { Icon(imageVector = Icons.Outlined.Edit, contentDescription = null) },
+            onClick = {
+                onDismissMenu()
+                triageActions.onToggleSubjectField.invoke()
+            },
+            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_toggle_subject"),
         )
     }
     if (canSelectMessages) {

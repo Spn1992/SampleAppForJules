@@ -32,8 +32,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -120,6 +124,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
 import com.mysmsapp.privatesms.core.telephony.mms.inspectDraftAttachmentWithFallback
 import com.mysmsapp.privatesms.core.telephony.mms.removeDraftAttachmentByUri
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
@@ -218,6 +223,16 @@ object ComposeTestTags {
     const val GROUP_MMS_MODE_CHIP = "compose_group_mms_mode_chip"
     const val MASS_SMS_MODE_CHIP = "compose_mass_sms_mode_chip"
     const val GROUP_MMS_CARRIER_DISABLED_NOTE = "compose_group_mms_carrier_disabled_note"
+    const val MORE_OPTIONS_BUTTON = "compose_more_options_button"
+    const val TOGGLE_SUBJECT_MENU_ITEM = "compose_toggle_subject_menu_item"
+    const val SUBJECT_INPUT = "compose_subject_input"
+    const val SUBJECT_CLEAR_BUTTON = "compose_subject_clear_button"
+    const val SUBJECT_COUNTER = "compose_subject_counter"
+    const val SUBJECT_REQUIRES_MMS_NOTE = "compose_subject_requires_mms_note"
+    const val SCHEDULE_SUBJECT_NOTE = "compose_schedule_subject_note"
+    const val LONG_SMS_AUTO_MMS_ROW = "compose_long_sms_auto_mms_row"
+    const val LONG_SMS_AUTO_MMS_NOTE = "compose_long_sms_auto_mms_note"
+    const val FORCE_SMS_OVERRIDE_CHIP = "compose_force_sms_override_chip"
 
     fun contactSuggestionRow(index: Int): String = "compose_contact_suggestion_$index"
 
@@ -346,7 +361,17 @@ data class ComposeUiState(
     val multiRecipientSendMode: MultiRecipientSendMode = MultiRecipientSendMode.GROUP_MMS,
     val isCarrierGroupMmsEnabled: Boolean = true,
     val simHighlightColors: Map<Int, Int> = emptyMap(),
+    val subject: String = "",
+    val isSubjectFieldVisible: Boolean = false,
+    val smsToMmsThreshold: CarrierSmsToMmsThreshold = CarrierSmsToMmsThreshold.None,
+    val forceSmsForLongDraft: Boolean = false,
 ) {
+    val normalizedSubject: String?
+        get() = normalizeMmsSubjectForSend(subject)
+
+    val hasSubject: Boolean
+        get() = normalizedSubject != null
+
     val activeSignature: String?
         get() =
             SmsSignatureResolver.resolveActiveSignature(
@@ -365,15 +390,24 @@ data class ComposeUiState(
                 selectedSubscriptionId = selectedSubscriptionId,
             ) != null
 
-    val effectiveBodyWithSignature: String
-        get() {
-            val rawWithSig = SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
-            return if (simpleCharactersEnabled && !isMmsMode) {
-                SmsSimpleCharacterTransliterator.transliterate(rawWithSig)
+    val rawBodyWithSignature: String
+        get() = SmsSignatureResolver.applySignatureToBody(body = body, activeSignature = activeSignature)
+
+    val smsBodyWithSignature: String
+        get() =
+            if (simpleCharactersEnabled) {
+                SmsSimpleCharacterTransliterator.transliterate(rawBodyWithSignature)
             } else {
-                rawWithSig
+                rawBodyWithSignature
             }
-        }
+
+    val effectiveBodyWithSignature: String
+        get() =
+            if (simpleCharactersEnabled && !isMmsMode) {
+                SmsSimpleCharacterTransliterator.transliterate(rawBodyWithSignature)
+            } else {
+                rawBodyWithSignature
+            }
     val parsedRecipients: List<String>
         get() {
             val combined = ArrayList<String>(selectedRecipients.size + 2)
@@ -405,7 +439,7 @@ data class ComposeUiState(
     val effectiveMultiRecipientSendMode: MultiRecipientSendMode
         get() =
             when {
-                pendingAttachments.isNotEmpty() -> MultiRecipientSendMode.GROUP_MMS
+                pendingAttachments.isNotEmpty() || hasSubject -> MultiRecipientSendMode.GROUP_MMS
                 !isCarrierGroupMmsEnabled -> MultiRecipientSendMode.MASS_SMS
                 else -> multiRecipientSendMode
             }
@@ -414,17 +448,31 @@ data class ComposeUiState(
         get() =
             hasMultipleRecipients &&
                 pendingAttachments.isEmpty() &&
+                !hasSubject &&
                 effectiveMultiRecipientSendMode == MultiRecipientSendMode.MASS_SMS
 
+    val isLongSmsAutoMms: Boolean
+        get() =
+            !isEditingScheduledSms &&
+                !hasMultipleRecipients &&
+                pendingAttachments.isEmpty() &&
+                !hasSubject &&
+                !forceSmsForLongDraft &&
+                smsToMmsThreshold.exceedsThreshold(smsBodyWithSignature)
+
     val isMmsMode: Boolean
-        get() = pendingAttachments.isNotEmpty() || (hasMultipleRecipients && !isMassSmsMode)
+        get() =
+            pendingAttachments.isNotEmpty() ||
+                hasSubject ||
+                (hasMultipleRecipients && !isMassSmsMode) ||
+                isLongSmsAutoMms
 
     val canSend: Boolean
         get() =
             isSmsRoleHeld &&
                 !isSending &&
                 parsedRecipients.isNotEmpty() &&
-                (body.isNotBlank() || pendingAttachments.isNotEmpty())
+                (body.isNotBlank() || pendingAttachments.isNotEmpty() || hasSubject)
 
     val canSchedule: Boolean
         get() =
@@ -432,7 +480,8 @@ data class ComposeUiState(
                 !isSending &&
                 parsedRecipients.isNotEmpty() &&
                 body.isNotBlank() &&
-                pendingAttachments.isEmpty()
+                pendingAttachments.isEmpty() &&
+                !hasSubject
 
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
@@ -517,6 +566,7 @@ class ComposeViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
     private val boundedMessageQueryDao: BoundedMessageQueryDao? = null,
+    private val mmsSmsManagerGateway: MmsSmsManagerGateway? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -536,6 +586,7 @@ class ComposeViewModel(
         telephonyThreadRepository: TelephonyThreadRepository,
         contactsResolver: ContactsResolver,
         boundedMessageQueryDao: BoundedMessageQueryDao,
+        mmsSmsManagerGateway: MmsSmsManagerGateway,
     ) : this(
         savedStateHandle = savedStateHandle,
         smsRoleController = smsRoleController,
@@ -554,6 +605,7 @@ class ComposeViewModel(
         ioDispatcher = Dispatchers.IO,
         inboxThreadSummaryDao = null,
         boundedMessageQueryDao = boundedMessageQueryDao,
+        mmsSmsManagerGateway = mmsSmsManagerGateway,
     )
 
     private var contactSearchJob: Job? = null
@@ -625,7 +677,9 @@ class ComposeViewModel(
     }
 
     private fun refreshCarrierGroupMmsCapability(subscriptionId: Int = _uiState.value.selectedSubscriptionId) {
-        val resolver = mmsCarrierConfigResolver ?: return
+        val resolver = mmsCarrierConfigResolver
+        val gateway = mmsSmsManagerGateway
+        if (resolver == null && gateway == null) return
         val effectiveSubId =
             if (subscriptionId >= 0) {
                 subscriptionId
@@ -633,13 +687,75 @@ class ComposeViewModel(
                 SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
             }
         viewModelScope.launch {
-            val groupMmsEnabled =
+            val (groupMmsEnabled, smsToMmsThreshold) =
                 withContext(ioDispatcher) {
-                    runCatching { resolver.resolveForSubscription(effectiveSubId).groupMmsEnabled }
-                        .getOrDefault(true)
+                    val groupEnabled =
+                        if (resolver != null) {
+                            runCatching { resolver.resolveForSubscription(effectiveSubId).groupMmsEnabled }
+                                .getOrDefault(true)
+                        } else {
+                            _uiState.value.isCarrierGroupMmsEnabled
+                        }
+                    val threshold =
+                        if (gateway != null) {
+                            CarrierSmsToMmsThresholdResolver.resolve(gateway, effectiveSubId)
+                        } else {
+                            _uiState.value.smsToMmsThreshold
+                        }
+                    groupEnabled to threshold
                 }
             _uiState.update { current ->
-                current.copy(isCarrierGroupMmsEnabled = groupMmsEnabled)
+                current.copy(
+                    isCarrierGroupMmsEnabled = groupMmsEnabled,
+                    smsToMmsThreshold = smsToMmsThreshold,
+                )
+            }
+        }
+    }
+
+    fun onToggleSubjectFieldVisibility() {
+        if (_uiState.value.isEditingScheduledSms) return
+        val hidingWithText = _uiState.value.isSubjectFieldVisible && _uiState.value.subject.isNotBlank()
+        _uiState.update { current ->
+            val nextVisible = !current.isSubjectFieldVisible
+            current.copy(
+                isSubjectFieldVisible = nextVisible,
+                subject = if (nextVisible) current.subject else "",
+                statusMessage = null,
+                statusText = null,
+                isStatusError = false,
+                lastFailedAction = null,
+                isDraftSaved = false,
+            )
+        }
+        if (hidingWithText) {
+            scheduleDraftPersist()
+        }
+    }
+
+    fun onSubjectChanged(next: String) {
+        if (_uiState.value.isEditingScheduledSms) return
+        val sanitized = sanitizeMmsSubjectInput(next)
+        _uiState.update { current ->
+            current.copy(
+                subject = sanitized,
+                isSubjectFieldVisible = current.isSubjectFieldVisible || sanitized.isNotEmpty(),
+                statusMessage = null,
+                statusText = null,
+                isStatusError = false,
+                lastFailedAction = null,
+                isDraftSaved = false,
+            )
+        }
+        scheduleDraftPersist()
+    }
+
+    fun onForceSmsForLongDraftClicked() {
+        _uiState.update { current ->
+            if (!current.isLongSmsAutoMms) {
+                current
+            } else {
+                current.copy(forceSmsForLongDraft = true)
             }
         }
     }
@@ -856,7 +972,7 @@ class ComposeViewModel(
         )
 
     private fun canRestorePersistedDraft(current: ComposeUiState): Boolean {
-        val hasText = current.recipients.isNotEmpty() || current.body.isNotEmpty()
+        val hasText = current.recipients.isNotEmpty() || current.body.isNotEmpty() || current.subject.isNotEmpty()
         val hasAttachments = current.pendingAttachments.isNotEmpty()
         return !hasText && !hasAttachments && !current.isEditingScheduledSms
     }
@@ -874,6 +990,8 @@ class ComposeViewModel(
                         selectedRecipients = restoredChips,
                         recipientQuery = "",
                         body = restored.body,
+                        subject = restored.subject,
+                        isSubjectFieldVisible = restored.subject.isNotBlank(),
                         pendingAttachments = restored.attachments,
                         isDraftSaved = true,
                     )
@@ -946,6 +1064,7 @@ class ComposeViewModel(
                 selectedRecipients = parsedChips,
                 recipientQuery = "",
                 body = body,
+                forceSmsForLongDraft = false,
                 sentSuccessfully = false,
                 scheduledSuccessfully = false,
                 statusMessage = null,
@@ -1355,6 +1474,7 @@ class ComposeViewModel(
         _uiState.update { current ->
             current.copy(
                 body = next,
+                forceSmsForLongDraft = if (next.isBlank()) false else current.forceSmsForLongDraft,
                 mmsBudget = current.mmsBudget?.withTextBody(next),
                 statusMessage = null,
                 statusText = null,
@@ -1398,12 +1518,14 @@ class ComposeViewModel(
                 body = snapshot.body,
                 roleHeld = smsRoleController.isSmsRoleHeld(),
                 attachments = snapshot.pendingAttachments,
+                subject = snapshot.subject,
             )
         _uiState.update { current ->
-            if (current.recipients == snapshot.recipients &&
-                current.body == snapshot.body &&
-                current.pendingAttachments == snapshot.pendingAttachments
-            ) {
+            val textMatches =
+                current.recipients == snapshot.recipients &&
+                    current.body == snapshot.body &&
+                    current.subject == snapshot.subject
+            if (textMatches && current.pendingAttachments == snapshot.pendingAttachments) {
                 current.copy(isDraftSaved = hasContent)
             } else {
                 current
@@ -1823,10 +1945,8 @@ class ComposeViewModel(
             return
         }
         val recipientList = snapshot.parsedRecipients
-        if (recipientList.isEmpty() ||
-            (snapshot.body.isBlank() && snapshot.pendingAttachments.isEmpty()) ||
-            snapshot.isSending
-        ) {
+        val hasPayload = snapshot.body.isNotBlank() || snapshot.pendingAttachments.isNotEmpty() || snapshot.hasSubject
+        if (recipientList.isEmpty() || !hasPayload || snapshot.isSending) {
             return
         }
         val recipientValidation = ComposeRecipientValidator.validate(recipientList)
@@ -1843,8 +1963,23 @@ class ComposeViewModel(
         }
 
         val shouldUseMms = snapshot.isMmsMode
-        if (shouldUseMms && mmsTransportCoordinator != null) {
-            sendMms(snapshot, recipientList)
+        if (shouldUseMms) {
+            if (mmsTransportCoordinator != null) {
+                sendMms(snapshot, recipientList)
+            } else if (snapshot.hasSubject || snapshot.pendingAttachments.isNotEmpty() || snapshot.isLongSmsAutoMms) {
+                _uiState.update {
+                    it.copy(
+                        isSending = false,
+                        sentSuccessfully = false,
+                        statusMessage = null,
+                        statusText = ComposeUiText.Resource(R.string.compose_mms_error_service_unavailable),
+                        isStatusError = true,
+                        lastFailedAction = ComposeRetryAction.SEND,
+                    )
+                }
+            } else {
+                sendSms(snapshot, recipientList)
+            }
             return
         }
         sendSms(snapshot, recipientList)
@@ -2020,6 +2155,7 @@ private object ComposeViewModelHelpers {
                     sentConfirmationMessage = null,
                     sentConfirmationText = confirmation,
                     isDraftSaved = false,
+                    forceSmsForLongDraft = false,
                     statusMessage = null,
                     statusText = confirmation,
                     isStatusError = false,
@@ -2056,7 +2192,7 @@ private object ComposeViewModelHelpers {
                 dispatcher.updateScheduledMessage(
                     scheduleUuid = editingUuid,
                     scheduledForEpochMillis = scheduledEpochMillis,
-                    bodyText = snapshot.effectiveBodyWithSignature,
+                    bodyText = snapshot.smsBodyWithSignature,
                     subId = effectiveSubId,
                     updateSubId = true,
                     simLabel = simLabel,
@@ -2074,7 +2210,7 @@ private object ComposeViewModelHelpers {
                     conversationId = 0L,
                     recipientAddress = recipient,
                     recipientDisplayName = resolvedDisplayName,
-                    bodyText = snapshot.effectiveBodyWithSignature,
+                    bodyText = snapshot.smsBodyWithSignature,
                     subId = effectiveSubId,
                     simLabel = simLabel,
                     scheduledForEpochMillis = scheduledEpochMillis,
@@ -2110,6 +2246,7 @@ private object ComposeViewModelHelpers {
                     recipients = recipientList,
                     textBody = snapshot.effectiveBodyWithSignature.takeIf { it.isNotBlank() },
                     attachments = inputs,
+                    subject = snapshot.normalizedSubject,
                     subscriptionId = effectiveSubId,
                 ),
             )
@@ -2165,6 +2302,9 @@ private object ComposeViewModelHelpers {
                             sentConfirmationMessage = null,
                             sentConfirmationText = confirmation,
                             isDraftSaved = false,
+                            subject = "",
+                            isSubjectFieldVisible = false,
+                            forceSmsForLongDraft = false,
                             pendingAttachments = emptyList(),
                             mmsBudget = null,
                             statusMessage = null,
@@ -2446,6 +2586,9 @@ fun ComposeRoute(
             )
         },
         onDismissVoiceTypingHint = viewModel::dismissVoiceTypingHint,
+        onToggleSubjectField = viewModel::onToggleSubjectFieldVisibility,
+        onSubjectChanged = viewModel::onSubjectChanged,
+        onForceSmsForLongDraftClick = viewModel::onForceSmsForLongDraftClicked,
     )
 }
 
@@ -2453,8 +2596,11 @@ private object ComposeScreenHeader {
     @Composable
     fun TopBar(
         isEditingScheduledSms: Boolean,
+        isSubjectFieldVisible: Boolean,
         onBackClick: () -> Unit,
+        onToggleSubjectField: (() -> Unit)? = null,
     ) {
+        var menuExpanded by remember { mutableStateOf(false) }
         FlowRow(
             modifier =
                 Modifier
@@ -2496,7 +2642,56 @@ private object ComposeScreenHeader {
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             }
-            OfflinePrivateBadge()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                OfflinePrivateBadge()
+                if (!isEditingScheduledSms && onToggleSubjectField != null) {
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(ComposeTestTags.MORE_OPTIONS_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = stringResource(R.string.compose_more_options_cd),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                if (isSubjectFieldVisible) {
+                                                    R.string.compose_menu_hide_subject
+                                                } else {
+                                                    R.string.compose_menu_show_subject
+                                                },
+                                            ),
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleSubjectField()
+                                },
+                                modifier =
+                                    Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag(ComposeTestTags.TOGGLE_SUBJECT_MENU_ITEM),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -2545,6 +2740,9 @@ fun ComposeScreen(
     onInsertQuickReplyTemplate: ((String) -> Unit)? = null,
     onVoiceTypingClick: (() -> Unit)? = null,
     onDismissVoiceTypingHint: () -> Unit = {},
+    onToggleSubjectField: (() -> Unit)? = null,
+    onSubjectChanged: ((String) -> Unit)? = null,
+    onForceSmsForLongDraftClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -2603,7 +2801,9 @@ fun ComposeScreen(
             topBar = {
                 ComposeScreenHeader.TopBar(
                     isEditingScheduledSms = uiState.isEditingScheduledSms,
+                    isSubjectFieldVisible = uiState.isSubjectFieldVisible || uiState.subject.isNotBlank(),
                     onBackClick = onBackClick,
+                    onToggleSubjectField = onToggleSubjectField,
                 )
             },
         ) { innerPadding ->
@@ -2705,6 +2905,53 @@ fun ComposeScreen(
                             onOpenSystemContacts = onOpenSystemContactsClick,
                         )
                     }
+                }
+
+                if (!uiState.isEditingScheduledSms &&
+                    (uiState.isSubjectFieldVisible || uiState.subject.isNotBlank())
+                ) {
+                    OutlinedTextField(
+                        value = uiState.subject,
+                        onValueChange = { raw -> onSubjectChanged?.invoke(sanitizeMmsSubjectInput(raw)) },
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(ComposeTestTags.SUBJECT_INPUT),
+                        label = { Text(stringResource(R.string.compose_subject_label)) },
+                        placeholder = { Text(stringResource(R.string.compose_subject_placeholder)) },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.medium,
+                        supportingText = {
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.compose_subject_counter_format,
+                                        uiState.subject.length,
+                                        MMS_SUBJECT_MAX_LENGTH,
+                                    ),
+                                modifier = Modifier.testTag(ComposeTestTags.SUBJECT_COUNTER),
+                            )
+                        },
+                        trailingIcon =
+                            if (uiState.subject.isNotEmpty() && onSubjectChanged != null) {
+                                {
+                                    IconButton(
+                                        onClick = { onSubjectChanged("") },
+                                        modifier =
+                                            Modifier
+                                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                                .testTag(ComposeTestTags.SUBJECT_CLEAR_BUTTON),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = stringResource(R.string.compose_subject_clear_cd),
+                                        )
+                                    }
+                                }
+                            } else {
+                                null
+                            },
+                    )
                 }
 
                 OutlinedTextField(
@@ -2811,6 +3058,12 @@ fun ComposeScreen(
                     onToggleSimpleCharacters = onToggleSimpleCharacters,
                 )
 
+                if (uiState.isLongSmsAutoMms) {
+                    ComposeLongSmsAutoMmsRow(
+                        onSendAsSmsClick = onForceSmsForLongDraftClick,
+                    )
+                }
+
                 effectiveStatusMessage?.let { message ->
                     AccessibleStatusBanner(
                         message = message,
@@ -2860,6 +3113,8 @@ fun ComposeScreen(
 
                 if (uiState.pendingAttachments.isNotEmpty()) {
                     ComposeScheduleAttachmentsNote()
+                } else if (uiState.hasSubject) {
+                    ComposeScheduleSubjectNote()
                 }
                 val scheduleSendLabel = stringResource(R.string.compose_schedule_send_cta)
                 val fontScale = LocalDensity.current.fontScale

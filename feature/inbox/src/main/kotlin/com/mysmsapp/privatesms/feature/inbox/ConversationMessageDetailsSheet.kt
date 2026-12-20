@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.SmsDeliveryReportStatus
+import com.mysmsapp.privatesms.feature.compose.stripDuplicatedMmsSubjectFromBody
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -39,6 +40,7 @@ internal data class MessageDetailsUiModel(
     val deliveryStatusLabel: String?,
     val payloadSizeLabel: String?,
     val bodyText: String? = null,
+    val subject: String? = null,
 )
 
 internal data class MessageDetailsMetadata(
@@ -65,6 +67,18 @@ internal object MessageDetailsFormatter {
     ): MessageDetailsUiModel {
         val isOutbound = metadata.outboundMeta != null
         val isMms = metadata.mmsMeta != null || item.sms.messageId.startsWith("mms:")
+        val resolvedSubject =
+            if (isMms) {
+                metadata.mmsMeta
+                    ?.subject
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        val displayBody =
+            stripDuplicatedMmsSubjectFromBody(item.sms.body, resolvedSubject)
+                .takeIf { it.isNotBlank() }
         return MessageDetailsUiModel(
             messageTypeLabel = if (isMms) "MMS" else "SMS",
             directionAddressLabel = if (isOutbound) "To" else "From",
@@ -73,7 +87,8 @@ internal object MessageDetailsFormatter {
             simLabel = resolveSimLabel(metadata.outboundMeta, metadata.mmsMeta, metadata.resolvedSimLabel),
             deliveryStatusLabel = resolveDeliveryStatus(metadata.outboundMeta),
             payloadSizeLabel = resolvePayloadSize(isMms, metadata.mmsMeta, formatConfig.locale),
-            bodyText = item.sms.body.takeIf { it.isNotBlank() },
+            bodyText = displayBody,
+            subject = resolvedSubject,
         )
     }
 
@@ -180,6 +195,14 @@ internal fun MessageDetailsBottomSheetContent(
             value = details.messageTypeLabel,
             testTag = "message_details_type",
         )
+
+        details.subject?.takeIf { it.isNotBlank() }?.let { subject ->
+            MessageDetailRow(
+                label = stringResource(R.string.inbox_message_details_subject),
+                value = subject,
+                testTag = "message_details_subject",
+            )
+        }
 
         details.addressValue?.let { address ->
             MessageDetailRow(
