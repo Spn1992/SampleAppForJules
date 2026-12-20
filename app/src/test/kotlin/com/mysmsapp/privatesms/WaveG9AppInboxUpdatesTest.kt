@@ -17,6 +17,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
+import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -397,13 +398,23 @@ class WaveG9AppInboxUpdatesTest {
         assertNotEquals(lightSim1.contentColor, darkSim1.contentColor)
 
         val customTint = 0xFF1E88E5.toInt()
+        val lightSurface = Color(0xFFFCFBF8)
         val tinted =
             AppSimColorResolver.resolveColorsForSim(
                 sim = sim1,
                 subscriptionTints = mapOf(10 to customTint),
                 isDarkTheme = false,
+                surfaceColor = lightSurface,
             )
-        assertEquals(Color(customTint), tinted.contentColor)
+        assertNotEquals(lightSim1.contentColor, tinted.contentColor)
+        assertTrue(
+            SimColorResolver.contrastRatio(tinted.contentColor, tinted.containerColor) >=
+                SimColorResolver.MIN_TEXT_CONTRAST_RATIO,
+        )
+        assertTrue(
+            SimColorResolver.contrastRatio(tinted.borderColor, lightSurface) >=
+                SimColorResolver.MIN_BORDER_CONTRAST_RATIO,
+        )
 
         val badgeColors =
             AppSimColorResolver.resolveColorsForSimBadgeLabel(

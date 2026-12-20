@@ -1,37 +1,56 @@
 package com.mysmsapp.privatesms
 
+import android.Manifest
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.common.SensitiveClipboardCopier
+import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
+import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
 import dagger.Lazy
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 
 /**
  * Lightweight embedded activity for Android conversation Bubbles (`android:allowEmbedded="true"`,
  * `android:resizeableActivity="true"`, `android:documentLaunchMode="always"`).
  *
- * Strictly enforces Whole-App Lock gating, inactivity timeout and background locking, and
- * `FLAG_SECURE` screen protection (during hydration, when Whole-App Lock or whole-app
+ * Strictly enforces Whole-App Lock gating, inactivity timeout and coordinated background locking,
+ * and `FLAG_SECURE` screen protection (during hydration, when Whole-App Lock or whole-app
  * `FLAG_SECURE` is active, or when displaying OTPs), and safely finishes if launched without
  * a valid conversation target.
  */
@@ -44,6 +63,12 @@ class BubbleConversationActivity : FragmentActivity() {
     lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
 
     @Inject
+    lateinit var financeAuthSessionManager: Lazy<FinanceAuthSessionManager>
+
+    @Inject
+    lateinit var smsNotificationDispatcher: Lazy<SmsNotificationDispatcher>
+
+    @Inject
     lateinit var appSecurityPreferencesStore: Lazy<AppSecurityPreferencesStore>
 
     @Inject
@@ -51,6 +76,18 @@ class BubbleConversationActivity : FragmentActivity() {
 
     @Inject
     lateinit var backgroundInboxSorter: BackgroundInboxSorter
+
+    @Inject
+    lateinit var privateSmsDatabase: Lazy<PrivateSmsDatabase>
+
+    @Inject
+    lateinit var vaultTrashStateMachine: Lazy<VaultTrashStateMachine>
+
+    @Inject
+    lateinit var telephonySyncReconciler: Lazy<TelephonySyncReconciler>
+
+    @Inject
+    lateinit var foregroundActivityTracker: AppForegroundActivityTracker
 
     private data class BubbleConversationTarget(
         val senderAddress: String,
@@ -89,8 +126,21 @@ class BubbleConversationActivity : FragmentActivity() {
     }
 
     override fun onStop() {
-        if (::vaultAuthSessionManager.isInitialized) {
-            vaultAuthSessionManager.get().lockSession()
+        val shouldLock =
+            if (::foregroundActivityTracker.isInitialized) {
+                foregroundActivityTracker.shouldLockOnActivityStop(this)
+            } else {
+                !isChangingConfigurations
+            }
+        if (shouldLock) {
+            lockAppSessionsOnBackground(
+                vaultAuthSessionManager =
+                    if (::vaultAuthSessionManager.isInitialized) vaultAuthSessionManager.get() else null,
+                financeAuthSessionManager =
+                    if (::financeAuthSessionManager.isInitialized) financeAuthSessionManager.get() else null,
+                smsNotificationDispatcher =
+                    if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher.get() else null,
+            )
         }
         super.onStop()
     }
@@ -101,6 +151,8 @@ class BubbleConversationActivity : FragmentActivity() {
         val target by conversationTarget.collectAsStateWithLifecycle()
         val authSessionManager = remember { vaultAuthSessionManager.get() }
         val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
+        val otpClipboardAutoClearSeconds by
+            securityPreferencesStore.otpClipboardAutoClearSeconds.collectAsStateWithLifecycle()
 
         MySmsTheme(
             themePreference = themeState.themePreference,
@@ -113,31 +165,180 @@ class BubbleConversationActivity : FragmentActivity() {
                 hasTarget = target != null,
             ) { isLocked ->
                 val resolvedTarget = target ?: return@BubbleConversationRootHost
+                val actions =
+                    remember(resolvedTarget, otpClipboardAutoClearSeconds) {
+                        createBubbleConversationHostActions(
+                            target = resolvedTarget,
+                            authSessionManager = authSessionManager,
+                            otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
+                        )
+                    }
                 BubbleConversationContent(
                     senderAddress = resolvedTarget.senderAddress,
                     threadId = resolvedTarget.threadId,
                     isAppLocked = isLocked,
-                    onClose = ::finish,
-                    onCopyOtp = { otpCode ->
-                        SensitiveClipboardCopier.copyOtp(
-                            context = this@BubbleConversationActivity,
-                            otpCode = otpCode,
-                            autoClearDelaySeconds = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                        )
-                    },
-                    onCopyMessage = { text ->
-                        copyConversationMessageToClipboard(
-                            context = this@BubbleConversationActivity,
-                            label = getString(R.string.inbox_feedback_message_clipboard_label),
-                            messageBody = text,
-                            isOtp = OtpCodeExtractor.isOtpMessage(text),
-                            otpClipboardAutoClearSeconds = NotificationActionContract.DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS,
-                        )
-                    },
-                    onRefreshInbox = backgroundInboxSorter::refreshInboxIfAuthorized,
+                    actions = actions,
                 )
             }
         }
+    }
+
+    private fun createBubbleConversationHostActions(
+        target: BubbleConversationTarget,
+        authSessionManager: VaultAuthSessionManager,
+        otpClipboardAutoClearSeconds: Int,
+    ): BubbleConversationHostActions =
+        BubbleConversationHostActions(
+            onClose = ::finish,
+            onRefreshInbox = backgroundInboxSorter::refreshInboxIfAuthorized,
+            onCopyOtp = { otpCode ->
+                SensitiveClipboardCopier.copyOtp(
+                    context = this,
+                    otpCode = otpCode,
+                    autoClearDelaySeconds = otpClipboardAutoClearSeconds,
+                )
+                getString(R.string.inbox_feedback_code_copied)
+            },
+            onCopyMessage = { messageBody, isOtp ->
+                copyBubbleMessageWithFeedback(this, messageBody, isOtp, otpClipboardAutoClearSeconds)
+            },
+            onMoveMessagesToTrashBatch = ::moveMessagesToTrashBatch,
+            onRestoreTrashedMessages = ::restoreTrashedMessages,
+            onTransitionSenderInVaultTrash = { moveToTrash ->
+                transitionSenderInVaultTrash(target.senderAddress, target.threadId, moveToTrash)
+            },
+            isVaultPinConfigured = { authSessionManager.isPinConfigured.value },
+            onHandoffVaultPinSetup = {
+                startBubbleMainActivityHandoff(
+                    this,
+                    BubbleMainActivityHandoff.createVaultPinSetupForConversationIntent(
+                        context = this,
+                        senderAddress = target.senderAddress,
+                        threadId = target.threadId,
+                    ),
+                )
+            },
+            onHandoffForward = { body, attachmentUris ->
+                startBubbleMainActivityHandoff(
+                    this,
+                    BubbleMainActivityHandoff.createForwardIntent(this, body, attachmentUris),
+                )
+            },
+            onHandoffBlocking = { sender, reportBody, openReport ->
+                startBubbleMainActivityHandoff(
+                    this,
+                    BubbleMainActivityHandoff.createBlockingIntent(this, sender, reportBody, openReport),
+                )
+            },
+            onHandoffScheduler = {
+                startBubbleMainActivityHandoff(this, BubbleMainActivityHandoff.createSchedulerIntent(this))
+            },
+            onHandoffMessageParticipant = { participantAddress ->
+                handoffMessageParticipant(target.threadId, participantAddress)
+            },
+            onOpenSystemNotificationSettings = { openBubbleSystemNotificationSettings(this) },
+        )
+
+    private suspend fun handoffMessageParticipant(
+        currentThreadId: Long,
+        participantAddress: String,
+    ) {
+        val existingThreadId =
+            withContext(Dispatchers.IO) {
+                findExistingOneToOneThreadId(
+                    participantAddress = participantAddress,
+                    excludeThreadId = currentThreadId,
+                    cachedThreads = backgroundInboxSorter.threads.value,
+                    boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
+                )
+            }
+        val handoffIntent =
+            if (existingThreadId != null && existingThreadId > 0L) {
+                BubbleMainActivityHandoff.createConversationIntent(this, participantAddress, existingThreadId)
+            } else {
+                BubbleMainActivityHandoff.createComposeToRecipientIntent(this, participantAddress)
+            }
+        startBubbleMainActivityHandoff(this, handoffIntent)
+    }
+
+    private suspend fun moveMessagesToTrashBatch(messageIds: List<String>): Map<String, List<Long>> {
+        if (messageIds.isEmpty()) return emptyMap()
+        val resolvedByMessageId =
+            resolveBatchMessageMetaIdsForTrash(
+                messageIds = messageIds,
+                vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
+                reconcileSingleUri = { uri ->
+                    telephonySyncReconciler.get().reconcileWithProvider(triggeredUri = uri)
+                },
+            )
+        val allMetaIds = resolvedByMessageId.values.distinct()
+        if (allMetaIds.isEmpty()) return emptyMap()
+        val moved =
+            runCatchingNonCancellation {
+                vaultTrashStateMachine.get().moveToTrash(allMetaIds)
+                true
+            }.getOrDefault(false)
+        backgroundInboxSorter.refreshInboxIfAuthorized()
+        return if (moved) {
+            resolvedByMessageId.mapValues { (_, metaId) -> listOf(metaId) }
+        } else {
+            emptyMap()
+        }
+    }
+
+    private suspend fun restoreTrashedMessages(
+        messageIds: List<String>,
+        trashedMetaIdsByMessageId: MutableMap<String, Deferred<List<Long>>>,
+    ): List<Long> {
+        val vaultTrashDao = privateSmsDatabase.get().vaultTrashDao()
+        val allIdsToRestore =
+            messageIds
+                .flatMap { messageId ->
+                    val inFlight = trashedMetaIdsByMessageId.remove(messageId)
+                    resolveTrashedMetaIdsForUndo(
+                        messageId = messageId,
+                        inFlightTrashDeferred = inFlight,
+                        vaultTrashDao = vaultTrashDao,
+                    )
+                }.distinct()
+        if (allIdsToRestore.isNotEmpty()) {
+            runCatchingNonCancellation {
+                vaultTrashStateMachine.get().restoreFromTrash(allIdsToRestore)
+            }
+            backgroundInboxSorter.refreshInboxIfAuthorized()
+        }
+        return allIdsToRestore
+    }
+
+    private suspend fun transitionSenderInVaultTrash(
+        senderAddress: String,
+        threadId: Long,
+        moveToTrash: Boolean,
+    ): List<Long> {
+        val normalized = senderAddress.trim()
+        if (threadId <= 0L && normalized.isEmpty()) return emptyList()
+        val matchingIds =
+            resolveConversationMetaIdsBounded(
+                boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
+                senderAddress = normalized,
+                threadId = threadId,
+                reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
+            )
+        val transitioned =
+            if (matchingIds.isNotEmpty()) {
+                runCatchingNonCancellation {
+                    if (moveToTrash) {
+                        vaultTrashStateMachine.get().moveToTrash(matchingIds)
+                    } else {
+                        vaultTrashStateMachine.get().lockToVault(matchingIds)
+                    }
+                    matchingIds
+                }.getOrDefault(emptyList())
+            } else {
+                emptyList()
+            }
+        backgroundInboxSorter.refreshInboxIfAuthorized()
+        return transitioned
     }
 
     internal companion object {
@@ -163,6 +364,60 @@ class BubbleConversationActivity : FragmentActivity() {
         }
 }
 
+private fun copyBubbleMessageWithFeedback(
+    context: android.content.Context,
+    messageBody: String,
+    isOtp: Boolean,
+    otpClipboardAutoClearSeconds: Int,
+): String {
+    copyConversationMessageToClipboard(
+        context = context,
+        label = context.getString(R.string.inbox_feedback_message_clipboard_label),
+        messageBody = messageBody,
+        isOtp = isOtp,
+        otpClipboardAutoClearSeconds = otpClipboardAutoClearSeconds,
+    )
+    return if (isOtp) {
+        context.getString(R.string.inbox_feedback_code_copied)
+    } else {
+        context.getString(R.string.inbox_feedback_message_copied)
+    }
+}
+
+private fun openBubbleSystemNotificationSettings(context: android.content.Context) {
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            },
+        )
+    }
+}
+
+private fun startBubbleMainActivityHandoff(
+    context: android.content.Context,
+    intent: Intent,
+) {
+    runCatching { context.startActivity(intent) }
+}
+
+internal data class BubbleConversationHostActions(
+    val onClose: () -> Unit,
+    val onRefreshInbox: () -> Unit,
+    val onCopyOtp: (otpCode: String) -> String,
+    val onCopyMessage: (messageBody: String, isOtp: Boolean) -> String,
+    val onMoveMessagesToTrashBatch: suspend (List<String>) -> Map<String, List<Long>>,
+    val onRestoreTrashedMessages: suspend (List<String>, MutableMap<String, Deferred<List<Long>>>) -> List<Long>,
+    val onTransitionSenderInVaultTrash: suspend (moveToTrash: Boolean) -> List<Long>,
+    val isVaultPinConfigured: () -> Boolean,
+    val onHandoffVaultPinSetup: () -> Unit,
+    val onHandoffForward: (body: String, attachmentUris: List<String>) -> Unit,
+    val onHandoffBlocking: (sender: String, reportBody: String?, openReport: Boolean) -> Unit,
+    val onHandoffScheduler: () -> Unit,
+    val onHandoffMessageParticipant: suspend (participantAddress: String) -> Unit,
+    val onOpenSystemNotificationSettings: () -> Unit,
+)
+
 @Composable
 internal fun BubbleConversationRootHost(
     authSessionManager: VaultAuthSessionManager,
@@ -185,18 +440,39 @@ internal fun BubbleConversationRootHost(
 }
 
 @Composable
-@Suppress("LongParameterList")
-private fun BubbleConversationContent(
+internal fun BubbleConversationContent(
     senderAddress: String,
     threadId: Long,
     isAppLocked: Boolean,
-    onClose: () -> Unit,
-    onCopyOtp: (String) -> Unit,
-    onCopyMessage: (String) -> Unit,
-    onRefreshInbox: () -> Unit,
+    actions: BubbleConversationHostActions,
+    conversationViewModel: LiveConversationViewModel = hiltViewModel(),
 ) {
-    val conversationViewModel: LiveConversationViewModel = hiltViewModel()
     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
+    val coroutineScope = rememberCoroutineScope()
+    val trashedMetaIdsByMessageId = remember(senderAddress, threadId) { ConcurrentHashMap<String, Deferred<List<Long>>>() }
+
+    val phoneStatePermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            conversationViewModel.onSimPermissionResult(granted)
+        }
+    val mmsVisualMediaLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.PickVisualMedia(),
+        ) { uri ->
+            if (uri != null) {
+                conversationViewModel.onAddAttachment(uri)
+            }
+        }
+    val mmsDocumentLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenDocument(),
+        ) { uri ->
+            if (uri != null) {
+                conversationViewModel.onAddAttachment(uri)
+            }
+        }
 
     ConversationSecurityBindingEffect(
         senderAddress = senderAddress,
@@ -207,33 +483,237 @@ private fun BubbleConversationContent(
         onMarkBoundThreadAsRead = conversationViewModel::markBoundThreadAsRead,
     )
 
+    val launchVisualMediaPicker: () -> Unit = {
+        mmsVisualMediaLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+        )
+    }
+
+    val batchMoveToTrash: (List<EvaluatedSmsMessage>) -> Unit = { messages ->
+        val messageIds = messages.map { it.sms.messageId }
+        val batchJob =
+            coroutineScope.async(Dispatchers.IO) {
+                actions.onMoveMessagesToTrashBatch(messageIds)
+            }
+        messages.forEach { msg ->
+            trashedMetaIdsByMessageId[msg.sms.messageId] =
+                coroutineScope.async(Dispatchers.IO) {
+                    batchJob.await()[msg.sms.messageId].orEmpty()
+                }
+        }
+    }
+
     ConversationMoveRuleScreen(
         state = conversationState,
-        onBackClick = onClose,
+        onBackClick = actions.onClose,
         onSelectMessage = conversationViewModel::openMessageActions,
         onLongPressMessage = conversationViewModel::openMessageActionBar,
+        onForwardMessage = { msg ->
+            conversationViewModel.dismissSheet()
+            actions.onHandoffForward(msg.sms.body, emptyList())
+        },
+        onForwardMessageWithAttachments = { msg, attachmentUris ->
+            conversationViewModel.dismissSheet()
+            actions.onHandoffForward(msg.sms.body, attachmentUris)
+        },
         onToggleStarMessage = conversationViewModel::toggleStarMessage,
+        onDeleteMessage = { msg ->
+            conversationViewModel.dismissSheet()
+            val trashJob =
+                coroutineScope.async(Dispatchers.IO) {
+                    val movedIds = actions.onMoveMessagesToTrashBatch(listOf(msg.sms.messageId))[msg.sms.messageId].orEmpty()
+                    conversationViewModel.refreshThreadAfterMutation()
+                    movedIds
+                }
+            trashedMetaIdsByMessageId[msg.sms.messageId] = trashJob
+        },
+        onUndoDeleteMessage = { msg ->
+            coroutineScope.launch(Dispatchers.IO) {
+                val restored = actions.onRestoreTrashedMessages(listOf(msg.sms.messageId), trashedMetaIdsByMessageId)
+                if (restored.isNotEmpty()) {
+                    conversationViewModel.refreshThreadAfterMutation()
+                }
+            }
+        },
         onMoveSelectedMessage = conversationViewModel::openMoveRuleForSelectedMessage,
         onSelectDestination = conversationViewModel::selectDestination,
         onSelectScope = conversationViewModel::selectScope,
-        onApplyScopedMove = {
-            conversationViewModel.applyScopedMove(onRefreshInbox)
-        },
-        onJustThisMessageClick = {
-            conversationViewModel.applyJustThisMessageMove(onRefreshInbox)
-        },
+        onApplyScopedMove = { conversationViewModel.applyScopedMove(actions.onRefreshInbox) },
+        onJustThisMessageClick = { conversationViewModel.applyJustThisMessageMove(actions.onRefreshInbox) },
         onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
         onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
-        onDeleteActiveRule = { ruleId ->
-            conversationViewModel.removeRule(ruleId, onRefreshInbox)
-        },
+        onDeleteActiveRule = { ruleId -> conversationViewModel.removeRule(ruleId, actions.onRefreshInbox) },
         onDismissSheet = conversationViewModel::dismissSheet,
         onLoadOlderMessages = conversationViewModel::loadOlderMessages,
         onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
         onSendReply = conversationViewModel::onSendReply,
-        onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
+        onAttachClick = launchVisualMediaPicker,
+        onAttachVisualMediaClick = launchVisualMediaPicker,
+        onAttachDocumentClick = {
+            mmsDocumentLauncher.launch(
+                arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
+            )
+        },
+        onAddAttachments = conversationViewModel::onAddAttachments,
+        onRemoveAttachment = conversationViewModel::onRemoveAttachment,
         onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
-        onCopyOtp = onCopyOtp,
-        onCopyMessage = onCopyMessage,
+        onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
+        onReportMmsStatus = conversationViewModel::onReportMmsStatus,
+        onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
+        onSelectSim = conversationViewModel::onSelectSim,
+        onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
+        onConfirmSimPermissionRequest = {
+            conversationViewModel.dismissSimPermissionRationale()
+            phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+        },
+        onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
+        onCopyOtp = { otpCode ->
+            val feedback = actions.onCopyOtp(otpCode)
+            conversationViewModel.dismissSheet()
+            conversationViewModel.showActionFeedback(feedback)
+        },
+        onCopyMessage = { messageBody ->
+            val isOtp =
+                conversationState.selectedItem?.let { selected ->
+                    MessageLabel.OTP in selected.decision.labels
+                } == true ||
+                    OtpCodeExtractor.isOtpMessage(messageBody)
+            val feedback = actions.onCopyMessage(messageBody, isOtp)
+            conversationViewModel.dismissSheet()
+            conversationViewModel.showActionFeedback(feedback)
+        },
+        onOpenMoveAndSetRuleFromActions = conversationViewModel::openMoveAndSetRuleFromActions,
+        onBlockSender = {
+            actions.onHandoffBlocking(senderAddress, null, false)
+        },
+        onReportSpam1909 = {
+            actions.onHandoffBlocking(senderAddress, conversationState.selectedItem?.sms?.body, true)
+        },
+        onBlockSenderAddress = { targetAddress ->
+            val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
+            actions.onHandoffBlocking(resolvedSender, null, false)
+        },
+        onReportSpam1909Address = { targetAddress ->
+            val resolvedSender = targetAddress.trim().ifEmpty { senderAddress }
+            actions.onHandoffBlocking(resolvedSender, conversationState.selectedItem?.sms?.body, true)
+        },
+        onMessageParticipant = { participant ->
+            val targetAddress = participant.address.trim()
+            if (targetAddress.isNotEmpty()) {
+                conversationViewModel.dismissSheet()
+                coroutineScope.launch {
+                    actions.onHandoffMessageParticipant(targetAddress)
+                }
+            }
+        },
+        onSelectCustomFolder = conversationViewModel::selectCustomFolder,
+        onDismissCustomFolderDialog = conversationViewModel::dismissCustomFolderDialog,
+        onDismissActionFeedback = conversationViewModel::dismissActionFeedback,
+        onLockConversationToVault = {
+            if (!actions.isVaultPinConfigured()) {
+                actions.onHandoffVaultPinSetup()
+            } else {
+                coroutineScope.launch(Dispatchers.IO) {
+                    actions.onTransitionSenderInVaultTrash(false)
+                    withContext(Dispatchers.Main) {
+                        actions.onClose()
+                    }
+                }
+            }
+        },
+        onLockConversationToVaultResult = {
+            if (!actions.isVaultPinConfigured()) {
+                actions.onHandoffVaultPinSetup()
+                Result.success(Unit)
+            } else {
+                runCatchingNonCancellation {
+                    val lockedIds =
+                        withContext(Dispatchers.IO) {
+                            actions.onTransitionSenderInVaultTrash(false)
+                        }
+                    check(lockedIds.isNotEmpty())
+                    actions.onClose()
+                    Unit
+                }
+            }
+        },
+        onMoveConversationToTrash = {
+            coroutineScope.launch(Dispatchers.IO) {
+                actions.onTransitionSenderInVaultTrash(true)
+                withContext(Dispatchers.Main) {
+                    actions.onClose()
+                }
+            }
+        },
+        onOpenScheduleSheet = conversationViewModel::onOpenScheduleSheet,
+        onDismissScheduleSheet = conversationViewModel::onDismissScheduleSheet,
+        onSelectSchedulePreset = conversationViewModel::onSelectSchedulePreset,
+        onAdjustCustomSchedule = conversationViewModel::onAdjustCustomSchedule,
+        onConfirmScheduleReply = conversationViewModel::onConfirmScheduleReply,
+        onDismissScheduleConfirmation = conversationViewModel::onDismissScheduleConfirmation,
+        onOpenSchedulerClick = actions.onHandoffScheduler,
+        onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled,
+        replyDraftStateFlow = conversationViewModel.replyDraftState,
+        onOpenGroupParticipants = conversationViewModel::openGroupParticipantsSheet,
+        onShowActionFeedback = conversationViewModel::showActionFeedback,
+        onOpenThreadSearch = conversationViewModel::openThreadSearch,
+        onCloseThreadSearch = conversationViewModel::closeThreadSearch,
+        onThreadSearchQueryChange = conversationViewModel::onThreadSearchQueryChange,
+        onNavigateToPreviousThreadMatch = conversationViewModel::navigateToPreviousThreadMatch,
+        onNavigateToNextThreadMatch = conversationViewModel::navigateToNextThreadMatch,
+        onEnterSelectionMode = conversationViewModel::enterSelectionMode,
+        onToggleMessageSelection = conversationViewModel::toggleMessageSelection,
+        onSelectAllMessages = conversationViewModel::selectAllMessages,
+        onClearMessageSelection = conversationViewModel::clearMessageSelection,
+        onBatchToggleStarSelected = conversationViewModel::batchToggleStarSelectedMessages,
+        onBatchDeleteSelected = {
+            conversationViewModel.deleteSelectedMessages(batchMoveToTrash)
+        },
+        onUndoLastAction = {
+            conversationViewModel.undoLastAction { restoredMessages ->
+                coroutineScope.launch(Dispatchers.IO) {
+                    val restored =
+                        actions.onRestoreTrashedMessages(
+                            restoredMessages.map { it.sms.messageId },
+                            trashedMetaIdsByMessageId,
+                        )
+                    if (restored.isNotEmpty()) {
+                        conversationViewModel.refreshThreadAfterMutation()
+                    }
+                }
+            }
+        },
+        onDismissPendingUndo = conversationViewModel::dismissPendingUndoAction,
+        onInsertQuickReplyTemplate = conversationViewModel::onInsertQuickReplyTemplate,
+        onVoiceTypingResult = conversationViewModel::onVoiceTypingTextRecognized,
+        onOpenMessageDetails = { conversationViewModel.openMessageDetails() },
+        onOpenThreadGallery = conversationViewModel::openThreadGallery,
+        onCloseThreadGallery = conversationViewModel::closeThreadGallery,
+        onJumpToMessageFromGallery = conversationViewModel::jumpToMessageFromGallery,
+        onToggleSimpleCharacters = conversationViewModel::setSimpleCharactersEnabled,
+        onChatFontScaleChanged = { scale -> conversationViewModel.onChatFontScaleChanged(scale) },
+        onReportNotSpam = { conversationViewModel.reportNotSpam() },
+        onSnoozeChat = { preset -> conversationViewModel.snoozeChat(preset) },
+        onClearChatSnooze = { conversationViewModel.clearChatSnooze() },
+        onScheduleRemindMe = { message, preset -> conversationViewModel.scheduleRemindMe(message, preset) },
+        onEmptySpam = {
+            conversationViewModel.emptySpamMessages(batchMoveToTrash)
+        },
+        onSetCustomScheduleEpochMillis = { epochMillis ->
+            conversationViewModel.onSetCustomScheduleEpochMillis(epochMillis)
+        },
+        onEditScheduledMessage = { uuid, body, scheduledAtEpochMillis ->
+            conversationViewModel.onEditScheduledMessage(
+                scheduleUuid = uuid,
+                updatedBody = body,
+                updatedEpochMillis = scheduledAtEpochMillis,
+            )
+        },
+        onSendScheduledMessageNow = { uuid -> conversationViewModel.onSendScheduledMessageNow(uuid) },
+        onCancelScheduledMessage = { uuid -> conversationViewModel.onCancelScheduledMessage(uuid) },
+        onToggleMuteChat = { muted -> conversationViewModel.setChatMuted(muted) },
+        onSelectNotificationMode = { mode -> conversationViewModel.setChatNotificationMode(mode) },
+        onOpenSystemNotificationSettings = actions.onOpenSystemNotificationSettings,
+        onSelectChatThemeColor = { themeColor -> conversationViewModel.setChatThemeColor(themeColor) },
     )
 }

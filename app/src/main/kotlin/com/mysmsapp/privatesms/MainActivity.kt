@@ -192,7 +192,6 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
-import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.core.security.SecretMemory
@@ -534,6 +533,9 @@ class MainActivity : FragmentActivity() {
     @Inject
     lateinit var activeSimProvider: Lazy<ActiveSimProvider>
 
+    @Inject
+    lateinit var foregroundActivityTracker: AppForegroundActivityTracker
+
     private val lastScheduleReconcileEpochMs = AtomicLong(0L)
     private val resumeSyncCoordinator = ResumeSyncCoordinator(RESUME_RECONCILE_MIN_INTERVAL_MS)
 
@@ -551,6 +553,8 @@ class MainActivity : FragmentActivity() {
     private val pendingComposeDraft = MutableStateFlow<PendingComposeLaunchDraft?>(null)
     private val pendingConversationDeepLink = MutableStateFlow<ConversationDeepLinkPayload?>(null)
     private val pendingNotificationDestination = MutableStateFlow<String?>(null)
+    private val pendingBlockingHandoff = MutableStateFlow<PendingBlockingHandoff?>(null)
+    private val pendingVaultLockPinSetupHandoff = MutableStateFlow<PendingVaultLockPinSetupHandoff?>(null)
 
     private val newIntentListener =
         Consumer<Intent> { incoming ->
@@ -569,6 +573,14 @@ class MainActivity : FragmentActivity() {
             extractNotificationDestinationFromActivityIntent(incoming)?.let { destination ->
                 setIntent(incoming)
                 pendingNotificationDestination.value = destination
+            }
+            BubbleMainActivityHandoff.extractBlockingHandoff(incoming)?.let { handoff ->
+                BubbleMainActivityHandoff.clearBlockingHandoffExtras(incoming)
+                pendingBlockingHandoff.value = handoff
+            }
+            BubbleMainActivityHandoff.extractVaultLockPinSetupHandoff(incoming)?.let { handoff ->
+                BubbleMainActivityHandoff.clearVaultLockPinSetupHandoffExtras(incoming)
+                pendingVaultLockPinSetupHandoff.value = handoff
             }
         }
 
@@ -595,6 +607,12 @@ class MainActivity : FragmentActivity() {
         }
         extractNotificationDestinationFromActivityIntent(intent)?.let { destination ->
             pendingNotificationDestination.value = destination
+        }
+        BubbleMainActivityHandoff.extractBlockingHandoff(intent)?.let { handoff ->
+            pendingBlockingHandoff.value = handoff
+        }
+        BubbleMainActivityHandoff.extractVaultLockPinSetupHandoff(intent)?.let { handoff ->
+            pendingVaultLockPinSetupHandoff.value = handoff
         }
         if (pendingNotificationDestination.value == null) {
             savedInstanceState
@@ -646,6 +664,8 @@ class MainActivity : FragmentActivity() {
                 val composeDraft by pendingComposeDraft.collectAsStateWithLifecycle()
                 val conversationDeepLink by pendingConversationDeepLink.collectAsStateWithLifecycle()
                 val notificationDestination by pendingNotificationDestination.collectAsStateWithLifecycle()
+                val blockingHandoff by pendingBlockingHandoff.collectAsStateWithLifecycle()
+                val vaultLockPinSetupHandoff by pendingVaultLockPinSetupHandoff.collectAsStateWithLifecycle()
                 val authSessionManager = remember { vaultAuthSessionManager.get() }
                 val isVaultUnlocked by authSessionManager.isUnlocked.collectAsStateWithLifecycle()
                 val securityPreferencesStore = remember { appSecurityPreferencesStore.get() }
@@ -962,6 +982,60 @@ class MainActivity : FragmentActivity() {
                                     navController.navigate(AppRoutes.SCHEDULER) {
                                         launchSingleTop = true
                                     }
+                                }
+                            }
+                        }
+
+                        LaunchedEffect(blockingHandoff, onboardingState, isAppLocked) {
+                            if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                                return@LaunchedEffect
+                            }
+                            val handoff = blockingHandoff ?: return@LaunchedEffect
+                            pendingBlockingHandoff.value = null
+                            BubbleMainActivityHandoff.clearBlockingHandoffExtras(intent)
+                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                navController.navigate(AppRoutes.INBOX) {
+                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                }
+                            }
+                            navController.navigate(
+                                BlockingDestination.createRoute(
+                                    sender = handoff.sender,
+                                    reportBody = handoff.reportBody,
+                                    openReport = handoff.openReport,
+                                ),
+                            ) {
+                                launchSingleTop = true
+                            }
+                        }
+
+                        LaunchedEffect(vaultLockPinSetupHandoff, onboardingState, isAppLocked) {
+                            if (onboardingState != OnboardingCompletionState.Completed || isAppLocked) {
+                                return@LaunchedEffect
+                            }
+                            val handoff = vaultLockPinSetupHandoff ?: return@LaunchedEffect
+                            pendingVaultLockPinSetupHandoff.value = null
+                            BubbleMainActivityHandoff.clearVaultLockPinSetupHandoffExtras(intent)
+                            if (navController.currentDestination?.route == AppRoutes.ONBOARDING) {
+                                navController.navigate(AppRoutes.INBOX) {
+                                    popUpTo(AppRoutes.ONBOARDING) { inclusive = true }
+                                }
+                            }
+                            if (!vaultAuthSessionManager.get().isPinConfigured.value) {
+                                preLockPinError = null
+                                pendingVaultLockAction =
+                                    PendingVaultLockAction.Conversation(
+                                        senderAddress = handoff.senderAddress,
+                                        threadId = handoff.threadId,
+                                        onLocked = {},
+                                    )
+                            } else {
+                                preLockScope.launch(Dispatchers.IO) {
+                                    transitionSenderInVaultTrash(
+                                        senderAddress = handoff.senderAddress,
+                                        threadId = handoff.threadId,
+                                        moveToTrash = false,
+                                    )
                                 }
                             }
                         }
@@ -3135,12 +3209,22 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onStop() {
-        val authManager = vaultAuthSessionManager.get()
-        authManager.lockSession()
-        if (authManager.isWholeAppLocked()) {
-            smsNotificationDispatcher.get().cancelAllActiveNotifications()
+        val shouldLock =
+            if (::foregroundActivityTracker.isInitialized) {
+                foregroundActivityTracker.shouldLockOnActivityStop(this)
+            } else {
+                !isChangingConfigurations
+            }
+        if (shouldLock) {
+            lockAppSessionsOnBackground(
+                vaultAuthSessionManager =
+                    if (::vaultAuthSessionManager.isInitialized) vaultAuthSessionManager.get() else null,
+                financeAuthSessionManager =
+                    if (::financeAuthSessionManager.isInitialized) financeAuthSessionManager.get() else null,
+                smsNotificationDispatcher =
+                    if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher.get() else null,
+            )
         }
-        financeAuthSessionManager.get().lockSession()
         super.onStop()
     }
 
@@ -4883,6 +4967,7 @@ private fun InboxDualSimFilterRow(
                     sim = sim,
                     subscriptionTints = subscriptionTints,
                     isDarkTheme = isDarkTheme,
+                    surfaceColor = MaterialTheme.colorScheme.surface,
                 )
             Surface(
                 shape = CircleShape,
@@ -5571,12 +5656,14 @@ internal fun InboxThreadRow(
                         }
                     }
                     simBadgeLabel?.let { simLabel ->
+                        val surfaceColor = MaterialTheme.colorScheme.surface
                         val simColors =
                             AppSimColorResolver.resolveColorsForSimBadgeLabel(
                                 simBadgeLabel = simLabel,
                                 availableSims = availableSims,
                                 subscriptionTints = subscriptionTints,
-                                isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f,
+                                isDarkTheme = surfaceColor.luminance() < 0.5f,
+                                surfaceColor = surfaceColor,
                             )
                         InboxThreadBadge(
                             text = simLabel,

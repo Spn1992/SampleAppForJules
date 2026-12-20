@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.telephony.SubscriptionManager
 import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
+import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -62,27 +63,14 @@ internal data class AppSimBadgeColors(
 
 /**
  * Resolves accessible per-SIM color accents for the app inbox host from Android's
- * `SubscriptionInfo.iconTint` / [ActiveSimSlot.iconTintArgb] when available, falling back to
- * a deterministic per-slot palette matching `feature/inbox`'s `InboxSimColorResolver`.
+ * `SubscriptionInfo.iconTint` / [ActiveSimSlot.iconTintArgb] via `:core:designsystem`'s
+ * [SimColorResolver], guaranteeing WCAG 2.2 AA text (>= 4.5:1) and border (>= 3.0:1) contrast
+ * across Light, Dark, and AMOLED themes (matching `feature/inbox`'s `InboxSimColorResolver`).
  */
 internal object AppSimColorResolver {
     private val simSlotNumberRegex = Regex("""(?i)^SIM\s+(\d+)\b""")
-
-    private val fallbackLightAccents =
-        listOf(
-            Color(0xFF00695C), // SIM 1: Deep Teal
-            Color(0xFF3949AB), // SIM 2: Deep Indigo
-            Color(0xFF8E24AA), // SIM 3: Deep Purple
-            Color(0xFFAD5D00), // SIM 4: Deep Amber
-        )
-
-    private val fallbackDarkAccents =
-        listOf(
-            Color(0xFF4DB6AC), // SIM 1: Soft Teal
-            Color(0xFF9FA8DA), // SIM 2: Soft Indigo
-            Color(0xFFCE93D8), // SIM 3: Soft Purple
-            Color(0xFFFFB74D), // SIM 4: Soft Amber
-        )
+    private val defaultLightSurface = Color(0xFFFCFBF8)
+    private val defaultDarkSurface = Color(0xFF121413)
 
     @SuppressLint("MissingPermission")
     fun readSubscriptionTintMap(context: Context): Map<Int, Int> {
@@ -107,15 +95,21 @@ internal object AppSimColorResolver {
         sim: ActiveSimSlot,
         subscriptionTints: Map<Int, Int> = emptyMap(),
         isDarkTheme: Boolean = false,
+        surfaceColor: Color = if (isDarkTheme) defaultDarkSurface else defaultLightSurface,
     ): AppSimBadgeColors {
         val rawTint = subscriptionTints[sim.subscriptionId] ?: sim.iconTintArgb
-        val accent =
-            if (rawTint != null && rawTint != 0) {
-                Color(rawTint)
-            } else {
-                fallbackAccentForSlotIndex(sim.simSlotIndex, isDarkTheme)
-            }
-        return badgeColorsForAccent(accent, isDarkTheme)
+        val resolved =
+            SimColorResolver.resolveColors(
+                iconTint = rawTint,
+                slotIndex = sim.simSlotIndex,
+                surfaceColor = surfaceColor,
+                isDarkTheme = isDarkTheme,
+            )
+        return AppSimBadgeColors(
+            containerColor = resolved.containerColor,
+            contentColor = resolved.contentColor,
+            borderColor = resolved.borderColor,
+        )
     }
 
     fun resolveColorsForSimBadgeLabel(
@@ -123,6 +117,7 @@ internal object AppSimColorResolver {
         availableSims: List<ActiveSimSlot> = emptyList(),
         subscriptionTints: Map<Int, Int> = emptyMap(),
         isDarkTheme: Boolean = false,
+        surfaceColor: Color = if (isDarkTheme) defaultDarkSurface else defaultLightSurface,
     ): AppSimBadgeColors? {
         val trimmed = simBadgeLabel?.trim().orEmpty()
         if (trimmed.isEmpty()) return null
@@ -132,12 +127,21 @@ internal object AppSimColorResolver {
                 sim = matchedSim,
                 subscriptionTints = subscriptionTints,
                 isDarkTheme = isDarkTheme,
+                surfaceColor = surfaceColor,
             )
         }
         val parsedSlotNumber = parseSimSlotNumber(trimmed) ?: return null
-        return badgeColorsForAccent(
-            accent = fallbackAccentForSlotIndex(parsedSlotNumber - 1, isDarkTheme),
-            isDarkTheme = isDarkTheme,
+        val resolved =
+            SimColorResolver.resolveColors(
+                iconTint = null,
+                slotIndex = parsedSlotNumber - 1,
+                surfaceColor = surfaceColor,
+                isDarkTheme = isDarkTheme,
+            )
+        return AppSimBadgeColors(
+            containerColor = resolved.containerColor,
+            contentColor = resolved.contentColor,
+            borderColor = resolved.borderColor,
         )
     }
 
@@ -172,23 +176,4 @@ internal object AppSimColorResolver {
             ?.getOrNull(1)
             ?.toIntOrNull()
             ?.takeIf { it > 0 }
-
-    private fun fallbackAccentForSlotIndex(
-        simSlotIndex: Int,
-        isDarkTheme: Boolean,
-    ): Color {
-        val palette = if (isDarkTheme) fallbackDarkAccents else fallbackLightAccents
-        val slotIdx = simSlotIndex.coerceAtLeast(0) % palette.size
-        return palette[slotIdx]
-    }
-
-    private fun badgeColorsForAccent(
-        accent: Color,
-        isDarkTheme: Boolean,
-    ): AppSimBadgeColors =
-        AppSimBadgeColors(
-            containerColor = accent.copy(alpha = if (isDarkTheme) 0.22f else 0.12f),
-            contentColor = accent,
-            borderColor = accent.copy(alpha = if (isDarkTheme) 0.65f else 0.55f),
-        )
 }
