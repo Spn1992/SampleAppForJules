@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -735,6 +736,7 @@ private fun MoveToScopeOptionCard(
 /**
  * Callbacks for per-thread overflow/context menu quick triage actions on `InboxThreadRow`.
  */
+@Immutable
 internal data class InboxThreadMenuActions(
     val onTogglePin: () -> Unit = {},
     val onToggleStar: () -> Unit = {},

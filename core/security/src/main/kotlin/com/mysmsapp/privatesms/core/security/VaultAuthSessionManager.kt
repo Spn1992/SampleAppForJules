@@ -354,10 +354,29 @@ class VaultAuthSessionManager(
         }
     }
 
+    fun clearForErasure() {
+        sessionCore.clearForErasure {
+            lastVaultActivityMillis = 0L
+            lastAppActivityMillis = 0L
+            persistedAppLockEnabled = false
+            persistedInactivityTimeoutMillis = defaultInactivityTimeoutMillis
+            pinConfigurationAuthorized = false
+            if (!sessionCore.isHydratedOnceLocked) {
+                appLockMutatedBeforeHydration = true
+                timeoutMutatedBeforeHydration = true
+                sessionUnlockedBeforeHydration = true
+            }
+            _isUnlocked.value = false
+            _isAppUnlocked.value = false
+        }
+    }
+
     private inner class VaultPinSessionAdapter : PinSessionAdapter<VaultPinRecord> {
         override fun readRecord(): VaultPinRecord = pinStore.read()
 
         override fun writeRecord(record: VaultPinRecord) = pinStore.write(record)
+
+        override fun clearRecord() = pinStore.clear()
 
         override fun extractSnapshot(record: VaultPinRecord): PinCredentialSnapshot =
             PinCredentialSnapshot(

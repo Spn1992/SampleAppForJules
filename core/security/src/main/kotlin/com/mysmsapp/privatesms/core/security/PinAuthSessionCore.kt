@@ -22,6 +22,8 @@ internal interface PinSessionAdapter<R : Any> {
 
     fun writeRecord(record: R)
 
+    fun clearRecord() {}
+
     fun extractSnapshot(record: R): PinCredentialSnapshot
 
     fun buildRecord(snapshot: PinCredentialSnapshot): R
@@ -293,6 +295,29 @@ internal class PinAuthSessionCore<R : Any>(
         synchronized(lock) { (throttledUntilMs - nowMillis).coerceAtLeast(0L) }
 
     fun isThrottled(nowMillis: Long = clockMillis()): Boolean = remainingThrottleMillis(nowMillis) > 0L
+
+    fun clearForErasure(onClearedLocked: () -> Unit = {}) {
+        persistenceActor.withSerializedWriteLock {
+            adapter.clearRecord()
+            synchronized(lock) {
+                storedSalt?.let { SecretMemory.zeroize(it) }
+                storedPinHash?.let { SecretMemory.zeroize(it) }
+                storedSalt = null
+                storedPinHash = null
+                storedIterations = pbkdf2Iterations
+                failedAttemptsCount = 0
+                throttledUntilMs = 0L
+                persistedReadError = false
+                if (!hydratedOnce) {
+                    pinMutatedBeforeHydration = true
+                    throttleMutatedBeforeHydration = true
+                }
+                persistenceActor.markPersistedUpTo(requestedWriteGeneration)
+                onClearedLocked()
+                publishStateLocked()
+            }
+        }
+    }
 
     private fun applyHydratedResult(readResult: Result<R>): Boolean =
         synchronized(lock) {

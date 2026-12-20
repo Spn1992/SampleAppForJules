@@ -118,16 +118,26 @@ private data class EncryptedBackupCredentialsPayload(
  * `context.noBackupFilesDir`.
  */
 @Singleton
-class KeystoreBackupCredentialStore(
-    noBackupDir: File,
-    wrappingKeyProvider: () -> SecretKey,
+class KeystoreBackupCredentialStore private constructor(
+    private val noBackupDirProvider: () -> File,
+    private val wrappingKeyProvider: () -> SecretKey,
     override val policy: BackupCredentialKeyPolicy = BackupCredentialKeyPolicy(),
 ) : BackupCredentialStore {
+    constructor(
+        noBackupDir: File,
+        wrappingKeyProvider: () -> SecretKey,
+        policy: BackupCredentialKeyPolicy = BackupCredentialKeyPolicy(),
+    ) : this(
+        noBackupDirProvider = { noBackupDir },
+        wrappingKeyProvider = wrappingKeyProvider,
+        policy = policy,
+    )
+
     @Inject
     constructor(
         @ApplicationContext context: Context,
     ) : this(
-        noBackupDir = context.noBackupFilesDir,
+        noBackupDirProvider = { context.noBackupFilesDir },
         wrappingKeyProvider =
             BackupCredentialKeyPolicy().let { defaultPolicy ->
                 keystoreWrappingKeyProvider(
@@ -140,7 +150,8 @@ class KeystoreBackupCredentialStore(
         policy = BackupCredentialKeyPolicy(),
     )
 
-    private val encryptedStore =
+    private val encryptedStore by lazy {
+        val noBackupDir = noBackupDirProvider()
         EncryptedJsonFileStore(
             keysetFile = File(noBackupDir, WRAPPED_KEYSET_FILE_NAME),
             stateFile = File(noBackupDir, ENCRYPTED_SECRETS_FILE_NAME),
@@ -150,6 +161,7 @@ class KeystoreBackupCredentialStore(
             defaultValue = { EncryptedBackupCredentialsPayload() },
             recoverOnCorruption = true,
         )
+    }
 
     override fun consumeCredentialRecoverySignal(): Boolean = encryptedStore.consumeRecoverySignal()
 
