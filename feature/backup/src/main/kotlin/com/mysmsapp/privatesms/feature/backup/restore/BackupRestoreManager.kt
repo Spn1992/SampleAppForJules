@@ -191,6 +191,19 @@ interface SmsRestoreStore {
 
     suspend fun replaceFinanceTransactions(transactions: List<FinanceTransactionRecord>)
 
+    suspend fun replaceFinanceTransactionsWithSourceLinks(
+        transactions: List<FinanceTransactionRecord>,
+        resolveSmsProviderId: (String) -> Long? = { null },
+    ): Int {
+        val existingFinance = currentFinanceTransactions()
+        val existingFinanceIds = existingFinance.mapTo(HashSet()) { it.id }
+        val newFinance = transactions.filter { it.id !in existingFinanceIds }
+        if (newFinance.isNotEmpty()) {
+            replaceFinanceTransactions(existingFinance + newFinance)
+        }
+        return newFinance.size
+    }
+
     suspend fun currentMmsMessages(): List<MmsMessageRecord> = emptyList()
 
     suspend fun replaceAllMmsMessages(messages: List<MmsMessageRecord>) {}
@@ -1796,7 +1809,18 @@ private fun accumulateSimpleStreamingRecord(
             true
         }
         is NdjsonArchiveRecord.Finance -> {
-            if (contentSelection.includeFinance) acc.incomingFinance.add(record.record)
+            if (contentSelection.includeFinance) {
+                val effectiveFinance =
+                    record.record.copy(
+                        sourceMessageFingerprint =
+                            record.sourceMessageFingerprint
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                                ?: record.record.sourceMessageFingerprint,
+                        protocol = record.protocol ?: record.record.protocol,
+                    )
+                acc.incomingFinance.add(effectiveFinance)
+            }
             true
         }
         else -> false
@@ -2258,17 +2282,20 @@ private suspend fun mergeAuxiliaryRecords(
         )
     }
 
-    val existingFinance = store.currentFinanceTransactions()
-    val existingFinanceIds = existingFinance.map { it.id }.toSet()
-    val newFinance = incomingFinance.filter { it.id !in existingFinanceIds }
-    if (newFinance.isNotEmpty()) {
-        store.replaceFinanceTransactions(existingFinance + newFinance)
-    }
+    val financeAdded =
+        if (incomingFinance.isNotEmpty()) {
+            store.replaceFinanceTransactionsWithSourceLinks(
+                transactions = incomingFinance,
+                resolveSmsProviderId = resolveSmsProviderId,
+            )
+        } else {
+            0
+        }
 
     return AuxMergeCounts(
         rulesAdded = rulesAdded,
         remindersAdded = newReminders.size,
-        financeAdded = newFinance.size,
+        financeAdded = financeAdded,
     )
 }
 

@@ -3,7 +3,9 @@ package com.mysmsapp.privatesms.feature.finance
 import android.content.Context
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
-import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
+import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -125,68 +127,37 @@ internal object PassbookLocalMetadataCodec {
         )
     }
 
-    fun encodeManualExpenses(expenses: List<ManualCashExpense>): String {
-        val array = JSONArray()
-        expenses.forEach { item ->
-            val obj =
-                JSONObject()
-                    .put("id", item.id)
-                    .put("merchantName", item.merchantName)
-                    .put("amountPaise", item.amountPaise)
-                    .put("category", item.category?.name.orEmpty())
-                    .put("occurredAtEpochMillis", item.occurredAtEpochMillis)
-                    .put("note", item.note)
-                    .put("tags", JSONArray(item.tags))
-                    .put("updatedAtEpochMillis", item.updatedAtEpochMillis)
-                    .put("state", item.state.name)
-            array.put(obj)
-        }
-        return array.toString()
-    }
+    fun encodeManualExpenses(expenses: List<ManualCashExpense>): String =
+        PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(
+            expenses.map { item ->
+                PassbookManualCashExpenseWireRecord(
+                    id = item.id,
+                    merchantName = item.merchantName,
+                    amountPaise = item.amountPaise,
+                    category = item.category?.name,
+                    occurredAtEpochMillis = item.occurredAtEpochMillis,
+                    note = item.note,
+                    tags = item.tags,
+                    updatedAtEpochMillis = item.updatedAtEpochMillis,
+                    state = item.state.name,
+                )
+            },
+        )
 
-    fun decodeManualExpenses(rawJson: String?): List<ManualCashExpense> {
-        val raw = rawJson.orEmpty()
-        if (raw.isBlank()) return emptyList()
-        return try {
-            val array = JSONArray(raw)
-            buildList {
-                for (i in 0 until array.length()) {
-                    val obj = array.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").trim()
-                    val merchant = obj.optString("merchantName").trim()
-                    val amount = obj.optLong("amountPaise", 0L)
-                    val occurredAt = obj.optLong("occurredAtEpochMillis", 0L)
-                    val hasRequiredText = id.isNotEmpty() && merchant.isNotEmpty()
-                    if (!hasRequiredText || amount <= 0L || occurredAt <= 0L) continue
-                    val category =
-                        PassbookExpenseCategory.fromPersistedNameOrNull(obj.optString("category"))
-                    val note = obj.optString("note").trim()
-                    val tags = decodeStringArray(obj.optJSONArray("tags"))
-                    val updatedAt = obj.optLong("updatedAtEpochMillis", occurredAt)
-                    val rawState = obj.optString("state").trim()
-                    val state =
-                        FinancialTransactionState.entries.firstOrNull {
-                            rawState.isNotEmpty() && it.name.equals(rawState, ignoreCase = true)
-                        } ?: FinancialTransactionState.POSTED_EXPENSE
-                    add(
-                        ManualCashExpense(
-                            id = id,
-                            merchantName = merchant,
-                            amountPaise = amount,
-                            category = category,
-                            occurredAtEpochMillis = occurredAt,
-                            note = note,
-                            tags = tags,
-                            updatedAtEpochMillis = updatedAt,
-                            state = state,
-                        ),
-                    )
-                }
-            }.sortedByDescending { it.occurredAtEpochMillis }
-        } catch (_: JSONException) {
-            emptyList()
+    fun decodeManualExpenses(rawJson: String?): List<ManualCashExpense> =
+        PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(rawJson).map { wire ->
+            ManualCashExpense(
+                id = wire.id,
+                merchantName = wire.merchantName,
+                amountPaise = wire.amountPaise,
+                category = PassbookExpenseCategory.fromPersistedNameOrNull(wire.category),
+                occurredAtEpochMillis = wire.occurredAtEpochMillis,
+                note = wire.note,
+                tags = wire.tags,
+                updatedAtEpochMillis = wire.updatedAtEpochMillis,
+                state = PassbookLocalMetadataJsonCodec.normalizeTransactionState(wire.state),
+            )
         }
-    }
 
     fun encodeHiddenAccountIds(accountIds: Set<String>): String {
         val array = JSONArray()
@@ -212,47 +183,30 @@ internal object PassbookLocalMetadataCodec {
         }
     }
 
-    fun encodeAnnotations(annotations: Map<String, TransactionAnnotation>): String {
-        val array = JSONArray()
-        annotations.values.forEach { item ->
-            if (item.isEmpty) return@forEach
-            val obj =
-                JSONObject()
-                    .put("transactionId", item.transactionId)
-                    .put("note", item.note)
-                    .put("tags", JSONArray(item.tags))
-                    .put("updatedAtEpochMillis", item.updatedAtEpochMillis)
-            array.put(obj)
-        }
-        return array.toString()
-    }
+    fun encodeAnnotations(annotations: Map<String, TransactionAnnotation>): String =
+        PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(
+            annotations.values.map { item ->
+                PassbookTransactionAnnotationWireRecord(
+                    transactionId = item.transactionId,
+                    note = item.note,
+                    tags = item.tags,
+                    updatedAtEpochMillis = item.updatedAtEpochMillis,
+                )
+            },
+        )
 
-    fun decodeAnnotations(rawJson: String?): Map<String, TransactionAnnotation> {
-        val raw = rawJson.orEmpty()
-        if (raw.isBlank()) return emptyMap()
-        return try {
-            val array = JSONArray(raw)
-            val result = LinkedHashMap<String, TransactionAnnotation>(array.length())
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                val txnId = obj.optString("transactionId").trim()
-                if (txnId.isEmpty()) continue
-                val note = obj.optString("note").trim()
-                val tags = decodeStringArray(obj.optJSONArray("tags"))
-                if (note.isEmpty() && tags.isEmpty()) continue
-                result[txnId] =
+    fun decodeAnnotations(rawJson: String?): Map<String, TransactionAnnotation> =
+        PassbookLocalMetadataJsonCodec
+            .decodeTransactionAnnotations(rawJson)
+            .associateTo(LinkedHashMap()) { wire ->
+                wire.transactionId to
                     TransactionAnnotation(
-                        transactionId = txnId,
-                        note = note,
-                        tags = tags,
-                        updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", 0L),
+                        transactionId = wire.transactionId,
+                        note = wire.note,
+                        tags = wire.tags,
+                        updatedAtEpochMillis = wire.updatedAtEpochMillis,
                     )
             }
-            result
-        } catch (_: JSONException) {
-            emptyMap()
-        }
-    }
 
     fun encodeAccountNicknames(accountNicknames: Map<String, String>): String {
         val obj = JSONObject()
@@ -286,15 +240,5 @@ internal object PassbookLocalMetadataCodec {
         } catch (_: JSONException) {
             emptyMap()
         }
-    }
-
-    private fun decodeStringArray(array: JSONArray?): List<String> {
-        if (array == null || array.length() == 0) return emptyList()
-        val items = ArrayList<String>(array.length())
-        for (i in 0 until array.length()) {
-            val value = array.optString(i).trim()
-            if (value.isNotEmpty()) items.add(value)
-        }
-        return normalizeTagList(items)
     }
 }

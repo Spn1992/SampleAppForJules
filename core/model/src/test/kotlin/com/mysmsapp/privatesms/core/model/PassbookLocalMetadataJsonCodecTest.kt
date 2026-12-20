@@ -1,0 +1,200 @@
+package com.mysmsapp.privatesms.core.model
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PassbookLocalMetadataJsonCodecTest {
+    @Test
+    fun metadataKeyConstants_matchLegacyRoomAppMetadataKeys() {
+        assertEquals(
+            "passbook_local_manual_cash_expenses_json",
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES,
+        )
+        assertEquals(
+            "passbook_local_transaction_annotations_json",
+            PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS,
+        )
+    }
+
+    @Test
+    fun decodeManualCashExpenses_parsesLegacyOrgJsonPayloadAndAppliesFallbacks() {
+        val legacyJson =
+            """
+            [
+              "skip-non-object",
+              42,
+              null,
+              {
+                "id": "cash_older",
+                "merchantName": "  Tea Stall  ",
+                "amountPaise": 5000,
+                "category": "FOOD",
+                "occurredAtEpochMillis": 1700000001000,
+                "note": "  Chai  ",
+                "tags": ["#Cash", "cash", "  #Tea ", "", 123],
+                "state": "unknown_state",
+                "extraUnknownField": true
+              },
+              {
+                "id": "cash_newer",
+                "merchantName": "Metro",
+                "amountPaise": 12000,
+                "category": "",
+                "occurredAtEpochMillis": 1700000005000,
+                "updatedAtEpochMillis": 1700000009000,
+                "state": "internal_transfer"
+              },
+              {
+                "id": "cash_invalid_zero_amount",
+                "merchantName": "Zero",
+                "amountPaise": 0,
+                "occurredAtEpochMillis": 1700000006000
+              }
+            ]
+            """.trimIndent()
+
+        val decoded = PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(legacyJson)
+
+        assertEquals(2, decoded.size)
+        // Sorted descending by occurredAtEpochMillis
+        assertEquals("cash_newer", decoded[0].id)
+        assertEquals("Metro", decoded[0].merchantName)
+        assertNull(decoded[0].category)
+        assertEquals(1700000009000L, decoded[0].updatedAtEpochMillis)
+        assertEquals(FinancialTransactionState.INTERNAL_TRANSFER.name, decoded[0].state)
+
+        assertEquals("cash_older", decoded[1].id)
+        assertEquals("Tea Stall", decoded[1].merchantName)
+        assertEquals("FOOD", decoded[1].category)
+        assertEquals("Chai", decoded[1].note)
+        assertEquals(listOf("Cash", "Tea", "123"), decoded[1].tags)
+        // Missing updatedAtEpochMillis falls back to occurredAtEpochMillis
+        assertEquals(1700000001000L, decoded[1].updatedAtEpochMillis)
+        // Unknown state falls back to POSTED_EXPENSE
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE.name, decoded[1].state)
+    }
+
+    @Test
+    fun encodeManualCashExpenses_sortsDescendingNormalizesStateAndEmitsExact9FieldSchema() {
+        val older =
+            PassbookManualCashExpenseWireRecord(
+                id = "cash_1",
+                merchantName = "Auto",
+                amountPaise = 8000L,
+                category = null,
+                occurredAtEpochMillis = 1000L,
+                note = "Ride",
+                tags = listOf("commute"),
+                updatedAtEpochMillis = 1500L,
+                state = "credit_card_upi_spend",
+            )
+        val newer =
+            PassbookManualCashExpenseWireRecord(
+                id = "cash_2",
+                merchantName = "Lunch",
+                amountPaise = 25000L,
+                category = "FOOD",
+                occurredAtEpochMillis = 5000L,
+                note = "",
+                tags = emptyList(),
+                updatedAtEpochMillis = 5000L,
+                state = "invalid_state",
+            )
+
+        val encoded = PassbookLocalMetadataJsonCodec.encodeManualCashExpenses(listOf(older, newer))
+        val parsed = Json.parseToJsonElement(encoded).jsonArray
+
+        assertEquals(2, parsed.size)
+        val firstObj = parsed[0].jsonObject
+        val secondObj = parsed[1].jsonObject
+        val expectedKeys =
+            setOf(
+                "id",
+                "merchantName",
+                "amountPaise",
+                "category",
+                "occurredAtEpochMillis",
+                "note",
+                "tags",
+                "updatedAtEpochMillis",
+                "state",
+            )
+        assertEquals(expectedKeys, firstObj.keys)
+        assertEquals("cash_2", firstObj["id"]?.jsonPrimitive?.content)
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE.name, firstObj["state"]?.jsonPrimitive?.content)
+        assertEquals("cash_1", secondObj["id"]?.jsonPrimitive?.content)
+        assertEquals("", secondObj["category"]?.jsonPrimitive?.content)
+        assertEquals(FinancialTransactionState.CREDIT_CARD_UPI_SPEND.name, secondObj["state"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun decodeAndEncodeAnnotations_preserves4FieldSchemaAndFallbackSemantics() {
+        val legacyJson =
+            """
+            [
+              "not-an-object",
+              {"transactionId": "", "note": "blank id"},
+              {"transactionId": "txn_empty", "note": "  ", "tags": []},
+              {"transactionId": "txn_sms:10", "note": "  Dinner  ", "tags": ["#Food", "food", "Friends"]},
+              {"transactionId": "txn_sms:10", "note": "Updated Dinner", "tags": ["friends"], "updatedAtEpochMillis": 9999}
+            ]
+            """.trimIndent()
+
+        val decoded = PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(legacyJson)
+        assertEquals(1, decoded.size)
+        assertEquals("txn_sms:10", decoded.single().transactionId)
+        assertEquals("Updated Dinner", decoded.single().note)
+        assertEquals(listOf("friends"), decoded.single().tags)
+        assertEquals(9999L, decoded.single().updatedAtEpochMillis)
+
+        // Missing updatedAtEpochMillis falls back to 0L
+        val missingUpdatedAt =
+            PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(
+                """[{"transactionId":"txn_sms:20","note":"Coffee"}]""",
+            )
+        assertEquals(1, missingUpdatedAt.size)
+        assertEquals(0L, missingUpdatedAt.single().updatedAtEpochMillis)
+
+        val encoded =
+            PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(
+                listOf(
+                    decoded.single(),
+                    PassbookTransactionAnnotationWireRecord(transactionId = "skip_blank", note = "  ", tags = emptyList()),
+                ),
+            )
+        val parsed = Json.parseToJsonElement(encoded).jsonArray
+        assertEquals(1, parsed.size)
+        assertEquals(
+            setOf("transactionId", "note", "tags", "updatedAtEpochMillis"),
+            parsed[0].jsonObject.keys,
+        )
+    }
+
+    @Test
+    fun malformedAndBlankInputs_returnEmptyCollectionsWithoutThrowing() {
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(null).isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeManualCashExpenses("   ").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeManualCashExpenses("{not-an-array}").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeManualCashExpenses("[broken").isEmpty())
+
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(null).isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations("").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations("{}").isEmpty())
+        assertTrue(PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations("[broken").isEmpty())
+    }
+
+    @Test
+    fun normalizeTagList_trimsStripsHashAndDeduplicatesCaseInsensitively() {
+        val result =
+            PassbookLocalMetadataJsonCodec.normalizeTagList(
+                listOf(" #Travel ", "travel", "##", "  ", "#Work", "WORK", "Personal"),
+            )
+        assertEquals(listOf("Travel", "#", "Work", "Personal"), result)
+    }
+}

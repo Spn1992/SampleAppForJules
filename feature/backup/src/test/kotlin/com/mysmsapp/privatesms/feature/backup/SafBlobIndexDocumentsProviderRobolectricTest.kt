@@ -63,6 +63,9 @@ import java.io.FileNotFoundException
 import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.minutes
@@ -266,6 +269,63 @@ class SafBlobIndexDocumentsProviderRobolectricTest {
         assertFalse(index.contains(sha))
         assertTrue(index.listBlobs().isEmpty())
         assertEquals(0, provider.blobsChildQueryCount.get())
+    }
+
+    @Test
+    fun pausedRefreshQuery_readersStayLockFreeAndDuplicateStaleRetriesCoalesceIntoSingleQuery() {
+        val gateway = AndroidDocumentFileTreeGateway(context)
+        val validSha = PartPayloadHasher.hashBytes("valid-blob".toByteArray()).sha256Hex
+        val validPayload = "valid-encrypted-bytes".toByteArray()
+        val staleSha1 = PartPayloadHasher.hashBytes("stale-blob-1".toByteArray()).sha256Hex
+        val staleSha2 = PartPayloadHasher.hashBytes("stale-blob-2".toByteArray()).sha256Hex
+        gateway.writeBlobStream(treeUriString, validSha) { it.write(validPayload) }
+        gateway.writeBlobStream(treeUriString, staleSha1) { it.write("stale-1".toByteArray()) }
+        gateway.writeBlobStream(treeUriString, staleSha2) { it.write("stale-2".toByteArray()) }
+
+        val index = gateway.openBlobIndex(treeUriString)
+        val blobsDir = File(provider.rootDir, SidecarBlobCipher.BLOBS_SUBFOLDER_NAME)
+        assertTrue(File(blobsDir, SidecarBlobCipher.blobFileName(staleSha1)).delete())
+        assertTrue(File(blobsDir, SidecarBlobCipher.blobFileName(staleSha2)).delete())
+
+        val queryEntered = CountDownLatch(1)
+        val releaseQuery = CountDownLatch(1)
+        provider.resetCounters()
+        provider.onBlobsChildQuery = {
+            queryEntered.countDown()
+            assertTrue("Timed out waiting to release paused refresh query", releaseQuery.await(10, TimeUnit.SECONDS))
+        }
+
+        val executor = Executors.newFixedThreadPool(3)
+        try {
+            val retry1 =
+                executor.submit<Boolean> {
+                    runCatching { index.openInputStream(staleSha1).use { it.readBytes() } }.exceptionOrNull() is FileNotFoundException
+                }
+            assertTrue("Refresh query did not start in time", queryEntered.await(5, TimeUnit.SECONDS))
+
+            // Second concurrent stale-URI retry should coalesce onto the single in-flight refresh.
+            val retry2 =
+                executor.submit<Boolean> {
+                    runCatching { index.openInputStream(staleSha2).use { it.readBytes() } }.exceptionOrNull() is FileNotFoundException
+                }
+
+            // Lock-free readers must complete immediately while the refresh query is paused.
+            val readerResult =
+                executor.submit<ByteArray> {
+                    assertTrue(index.contains(validSha) && validSha in index.listBlobs())
+                    index.openInputStream(validSha).use { it.readBytes() }
+                }
+            assertArrayEquals(validPayload, readerResult.get(3, TimeUnit.SECONDS))
+
+            releaseQuery.countDown()
+            assertTrue(retry1.get(5, TimeUnit.SECONDS) && retry2.get(5, TimeUnit.SECONDS))
+            assertEquals("Concurrent stale-URI retries must coalesce into one query", 1, provider.blobsChildQueryCount.get())
+            assertTrue(index.contains(validSha) && !index.contains(staleSha1) && !index.contains(staleSha2))
+        } finally {
+            provider.onBlobsChildQuery = null
+            releaseQuery.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Suppress("LongParameterList")
@@ -517,11 +577,15 @@ class CountingSafDocumentsProvider : ContentProvider() {
     @Volatile
     var lastBlobsProjection: List<String>? = null
 
+    @Volatile
+    var onBlobsChildQuery: (() -> Unit)? = null
+
     fun resetCounters() {
         blobsChildQueryCount.set(0)
         blobsChildRowsMaterialized.set(0)
         blobsChildRowsScanned.set(0)
         lastBlobsProjection = null
+        onBlobsChildQuery = null
     }
 
     override fun onCreate(): Boolean = true
@@ -635,6 +699,7 @@ class CountingSafDocumentsProvider : ContentProvider() {
         if (isBlobsDir) {
             blobsChildQueryCount.incrementAndGet()
             lastBlobsProjection = projection?.toList()
+            onBlobsChildQuery?.invoke()
         }
         val children = parent.listFiles()?.sortedBy { it.name }.orEmpty()
         for (child in children) {

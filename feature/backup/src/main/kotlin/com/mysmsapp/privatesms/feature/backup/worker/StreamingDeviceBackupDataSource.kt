@@ -17,6 +17,7 @@ import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
@@ -38,7 +39,6 @@ import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
-import com.mysmsapp.privatesms.feature.backup.PassbookLocalMetadataBackupCodec
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
@@ -473,11 +473,23 @@ internal class StreamingDeviceBackupDataSource(
             val raw =
                 database
                     .appMetadataDao()
-                    .getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_MANUAL_EXPENSES)
+                    .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_MANUAL_EXPENSES)
                     ?.metadataValue
-            for (record in PassbookLocalMetadataBackupCodec.decodeManualCashExpenses(raw)) {
+            for (wire in PassbookLocalMetadataJsonCodec.decodeManualCashExpenses(raw)) {
                 currentCoroutineContext().ensureActive()
-                emit(record)
+                emit(
+                    PassbookManualCashExpenseBackupRecord(
+                        id = wire.id,
+                        merchantName = wire.merchantName,
+                        amountPaise = wire.amountPaise,
+                        category = wire.category,
+                        occurredAtEpochMillis = wire.occurredAtEpochMillis,
+                        note = wire.note,
+                        tags = wire.tags,
+                        updatedAtEpochMillis = wire.updatedAtEpochMillis,
+                        state = wire.state,
+                    ),
+                )
             }
         }
 
@@ -486,11 +498,18 @@ internal class StreamingDeviceBackupDataSource(
             val raw =
                 database
                     .appMetadataDao()
-                    .getByKey(PassbookLocalMetadataBackupCodec.METADATA_KEY_ANNOTATIONS)
+                    .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS)
                     ?.metadataValue
-            for (record in PassbookLocalMetadataBackupCodec.decodeTransactionAnnotations(raw)) {
+            for (wire in PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(raw)) {
                 currentCoroutineContext().ensureActive()
-                emit(record)
+                emit(
+                    PassbookTransactionAnnotationBackupRecord(
+                        transactionId = wire.transactionId,
+                        note = wire.note,
+                        tags = wire.tags,
+                        updatedAtEpochMillis = wire.updatedAtEpochMillis,
+                    ),
+                )
             }
         }
 

@@ -1,0 +1,227 @@
+package com.mysmsapp.privatesms.core.model
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+import java.util.Locale
+
+@Serializable
+data class PassbookManualCashExpenseWireRecord(
+    val id: String,
+    val merchantName: String,
+    val amountPaise: Long,
+    val category: String? = null,
+    val occurredAtEpochMillis: Long,
+    val note: String = "",
+    val tags: List<String> = emptyList(),
+    val updatedAtEpochMillis: Long = occurredAtEpochMillis,
+    val state: String = FinancialTransactionState.POSTED_EXPENSE.name,
+)
+
+@Serializable
+data class PassbookTransactionAnnotationWireRecord(
+    val transactionId: String,
+    val note: String = "",
+    val tags: List<String> = emptyList(),
+    val updatedAtEpochMillis: Long = 0L,
+)
+
+/**
+ * Canonical pure-JVM JSON codec for Passbook local metadata stored in `app_metadata`.
+ * Shared by `:feature:finance` and `:feature:backup` without cross-feature dependencies.
+ */
+object PassbookLocalMetadataJsonCodec {
+    const val METADATA_KEY_MANUAL_EXPENSES: String = "passbook_local_manual_cash_expenses_json"
+    const val METADATA_KEY_ANNOTATIONS: String = "passbook_local_transaction_annotations_json"
+
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            isLenient = false
+        }
+
+    fun decodeManualCashExpenses(rawJson: String?): List<PassbookManualCashExpenseWireRecord> {
+        val array = parseJsonArrayOrNull(rawJson) ?: return emptyList()
+        return buildList(array.size) {
+            for (element in array) {
+                val obj = element as? JsonObject ?: continue
+                parseManualExpenseObject(obj)?.let(::add)
+            }
+        }.sortedByDescending { it.occurredAtEpochMillis }
+    }
+
+    fun encodeManualCashExpenses(expenses: List<PassbookManualCashExpenseWireRecord>): String {
+        val array =
+            buildJsonArray {
+                expenses.sortedByDescending { it.occurredAtEpochMillis }.forEach { item ->
+                    add(
+                        buildJsonObject {
+                            put("id", item.id)
+                            put("merchantName", item.merchantName)
+                            put("amountPaise", item.amountPaise)
+                            put("category", item.category.orEmpty())
+                            put("occurredAtEpochMillis", item.occurredAtEpochMillis)
+                            put("note", item.note)
+                            put(
+                                "tags",
+                                buildJsonArray {
+                                    item.tags.forEach { tag -> add(JsonPrimitive(tag)) }
+                                },
+                            )
+                            put("updatedAtEpochMillis", item.updatedAtEpochMillis)
+                            put("state", normalizeTransactionState(item.state).name)
+                        },
+                    )
+                }
+            }
+        return array.toString()
+    }
+
+    fun decodeTransactionAnnotations(rawJson: String?): List<PassbookTransactionAnnotationWireRecord> {
+        val array = parseJsonArrayOrNull(rawJson) ?: return emptyList()
+        val result = LinkedHashMap<String, PassbookTransactionAnnotationWireRecord>(array.size)
+        for (element in array) {
+            val obj = element as? JsonObject ?: continue
+            val parsed = parseAnnotationObject(obj) ?: continue
+            result[parsed.transactionId] = parsed
+        }
+        return result.values.toList()
+    }
+
+    fun encodeTransactionAnnotations(annotations: Collection<PassbookTransactionAnnotationWireRecord>): String {
+        val array =
+            buildJsonArray {
+                annotations.forEach { item ->
+                    if (item.note.isBlank() && item.tags.isEmpty()) return@forEach
+                    add(
+                        buildJsonObject {
+                            put("transactionId", item.transactionId)
+                            put("note", item.note)
+                            put(
+                                "tags",
+                                buildJsonArray {
+                                    item.tags.forEach { tag -> add(JsonPrimitive(tag)) }
+                                },
+                            )
+                            put("updatedAtEpochMillis", item.updatedAtEpochMillis)
+                        },
+                    )
+                }
+            }
+        return array.toString()
+    }
+
+    fun normalizeTagList(tags: List<String>): List<String> {
+        if (tags.isEmpty()) return emptyList()
+        val seen = HashSet<String>(tags.size)
+        val result = ArrayList<String>(tags.size)
+        for (raw in tags) {
+            val cleaned = raw.trim().removePrefix("#").trim()
+            if (cleaned.isNotEmpty() && seen.add(cleaned.lowercase(Locale.ROOT))) {
+                result.add(cleaned)
+            }
+        }
+        return result
+    }
+
+    fun normalizeTransactionState(rawState: String?): FinancialTransactionState {
+        val trimmed = rawState?.trim().orEmpty()
+        if (trimmed.isEmpty()) return FinancialTransactionState.POSTED_EXPENSE
+        return FinancialTransactionState.entries.firstOrNull {
+            it.name.equals(trimmed, ignoreCase = true)
+        } ?: FinancialTransactionState.POSTED_EXPENSE
+    }
+
+    private fun parseJsonArrayOrNull(rawJson: String?): JsonArray? {
+        val raw = rawJson?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return try {
+            json.parseToJsonElement(raw) as? JsonArray
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun parseManualExpenseObject(obj: JsonObject): PassbookManualCashExpenseWireRecord? {
+        val id = obj.optTrimmedString("id")
+        val merchant = obj.optTrimmedString("merchantName")
+        val amount = obj.optLong("amountPaise", 0L)
+        val occurredAt = obj.optLong("occurredAtEpochMillis", 0L)
+        val hasRequiredText = id.isNotEmpty() && merchant.isNotEmpty()
+        if (!hasRequiredText || amount <= 0L || occurredAt <= 0L) return null
+        val category = obj.optTrimmedString("category").takeIf { it.isNotEmpty() }
+        val note = obj.optTrimmedString("note")
+        val tags = decodeTagArray(obj["tags"])
+        val updatedAt = obj.optLong("updatedAtEpochMillis", occurredAt)
+        val state = normalizeTransactionState(obj.optTrimmedString("state")).name
+        return PassbookManualCashExpenseWireRecord(
+            id = id,
+            merchantName = merchant,
+            amountPaise = amount,
+            category = category,
+            occurredAtEpochMillis = occurredAt,
+            note = note,
+            tags = tags,
+            updatedAtEpochMillis = updatedAt,
+            state = state,
+        )
+    }
+
+    private fun parseAnnotationObject(obj: JsonObject): PassbookTransactionAnnotationWireRecord? {
+        val txnId = obj.optTrimmedString("transactionId")
+        if (txnId.isEmpty()) return null
+        val note = obj.optTrimmedString("note")
+        val tags = decodeTagArray(obj["tags"])
+        if (note.isEmpty() && tags.isEmpty()) return null
+        return PassbookTransactionAnnotationWireRecord(
+            transactionId = txnId,
+            note = note,
+            tags = tags,
+            updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", 0L),
+        )
+    }
+
+    private fun decodeTagArray(element: JsonElement?): List<String> {
+        val array = element as? JsonArray ?: return emptyList()
+        if (array.isEmpty()) return emptyList()
+        val items = ArrayList<String>(array.size)
+        for (entry in array) {
+            val value = entry.asOptString().trim()
+            if (value.isNotEmpty()) items.add(value)
+        }
+        return normalizeTagList(items)
+    }
+}
+
+private fun JsonObject.optTrimmedString(key: String): String = this[key].asOptString().trim()
+
+private fun JsonElement?.asOptString(): String {
+    if (this == null || this is JsonNull) return ""
+    return when (this) {
+        is JsonPrimitive -> content
+        else -> toString()
+    }
+}
+
+private fun JsonObject.optLong(
+    key: String,
+    fallback: Long,
+): Long {
+    val primitive = this[key] as? JsonPrimitive ?: return fallback
+    if (primitive is JsonNull) return fallback
+    return primitive.longOrNull
+        ?: primitive.doubleOrNull?.takeIf { it.isFinite() }?.toLong()
+        ?: fallback
+}
