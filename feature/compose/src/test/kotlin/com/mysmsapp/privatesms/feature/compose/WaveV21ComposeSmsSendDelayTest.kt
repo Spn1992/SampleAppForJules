@@ -50,10 +50,12 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -319,6 +321,160 @@ class WaveV21ComposeSmsSendDelayTest {
         assertFalse(viewModel.uiState.value.isSendCountdownActive)
         assertEquals(1, sent.size)
         assertEquals(DispatchedSms(1, "+919876543210", "Back navigation flush"), sent.single())
+    }
+
+    @Test
+    fun sendNowDuringInFlightPreferenceRead_dispatchesOnlyOnceWhenPreferenceResolvesToZero() {
+        val sent = mutableListOf<DispatchedSms>()
+        val deferredPreference = CompletableDeferred<AppMetadataEntity?>()
+        val slowDao =
+            object : AppMetadataDao {
+                override fun observeByKey(key: String): Flow<AppMetadataEntity?> = emptyFlow()
+
+                override suspend fun getByKey(key: String): AppMetadataEntity? =
+                    if (key == KEY_SMS_SEND_DELAY_SECONDS) deferredPreference.await() else null
+
+                override suspend fun upsert(entity: AppMetadataEntity) = Unit
+
+                override suspend fun deleteByKey(key: String) = Unit
+            }
+        val viewModel =
+            buildViewModel(appMetadataDao = slowDao, onSendSms = { subId, addr, body ->
+                sent += DispatchedSms(subId, addr, body)
+            })
+        ShadowLooper.idleMainLooper()
+
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Race check zero")
+        viewModel.onSendClicked()
+        assertTrue(sent.isEmpty())
+
+        // Tap Send Now while getByKey(KEY_SMS_SEND_DELAY_SECONDS) is still suspended in flight.
+        viewModel.onSendPendingSmsNow()
+        deferredPreference.complete(
+            AppMetadataEntity(
+                metadataKey = KEY_SMS_SEND_DELAY_SECONDS,
+                metadataValue = "0",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 1L,
+            ),
+        )
+        ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
+
+        assertTrue(viewModel.uiState.value.sentSuccessfully)
+        assertFalse(viewModel.uiState.value.isSendCountdownActive)
+        assertEquals(
+            "Send Now during in-flight preference read must never dispatch a duplicate SMS",
+            listOf(DispatchedSms(1, "+919876543210", "Race check zero")),
+            sent,
+        )
+    }
+
+    @Test
+    fun sendNowDuringInFlightPreferenceRead_dispatchesOnlyOnceWhenPreferenceResolvesToDelay() {
+        val sent = mutableListOf<DispatchedSms>()
+        val deferredPreference = CompletableDeferred<AppMetadataEntity?>()
+        val slowDao =
+            object : AppMetadataDao {
+                override fun observeByKey(key: String): Flow<AppMetadataEntity?> = emptyFlow()
+
+                override suspend fun getByKey(key: String): AppMetadataEntity? =
+                    if (key == KEY_SMS_SEND_DELAY_SECONDS) deferredPreference.await() else null
+
+                override suspend fun upsert(entity: AppMetadataEntity) = Unit
+
+                override suspend fun deleteByKey(key: String) = Unit
+            }
+        val viewModel =
+            buildViewModel(appMetadataDao = slowDao, onSendSms = { subId, addr, body ->
+                sent += DispatchedSms(subId, addr, body)
+            })
+        ShadowLooper.idleMainLooper()
+
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Race check delay")
+        viewModel.onSendClicked()
+        assertTrue(sent.isEmpty())
+
+        // Tap Send Now while the preference read is in flight, then complete with 3s delay.
+        viewModel.onSendPendingSmsNow()
+        deferredPreference.complete(
+            AppMetadataEntity(
+                metadataKey = KEY_SMS_SEND_DELAY_SECONDS,
+                metadataValue = "3",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 1L,
+            ),
+        )
+        ShadowLooper.idleMainLooper(5, TimeUnit.SECONDS)
+
+        assertTrue(viewModel.uiState.value.sentSuccessfully)
+        assertFalse(viewModel.uiState.value.isSendCountdownActive)
+        assertEquals(
+            "Completing delayed preference read after Send Now must not start countdown or double-send",
+            listOf(DispatchedSms(1, "+919876543210", "Race check delay")),
+            sent,
+        )
+    }
+
+    @Test
+    fun activeCountdown_persistsDraftForProcessDeathAndClearsOnlyAfterDispatch() {
+        val sent = mutableListOf<DispatchedSms>()
+        val storedMetadata = linkedMapOf<String, AppMetadataEntity>()
+        val delayEntity =
+            AppMetadataEntity(
+                metadataKey = KEY_SMS_SEND_DELAY_SECONDS,
+                metadataValue = "3",
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 1L,
+            )
+        storedMetadata[KEY_SMS_SEND_DELAY_SECONDS] = delayEntity
+        val delayFlow = MutableStateFlow<AppMetadataEntity?>(delayEntity)
+        val recordingDao =
+            object : AppMetadataDao {
+                override fun observeByKey(key: String): Flow<AppMetadataEntity?> =
+                    if (key == KEY_SMS_SEND_DELAY_SECONDS) delayFlow else flowOf(storedMetadata[key])
+
+                override suspend fun getByKey(key: String): AppMetadataEntity? = storedMetadata[key]
+
+                override suspend fun upsert(entity: AppMetadataEntity) {
+                    storedMetadata[entity.metadataKey] = entity
+                }
+
+                override suspend fun deleteByKey(key: String) {
+                    storedMetadata.remove(key)
+                }
+            }
+        val viewModel =
+            buildViewModel(appMetadataDao = recordingDao, onSendSms = { subId, addr, body ->
+                sent += DispatchedSms(subId, addr, body)
+            })
+        ShadowLooper.idleMainLooper()
+
+        // Tap Send immediately (before the 400ms draft debounce expires).
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Persist before process death")
+        viewModel.onSendClicked()
+
+        assertTrue(viewModel.uiState.value.isSendCountdownActive)
+        assertTrue(sent.isEmpty())
+        assertTrue(
+            "Draft must be persisted during countdown so sudden process death cannot lose it",
+            storedMetadata.entries.any { (k, v) ->
+                k != KEY_SMS_SEND_DELAY_SECONDS && v.metadataValue.contains("Persist before process death")
+            },
+        )
+
+        ShadowLooper.idleMainLooper(3, TimeUnit.SECONDS)
+        ShadowLooper.idleMainLooper()
+
+        assertEquals(1, sent.size)
+        assertFalse(
+            "Persisted draft must be cleared once SMS dispatch succeeds",
+            storedMetadata.entries.any { (k, v) ->
+                k != KEY_SMS_SEND_DELAY_SECONDS && v.metadataValue.contains("Persist before process death")
+            },
+        )
     }
 
     @Test

@@ -532,6 +532,7 @@ class LiveConversationViewModel(
             }
             return
         }
+        flushPendingDelayedSendOnExit()
         val generation = bindGeneration.incrementAndGet()
         boundSenderAddress = normalized
         boundThreadId = threadId
@@ -2278,9 +2279,12 @@ class LiveConversationViewModel(
     private suspend fun clearPersistedDraft(
         threadId: Long,
         address: String,
+        cancelActiveDraftJobs: Boolean = true,
     ) {
-        draftSaveJob?.cancel()
-        subjectDraftSaveJob?.cancel()
+        if (cancelActiveDraftJobs) {
+            draftSaveJob?.cancel()
+            subjectDraftSaveJob?.cancel()
+        }
         val key = replyDraftMetadataKey(threadId = threadId, address = address)
         val subjectKey = replySubjectDraftMetadataKey(threadId = threadId, address = address)
         withContext(ioDispatcher) {
@@ -3088,6 +3092,7 @@ class LiveConversationViewModel(
         delaySeconds: Int,
     ) {
         pendingSendCountdownJob?.cancel()
+        val originThreadId = boundThreadId
         val initialPending =
             PendingDelayedSmsSend(
                 recipient = recipient,
@@ -3096,8 +3101,16 @@ class LiveConversationViewModel(
                 subscriptionId = subId,
                 totalSeconds = delaySeconds,
                 remainingSeconds = delaySeconds,
+                threadId = originThreadId,
             )
         pendingDelayedSendRef.set(initialPending)
+        if (draft.isNotBlank()) {
+            draftSaveJob?.cancel()
+            draftSaveJob =
+                viewModelScope.launch {
+                    persistReplyDraft(threadId = originThreadId, address = recipient, draft = draft)
+                }
+        }
         _replyDraftState.update { current ->
             if (current.draft == draft) ConversationReplyDraftState() else current
         }
@@ -3181,7 +3194,7 @@ class LiveConversationViewModel(
         pendingSendCountdownJob?.cancel()
         pendingSendCountdownJob = null
         _uiState.update { it.copy(pendingDelayedSend = null) }
-        val targetThreadId = boundThreadId
+        val targetThreadId = pending.threadId
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
             val result =
                 runCatching {
@@ -3199,7 +3212,11 @@ class LiveConversationViewModel(
                         } else {
                             resolveBoundOrLookupThreadId(pending.recipient)
                         }
-                    clearPersistedDraft(threadId = resolvedTid, address = pending.recipient)
+                    clearPersistedDraft(
+                        threadId = resolvedTid,
+                        address = pending.recipient,
+                        cancelActiveDraftJobs = false,
+                    )
                 }
             }
         }

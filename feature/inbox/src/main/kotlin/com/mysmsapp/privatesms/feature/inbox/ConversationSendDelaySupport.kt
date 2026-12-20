@@ -56,6 +56,7 @@ data class PendingDelayedSmsSend(
     val subscriptionId: Int,
     val totalSeconds: Int,
     val remainingSeconds: Int,
+    val threadId: Long = -1L,
 )
 
 @Composable

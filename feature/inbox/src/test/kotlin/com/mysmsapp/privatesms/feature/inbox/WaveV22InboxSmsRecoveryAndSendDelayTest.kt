@@ -18,6 +18,9 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -542,6 +545,113 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
             assertEquals(1, gateway.sentMessages.size)
             assertEquals("+15550005555", gateway.sentMessages.single().destinationAddress)
             assertEquals("Back during countdown", gateway.sentMessages.single().body)
+        }
+
+    @Test
+    fun liveConversationViewModel_onClearedFlushesPendingDelayedSendOnceWithoutDropping() =
+        runBlocking {
+            val gateway = RecordingSmsTransportGateway()
+            val handler = createCustodyHandler(gateway = gateway)
+            val telephonyRepo = FakeInMemoryTelephonyThreadRepository(emptyList(), resolvedThreadId = 16L)
+            val store = ViewModelStore()
+            val factory =
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        LiveConversationViewModel(
+                            scopedInboxRepository = scopedRepository,
+                            telephonyThreadRepository = telephonyRepo,
+                            outboundSmsCustodyHandler = handler,
+                            appMetadataDao = db.appMetadataDao(),
+                            appContext = context,
+                            ioDispatcher = Dispatchers.Unconfined,
+                            draftSaveDebounceMs = 0L,
+                            sendDelayTickMs = 50L,
+                        ) as T
+                }
+            val viewModel = ViewModelProvider(store, factory)[LiveConversationViewModel::class.java]
+
+            viewModel.bindConversation(senderAddress = "+15550006666", threadId = 16L)
+            viewModel.setSmsSendDelaySeconds(5)
+            viewModel.onReplyDraftChanged("Clear during countdown")
+            viewModel.onSendReply()
+            assertNotNull(viewModel.uiState.value.pendingDelayedSend)
+            assertTrue(gateway.sentMessages.isEmpty())
+
+            store.clear()
+            repeat(4) {
+                delay(20L)
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60L))
+            }
+
+            assertEquals(1, gateway.sentMessages.size)
+            assertEquals("+15550006666", gateway.sentMessages.single().destinationAddress)
+            assertEquals("Clear during countdown", gateway.sentMessages.single().body)
+        }
+
+    @Test
+    fun liveConversationViewModel_sendDelayPersistsDraftDuringCountdownAndThreadSwitchClearsOriginalDraftOnly() =
+        runBlocking {
+            val gateway = RecordingSmsTransportGateway()
+            val handler = createCustodyHandler(gateway = gateway)
+            val telephonyRepo = FakeInMemoryTelephonyThreadRepository(emptyList(), resolvedThreadId = 20L)
+            val thread12DraftKey =
+                requireNotNull(LiveConversationViewModel.replyDraftMetadataKey(threadId = 20L, address = "+15550007777"))
+            val thread13DraftKey =
+                requireNotNull(LiveConversationViewModel.replyDraftMetadataKey(threadId = 21L, address = "+15550008888"))
+            db.appMetadataDao().upsert(
+                AppMetadataEntity(
+                    metadataKey = thread13DraftKey,
+                    metadataValue = "Existing draft on thread 21",
+                    createdAtEpochMillis = 1L,
+                    updatedAtEpochMillis = 1L,
+                ),
+            )
+            val viewModel =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    telephonyThreadRepository = telephonyRepo,
+                    outboundSmsCustodyHandler = handler,
+                    appMetadataDao = db.appMetadataDao(),
+                    appContext = context,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 5_000L,
+                    sendDelayTickMs = 50L,
+                )
+
+            viewModel.bindConversation(senderAddress = "+15550007777", threadId = 20L)
+            viewModel.setSmsSendDelaySeconds(5)
+            viewModel.onReplyDraftChanged("Process death safe reply")
+            viewModel.onSendReply()
+
+            assertNotNull(viewModel.uiState.value.pendingDelayedSend)
+            assertTrue(gateway.sentMessages.isEmpty())
+            assertEquals(
+                "Draft must be persisted immediately when entering send-delay countdown",
+                "Process death safe reply",
+                db.appMetadataDao().getByKey(thread12DraftKey)?.metadataValue,
+            )
+
+            // Switch to thread 21 while thread 20 countdown is still active.
+            viewModel.bindConversation(senderAddress = "+15550008888", threadId = 21L)
+            repeat(4) {
+                delay(20L)
+                Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60L))
+            }
+
+            assertEquals(1, gateway.sentMessages.size)
+            assertEquals("+15550007777", gateway.sentMessages.single().destinationAddress)
+            assertEquals("Process death safe reply", gateway.sentMessages.single().body)
+            assertNull(
+                "Original thread persisted draft should be cleared once flushed SMS succeeds",
+                db.appMetadataDao().getByKey(thread12DraftKey),
+            )
+            assertEquals(
+                "Newly bound thread draft must remain intact after flushing original thread",
+                "Existing draft on thread 21",
+                db.appMetadataDao().getByKey(thread13DraftKey)?.metadataValue,
+            )
+            assertEquals("Existing draft on thread 21", viewModel.uiState.value.replyDraft)
         }
 
     @Test
