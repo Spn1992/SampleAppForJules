@@ -3289,21 +3289,7 @@ class MainActivity : FragmentActivity() {
     private suspend fun autoUnarchiveThreadsWithNewActivity(archivedThreads: List<InboxThreadSummary>) {
         if (archivedThreads.isEmpty()) return
         val dao = runCatching { privateSmsDatabase.get().threadTriageStateDao() }.getOrNull() ?: return
-        val now = System.currentTimeMillis()
-        val existingByKey = dao.getAll().associateBy { it.threadKey }
-        val toUnarchive =
-            archivedThreads.mapNotNull { thread ->
-                val existing = existingByKey[thread.threadKey]
-                if (existing != null && existing.isArchived && thread.timestampEpochMs > existing.updatedAtMillis) {
-                    existing.copy(isArchived = false, updatedAtMillis = now)
-                } else {
-                    null
-                }
-            }
-        if (toUnarchive.isNotEmpty()) {
-            for (chunk in toUnarchive.chunked(TRIAGE_BATCH_UPSERT_CHUNK_SIZE)) {
-                dao.upsertAll(chunk)
-            }
+        if (autoUnarchiveThreadsWithNewActivityInDao(dao = dao, archivedThreads = archivedThreads)) {
             backgroundInboxSorter.refreshInboxIfAuthorized()
         }
     }
@@ -3314,28 +3300,12 @@ class MainActivity : FragmentActivity() {
     ): List<Pair<String, ThreadTriageStateEntity?>> {
         if (threads.isEmpty()) return emptyList()
         val dao = privateSmsDatabase.get().threadTriageStateDao()
-        val now = System.currentTimeMillis()
-        val existingByKey = dao.getAll().associateBy { it.threadKey }
-        val previous = mutableListOf<Pair<String, ThreadTriageStateEntity?>>()
-        val updatedEntities = mutableListOf<ThreadTriageStateEntity>()
-        for (thread in threads) {
-            val existing = existingByKey[thread.threadKey]
-            previous += thread.threadKey to existing
-            val base =
-                existing ?: ThreadTriageStateEntity(
-                    threadKey = thread.threadKey,
-                    isPinned = thread.isPinned,
-                    pinnedAtMillis = thread.pinnedAtMillis,
-                    isStarred = thread.isStarred,
-                    isArchived = thread.isArchived,
-                    isMuted = thread.isMuted,
-                    updatedAtMillis = now,
-                )
-            updatedEntities += transform(base, now)
-        }
-        for (chunk in updatedEntities.chunked(TRIAGE_BATCH_UPSERT_CHUNK_SIZE)) {
-            dao.upsertAll(chunk)
-        }
+        val previous =
+            updateThreadTriageFlagsInDao(
+                dao = dao,
+                threads = threads,
+                transform = transform,
+            )
         backgroundInboxSorter.refreshInboxIfAuthorized()
         return previous
     }
@@ -3343,19 +3313,7 @@ class MainActivity : FragmentActivity() {
     private suspend fun restoreThreadTriageSnapshots(previous: List<Pair<String, ThreadTriageStateEntity?>>) {
         if (previous.isEmpty()) return
         val dao = privateSmsDatabase.get().threadTriageStateDao()
-        val toRestore = mutableListOf<ThreadTriageStateEntity>()
-        for ((threadKey, snapshot) in previous) {
-            if (snapshot == null) {
-                dao.deleteByThreadKey(threadKey)
-            } else {
-                toRestore += snapshot
-            }
-        }
-        if (toRestore.isNotEmpty()) {
-            for (chunk in toRestore.chunked(TRIAGE_BATCH_UPSERT_CHUNK_SIZE)) {
-                dao.upsertAll(chunk)
-            }
-        }
+        restoreThreadTriageSnapshotsInDao(dao = dao, previous = previous)
         backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
@@ -5749,5 +5707,3 @@ internal fun NavController.navigateToInboxHub() {
         launchSingleTop = true
     }
 }
-
-private const val TRIAGE_BATCH_UPSERT_CHUNK_SIZE = 500

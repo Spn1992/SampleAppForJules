@@ -244,6 +244,9 @@ interface VaultTrashDao {
     @Query("SELECT DISTINCT address FROM message_meta WHERE storage_state = 'VAULT_OWNED'")
     suspend fun getDistinctVaultedAddresses(): List<String>
 
+    @Query("SELECT DISTINCT thread_id FROM message_meta WHERE storage_state = 'VAULT_OWNED'")
+    suspend fun getDistinctVaultOwnedThreadIds(): List<Long>
+
     @Query(
         """
         SELECT EXISTS(

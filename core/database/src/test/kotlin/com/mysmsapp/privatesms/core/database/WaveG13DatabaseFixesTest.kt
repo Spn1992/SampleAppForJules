@@ -250,6 +250,56 @@ class WaveG13DatabaseFixesTest {
             assertFalse(map["thread:1"]?.isMuted == true)
         }
 
+    @Test
+    fun threadTriageStateDao_deleteByThreadKeys_handlesEmptyDuplicatesUntouchedAndOver500Keys() =
+        runTest {
+            assertEquals(0, triageDao.deleteByThreadKeys(emptyList()))
+
+            val toDeleteKeys =
+                (1..520).map { i ->
+                    val key = "delete:$i"
+                    triageDao.upsert(
+                        ThreadTriageStateEntity(
+                            threadKey = key,
+                            isArchived = true,
+                            updatedAtMillis = 1_750_000_000_000L + i,
+                        ),
+                    )
+                    key
+                }
+            val untouchedKey = "keep:1"
+            triageDao.upsert(
+                ThreadTriageStateEntity(
+                    threadKey = untouchedKey,
+                    isPinned = true,
+                    updatedAtMillis = 1_750_000_001_000L,
+                ),
+            )
+
+            // Include duplicates and a nonexistent key alongside >500 real keys.
+            val deletedCount = triageDao.deleteByThreadKeys(toDeleteKeys + listOf("delete:1", "delete:520", "missing:1"))
+            assertEquals(520, deletedCount)
+
+            val remaining = triageDao.getAll()
+            assertEquals(listOf(untouchedKey), remaining.map { it.threadKey })
+            assertTrue(remaining.single().isPinned)
+        }
+
+    @Test
+    fun vaultTrashDao_getDistinctVaultOwnedThreadIds_returnsOnlyDistinctVaultOwnedThreads() =
+        runTest {
+            assertTrue(vaultDao.getDistinctVaultOwnedThreadIds().isEmpty())
+
+            insertMeta(threadId = 10L, address = "+15550000001", providerId = 1L, state = MessageStorageState.VAULT_OWNED)
+            insertMeta(threadId = 10L, address = "+15550000001", providerId = 2L, state = MessageStorageState.VAULT_OWNED)
+            insertMeta(threadId = 20L, address = "+15550000002", providerId = 3L, state = MessageStorageState.VAULT_OWNED)
+            insertMeta(threadId = 30L, address = "+15550000003", providerId = 4L, state = MessageStorageState.TRASH_OWNED)
+            insertMeta(threadId = 40L, address = "+15550000004", providerId = 5L, state = MessageStorageState.PROVIDER_BACKED)
+
+            assertEquals(setOf(10L, 20L), vaultDao.getDistinctVaultOwnedThreadIds().toSet())
+            assertEquals(2, vaultDao.getDistinctVaultOwnedThreadIds().size)
+        }
+
     private suspend fun insertMeta(
         threadId: Long,
         address: String,
