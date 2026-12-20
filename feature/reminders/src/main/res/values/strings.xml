@@ -107,10 +107,16 @@
     <string name="reminders_search_clear_action">Clear search</string>
     <string name="reminders_clear_completed_action">Clear completed</string>
     <string name="reminders_clear_completed_confirm_title">Clear completed reminders?</string>
-    <string name="reminders_clear_completed_confirm_body">Clear %1$d completed reminders from this list? Source SMS messages stay untouched in your inbox.</string>
+    <plurals name="reminders_clear_completed_confirm_body">
+        <item quantity="one">Clear %1$d completed reminder from this list? Source SMS messages stay untouched in your inbox.</item>
+        <item quantity="other">Clear %1$d completed reminders from this list? Source SMS messages stay untouched in your inbox.</item>
+    </plurals>
     <string name="reminders_clear_completed_confirm_cta">Clear</string>
     <string name="reminders_clear_completed_cancel_cta">Keep</string>
-    <string name="reminders_cleared_completed_snackbar">Cleared %1$d completed reminders</string>
+    <plurals name="reminders_cleared_completed_snackbar">
+        <item quantity="one">Cleared %1$d completed reminder</item>
+        <item quantity="other">Cleared %1$d completed reminders</item>
+    </plurals>
     <string name="reminders_error_clear_completed">Could not clear completed reminders.</string>
     <string name="reminders_error_retry_action">Retry</string>
     <string name="reminders_error_dismiss_action">Dismiss</string>
