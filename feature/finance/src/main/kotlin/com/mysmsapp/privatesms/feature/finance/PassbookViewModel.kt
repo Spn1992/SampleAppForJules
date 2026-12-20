@@ -37,11 +37,63 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.OutputStream
+import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
+
+enum class PassbookPeriodScopeKind {
+    MONTH,
+    QUARTER,
+    YEAR,
+    CUSTOM,
+}
+
+/**
+ * Active reporting period for the Passbook ledger, analytics, and `ACTIVE_FILTERED` CSV exports.
+ *
+ * Monthly budget targets and 80%/100% alerts remain strictly scoped to [Month].
+ */
+sealed interface PassbookPeriodScope {
+    val kind: PassbookPeriodScopeKind
+
+    data object Month : PassbookPeriodScope {
+        override val kind: PassbookPeriodScopeKind = PassbookPeriodScopeKind.MONTH
+    }
+
+    data class Quarter(
+        val year: Int,
+        val quarter: Int,
+    ) : PassbookPeriodScope {
+        init {
+            require(quarter in 1..4) { "Quarter must be in 1..4, got $quarter" }
+        }
+
+        override val kind: PassbookPeriodScopeKind = PassbookPeriodScopeKind.QUARTER
+    }
+
+    data class Year(
+        val year: Int,
+    ) : PassbookPeriodScope {
+        override val kind: PassbookPeriodScopeKind = PassbookPeriodScopeKind.YEAR
+    }
+
+    data class CustomRange(
+        val startDate: LocalDate,
+        val endDate: LocalDate,
+    ) : PassbookPeriodScope {
+        init {
+            require(!startDate.isAfter(endDate)) {
+                "CustomRange startDate ($startDate) must not be after endDate ($endDate)"
+            }
+        }
+
+        override val kind: PassbookPeriodScopeKind = PassbookPeriodScopeKind.CUSTOM
+    }
+}
 
 /**
  * Thread-safe memoization cache carried across [PassbookUiState.copy] calls so unrelated UI state
@@ -58,6 +110,22 @@ class PassbookDerivedCache {
         val availableYearMonths: List<YearMonth>,
         val availableMonths: List<String>,
         val selectedMonthIndex: Int,
+        val availableQuarters: List<Pair<Int, Int>>,
+        val availableYears: List<Int>,
+    )
+
+    internal data class PeriodTotalsResult(
+        val key: PeriodTotalsKey,
+        val netSpendPaise: Long,
+        val settledExpenseCount: Int,
+        val excludedInternalTransferPaise: Long,
+        val excludedMandateCapPaise: Long,
+        val spendChartBuckets: List<SpendBreakdownBucket>,
+    )
+
+    internal data class PeriodTotalsKey(
+        val summary: MonthlyPassbookSummary,
+        val periodScope: PassbookPeriodScope,
     )
 
     private data class CategoryCacheEntry(
@@ -71,10 +139,13 @@ class PassbookDerivedCache {
 
     private data class FilterKey(
         val summary: MonthlyPassbookSummary,
+        val periodScope: PassbookPeriodScope,
         val selectedAccountId: String?,
         val searchQuery: String,
         val directionFilter: PassbookDirectionFilter,
         val selectedCategoryKey: PassbookCategoryKey?,
+        val minAmountPaise: Long?,
+        val maxAmountPaise: Long?,
         val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         val manualCategories: Map<String, PassbookExpenseCategory>,
         val merchantCategoryRules: Map<String, PassbookCategoryKey>,
@@ -90,6 +161,7 @@ class PassbookDerivedCache {
 
     internal data class CategoryTotalsKey(
         val summary: MonthlyPassbookSummary,
+        val periodScope: PassbookPeriodScope,
         val selectedAccountId: String?,
         val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         val manualCategories: Map<String, PassbookExpenseCategory>,
@@ -105,6 +177,7 @@ class PassbookDerivedCache {
 
     private data class BudgetSummaryKey(
         val summary: MonthlyPassbookSummary,
+        val periodScope: PassbookPeriodScope,
         val selectedAccountId: String?,
         val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         val manualCategories: Map<String, PassbookExpenseCategory>,
@@ -134,6 +207,9 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedMonthMetadata: MonthMetadata? = null
+
+    @Volatile
+    private var cachedPeriodTotals: PeriodTotalsResult? = null
 
     @Volatile
     private var cachedCategoryEntry: CategoryCacheEntry? = null
@@ -172,15 +248,94 @@ class PassbookDerivedCache {
             }
         val selectedMonthIndex =
             if (selectedYearMonth == null) -1 else availableYearMonths.indexOf(selectedYearMonth)
+        val availableQuarters =
+            availableYearMonths
+                .map { ym -> ym.year to PassbookDateFormatters.quarterOf(ym) }
+                .distinct()
+                .sortedWith(compareBy<Pair<Int, Int>>({ it.first }, { it.second }))
+        val availableYears =
+            availableYearMonths
+                .map { it.year }
+                .distinct()
+                .sorted()
         return MonthMetadata(
             selectedYearMonth = selectedYearMonth,
             availableYearMonths = availableYearMonths,
             availableMonths = availableMonths,
             selectedMonthIndex = selectedMonthIndex,
+            availableQuarters = availableQuarters,
+            availableYears = availableYears,
         ).also { computed ->
             cachedMonthMetadata = computed
             cachedMonthSummary = summary
         }
+    }
+
+    internal fun activePeriodBounds(state: PassbookUiState): Pair<Long, Long>? {
+        val meta = monthMetadata(state.summary)
+        val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
+        return periodEpochBounds(state.periodScope, activeMonth)
+    }
+
+    @Suppress("CyclomaticComplexMethod")
+    internal fun periodTotals(state: PassbookUiState): PeriodTotalsResult {
+        val key = PeriodTotalsKey(summary = state.summary, periodScope = state.periodScope)
+        cachedPeriodTotals?.takeIf { it.key == key }?.let { return it }
+        if (state.periodScope is PassbookPeriodScope.Month) {
+            return PeriodTotalsResult(
+                key = key,
+                netSpendPaise = state.summary.netSpendPaise,
+                settledExpenseCount = state.summary.settledExpenseCount,
+                excludedInternalTransferPaise = state.summary.excludedInternalTransferPaise,
+                excludedMandateCapPaise = state.summary.excludedMandateCapPaise,
+                spendChartBuckets = state.summary.spendChartBuckets,
+            ).also { cachedPeriodTotals = it }
+        }
+        val bounds = activePeriodBounds(state)
+        var netSpend = 0L
+        var expenseCount = 0
+        var excludedTransfers = 0L
+        var autoPayPaise = 0L
+        var ruPayPaise = 0L
+        var directPaise = 0L
+        var manualCashPaise = 0L
+        for (txn in state.summary.settledActivity) {
+            if (bounds != null && txn.occurredAtEpochMillis !in bounds.first until bounds.second) continue
+            if (txn.state == FinancialTransactionState.INTERNAL_TRANSFER) {
+                excludedTransfers += txn.amountPaise
+            } else if (txn.countsTowardMonthlySpend) {
+                netSpend += txn.amountPaise
+                expenseCount += 1
+                when {
+                    isManualCashTransaction(txn) -> manualCashPaise += txn.amountPaise
+                    txn.isAutoPayMatched -> autoPayPaise += txn.amountPaise
+                    txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> ruPayPaise += txn.amountPaise
+                    else -> directPaise += txn.amountPaise
+                }
+            }
+        }
+        var excludedCaps = 0L
+        for (mandate in state.summary.mandateRegistrations) {
+            if (bounds == null || mandate.occurredAtEpochMillis in bounds.first until bounds.second) {
+                excludedCaps += mandate.maxMandateCapPaise ?: mandate.amountPaise
+            }
+        }
+        val buckets =
+            buildPeriodSpendBuckets(
+                netSpend = netSpend,
+                autoPayPaise = autoPayPaise,
+                ruPayPaise = ruPayPaise,
+                directPaise = directPaise,
+                manualCashPaise = manualCashPaise,
+            )
+        return PeriodTotalsResult(
+            key = key,
+            netSpendPaise = netSpend,
+            settledExpenseCount = expenseCount,
+            excludedInternalTransferPaise = excludedTransfers,
+            excludedMandateCapPaise = excludedCaps,
+            spendChartBuckets = buckets,
+        ).also { cachedPeriodTotals = it }
     }
 
     internal fun categorize(
@@ -244,6 +399,7 @@ class PassbookDerivedCache {
         }
     }
 
+    @Suppress("LongMethod")
     private fun filteredResult(state: PassbookUiState): FilteredResult {
         val manualCategories = state.manualCashCategories
         val effectiveCategoryKey = state.effectiveSelectedCategoryKey
@@ -251,10 +407,13 @@ class PassbookDerivedCache {
         val key =
             FilterKey(
                 summary = state.summary,
+                periodScope = state.periodScope,
                 selectedAccountId = state.selectedAccountId,
                 searchQuery = state.searchQuery,
                 directionFilter = state.directionFilter,
                 selectedCategoryKey = effectiveCategoryKey,
+                minAmountPaise = state.minAmountPaise,
+                maxAmountPaise = state.maxAmountPaise,
                 categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
                 merchantCategoryRules = state.merchantCategoryRules,
@@ -262,18 +421,18 @@ class PassbookDerivedCache {
                 transactionAnnotations = state.transactionAnnotations,
             )
         cachedFilteredResult?.takeIf { it.key == key }?.let { return it }
-        val meta = monthMetadata(state.summary)
-        val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
-        val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
+        val periodBounds = activePeriodBounds(state)
         val trimmedQuery = state.searchQuery.trim()
         val settled =
             filterList(
                 source = state.summary.settledActivity,
                 summary = state.summary,
-                monthBounds = monthBounds,
+                periodBounds = periodBounds,
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
                 selectedCategoryKey = effectiveCategoryKey,
+                minAmountPaise = state.minAmountPaise,
+                maxAmountPaise = state.maxAmountPaise,
                 trimmedQuery = trimmedQuery,
                 categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
@@ -285,10 +444,12 @@ class PassbookDerivedCache {
             filterList(
                 source = state.summary.mandateRegistrations,
                 summary = state.summary,
-                monthBounds = monthBounds,
+                periodBounds = periodBounds,
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
                 selectedCategoryKey = effectiveCategoryKey,
+                minAmountPaise = state.minAmountPaise,
+                maxAmountPaise = state.maxAmountPaise,
                 trimmedQuery = trimmedQuery,
                 categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
@@ -311,6 +472,7 @@ class PassbookDerivedCache {
         val key =
             CategoryTotalsKey(
                 summary = state.summary,
+                periodScope = state.periodScope,
                 selectedAccountId = state.selectedAccountId,
                 categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
@@ -318,16 +480,14 @@ class PassbookDerivedCache {
                 customCategories = state.customCategories,
             )
         cachedCategoryTotals?.takeIf { it.key == key }?.let { return it }
-        val meta = monthMetadata(state.summary)
-        val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
-        val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
+        val periodBounds = activePeriodBounds(state)
         val totalsByKey = LinkedHashMap<PassbookCategoryKey, Long>()
         val totalsBuiltIn = LinkedHashMap<PassbookExpenseCategory, Long>()
         state.summary.settledActivity.forEach { txn ->
-            val inMonth =
-                monthBounds == null ||
-                    txn.occurredAtEpochMillis in monthBounds.first until monthBounds.second
-            if (!inMonth) return@forEach
+            val inPeriod =
+                periodBounds == null ||
+                    txn.occurredAtEpochMillis in periodBounds.first until periodBounds.second
+            if (!inPeriod) return@forEach
             val matchesAccount = state.selectedAccountId == null || txn.accountId == state.selectedAccountId
             if (!matchesAccount || !txn.countsTowardMonthlySpend) return@forEach
             val resolved =
@@ -356,11 +516,15 @@ class PassbookDerivedCache {
     internal fun categoryTotalsByKeyPaise(state: PassbookUiState): Map<PassbookCategoryKey, Long> = computeCategoryTotals(state).totalsByKey
 
     internal fun budgetSummary(state: PassbookUiState): PassbookBudgetSummary {
+        if (state.periodScope !is PassbookPeriodScope.Month) {
+            return PassbookBudgetSummary()
+        }
         val manualCategories = state.manualCashCategories
         val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
         val key =
             BudgetSummaryKey(
                 summary = state.summary,
+                periodScope = state.periodScope,
                 selectedAccountId = state.selectedAccountId,
                 categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
@@ -381,12 +545,14 @@ class PassbookDerivedCache {
         return computed
     }
 
+    @Suppress("LongMethod")
     internal fun analytics(state: PassbookUiState): AnalyticsResult {
         val manualCategories = state.manualCashCategories
         val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
         val key =
             CategoryTotalsKey(
                 summary = state.summary,
+                periodScope = state.periodScope,
                 selectedAccountId = state.selectedAccountId,
                 categoryKeyOverrides = effectiveKeyOverrides,
                 manualCategories = manualCategories,
@@ -395,8 +561,7 @@ class PassbookDerivedCache {
             )
         cachedAnalytics?.takeIf { it.key == key }?.let { return it }
         val meta = monthMetadata(state.summary)
-        val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
-        val monthBounds = activeMonth?.let(SmsDateFormatter::monthEpochBounds)
+        val periodBounds = activePeriodBounds(state)
         val resolvedCategorizer: (FinancialTransaction) -> PassbookResolvedCategory = { txn ->
             categorizeResolved(
                 summary = state.summary,
@@ -407,32 +572,43 @@ class PassbookDerivedCache {
                 txn = txn,
             )
         }
+        val trendComparison =
+            if (state.periodScope is PassbookPeriodScope.Month) {
+                PassbookAnalyticsCalculator.computeSpendTrend(
+                    settledActivity = state.summary.settledActivity,
+                    selectedYearMonth = meta.selectedYearMonth,
+                    selectedAccountId = state.selectedAccountId,
+                )
+            } else {
+                PassbookAnalyticsCalculator.computeSpendTrend(
+                    settledActivity = state.summary.settledActivity,
+                    selectedYearMonth = null,
+                    selectedAccountId = state.selectedAccountId,
+                    maxMonths = PassbookSpendTrendComparison.MAX_ANNUAL_TREND_MONTHS,
+                    periodBounds = periodBounds,
+                )
+            }
         val computed =
             AnalyticsResult(
                 key = key,
                 categorySpendBreakdown =
                     PassbookAnalyticsCalculator.computeCategoryBreakdownByKey(
                         settledActivity = state.summary.settledActivity,
-                        monthBounds = monthBounds,
+                        periodBounds = periodBounds,
                         selectedAccountId = state.selectedAccountId,
                         categorizer = resolvedCategorizer,
                     ),
                 topMerchantSpends =
                     PassbookAnalyticsCalculator.computeTopMerchants(
                         settledActivity = state.summary.settledActivity,
-                        monthBounds = monthBounds,
+                        periodBounds = periodBounds,
                         selectedAccountId = state.selectedAccountId,
                     ),
-                spendTrendComparison =
-                    PassbookAnalyticsCalculator.computeSpendTrend(
-                        settledActivity = state.summary.settledActivity,
-                        selectedYearMonth = meta.selectedYearMonth,
-                        selectedAccountId = state.selectedAccountId,
-                    ),
+                spendTrendComparison = trendComparison,
                 recurringBillsSummary =
                     PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
                         summary = state.summary,
-                        monthBounds = monthBounds,
+                        periodBounds = periodBounds,
                         selectedAccountId = state.selectedAccountId,
                         categorizer = resolvedCategorizer,
                     ),
@@ -445,10 +621,12 @@ class PassbookDerivedCache {
     private fun filterList(
         source: List<FinancialTransaction>,
         summary: MonthlyPassbookSummary,
-        monthBounds: Pair<Long, Long>?,
+        periodBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         directionFilter: PassbookDirectionFilter,
         selectedCategoryKey: PassbookCategoryKey?,
+        minAmountPaise: Long?,
+        maxAmountPaise: Long?,
         trimmedQuery: String,
         categoryKeyOverrides: Map<String, PassbookCategoryKey>,
         manualCategories: Map<String, PassbookExpenseCategory>,
@@ -457,7 +635,16 @@ class PassbookDerivedCache {
         transactionAnnotations: Map<String, TransactionAnnotation>,
     ): List<FinancialTransaction> =
         source.filter { txn ->
-            if (!matchesCheapTransactionFilters(txn, monthBounds, selectedAccountId, directionFilter)) {
+            if (
+                !matchesCheapTransactionFilters(
+                    txn = txn,
+                    periodBounds = periodBounds,
+                    selectedAccountId = selectedAccountId,
+                    directionFilter = directionFilter,
+                    minAmountPaise = minAmountPaise,
+                    maxAmountPaise = maxAmountPaise,
+                )
+            ) {
                 return@filter false
             }
             if (selectedCategoryKey == null && trimmedQuery.isEmpty()) {
@@ -498,16 +685,97 @@ class PassbookDerivedCache {
     override fun hashCode(): Int = 0
 }
 
+private val PASSBOOK_INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
+
+internal fun periodEpochBounds(
+    scope: PassbookPeriodScope,
+    activeMonth: YearMonth?,
+): Pair<Long, Long>? =
+    when (scope) {
+        PassbookPeriodScope.Month -> activeMonth?.let(SmsDateFormatter::monthEpochBounds)
+        is PassbookPeriodScope.Quarter -> {
+            val startMonth = (scope.quarter - 1) * 3 + 1
+            val startDate = LocalDate.of(scope.year, startMonth, 1)
+            val startMillis = startDate.atStartOfDay(PASSBOOK_INDIA_ZONE).toInstant().toEpochMilli()
+            val endMillis =
+                startDate
+                    .plusMonths(3)
+                    .atStartOfDay(PASSBOOK_INDIA_ZONE)
+                    .toInstant()
+                    .toEpochMilli()
+            startMillis to endMillis
+        }
+        is PassbookPeriodScope.Year -> {
+            val startDate = LocalDate.of(scope.year, 1, 1)
+            val startMillis = startDate.atStartOfDay(PASSBOOK_INDIA_ZONE).toInstant().toEpochMilli()
+            val endMillis =
+                startDate
+                    .plusYears(1)
+                    .atStartOfDay(PASSBOOK_INDIA_ZONE)
+                    .toInstant()
+                    .toEpochMilli()
+            startMillis to endMillis
+        }
+        is PassbookPeriodScope.CustomRange -> {
+            val startMillis =
+                scope.startDate
+                    .atStartOfDay(PASSBOOK_INDIA_ZONE)
+                    .toInstant()
+                    .toEpochMilli()
+            val endMillis =
+                scope.endDate
+                    .plusDays(1)
+                    .atStartOfDay(PASSBOOK_INDIA_ZONE)
+                    .toInstant()
+                    .toEpochMilli()
+            startMillis to endMillis
+        }
+    }
+
+private fun buildPeriodSpendBuckets(
+    netSpend: Long,
+    autoPayPaise: Long,
+    ruPayPaise: Long,
+    directPaise: Long,
+    manualCashPaise: Long,
+): List<SpendBreakdownBucket> {
+    if (netSpend <= 0L) return emptyList()
+    val total = netSpend.toFloat()
+    return buildList {
+        if (autoPayPaise > 0L) {
+            add(SpendBreakdownBucket("autopay_settled", "AutoPay Settled", autoPayPaise, autoPayPaise / total))
+        }
+        if (ruPayPaise > 0L) {
+            add(SpendBreakdownBucket("rupay_credit_upi", "RuPay Credit UPI", ruPayPaise, ruPayPaise / total))
+        }
+        if (directPaise > 0L) {
+            add(SpendBreakdownBucket("direct_spend", "Direct Spend", directPaise, directPaise / total))
+        }
+        if (manualCashPaise > 0L) {
+            add(SpendBreakdownBucket("manual_cash", "Cash", manualCashPaise, manualCashPaise / total))
+        }
+    }
+}
+
+@Suppress("LongParameterList", "ReturnCount")
 private fun matchesCheapTransactionFilters(
     txn: FinancialTransaction,
-    monthBounds: Pair<Long, Long>?,
+    periodBounds: Pair<Long, Long>?,
     selectedAccountId: String?,
     directionFilter: PassbookDirectionFilter,
+    minAmountPaise: Long?,
+    maxAmountPaise: Long?,
 ): Boolean {
-    if (monthBounds != null && txn.occurredAtEpochMillis !in monthBounds.first until monthBounds.second) {
+    if (periodBounds != null && txn.occurredAtEpochMillis !in periodBounds.first until periodBounds.second) {
         return false
     }
     if (selectedAccountId != null && txn.accountId != selectedAccountId) {
+        return false
+    }
+    if (minAmountPaise != null && txn.amountPaise < minAmountPaise) {
+        return false
+    }
+    if (maxAmountPaise != null && txn.amountPaise > maxAmountPaise) {
         return false
     }
     return when (directionFilter) {
@@ -567,6 +835,9 @@ data class PassbookUiState(
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
     val selectedCategory: PassbookExpenseCategory? = null,
     val selectedCategoryKey: PassbookCategoryKey? = null,
+    val periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
+    val minAmountPaise: Long? = null,
+    val maxAmountPaise: Long? = null,
     val showExportCsvDialog: Boolean = false,
     val isExportingCsv: Boolean = false,
     val csvExportFeedbackMessage: String? = null,
@@ -604,6 +875,12 @@ data class PassbookUiState(
     val availableMonths: List<String>
         get() = derivedCache.monthMetadata(summary).availableMonths
 
+    val availableQuarters: List<Pair<Int, Int>>
+        get() = derivedCache.monthMetadata(summary).availableQuarters
+
+    val availableYears: List<Int>
+        get() = derivedCache.monthMetadata(summary).availableYears
+
     val selectedMonthIndex: Int
         get() = derivedCache.monthMetadata(summary).selectedMonthIndex
 
@@ -613,12 +890,67 @@ data class PassbookUiState(
     val canNavigateNextMonth: Boolean
         get() = selectedMonthIndex in 0 until availableYearMonths.lastIndex
 
+    val isMonthlyBudgetScope: Boolean
+        get() = periodScope is PassbookPeriodScope.Month
+
+    val activePeriodBounds: Pair<Long, Long>?
+        get() = derivedCache.activePeriodBounds(this)
+
+    val activePeriodNetSpendPaise: Long
+        get() = derivedCache.periodTotals(this).netSpendPaise
+
+    val activePeriodSettledExpenseCount: Int
+        get() = derivedCache.periodTotals(this).settledExpenseCount
+
+    val activePeriodExcludedInternalTransferPaise: Long
+        get() = derivedCache.periodTotals(this).excludedInternalTransferPaise
+
+    val activePeriodExcludedMandateCapPaise: Long
+        get() = derivedCache.periodTotals(this).excludedMandateCapPaise
+
+    val activePeriodSpendChartBuckets: List<SpendBreakdownBucket>
+        get() = derivedCache.periodTotals(this).spendChartBuckets
+
+    val canNavigatePreviousPeriod: Boolean
+        get() =
+            when (val scope = periodScope) {
+                PassbookPeriodScope.Month -> canNavigatePreviousMonth
+                is PassbookPeriodScope.Quarter -> {
+                    val idx = availableQuarters.indexOf(scope.year to scope.quarter)
+                    idx > 0
+                }
+                is PassbookPeriodScope.Year -> {
+                    val idx = availableYears.indexOf(scope.year)
+                    idx > 0
+                }
+                is PassbookPeriodScope.CustomRange -> false
+            }
+
+    val canNavigateNextPeriod: Boolean
+        get() =
+            when (val scope = periodScope) {
+                PassbookPeriodScope.Month -> canNavigateNextMonth
+                is PassbookPeriodScope.Quarter -> {
+                    val idx = availableQuarters.indexOf(scope.year to scope.quarter)
+                    idx in 0 until availableQuarters.lastIndex
+                }
+                is PassbookPeriodScope.Year -> {
+                    val idx = availableYears.indexOf(scope.year)
+                    idx in 0 until availableYears.lastIndex
+                }
+                is PassbookPeriodScope.CustomRange -> false
+            }
+
+    val hasActiveAmountFilter: Boolean
+        get() = minAmountPaise != null || maxAmountPaise != null
+
     val hasActiveActivityFilters: Boolean
         get() =
             selectedAccountId != null ||
                 searchQuery.isNotBlank() ||
                 directionFilter != PassbookDirectionFilter.ALL ||
-                effectiveSelectedCategoryKey != null
+                effectiveSelectedCategoryKey != null ||
+                hasActiveAmountFilter
 
     val filteredSettledActivity: List<FinancialTransaction>
         get() = derivedCache.filteredSettledActivity(this)
@@ -1379,6 +1711,116 @@ class PassbookViewModel(
                 directionFilter = PassbookDirectionFilter.ALL,
                 selectedCategory = null,
                 selectedCategoryKey = null,
+                minAmountPaise = null,
+                maxAmountPaise = null,
+            )
+        }
+    }
+
+    fun setPeriodScope(scope: PassbookPeriodScope) {
+        _uiState.update { current ->
+            if (current.periodScope == scope) current else current.copy(periodScope = scope)
+        }
+    }
+
+    fun selectPeriodScopeKind(kind: PassbookPeriodScopeKind) {
+        val state = _uiState.value
+        val anchorYm =
+            state.selectedYearMonth
+                ?: state.availableYearMonths.lastOrNull()
+                ?: SmsDateFormatter.yearMonthOf(state.referenceTimeMillis)
+        val nextScope =
+            when (kind) {
+                PassbookPeriodScopeKind.MONTH -> PassbookPeriodScope.Month
+                PassbookPeriodScopeKind.QUARTER ->
+                    PassbookPeriodScope.Quarter(
+                        year = anchorYm.year,
+                        quarter = PassbookDateFormatters.quarterOf(anchorYm),
+                    )
+                PassbookPeriodScopeKind.YEAR -> PassbookPeriodScope.Year(year = anchorYm.year)
+                PassbookPeriodScopeKind.CUSTOM -> {
+                    val existing = state.periodScope as? PassbookPeriodScope.CustomRange
+                    existing ?: PassbookPeriodScope.CustomRange(
+                        startDate = anchorYm.atDay(1),
+                        endDate = anchorYm.atEndOfMonth(),
+                    )
+                }
+            }
+        setPeriodScope(nextScope)
+    }
+
+    fun setCustomDateRange(
+        startDate: LocalDate,
+        endDate: LocalDate,
+    ) {
+        val (normalizedStart, normalizedEnd) =
+            if (startDate.isAfter(endDate)) endDate to startDate else startDate to endDate
+        setPeriodScope(PassbookPeriodScope.CustomRange(normalizedStart, normalizedEnd))
+    }
+
+    fun previousPeriod() {
+        val state = _uiState.value
+        when (val scope = state.periodScope) {
+            PassbookPeriodScope.Month -> previousMonth()
+            is PassbookPeriodScope.Quarter -> {
+                val idx = state.availableQuarters.indexOf(scope.year to scope.quarter)
+                if (idx > 0) {
+                    val (year, quarter) = state.availableQuarters[idx - 1]
+                    setPeriodScope(PassbookPeriodScope.Quarter(year, quarter))
+                }
+            }
+            is PassbookPeriodScope.Year -> {
+                val idx = state.availableYears.indexOf(scope.year)
+                if (idx > 0) {
+                    setPeriodScope(PassbookPeriodScope.Year(state.availableYears[idx - 1]))
+                }
+            }
+            is PassbookPeriodScope.CustomRange -> Unit
+        }
+    }
+
+    fun nextPeriod() {
+        val state = _uiState.value
+        when (val scope = state.periodScope) {
+            PassbookPeriodScope.Month -> nextMonth()
+            is PassbookPeriodScope.Quarter -> {
+                val idx = state.availableQuarters.indexOf(scope.year to scope.quarter)
+                if (idx in 0 until state.availableQuarters.lastIndex) {
+                    val (year, quarter) = state.availableQuarters[idx + 1]
+                    setPeriodScope(PassbookPeriodScope.Quarter(year, quarter))
+                }
+            }
+            is PassbookPeriodScope.Year -> {
+                val idx = state.availableYears.indexOf(scope.year)
+                if (idx in 0 until state.availableYears.lastIndex) {
+                    setPeriodScope(PassbookPeriodScope.Year(state.availableYears[idx + 1]))
+                }
+            }
+            is PassbookPeriodScope.CustomRange -> Unit
+        }
+    }
+
+    fun setAmountRangeFilter(
+        minPaise: Long?,
+        maxPaise: Long?,
+    ): Boolean {
+        if (minPaise != null && minPaise < 0L) return false
+        if (maxPaise != null && maxPaise < 0L) return false
+        if (minPaise != null && maxPaise != null && minPaise > maxPaise) return false
+        _uiState.update { current ->
+            current.copy(
+                minAmountPaise = minPaise,
+                maxAmountPaise = maxPaise,
+            )
+        }
+        return true
+    }
+
+    fun clearAmountRangeFilter() {
+        _uiState.update { current ->
+            current.copy(
+                minAmountPaise = null,
+                maxAmountPaise = null,
             )
         }
     }

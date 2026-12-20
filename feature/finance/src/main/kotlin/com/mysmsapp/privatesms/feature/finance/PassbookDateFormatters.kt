@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
 import java.time.Instant
+import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -15,6 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Avoids per-item / per-row `DateTimeFormatter.ofPattern(...)` recompilations while still
  * reflecting runtime [Locale.setDefault] and [ZoneId] changes immediately.
  */
+@Suppress("TooManyFunctions")
 internal object PassbookDateFormatters {
     private val INDIA_ZONE: ZoneId = ZoneId.of("Asia/Kolkata")
     private const val SHORT_DAY_MONTH_PATTERN = "d MMM"
@@ -88,6 +90,34 @@ internal object PassbookDateFormatters {
             .ofEpochMilli(epochMillis)
             .atZone(zoneId)
             .format(cashDateFormatter(locale))
+
+    fun localDateOf(
+        epochMillis: Long,
+        zoneId: ZoneId = INDIA_ZONE,
+    ): LocalDate =
+        Instant
+            .ofEpochMilli(epochMillis)
+            .atZone(zoneId)
+            .toLocalDate()
+
+    fun formatLocalDate(
+        date: LocalDate,
+        locale: Locale = Locale.getDefault(),
+    ): String = date.format(cashDateFormatter(locale))
+
+    fun formatDateRange(
+        startDate: LocalDate,
+        endDate: LocalDate,
+        locale: Locale = Locale.getDefault(),
+    ): String =
+        when {
+            startDate == endDate -> formatLocalDate(startDate, locale)
+            startDate.year == endDate.year ->
+                "${startDate.format(dayMonthFormatter(locale))} – ${endDate.format(cashDateFormatter(locale))}"
+            else -> "${formatLocalDate(startDate, locale)} – ${formatLocalDate(endDate, locale)}"
+        }
+
+    fun quarterOf(yearMonth: YearMonth): Int = ((yearMonth.monthValue - 1) / 3) + 1
 
     fun parseMonthYearOrNull(
         monthLabel: String,

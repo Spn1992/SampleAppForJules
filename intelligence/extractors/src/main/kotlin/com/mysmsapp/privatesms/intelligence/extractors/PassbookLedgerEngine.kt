@@ -660,9 +660,9 @@ open class PassbookLedgerEngine(
             val newState = override.overriddenState ?: row.state
             val updatedDirection =
                 when (newState) {
-                    FinancialTransactionState.POSTED_EXPENSE,
-                    FinancialTransactionState.CREDIT_CARD_UPI_SPEND,
-                    -> TransactionDirection.DEBIT
+                    FinancialTransactionState.POSTED_EXPENSE ->
+                        if (row.direction == TransactionDirection.CREDIT) TransactionDirection.CREDIT else TransactionDirection.DEBIT
+                    FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> TransactionDirection.DEBIT
                     FinancialTransactionState.INTERNAL_TRANSFER ->
                         if (row.direction == TransactionDirection.CREDIT) TransactionDirection.CREDIT else TransactionDirection.NEUTRAL
                     FinancialTransactionState.UPCOMING_MANDATE,

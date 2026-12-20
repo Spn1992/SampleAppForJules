@@ -10,6 +10,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SamplePassbookCorpus
@@ -213,6 +214,95 @@ class PassbookViewModelPersistedLedgerTest {
                 }
             assertEquals(220_000L, novState.summary.netSpendPaise)
             assertEquals(1, novState.summary.settledExpenseCount)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `applyTransactionOverride on persisted credit row preserves CREDIT direction in UI and repository`() =
+        runBlocking {
+            val refTime = SamplePassbookCorpus.istEpochMillis(2026, 11, 20, 18, 0)
+            val messages =
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "VM-CREDIT-DEBIT-1",
+                        senderAddress = "AD-HDFCBK-T",
+                        body =
+                            "INR 1,200.00 debited from HDFC Bank A/c XX1234 to Zomato via UPI. " +
+                                "UPI Ref 631055443322. Avl Bal: INR 48,800.00.",
+                        timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 8, 12, 0),
+                    ),
+                    PassbookSmsRecord(
+                        smsId = "VM-CREDIT-REFUND-1",
+                        senderAddress = "AD-HDFCBK-T",
+                        body =
+                            "INR 4,500.00 credited to HDFC Bank A/c XX1234 from AMAZON REFUND. " +
+                                "Avl Bal: INR 53,300.00.",
+                        timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 11, 10, 14, 0),
+                    ),
+                )
+            val baselineEngine = PassbookLedgerEngine()
+            val persistedSummary =
+                baselineEngine.processCorpus(
+                    messages = messages,
+                    referenceTimeEpochMillis = refTime,
+                )
+            repository.persistComputedLedger(
+                messages = messages,
+                summary = persistedSummary,
+                nowMillis = refTime,
+                clearExistingDerived = true,
+            )
+
+            val viewModel =
+                PassbookViewModel(
+                    engine = baselineEngine,
+                    repository = repository,
+                    defaultDispatcher = bgDispatcher,
+                    ioDispatcher = bgDispatcher,
+                )
+            val initialState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { it.summary.allTransactions.size == 2 }
+                }
+            val creditTxn = initialState.summary.allTransactions.first { it.sourceSmsId == "VM-CREDIT-REFUND-1" }
+            assertEquals(FinancialTransactionState.POSTED_EXPENSE, creditTxn.state)
+            assertEquals(TransactionDirection.CREDIT, creditTxn.direction)
+            assertEquals(120_000L, initialState.summary.netSpendPaise)
+
+            viewModel.applyTransactionOverride(
+                transactionId = creditTxn.id,
+                newState = FinancialTransactionState.POSTED_EXPENSE,
+                newMerchantName = "Amazon Order Refund",
+            )
+
+            val updatedState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { state ->
+                        state.summary.allTransactions.any {
+                            it.id == creditTxn.id && it.merchantDisplayName == "Amazon Order Refund"
+                        }
+                    }
+                }
+            val updatedUiCredit = updatedState.summary.allTransactions.first { it.id == creditTxn.id }
+            assertEquals(TransactionDirection.CREDIT, updatedUiCredit.direction)
+            assertEquals(FinancialTransactionState.POSTED_EXPENSE, updatedUiCredit.state)
+            assertEquals(120_000L, updatedState.summary.netSpendPaise)
+            assertEquals(1, updatedState.summary.settledExpenseCount)
+
+            val persistedCredit =
+                withTimeout(5_000L) {
+                    var found: FinancialTransaction? = null
+                    while (found == null || found.merchantDisplayName != "Amazon Order Refund") {
+                        found = repository.getTransactionsSnapshot().firstOrNull { it.id == creditTxn.id }
+                        if (found == null || found.merchantDisplayName != "Amazon Order Refund") {
+                            kotlinx.coroutines.delay(25L)
+                        }
+                    }
+                    found
+                }
+            assertEquals(TransactionDirection.CREDIT, persistedCredit.direction)
+            assertEquals(FinancialTransactionState.POSTED_EXPENSE, persistedCredit.state)
+            assertEquals("Amazon Order Refund", persistedCredit.merchantDisplayName)
         }
 
     private class SpyPassbookLedgerEngine(

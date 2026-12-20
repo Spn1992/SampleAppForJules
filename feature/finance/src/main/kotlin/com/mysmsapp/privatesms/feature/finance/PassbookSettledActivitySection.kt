@@ -17,10 +17,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.ZeroCornerSize
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +31,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,10 +53,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
@@ -76,11 +85,14 @@ internal fun LazyListScope.settledActivityItems(
         categoryOverrides.mapValues { (_, cat) -> PassbookCategoryKey.of(cat) },
     merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+    minAmountPaise: Long? = null,
+    maxAmountPaise: Long? = null,
     hasActiveFilters: Boolean = selectedAccount != null,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onToggleCategoryKeyFilter: ((PassbookCategoryKey) -> Unit)? = null,
+    onOpenAmountFilterClick: (() -> Unit)? = null,
     onClearAccountFilter: () -> Unit,
     onClearAllFilters: () -> Unit = onClearAccountFilter,
     onAddManualCashClick: (() -> Unit)? = null,
@@ -103,6 +115,9 @@ internal fun LazyListScope.settledActivityItems(
             directionFilter = directionFilter,
             selectedCategoryKey = selectedCategoryKey,
             customCategories = customCategories,
+            minAmountPaise = minAmountPaise,
+            maxAmountPaise = maxAmountPaise,
+            hideBalances = hideBalances,
             onSearchQueryChange = onSearchQueryChange,
             onSelectDirectionFilter = onSelectDirectionFilter,
             onToggleCategoryKeyFilter = { key ->
@@ -112,6 +127,7 @@ internal fun LazyListScope.settledActivityItems(
                     key.builtInOrNull?.let(onToggleCategoryFilter)
                 }
             },
+            onOpenAmountFilterClick = onOpenAmountFilterClick,
         )
     }
 
@@ -155,15 +171,20 @@ internal fun LazyListScope.settledActivityItems(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun PassbookActivityFiltersBar(
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
     selectedCategoryKey: PassbookCategoryKey?,
     customCategories: List<PassbookCustomCategory>,
+    minAmountPaise: Long?,
+    maxAmountPaise: Long?,
+    hideBalances: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
     onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
+    onOpenAmountFilterClick: (() -> Unit)?,
 ) {
     Column(
         modifier =
@@ -213,6 +234,40 @@ private fun PassbookActivityFiltersBar(
                     )
                 }
             }
+            if (onOpenAmountFilterClick != null) {
+                val hasAmountFilter = minAmountPaise != null || maxAmountPaise != null
+                val amountChipLabel =
+                    when {
+                        minAmountPaise != null && maxAmountPaise != null ->
+                            stringResource(
+                                R.string.passbook_amount_filter_chip_range,
+                                InrCurrencyFormatter.formatMaskedOrValue(minAmountPaise, hideBalances),
+                                InrCurrencyFormatter.formatMaskedOrValue(maxAmountPaise, hideBalances),
+                            )
+                        minAmountPaise != null ->
+                            stringResource(
+                                R.string.passbook_amount_filter_chip_min,
+                                InrCurrencyFormatter.formatMaskedOrValue(minAmountPaise, hideBalances),
+                            )
+                        maxAmountPaise != null ->
+                            stringResource(
+                                R.string.passbook_amount_filter_chip_max,
+                                InrCurrencyFormatter.formatMaskedOrValue(maxAmountPaise, hideBalances),
+                            )
+                        else -> stringResource(R.string.passbook_amount_filter_chip)
+                    }
+                val amountChipCd = stringResource(R.string.passbook_amount_filter_chip_cd)
+                PrivateSmsFilterChip(
+                    selected = hasAmountFilter,
+                    onClick = onOpenAmountFilterClick,
+                    label = { Text(amountChipLabel) },
+                    modifier =
+                        Modifier
+                            .semantics {
+                                contentDescription = "$amountChipCd: $amountChipLabel"
+                            }.testTag("passbook_amount_filter_chip"),
+                )
+            }
             PassbookExpenseCategory.entries.forEach { category ->
                 val categoryKey = PassbookCategoryKey.of(category)
                 val isSelected = selectedCategoryKey == categoryKey
@@ -232,6 +287,159 @@ private fun PassbookActivityFiltersBar(
                     modifier = Modifier.testTag("passbook_category_${custom.key.rawKey}"),
                 )
             }
+        }
+    }
+}
+
+@Composable
+internal fun PassbookAmountFilterDialog(
+    initialMinPaise: Long?,
+    initialMaxPaise: Long?,
+    onDismiss: () -> Unit,
+    onApply: (minPaise: Long?, maxPaise: Long?) -> Unit,
+) {
+    var minText by remember(initialMinPaise) {
+        mutableStateOf(initialMinPaise?.let(PassbookBudgetCalculator::formatPaiseForInput).orEmpty())
+    }
+    var maxText by remember(initialMaxPaise) {
+        mutableStateOf(initialMaxPaise?.let(PassbookBudgetCalculator::formatPaiseForInput).orEmpty())
+    }
+    var errorResId by remember { mutableStateOf<Int?>(null) }
+
+    val hasExistingFilter = initialMinPaise != null || initialMaxPaise != null
+    val hasDraftInput = minText.isNotBlank() || maxText.isNotBlank()
+    val showClearAction = hasExistingFilter || hasDraftInput
+
+    PrivateSmsAlertDialog(
+        modifier = Modifier.testTag("passbook_amount_filter_dialog"),
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.passbook_amount_filter_dialog_title),
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PrivateSmsLabeledTextField(
+                    value = minText,
+                    onValueChange = {
+                        minText = it
+                        errorResId = null
+                    },
+                    label = stringResource(R.string.passbook_amount_filter_min_label),
+                    placeholder = stringResource(R.string.passbook_amount_filter_min_placeholder),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("passbook_amount_min_input"),
+                )
+                PrivateSmsLabeledTextField(
+                    value = maxText,
+                    onValueChange = {
+                        maxText = it
+                        errorResId = null
+                    },
+                    label = stringResource(R.string.passbook_amount_filter_max_label),
+                    placeholder = stringResource(R.string.passbook_amount_filter_max_placeholder),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("passbook_amount_max_input"),
+                )
+                val activeErrorRes = errorResId
+                if (activeErrorRes != null) {
+                    Text(
+                        text = stringResource(activeErrorRes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("passbook_amount_filter_error"),
+                    )
+                }
+            }
+        },
+        neutralButton =
+            if (showClearAction) {
+                {
+                    TextButton(
+                        onClick = {
+                            onApply(null, null)
+                            onDismiss()
+                        },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("passbook_amount_filter_clear_button"),
+                    ) {
+                        Text(stringResource(R.string.passbook_amount_filter_clear))
+                    }
+                }
+            } else {
+                null
+            },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_amount_filter_cancel_button"),
+            ) {
+                Text(stringResource(R.string.passbook_cancel))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val result = AmountFilterValidationResult.parse(minText, maxText)
+                    if (result.errorResId != null) {
+                        errorResId = result.errorResId
+                    } else {
+                        onApply(result.minPaise, result.maxPaise)
+                        onDismiss()
+                    }
+                },
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_amount_filter_apply_button"),
+            ) {
+                Text(stringResource(R.string.passbook_amount_filter_apply))
+            }
+        },
+    )
+}
+
+private data class AmountFilterValidationResult(
+    val minPaise: Long? = null,
+    val maxPaise: Long? = null,
+    val errorResId: Int? = null,
+) {
+    companion object {
+        fun parse(
+            minText: String,
+            maxText: String,
+        ): AmountFilterValidationResult {
+            val trimmedMin = minText.trim()
+            val trimmedMax = maxText.trim()
+            val parsedMin =
+                if (trimmedMin.isEmpty()) null else PassbookBudgetCalculator.parseRupeeInputToPaise(trimmedMin)
+            val parsedMax =
+                if (trimmedMax.isEmpty()) null else PassbookBudgetCalculator.parseRupeeInputToPaise(trimmedMax)
+            val errorRes =
+                when {
+                    trimmedMin.isNotEmpty() && parsedMin == null -> R.string.passbook_amount_filter_error_invalid
+                    trimmedMax.isNotEmpty() && parsedMax == null -> R.string.passbook_amount_filter_error_invalid
+                    parsedMin != null && parsedMax != null && parsedMin > parsedMax ->
+                        R.string.passbook_amount_filter_error_order
+                    else -> null
+                }
+            return AmountFilterValidationResult(minPaise = parsedMin, maxPaise = parsedMax, errorResId = errorRes)
         }
     }
 }

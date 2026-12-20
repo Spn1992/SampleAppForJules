@@ -628,8 +628,22 @@ internal fun PassbookManageAccountsSheet(
         }
     var editingAccountId by remember { mutableStateOf<String?>(null) }
     var nicknameDraft by remember { mutableStateOf("") }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
 
-    MySmsModalBottomSheet(onDismissRequest = onDismiss) {
+    val hasUnsavedNicknameEdit =
+        editingAccountId?.let { activeId ->
+            nicknameDraft.trim() != accountNicknames[activeId].orEmpty().trim()
+        } == true
+
+    val requestDismiss: () -> Unit = {
+        if (hasUnsavedNicknameEdit) {
+            showDiscardConfirm = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    MySmsModalBottomSheet(onDismissRequest = requestDismiss) {
         Column(
             modifier =
                 Modifier
@@ -698,15 +712,27 @@ internal fun PassbookManageAccountsSheet(
             }
 
             Button(
-                onClick = onDismiss,
+                onClick = requestDismiss,
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp),
+                        .heightIn(min = 48.dp)
+                        .testTag("passbook_manage_accounts_done_button"),
             ) {
                 Text(text = stringResource(R.string.passbook_accounts_done))
             }
         }
+    }
+
+    if (showDiscardConfirm) {
+        PassbookDiscardChangesDialog(
+            onKeepEditing = { showDiscardConfirm = false },
+            onDiscard = {
+                showDiscardConfirm = false
+                editingAccountId = null
+                onDismiss()
+            },
+        )
     }
 }
 
