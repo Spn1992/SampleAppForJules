@@ -46,6 +46,8 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.MmsTimestampStore
 import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
+import com.mysmsapp.privatesms.core.telephony.OutboundSimResolution
+import com.mysmsapp.privatesms.core.telephony.OutboundSimResolver
 import com.mysmsapp.privatesms.core.telephony.SmsManagerResolver
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
@@ -981,9 +983,12 @@ class InboundMmsPersistenceHandler
         }
     }
 
+private const val INACTIVE_SIM_FAILURE_REASON = "Selected SIM is no longer active"
+
 sealed interface OutboundSmsResult {
     data class Sent(
         val messageUris: List<Uri>,
+        val resolvedSubId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     ) : OutboundSmsResult
 
     data class Failed(
@@ -1012,6 +1017,7 @@ class OutboundSmsCustodyHandler(
     private val logger: AppLogger = PrivacySafeLogger(),
     private val preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
     private val trackerStore: OutboundSmsTrackerStore = SharedPreferencesOutboundSmsTrackerStore(context),
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
 ) {
     @Inject
     constructor(
@@ -1022,6 +1028,7 @@ class OutboundSmsCustodyHandler(
         smsRoleController: SmsRoleController,
         contactsResolver: ContactsResolver,
         preferenceReader: TelephonyMetadataPreferenceReader,
+        activeSimProvider: ActiveSimProvider,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -1031,6 +1038,7 @@ class OutboundSmsCustodyHandler(
         contactsResolver = contactsResolver,
         logger = PrivacySafeLogger(),
         preferenceReader = preferenceReader,
+        activeSimProvider = activeSimProvider,
     )
 
     constructor(
@@ -1041,6 +1049,7 @@ class OutboundSmsCustodyHandler(
         logger: AppLogger = PrivacySafeLogger(),
         contactsResolver: ContactsResolver = EmptyContactsResolver,
         preferenceReader: TelephonyMetadataPreferenceReader = TelephonyMetadataPreferenceReader.defaultDisabled(),
+        activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     ) : this(
         context = context,
         smsTransportGateway = smsTransportGateway,
@@ -1050,6 +1059,7 @@ class OutboundSmsCustodyHandler(
         contactsResolver = contactsResolver,
         logger = logger,
         preferenceReader = preferenceReader,
+        activeSimProvider = activeSimProvider,
     )
 
     private class OutboundPartTracker(
@@ -1210,7 +1220,7 @@ class OutboundSmsCustodyHandler(
             },
         )
 
-    @Suppress("LongParameterList", "LongMethod")
+    @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
     private inline fun dispatchOutboundSmsBatch(
         recipients: List<String>,
         body: String,
@@ -1229,6 +1239,17 @@ class OutboundSmsCustodyHandler(
         }
         val effectiveBody =
             if (useSimpleCharacters) SmsSimpleCharacterTransliterator.transliterate(body) else body
+        val subIdResolution = OutboundSimResolver.resolve(subId, activeSimProvider)
+        if (subIdResolution !is OutboundSimResolution.Active) {
+            return rejectBatchForInactiveSim(
+                recipients = cleanedRecipients,
+                effectiveBody = effectiveBody,
+                requestedSubId = subId,
+                timestampEpochMs = timestampEpochMs,
+                notifyFailed = notifyFailed,
+            )
+        }
+        val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
         val dispatchedUris = ArrayList<Uri>()
         val failedUris = ArrayList<Uri>()
         var lastFailureDetails: SmsSendFailureDetails? = null
@@ -1238,7 +1259,7 @@ class OutboundSmsCustodyHandler(
                 providerStore.insertOutboxRow(
                     recipient = recipient,
                     body = effectiveBody,
-                    subId = subId,
+                    subId = effectiveSubId,
                     timestampEpochMs = timestampEpochMs,
                     requestDeliveryReport = requestDeliveryReport,
                 )
@@ -1248,7 +1269,7 @@ class OutboundSmsCustodyHandler(
             val dispatchAttempt =
                 runCatchingNonCancellation {
                     dispatchSmsWithStatusIntents(
-                        subId = subId,
+                        subId = effectiveSubId,
                         recipient = recipient,
                         body = effectiveBody,
                         smsUri = outboxUri,
@@ -1269,7 +1290,7 @@ class OutboundSmsCustodyHandler(
                         outboxUri = outboxUri,
                         recipient = recipient,
                         effectiveBody = effectiveBody,
-                        subId = subId,
+                        subId = effectiveSubId,
                         timestampEpochMs = timestampEpochMs,
                         failure = dispatchAttempt.exceptionOrNull(),
                         failureDetails = failureDetails,
@@ -1288,7 +1309,7 @@ class OutboundSmsCustodyHandler(
         providerStore.refreshInboxIfAuthorized()
 
         return if (failedUris.isEmpty() && dispatchedUris.isNotEmpty()) {
-            OutboundSmsResult.Sent(dispatchedUris)
+            OutboundSmsResult.Sent(dispatchedUris, resolvedSubId = effectiveSubId)
         } else {
             OutboundSmsResult.Failed(
                 failedUris = failedUris,
@@ -1296,6 +1317,43 @@ class OutboundSmsCustodyHandler(
                 failureDetails = lastFailureDetails,
             )
         }
+    }
+
+    private inline fun rejectBatchForInactiveSim(
+        recipients: List<String>,
+        effectiveBody: String,
+        requestedSubId: Int,
+        timestampEpochMs: Long,
+        notifyFailed: (failedUri: Uri?, recipient: String, displayName: String?) -> Unit,
+    ): OutboundSmsResult.Failed {
+        val failureDetails = SmsSendFailureMapper.inactiveSimFailure()
+        val failedUris = ArrayList<Uri>(recipients.size)
+        for (recipient in recipients) {
+            val failedUri =
+                recordFailedSendAttempt(
+                    outboxUri = null,
+                    recipient = recipient,
+                    effectiveBody = effectiveBody,
+                    subId = requestedSubId,
+                    timestampEpochMs = timestampEpochMs,
+                    failure = null,
+                    failureDetails = failureDetails,
+                )
+            if (failedUri != null) {
+                failedUris += failedUri
+            }
+            notifyFailed(
+                failedUri,
+                recipient,
+                resolveContactDisplayNameSafely(context, contactsResolver, recipient),
+            )
+        }
+        providerStore.refreshInboxIfAuthorized()
+        return OutboundSmsResult.Failed(
+            failedUris = failedUris,
+            reason = INACTIVE_SIM_FAILURE_REASON,
+            failureDetails = failureDetails,
+        )
     }
 
     @Suppress("LongParameterList")
@@ -1336,69 +1394,49 @@ class OutboundSmsCustodyHandler(
         smsUri: Uri,
         subIdOverride: Int? = null,
         timestampEpochMs: Long = System.currentTimeMillis(),
-    ): OutboundSmsResult {
-        if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
-            return OutboundSmsResult.Failed(listOf(smsUri), "Default SMS role required")
-        }
-        val row =
-            providerStore.readSmsRowForRetry(smsUri)
-                ?: return OutboundSmsResult.Failed(listOf(smsUri), "Failed message not found")
-        val recipient = row.recipient.trim()
-        val body = row.body
-        if (recipient.isEmpty() || body.isBlank()) {
-            return OutboundSmsResult.Failed(listOf(smsUri), "Missing recipient or message text")
-        }
-
-        val effectiveSubId =
-            subIdOverride
-                ?.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
-                ?: row.subId
-
-        val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabled()
-        clearTrackers(smsUri.toString())
-        providerStore.resetRowToOutbox(
+    ): OutboundSmsResult =
+        executeRetryFailedSms(
             smsUri = smsUri,
-            subId = effectiveSubId,
+            subIdOverride = subIdOverride,
             timestampEpochMs = timestampEpochMs,
-            requestDeliveryReport = requestDeliveryReport,
+            resolveDeliveryReport = { preferenceReader.isSmsDeliveryReportsEnabled() },
+            notifyFailed = { recipient, displayName ->
+                notificationDispatcher.notifyFailedMessage(
+                    messageUri = smsUri,
+                    recipient = recipient,
+                    threadId = null,
+                    recipientDisplayName = displayName,
+                )
+            },
         )
-
-        return try {
-            dispatchSmsWithStatusIntents(
-                subId = effectiveSubId,
-                recipient = recipient,
-                body = body,
-                smsUri = smsUri,
-                timestampEpochMs = timestampEpochMs,
-                requestDeliveryReport = requestDeliveryReport,
-            )
-            logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
-            providerStore.refreshInboxIfAuthorized()
-            OutboundSmsResult.Sent(listOf(smsUri))
-        } catch (e: Exception) {
-            val failureDetails = SmsSendFailureMapper.fromDispatchException(e)
-            providerStore.markRowFailed(smsUri, errorCode = failureDetails.resultCode)
-            trackerStore.saveSendFailure(smsUri.toString(), failureDetails)
-            logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = e)
-            notificationDispatcher.notifyFailedMessage(
-                messageUri = smsUri,
-                recipient = recipient,
-                threadId = null,
-                recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, recipient),
-            )
-            providerStore.refreshInboxIfAuthorized()
-            OutboundSmsResult.Failed(
-                failedUris = listOf(smsUri),
-                reason = "Retry dispatch failed",
-                failureDetails = failureDetails,
-            )
-        }
-    }
 
     suspend fun retryFailedSmsSuspend(
         smsUri: Uri,
         subIdOverride: Int? = null,
         timestampEpochMs: Long = System.currentTimeMillis(),
+    ): OutboundSmsResult =
+        executeRetryFailedSms(
+            smsUri = smsUri,
+            subIdOverride = subIdOverride,
+            timestampEpochMs = timestampEpochMs,
+            resolveDeliveryReport = { preferenceReader.isSmsDeliveryReportsEnabledSuspend() },
+            notifyFailed = { recipient, displayName ->
+                notificationDispatcher.notifyFailedMessageSuspend(
+                    messageUri = smsUri,
+                    recipient = recipient,
+                    threadId = null,
+                    recipientDisplayName = displayName,
+                )
+            },
+        )
+
+    @Suppress("LongMethod")
+    private inline fun executeRetryFailedSms(
+        smsUri: Uri,
+        subIdOverride: Int?,
+        timestampEpochMs: Long,
+        resolveDeliveryReport: () -> Boolean,
+        notifyFailed: (recipient: String, displayName: String?) -> Unit,
     ): OutboundSmsResult {
         if (smsRoleController != null && !smsRoleController.isSmsRoleHeld()) {
             return OutboundSmsResult.Failed(listOf(smsUri), "Default SMS role required")
@@ -1412,12 +1450,19 @@ class OutboundSmsCustodyHandler(
             return OutboundSmsResult.Failed(listOf(smsUri), "Missing recipient or message text")
         }
 
-        val effectiveSubId =
+        val requestedSubId =
             subIdOverride
                 ?.takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
                 ?: row.subId
+        val subIdResolution = OutboundSimResolver.resolve(requestedSubId, activeSimProvider)
+        if (subIdResolution !is OutboundSimResolution.Active) {
+            return rejectRetryForInactiveSim(smsUri, recipient) { displayName ->
+                notifyFailed(recipient, displayName)
+            }
+        }
+        val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.INVALID_SUBSCRIPTION_ID
 
-        val requestDeliveryReport = preferenceReader.isSmsDeliveryReportsEnabledSuspend()
+        val requestDeliveryReport = resolveDeliveryReport()
         clearTrackers(smsUri.toString())
         providerStore.resetRowToOutbox(
             smsUri = smsUri,
@@ -1440,18 +1485,13 @@ class OutboundSmsCustodyHandler(
         return if (attempt.isSuccess) {
             logger.info("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_DISPATCHED)
             providerStore.refreshInboxIfAuthorized()
-            OutboundSmsResult.Sent(listOf(smsUri))
+            OutboundSmsResult.Sent(listOf(smsUri), resolvedSubId = effectiveSubId)
         } else {
             val failureDetails = SmsSendFailureMapper.fromDispatchException(attempt.exceptionOrNull())
             providerStore.markRowFailed(smsUri, errorCode = failureDetails.resultCode)
             trackerStore.saveSendFailure(smsUri.toString(), failureDetails)
             logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED, throwable = attempt.exceptionOrNull())
-            notificationDispatcher.notifyFailedMessageSuspend(
-                messageUri = smsUri,
-                recipient = recipient,
-                threadId = null,
-                recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, recipient),
-            )
+            notifyFailed(recipient, resolveContactDisplayNameSafely(context, contactsResolver, recipient))
             providerStore.refreshInboxIfAuthorized()
             OutboundSmsResult.Failed(
                 failedUris = listOf(smsUri),
@@ -1459,6 +1499,24 @@ class OutboundSmsCustodyHandler(
                 failureDetails = failureDetails,
             )
         }
+    }
+
+    private inline fun rejectRetryForInactiveSim(
+        smsUri: Uri,
+        recipient: String,
+        notifyFailed: (displayName: String?) -> Unit,
+    ): OutboundSmsResult.Failed {
+        val failureDetails = SmsSendFailureMapper.inactiveSimFailure()
+        providerStore.markRowFailed(smsUri, errorCode = failureDetails.resultCode)
+        trackerStore.saveSendFailure(smsUri.toString(), failureDetails)
+        logger.error("OutboundSmsCustody", LogEvent.OUTBOUND_SMS_FAILED)
+        notifyFailed(resolveContactDisplayNameSafely(context, contactsResolver, recipient))
+        providerStore.refreshInboxIfAuthorized()
+        return OutboundSmsResult.Failed(
+            failedUris = listOf(smsUri),
+            reason = INACTIVE_SIM_FAILURE_REASON,
+            failureDetails = failureDetails,
+        )
     }
 
     @Suppress("LongParameterList")

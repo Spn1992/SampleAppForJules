@@ -147,6 +147,7 @@ internal object TelephonyCustodyDependencyResolver {
                             backgroundInboxSorter = fallback.value.backgroundInboxSorter,
                         ),
                     smsRoleController = fallback.value.smsRoleController,
+                    activeSimProvider = fallback.value.activeSimProvider,
                 )
             },
             preferenceReaderProvider = { TelephonyMetadataPreferenceReader.defaultDisabled() },
