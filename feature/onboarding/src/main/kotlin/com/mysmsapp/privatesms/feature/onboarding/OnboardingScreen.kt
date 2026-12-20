@@ -2,10 +2,12 @@ package com.mysmsapp.privatesms.feature.onboarding
 
 import android.Manifest
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +66,9 @@ object OnboardingTestTags {
     const val BACKUP_RESTORE_SKIP_BUTTON = "onboarding_backup_restore_skip_button"
     const val SKIP_TO_INBOX_BUTTON = "onboarding_skip_to_inbox_button"
     const val EXPLANATION_STATUS = "onboarding_explanation_status"
+    const val NOTIFICATIONS_STATUS = "onboarding_notifications_status"
+    const val CONTACTS_STATUS = "onboarding_contacts_status"
+    const val BACKUP_RESTORE_STATUS = "onboarding_backup_restore_status"
 }
 
 @Composable
@@ -203,6 +208,7 @@ fun OnboardingScreen(
         OnboardingStep.APP_INFO_UNLOCK,
         OnboardingStep.FINAL_GRANT,
         -> {
+            BackHandler(onBack = onBackFromUnlockClick)
             RestrictedSettingsUnlockScreen(
                 appName = uiState.appName,
                 stepLabel = uiState.stepLabel.asString(),
@@ -261,20 +267,93 @@ fun OnboardingScreen(
 }
 
 @Composable
-private fun RoleExplanationScreen(
-    uiState: OnboardingUiState,
-    onRequestSmsRoleClick: () -> Unit,
+internal fun OnboardingStepScaffold(
+    stepLabel: String,
+    headline: String,
+    body: String,
+    statusAnnouncement: String?,
+    statusTestTag: String,
+    onBackClick: (() -> Unit)?,
+    bottomBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (onBackClick != null) {
+        BackHandler(onBack = onBackClick)
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             GuidedStepTopBar(
-                stepLabel = uiState.stepLabel.asString(),
-                onBackClick = null,
+                stepLabel = stepLabel,
+                onBackClick = onBackClick,
             )
         },
+        bottomBar = bottomBar,
+    ) { innerPadding ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = headline,
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            if (!statusAnnouncement.isNullOrBlank()) {
+                Surface(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(statusTestTag)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Text(
+                        text = statusAnnouncement,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            }
+
+            content()
+        }
+    }
+}
+
+@Composable
+private fun RoleExplanationScreen(
+    uiState: OnboardingUiState,
+    onRequestSmsRoleClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OnboardingStepScaffold(
+        stepLabel = uiState.stepLabel.asString(),
+        headline = stringResource(R.string.onboarding_role_headline, uiState.appName),
+        body = stringResource(R.string.onboarding_role_body),
+        statusAnnouncement = uiState.statusAnnouncement?.asString(),
+        statusTestTag = OnboardingTestTags.EXPLANATION_STATUS,
+        onBackClick = null,
+        modifier = modifier,
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(
@@ -307,73 +386,29 @@ private fun RoleExplanationScreen(
                 }
             }
         },
-    ) { innerPadding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.onboarding_role_headline, uiState.appName),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.onboarding_role_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    ) {
+        PromiseFeatureCard(
+            icon = Icons.Filled.Lock,
+            title = stringResource(R.string.onboarding_promise_offline_title),
+            description = stringResource(R.string.onboarding_promise_offline_body),
+        )
 
-            val statusAnnouncementText = uiState.statusAnnouncement?.asString()
-            if (!statusAnnouncementText.isNullOrBlank()) {
-                Surface(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag(OnboardingTestTags.EXPLANATION_STATUS)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                ) {
-                    Text(
-                        text = statusAnnouncementText,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-            }
+        PromiseFeatureCard(
+            icon = Icons.Filled.Sms,
+            title = stringResource(R.string.onboarding_promise_untouched_title),
+            description = stringResource(R.string.onboarding_promise_untouched_body),
+        )
 
+        if (uiState.installSource.isRestrictedSettingsGuarded) {
             PromiseFeatureCard(
-                icon = Icons.Filled.Lock,
-                title = stringResource(R.string.onboarding_promise_offline_title),
-                description = stringResource(R.string.onboarding_promise_offline_body),
+                icon = Icons.Filled.Security,
+                title =
+                    stringResource(
+                        R.string.onboarding_promise_extra_unlock_title,
+                        uiState.installSource.androidVersionLabel,
+                    ),
+                description = stringResource(R.string.onboarding_promise_extra_unlock_body, uiState.appName),
             )
-
-            PromiseFeatureCard(
-                icon = Icons.Filled.Sms,
-                title = stringResource(R.string.onboarding_promise_untouched_title),
-                description = stringResource(R.string.onboarding_promise_untouched_body),
-            )
-
-            if (uiState.installSource.isRestrictedSettingsGuarded) {
-                PromiseFeatureCard(
-                    icon = Icons.Filled.Security,
-                    title =
-                        stringResource(
-                            R.string.onboarding_promise_extra_unlock_title,
-                            uiState.installSource.androidVersionLabel,
-                        ),
-                    description = stringResource(R.string.onboarding_promise_extra_unlock_body, uiState.appName),
-                )
-            }
         }
     }
 }
@@ -398,15 +433,14 @@ private fun NotificationsStepScreen(
     onSkipToInboxClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            GuidedStepTopBar(
-                stepLabel = uiState.stepLabel.asString(),
-                onBackClick = null,
-            )
-        },
+    OnboardingStepScaffold(
+        stepLabel = uiState.stepLabel.asString(),
+        headline = stringResource(R.string.onboarding_notifications_headline),
+        body = stringResource(R.string.onboarding_notifications_body),
+        statusAnnouncement = uiState.statusAnnouncement?.asString(),
+        statusTestTag = OnboardingTestTags.NOTIFICATIONS_STATUS,
+        onBackClick = null,
+        modifier = modifier,
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(
@@ -471,44 +505,20 @@ private fun NotificationsStepScreen(
                 }
             }
         },
-    ) { innerPadding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.onboarding_notifications_headline),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.onboarding_notifications_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    ) {
+        PromiseFeatureCard(
+            icon = Icons.Filled.CheckCircle,
+            title = stringResource(R.string.onboarding_notifications_role_active_title),
+            description = stringResource(R.string.onboarding_notifications_role_active_body, uiState.appName),
+        )
 
-            PromiseFeatureCard(
-                icon = Icons.Filled.CheckCircle,
-                title = stringResource(R.string.onboarding_notifications_role_active_title),
-                description = stringResource(R.string.onboarding_notifications_role_active_body, uiState.appName),
-            )
+        PromiseFeatureCard(
+            icon = Icons.Filled.NotificationsActive,
+            title = stringResource(R.string.onboarding_notifications_lockscreen_title),
+            description = stringResource(R.string.onboarding_notifications_lockscreen_body),
+        )
 
-            PromiseFeatureCard(
-                icon = Icons.Filled.NotificationsActive,
-                title = stringResource(R.string.onboarding_notifications_lockscreen_title),
-                description = stringResource(R.string.onboarding_notifications_lockscreen_body),
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-        }
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
@@ -521,15 +531,14 @@ private fun ContactsStepScreen(
     onSkipToInboxClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            GuidedStepTopBar(
-                stepLabel = uiState.stepLabel.asString(),
-                onBackClick = onBackClick,
-            )
-        },
+    OnboardingStepScaffold(
+        stepLabel = uiState.stepLabel.asString(),
+        headline = stringResource(R.string.onboarding_contacts_headline),
+        body = stringResource(R.string.onboarding_contacts_body),
+        statusAnnouncement = uiState.statusAnnouncement?.asString(),
+        statusTestTag = OnboardingTestTags.CONTACTS_STATUS,
+        onBackClick = onBackClick,
+        modifier = modifier,
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(
@@ -569,44 +578,20 @@ private fun ContactsStepScreen(
                 }
             }
         },
-    ) { innerPadding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.onboarding_contacts_headline),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.onboarding_contacts_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    ) {
+        PromiseFeatureCard(
+            icon = Icons.Filled.Person,
+            title = stringResource(R.string.onboarding_contacts_search_title),
+            description = stringResource(R.string.onboarding_contacts_search_body),
+        )
 
-            PromiseFeatureCard(
-                icon = Icons.Filled.Person,
-                title = stringResource(R.string.onboarding_contacts_search_title),
-                description = stringResource(R.string.onboarding_contacts_search_body),
-            )
+        PromiseFeatureCard(
+            icon = Icons.Filled.Lock,
+            title = stringResource(R.string.onboarding_contacts_private_title),
+            description = stringResource(R.string.onboarding_contacts_private_body),
+        )
 
-            PromiseFeatureCard(
-                icon = Icons.Filled.Lock,
-                title = stringResource(R.string.onboarding_contacts_private_title),
-                description = stringResource(R.string.onboarding_contacts_private_body),
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-        }
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
@@ -619,15 +604,14 @@ private fun BackupRestoreStepScreen(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surface,
-        topBar = {
-            GuidedStepTopBar(
-                stepLabel = uiState.stepLabel.asString(),
-                onBackClick = onBackClick,
-            )
-        },
+    OnboardingStepScaffold(
+        stepLabel = uiState.stepLabel.asString(),
+        headline = stringResource(R.string.onboarding_backup_restore_headline),
+        body = stringResource(R.string.onboarding_backup_restore_body),
+        statusAnnouncement = uiState.statusAnnouncement?.asString(),
+        statusTestTag = OnboardingTestTags.BACKUP_RESTORE_STATUS,
+        onBackClick = onBackClick,
+        modifier = modifier,
         bottomBar = {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column(
@@ -676,52 +660,28 @@ private fun BackupRestoreStepScreen(
                 }
             }
         },
-    ) { innerPadding ->
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.onboarding_backup_restore_headline),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Text(
-                    text = stringResource(R.string.onboarding_backup_restore_body),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    ) {
+        PromiseFeatureCard(
+            icon = Icons.Filled.Lock,
+            title = stringResource(R.string.onboarding_backup_restore_psmsbak_title),
+            description = stringResource(R.string.onboarding_backup_restore_psmsbak_body),
+        )
 
+        PromiseFeatureCard(
+            icon = Icons.Filled.Sms,
+            title = stringResource(R.string.onboarding_backup_restore_xml_title),
+            description = stringResource(R.string.onboarding_backup_restore_xml_body),
+        )
+
+        if (cloudBackupEnabled) {
             PromiseFeatureCard(
-                icon = Icons.Filled.Lock,
-                title = stringResource(R.string.onboarding_backup_restore_psmsbak_title),
-                description = stringResource(R.string.onboarding_backup_restore_psmsbak_body),
+                icon = Icons.Filled.Security,
+                title = stringResource(R.string.onboarding_backup_restore_gdrive_title),
+                description = stringResource(R.string.onboarding_backup_restore_gdrive_body),
             )
-
-            PromiseFeatureCard(
-                icon = Icons.Filled.Sms,
-                title = stringResource(R.string.onboarding_backup_restore_xml_title),
-                description = stringResource(R.string.onboarding_backup_restore_xml_body),
-            )
-
-            if (cloudBackupEnabled) {
-                PromiseFeatureCard(
-                    icon = Icons.Filled.Security,
-                    title = stringResource(R.string.onboarding_backup_restore_gdrive_title),
-                    description = stringResource(R.string.onboarding_backup_restore_gdrive_body),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
         }
+
+        Spacer(modifier = Modifier.height(8.dp))
     }
 }
 
