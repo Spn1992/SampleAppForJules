@@ -357,6 +357,7 @@ class ConversationActionBridge(
     val onCancelDelayedSend: (() -> Unit)? = null,
     val onSendDelayedNow: (() -> Unit)? = null,
     val onFlushDelayedSendOnExit: (() -> Unit)? = null,
+    val onDeleteGalleryParts: (suspend (List<ThreadMmsPart>) -> GalleryPartDeleteResult)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -418,6 +419,7 @@ data class ConversationMoveUiState(
     val threadSearchQuery: String = "",
     val threadSearchMatchIds: List<String> = emptyList(),
     val activeThreadSearchMatchIndex: Int = -1,
+    val isSearchingThreadHistory: Boolean = false,
     val selectedMessageIds: Set<String> = emptySet(),
     val pendingUndoAction: ConversationUndoAction? = null,
     val globalSignature: String = "",
@@ -1291,6 +1293,10 @@ fun ConversationMoveRuleScreen(
                     ThreadGalleryExtractor.extractFromUiState(state)
                 }
             }
+        val hasTextCaptionByMessageId =
+            remember(state.messages) {
+                state.messages.associate { it.sms.messageId to it.sms.body.isNotBlank() }
+            }
         ConversationThreadGalleryDialog(
             threadTitle = state.headerDisplayTitle,
             content = galleryContent,
@@ -1304,6 +1310,9 @@ fun ConversationMoveRuleScreen(
             onOpenLink = { linkItem -> handleBubbleUrlClick(linkItem.normalizedUrl, linkItem.isOtpMessage) },
             onShowInChat = handleJumpToMessageFromGallery,
             onUnstarMessage = onToggleStarMessage,
+            isSmsRoleHeld = state.isSmsRoleHeld,
+            hasTextCaptionByMessageId = hasTextCaptionByMessageId,
+            onDeleteSelectedParts = state.actionBridge?.onDeleteGalleryParts,
         )
     }
 
@@ -1780,6 +1789,8 @@ fun ConversationMoveRuleScreen(
                         onPreviousMatchClick = handlePreviousThreadMatch,
                         onNextMatchClick = handleNextThreadMatch,
                         onLoadOlderClick = onLoadOlderMessages,
+                        isSearchingFullHistory = state.isSearchingThreadHistory,
+                        isFullHistorySearchSupported = onThreadSearchQueryChange != null,
                     )
                 }
                 else -> {
@@ -2016,20 +2027,11 @@ fun ConversationMoveRuleScreen(
             }
             val isDualSimThread = state.availableSims.size > 1
             val isDarkBubbleTheme = colors.surface.luminance() < 0.5f
-            val bubbleSubscriptionTints =
-                remember(context, state.availableSims, state.hasReadPhoneStatePermission) {
-                    if (state.availableSims.size > 1 && state.hasReadPhoneStatePermission) {
-                        InboxSimColorResolver.readSubscriptionTintMap(context)
-                    } else {
-                        emptyMap()
-                    }
-                }
             val incomingBubbleSurface = chatBubblePalette?.incomingContainer ?: colors.surfaceContainerHigh
             val resolvedBubbleSimColorsBySubId =
-                remember(state.availableSims, bubbleSubscriptionTints, incomingBubbleSurface, isDarkBubbleTheme) {
+                remember(state.availableSims, incomingBubbleSurface, isDarkBubbleTheme) {
                     InboxSimColorResolver.resolveColorsForSims(
                         availableSims = state.availableSims,
-                        subscriptionTints = bubbleSubscriptionTints,
                         surfaceColor = incomingBubbleSurface,
                         isDarkTheme = isDarkBubbleTheme,
                     )
@@ -6083,22 +6085,13 @@ private fun ConversationReplySimChip(
     onSelectSim: (Int) -> Unit,
     onRequestSimPermissionRationale: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val subscriptionTints =
-        remember(context, availableSims, hasReadPhoneStatePermission) {
-            if (availableSims.size > 1 && hasReadPhoneStatePermission) {
-                InboxSimColorResolver.readSubscriptionTintMap(context)
-            } else {
-                emptyMap()
-            }
-        }
     val selectedSimSlot =
         remember(availableSims, selectedSimLabel) {
             availableSims.firstOrNull { it.chipLabel == selectedSimLabel }
         }
     val options =
-        remember(availableSims, subscriptionTints) {
-            InboxSimColorResolver.toSelectorOptions(availableSims, subscriptionTints)
+        remember(availableSims) {
+            InboxSimColorResolver.toSelectorOptions(availableSims)
         }
     DualSimSelectorChip(
         selectedSimLabel = selectedSimLabel,
