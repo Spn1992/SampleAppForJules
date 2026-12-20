@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
+import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
@@ -51,6 +52,8 @@ import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
 import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.SimSubscriptionBackupRecord
+import com.mysmsapp.privatesms.feature.backup.SimSubscriptionRemapper
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
@@ -1028,6 +1031,7 @@ class BackupRestoreManager(
     private val logger: PrivacySafeLogger,
     private val streamingEngine: StreamingBackupEngine = StreamingBackupEngine(),
     private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+    private val simMetadataProvider: BackupSimMetadataProvider = BackupSimMetadataProvider { emptyList() },
 ) {
     /**
      * Streams a standard *SMS Backup & Restore* `.xml` file (`<sms>` and `<mms>` elements) into
@@ -1253,9 +1257,10 @@ class BackupRestoreManager(
     ): RestoreOutcome.Completed {
         val scan = preparedRestore.scanResult
         val streamingMms = store.supportsStreamingMmsPersistence()
+        val targetSims = loadTargetSimSubscriptions()
         return preparedRestore.executePass2Suspend { verifiedStream, metadata ->
             val existingMms = if (streamingMms || !contentSelection.includeSms) emptyList() else store.currentMmsMessages()
-            val acc = StreamingApplyAccumulator(existingMms, SMS_MERGE_BATCH_SIZE)
+            val acc = StreamingApplyAccumulator(existingMms, SMS_MERGE_BATCH_SIZE, targetSims)
             BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
                 processStreamingRecord(
                     record = record,
@@ -1312,6 +1317,9 @@ class BackupRestoreManager(
             )
         }
     }
+
+    private fun loadTargetSimSubscriptions(): List<SimSubscriptionBackupRecord> =
+        runCatching { simMetadataProvider.loadActiveSimSubscriptions() }.getOrDefault(emptyList())
 
     private fun logStreamingRestoreCompleted(
         acc: StreamingApplyAccumulator,
@@ -1402,14 +1410,18 @@ class BackupRestoreManager(
         when (record) {
             is NdjsonArchiveRecord.Sms -> {
                 if (!contentSelection.includeSms) return
-                acc.smsBatch.add(record.record to record.customFolderName)
+                val remappedSms = acc.simRemapper.remapSmsRecord(record.record)
+                acc.smsBatch.add(remappedSms to record.customFolderName)
                 if (acc.smsBatch.size >= SMS_MERGE_BATCH_SIZE) {
                     flushStreamingSmsBatch(acc, session, conflictPolicy)
                 }
             }
             is NdjsonArchiveRecord.Mms -> {
                 if (!contentSelection.includeSms) return
-                val filteredMms = filterMmsForSelection(record.record, contentSelection)
+                val filteredMms =
+                    acc.simRemapper.remapMmsRecord(
+                        filterMmsForSelection(record.record, contentSelection),
+                    )
                 val effectiveBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
                 processMmsStreamingRecord(filteredMms, acc, blobTable, effectiveBlobSource, streamingMms)
             }
@@ -1420,9 +1432,14 @@ class BackupRestoreManager(
             -> {
                 if (!contentSelection.includeSms) return
                 val effectiveBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
+                val remappedRecord =
+                    remapVaultRecordSubscriptions(
+                        filterVaultRecordForSelection(record, contentSelection),
+                        acc.simRemapper,
+                    )
                 processVaultTrashStreamingRecord(
                     store = store,
-                    record = filterVaultRecordForSelection(record, contentSelection),
+                    record = remappedRecord,
                     acc = acc,
                     blobTable = blobTable,
                     blobSource = effectiveBlobSource,
@@ -1759,6 +1776,18 @@ private fun filterVaultRecordForSelection(
         record
     }
 
+private fun remapVaultRecordSubscriptions(
+    record: NdjsonArchiveRecord,
+    remapper: SimSubscriptionRemapper,
+): NdjsonArchiveRecord =
+    when (record) {
+        is NdjsonArchiveRecord.VaultTrashSms ->
+            record.copy(record = remapper.remapVaultTrashSmsRecord(record.record))
+        is NdjsonArchiveRecord.VaultTrashMms ->
+            record.copy(record = remapper.remapVaultTrashMmsRecord(record.record))
+        else -> record
+    }
+
 private fun accumulateSimpleStreamingRecord(
     record: NdjsonArchiveRecord,
     acc: StreamingApplyAccumulator,
@@ -1766,6 +1795,9 @@ private fun accumulateSimpleStreamingRecord(
 ): Boolean =
     when (record) {
         is NdjsonArchiveRecord.Header -> {
+            if (record.simSubscriptions.isNotEmpty()) {
+                acc.configureSimRemapper(record.simSubscriptions)
+            }
             if (contentSelection.includeSettings && record.settings.isNotEmpty()) {
                 acc.incomingSettings.putAll(BackupSettingsAllowlist.filterAllowed(record.settings))
             }
@@ -1816,7 +1848,9 @@ private fun bufferSecondaryOrganizationRecord(
         is NdjsonArchiveRecord.ConversationNotificationPreference ->
             if (contentSelection.includeSms) acc.conversationNotificationPreferenceBuffer.add(record.record)
         is NdjsonArchiveRecord.PendingScheduledSms ->
-            if (contentSelection.includeSms) acc.pendingScheduledSmsBuffer.add(record.record)
+            if (contentSelection.includeSms) {
+                acc.pendingScheduledSmsBuffer.add(acc.simRemapper.remapPendingScheduledSmsRecord(record.record))
+            }
         is NdjsonArchiveRecord.TrustedSender ->
             if (contentSelection.includeRules) acc.trustedSenderBuffer.add(record.record)
         is NdjsonArchiveRecord.SavedOfferBookmark ->
@@ -1963,7 +1997,17 @@ private data class AuxMergeCounts(
 private class StreamingApplyAccumulator(
     existingMms: List<MmsMessageRecord>,
     batchSize: Int,
+    private val targetSims: List<SimSubscriptionBackupRecord> = emptyList(),
 ) {
+    var simRemapper: SimSubscriptionRemapper = SimSubscriptionRemapper.IDENTITY
+        private set
+
+    fun configureSimRemapper(sourceSims: List<SimSubscriptionBackupRecord>) {
+        if (sourceSims.isNotEmpty() && targetSims.isNotEmpty()) {
+            simRemapper = SimSubscriptionRemapper(sourceSims = sourceSims, targetSims = targetSims)
+        }
+    }
+
     val smsBatch = ArrayList<Pair<SmsMessageRecord, String?>>(batchSize)
     var insertedCount = 0
     var duplicatesSkipped = 0
@@ -2119,7 +2163,11 @@ private suspend fun flushOrganizationRecords(
     flushRelinkedOrganizationBuffers(store, acc, session)
     val settingsRestored =
         if (contentSelection.includeSettings && acc.incomingSettings.isNotEmpty()) {
-            store.restoreAppSettings(BackupSettingsAllowlist.filterAllowed(acc.incomingSettings))
+            val remappedSettings =
+                BackupSettingsAllowlist.filterAllowed(
+                    acc.simRemapper.remapSettings(acc.incomingSettings),
+                )
+            store.restoreAppSettings(remappedSettings)
         } else {
             0
         }

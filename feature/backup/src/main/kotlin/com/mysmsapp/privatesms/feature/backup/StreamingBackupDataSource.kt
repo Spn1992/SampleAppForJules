@@ -100,6 +100,8 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     suspend fun loadSettings(): Map<String, String> = emptyMap()
 
+    suspend fun loadSimSubscriptions(): List<SimSubscriptionBackupRecord> = emptyList()
+
     fun smsMessages(): Flow<SmsMessageRecord>
 
     fun mmsMessages(): Flow<MmsMessageBackupSource> = emptyFlow()
