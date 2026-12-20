@@ -85,7 +85,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
@@ -536,8 +535,6 @@ private fun MmsPhotoViewerTopBar(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 color = mediaOverlay.content,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.semantics { heading() },
             )
             if (pageCounterLabel != null) {
@@ -545,7 +542,6 @@ private fun MmsPhotoViewerTopBar(
                     text = pageCounterLabel,
                     style = MaterialTheme.typography.labelMedium,
                     color = mediaOverlay.content,
-                    maxLines = 1,
                     modifier =
                         Modifier
                             .semantics { liveRegion = LiveRegionMode.Polite }

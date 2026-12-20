@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -43,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
+import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -131,10 +133,24 @@ fun AllMessagesScreen(
     previewDensity: InboxPreviewDensity = InboxPreviewDensity.DEFAULT,
 ) {
     val context = LocalContext.current
-    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val isDarkTheme = surfaceColor.luminance() < 0.5f
     val subscriptionTints =
         remember(context, availableSims) {
             if (availableSims.size > 1) InboxSimColorResolver.readSubscriptionTintMap(context) else emptyMap()
+        }
+    val simColorsBySubscriptionId =
+        remember(availableSims, subscriptionTints, surfaceColor, isDarkTheme) {
+            if (availableSims.size > 1) {
+                InboxSimColorResolver.resolveColorsForSims(
+                    availableSims = availableSims,
+                    subscriptionTints = subscriptionTints,
+                    surfaceColor = surfaceColor,
+                    isDarkTheme = isDarkTheme,
+                )
+            } else {
+                emptyMap()
+            }
         }
     val simBySubscriptionId = remember(availableSims) { availableSims.associateBy { it.subscriptionId } }
     var localSelectedSimId by remember(availableSims) { mutableStateOf<Int?>(null) }
@@ -227,7 +243,9 @@ fun AllMessagesScreen(
             AllMessagesDualSimFilterRow(
                 availableSims = availableSims,
                 selectedSimSubscriptionId = activeSimFilterId,
+                simColorsBySubscriptionId = simColorsBySubscriptionId,
                 subscriptionTints = subscriptionTints,
+                surfaceColor = surfaceColor,
                 isDarkTheme = isDarkTheme,
                 onSelectSim = { nextSubId ->
                     if (onSelectSimFilter != null) {
@@ -316,11 +334,13 @@ fun AllMessagesScreen(
                         }
                     val simColors =
                         simSlot?.let {
-                            InboxSimColorResolver.resolveColorsForSim(
-                                sim = it,
-                                subscriptionTints = subscriptionTints,
-                                isDarkTheme = isDarkTheme,
-                            )
+                            simColorsBySubscriptionId[it.subscriptionId]
+                                ?: InboxSimColorResolver.resolveColorsForSim(
+                                    sim = it,
+                                    subscriptionTints = subscriptionTints,
+                                    isDarkTheme = isDarkTheme,
+                                    surfaceColor = surfaceColor,
+                                )
                         }
                     AllMessagesListCard(
                         sms = sms,
@@ -345,11 +365,14 @@ fun AllMessagesScreen(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun AllMessagesDualSimFilterRow(
     availableSims: List<ActiveSimSlot>,
     selectedSimSubscriptionId: Int?,
+    simColorsBySubscriptionId: Map<Int, SimChipColors>,
     subscriptionTints: Map<Int, Int>,
+    surfaceColor: Color,
     isDarkTheme: Boolean,
     onSelectSim: (Int?) -> Unit,
 ) {
@@ -372,11 +395,13 @@ private fun AllMessagesDualSimFilterRow(
         )
         availableSims.forEach { sim ->
             val simColors =
-                InboxSimColorResolver.resolveColorsForSim(
-                    sim = sim,
-                    subscriptionTints = subscriptionTints,
-                    isDarkTheme = isDarkTheme,
-                )
+                simColorsBySubscriptionId[sim.subscriptionId]
+                    ?: InboxSimColorResolver.resolveColorsForSim(
+                        sim = sim,
+                        subscriptionTints = subscriptionTints,
+                        isDarkTheme = isDarkTheme,
+                        surfaceColor = surfaceColor,
+                    )
             val isSelected = selectedSimSubscriptionId == sim.subscriptionId
             FilterChip(
                 selected = isSelected,
@@ -414,7 +439,7 @@ private fun AllMessagesListCard(
     onToggleSelection: (Boolean) -> Unit,
     onClick: () -> Unit,
     simLabel: String? = null,
-    simBadgeColors: SimBadgeColors? = null,
+    simBadgeColors: SimChipColors? = null,
     previewMaxLines: Int = InboxPreviewDensity.DEFAULT.maxLines,
 ) {
     val displayTitle = resolvedName ?: sms.senderAddress

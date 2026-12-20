@@ -190,7 +190,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimPermissionRationaleDialog
-import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentItem
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentKind
 import com.mysmsapp.privatesms.core.designsystem.component.StagedAttachmentStrip
@@ -2894,10 +2893,11 @@ private fun GroupParticipantsBottomSheetContent(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp),
     ) {
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text =
@@ -2905,11 +2905,8 @@ private fun GroupParticipantsBottomSheetContent(
                         ?: stringResource(R.string.inbox_group_participants_title),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
                 color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 modifier =
                     Modifier
-                        .weight(1f)
                         .semantics { heading() }
                         .testTag("group_participants_sheet_title"),
             )
@@ -3019,15 +3016,11 @@ private fun GroupParticipantRow(
                 text = participant.primaryLabel,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = participant.secondaryLabel,
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         if (onMessageClick != null && !participant.isSelf) {
@@ -3950,8 +3943,6 @@ private fun IncomingSenderAttributionLabel(
         text = label,
         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
         color = MaterialTheme.colorScheme.primary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
         modifier =
             Modifier
                 .padding(start = 4.dp, bottom = 4.dp)
@@ -5980,14 +5971,7 @@ private fun ConversationReplySimChip(
         }
     val options =
         remember(availableSims, subscriptionTints) {
-            availableSims.map { sim ->
-                SimSelectorOption(
-                    subscriptionId = sim.subscriptionId,
-                    chipLabel = sim.chipLabel,
-                    iconTint = subscriptionTints[sim.subscriptionId] ?: sim.iconTintArgb,
-                    slotIndex = sim.simSlotIndex,
-                )
-            }
+            InboxSimColorResolver.toSelectorOptions(availableSims, subscriptionTints)
         }
     DualSimSelectorChip(
         selectedSimLabel = selectedSimLabel,

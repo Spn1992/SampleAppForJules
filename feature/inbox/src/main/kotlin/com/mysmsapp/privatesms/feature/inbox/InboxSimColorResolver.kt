@@ -11,12 +11,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
-
-internal data class SimBadgeColors(
-    val containerColor: Color,
-    val contentColor: Color,
-    val borderColor: Color,
-)
+import kotlinx.coroutines.CancellationException
 
 /**
  * Resolves accessible per-SIM color accents from Android's `SubscriptionInfo.iconTint` /
@@ -25,8 +20,11 @@ internal data class SimBadgeColors(
  */
 internal object InboxSimColorResolver {
     private val simSlotNumberRegex = Regex("""(?i)^SIM\s+(\d+)\b""")
-    private val defaultLightSurface = Color(0xFFFCFBF8)
-    private val defaultDarkSurface = Color(0xFF121413)
+
+    private inline fun <T> runCatchingNonCancellation(block: () -> T): Result<T> =
+        runCatching(block).onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }
 
     @SuppressLint("MissingPermission")
     fun readSubscriptionTintMap(context: Context): Map<Int, Int> {
@@ -34,7 +32,7 @@ internal object InboxSimColorResolver {
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
                 PackageManager.PERMISSION_GRANTED
         if (!hasPermission) return emptyMap()
-        return runCatching {
+        return runCatchingNonCancellation {
             val manager = context.getSystemService(SubscriptionManager::class.java) ?: return emptyMap()
             val list = manager.activeSubscriptionInfoList.orEmpty()
             val result = LinkedHashMap<Int, Int>(list.size)
@@ -47,26 +45,31 @@ internal object InboxSimColorResolver {
         }.getOrDefault(emptyMap())
     }
 
+    fun toSelectorOptions(
+        availableSims: List<ActiveSimSlot>,
+        subscriptionTints: Map<Int, Int> = emptyMap(),
+    ): List<SimSelectorOption> =
+        availableSims.map { sim ->
+            SimSelectorOption(
+                subscriptionId = sim.subscriptionId,
+                chipLabel = sim.chipLabel,
+                iconTint = subscriptionTints[sim.subscriptionId] ?: sim.iconTintArgb,
+                slotIndex = sim.simSlotIndex,
+            )
+        }
+
     fun resolveColorsForSim(
         sim: ActiveSimSlot,
         subscriptionTints: Map<Int, Int> = emptyMap(),
+        surfaceColor: Color,
         isDarkTheme: Boolean = false,
-        surfaceColor: Color = if (isDarkTheme) defaultDarkSurface else defaultLightSurface,
-    ): SimBadgeColors {
-        val rawTint = subscriptionTints[sim.subscriptionId] ?: sim.iconTintArgb
-        val resolved =
-            SimColorResolver.resolveColors(
-                iconTint = rawTint,
-                slotIndex = sim.simSlotIndex,
-                surfaceColor = surfaceColor,
-                isDarkTheme = isDarkTheme,
-            )
-        return SimBadgeColors(
-            containerColor = resolved.containerColor,
-            contentColor = resolved.contentColor,
-            borderColor = resolved.borderColor,
+    ): SimChipColors =
+        SimColorResolver.resolveColors(
+            iconTint = subscriptionTints[sim.subscriptionId] ?: sim.iconTintArgb,
+            slotIndex = sim.simSlotIndex,
+            surfaceColor = surfaceColor,
+            isDarkTheme = isDarkTheme,
         )
-    }
 
     fun resolveColorsForSims(
         availableSims: List<ActiveSimSlot>,
@@ -75,17 +78,8 @@ internal object InboxSimColorResolver {
         isDarkTheme: Boolean,
     ): Map<Int, SimChipColors> {
         if (availableSims.isEmpty()) return emptyMap()
-        val options =
-            availableSims.map { sim ->
-                SimSelectorOption(
-                    subscriptionId = sim.subscriptionId,
-                    chipLabel = sim.chipLabel,
-                    iconTint = subscriptionTints[sim.subscriptionId] ?: sim.iconTintArgb,
-                    slotIndex = sim.simSlotIndex,
-                )
-            }
         return SimColorResolver.resolveColorsForOptions(
-            options = options,
+            options = toSelectorOptions(availableSims, subscriptionTints),
             surfaceColor = surfaceColor,
             isDarkTheme = isDarkTheme,
         )
