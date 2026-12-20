@@ -434,8 +434,12 @@ class PassbookCustomCategoryAndMerchantRuleTest {
                 .isEmpty(),
         )
 
-        // Delete custom category inline
+        // Delete custom category inline -> requires confirmation dialog
         composeRule.onNodeWithTag("category_delete_${petsCategory.id}").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookCustomCategoryDeleteTestTags.DIALOG).assertIsDisplayed()
+        assertEquals(1, vm.uiState.value.customCategories.size)
+        composeRule.onNodeWithTag(PassbookCustomCategoryDeleteTestTags.CONFIRM_BUTTON).performClick()
         composeRule.waitForIdle()
         assertTrue(
             vm.uiState.value.customCategories

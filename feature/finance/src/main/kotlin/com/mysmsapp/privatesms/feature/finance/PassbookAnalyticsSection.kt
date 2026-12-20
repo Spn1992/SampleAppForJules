@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -23,6 +24,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
@@ -30,6 +33,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+import java.time.YearMonth
 import kotlin.math.abs
 
 object PassbookAnalyticsTestTags {
@@ -61,6 +65,7 @@ internal fun PassbookCategorySpendBreakdownCard(
     hideBalances: Boolean,
     onSelectCategory: (PassbookExpenseCategory) -> Unit,
     modifier: Modifier = Modifier,
+    selectedCategoryKey: PassbookCategoryKey? = null,
     onSelectCategoryKey: ((PassbookCategoryKey) -> Unit)? = null,
 ) {
     Surface(
@@ -93,6 +98,7 @@ internal fun PassbookCategorySpendBreakdownCard(
                     CategoryBreakdownRow(
                         item = item,
                         hideBalances = hideBalances,
+                        isSelected = selectedCategoryKey == item.categoryKey,
                         onClick = {
                             if (onSelectCategoryKey != null) {
                                 onSelectCategoryKey(item.categoryKey)
@@ -111,6 +117,7 @@ internal fun PassbookCategorySpendBreakdownCard(
 private fun CategoryBreakdownRow(
     item: PassbookCategorySpendBreakdownItem,
     hideBalances: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
 ) {
     val builtIn = item.categoryKey.builtInOrNull
@@ -122,7 +129,7 @@ private fun CategoryBreakdownRow(
             PassbookAnalyticsTestTags.categoryRowByKey(item.categoryKey)
         }
     val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
-    val countText = formatTransactionCountLabel(item.transactionCount)
+    val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, item.transactionCount, item.transactionCount)
     val rowCd =
         stringResource(
             R.string.passbook_insights_category_row_cd,
@@ -131,48 +138,70 @@ private fun CategoryBreakdownRow(
             item.sharePercent,
             item.transactionCount,
         )
-    Column(
+    val selectedStateLabel = stringResource(R.string.passbook_insights_row_selected_state)
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
         modifier =
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)
                 .clip(MaterialTheme.shapes.small)
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(vertical = 4.dp)
                 .testTag(rowTag)
                 .clearAndSetSemantics {
                     role = Role.Button
+                    selected = isSelected
+                    if (isSelected) {
+                        stateDescription = selectedStateLabel
+                    }
                     contentDescription = rowCd
                 },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "$categoryLabel · $countText",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = "$amountText (${item.sharePercent}%)",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-        AccessibleProgressIndicator(
-            contentDescription = rowCd,
-            variant = AccessibleProgressIndicatorVariant.Linear,
-            progress = { item.shareFraction.coerceIn(0f, 1f) },
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(6.dp),
-            color = MaterialTheme.colorScheme.primary,
-        )
+                    .padding(horizontal = if (isSelected) 8.dp else 4.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "$categoryLabel · $countText",
+                    style =
+                        MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                    color =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                )
+                Text(
+                    text = "$amountText (${item.sharePercent}%)",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            AccessibleProgressIndicator(
+                contentDescription = rowCd,
+                variant = AccessibleProgressIndicatorVariant.Linear,
+                progress = { item.shareFraction.coerceIn(0f, 1f) },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
     }
 }
 
@@ -181,6 +210,8 @@ internal fun PassbookTopMerchantsCard(
     items: List<PassbookTopMerchantSpendItem>,
     hideBalances: Boolean,
     modifier: Modifier = Modifier,
+    selectedMerchantKey: String? = null,
+    onSelectMerchant: ((PassbookTopMerchantSpendItem) -> Unit)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -215,6 +246,8 @@ internal fun PassbookTopMerchantsCard(
                         item = item,
                         maxMerchantSpend = maxMerchantSpend,
                         hideBalances = hideBalances,
+                        isSelected = selectedMerchantKey == item.merchantKey,
+                        onClick = onSelectMerchant?.let { callback -> { callback(item) } },
                     )
                 }
             }
@@ -222,15 +255,18 @@ internal fun PassbookTopMerchantsCard(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun TopMerchantRow(
     index: Int,
     item: PassbookTopMerchantSpendItem,
     maxMerchantSpend: Long,
     hideBalances: Boolean,
+    isSelected: Boolean,
+    onClick: (() -> Unit)?,
 ) {
     val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
-    val countText = formatTransactionCountLabel(item.transactionCount)
+    val countText = pluralStringResource(R.plurals.passbook_insights_txn_count, item.transactionCount, item.transactionCount)
     val barFraction =
         if (maxMerchantSpend > 0L) {
             (item.amountPaise.toDouble() / maxMerchantSpend.toDouble()).toFloat().coerceIn(0f, 1f)
@@ -249,44 +285,78 @@ private fun TopMerchantRow(
             item.sharePercent,
             item.transactionCount,
         )
-    Column(
+    val selectedStateLabel = stringResource(R.string.passbook_insights_row_selected_state)
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(PassbookAnalyticsTestTags.merchantRow(index))
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(role = Role.Button, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                ).testTag(PassbookAnalyticsTestTags.merchantRow(index))
                 .clearAndSetSemantics {
+                    if (onClick != null) {
+                        role = Role.Button
+                    }
+                    selected = isSelected
+                    if (isSelected) {
+                        stateDescription = selectedStateLabel
+                    }
                     contentDescription = rowCd
                 },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "${index + 1}. $merchantName · $countText",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(end = 8.dp),
-            )
-            Text(
-                text = "$amountText (${item.sharePercent}%)",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.secondary,
-            )
-        }
-        AccessibleProgressIndicator(
-            contentDescription = rowCd,
-            variant = AccessibleProgressIndicatorVariant.Linear,
-            progress = { barFraction },
+        Column(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .height(6.dp),
-            color = MaterialTheme.colorScheme.secondary,
-        )
+                    .padding(horizontal = if (isSelected) 8.dp else 4.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${index + 1}. $merchantName · $countText",
+                    style =
+                        MaterialTheme.typography.bodyMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                    color =
+                        if (isSelected) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+                Text(
+                    text = "$amountText (${item.sharePercent}%)",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                )
+            }
+            AccessibleProgressIndicator(
+                contentDescription = rowCd,
+                variant = AccessibleProgressIndicatorVariant.Linear,
+                progress = { barFraction },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(6.dp),
+                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+            )
+        }
     }
 }
 
@@ -295,6 +365,8 @@ internal fun PassbookSpendTrendsCard(
     trend: PassbookSpendTrendComparison,
     hideBalances: Boolean,
     modifier: Modifier = Modifier,
+    selectedTrendYearMonth: YearMonth? = null,
+    onSelectTrendMonth: ((PassbookMonthlySpendTrendPoint) -> Unit)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -336,78 +408,103 @@ internal fun PassbookSpendTrendsCard(
                 )
                 val maxSpend = trend.maxSpendPaise.coerceAtLeast(1L)
                 trend.points.forEach { point ->
-                    val amountText = InrCurrencyFormatter.formatMaskedOrValue(point.spendPaise, hideBalances)
-                    val fraction = (point.spendPaise.toDouble() / maxSpend.toDouble()).toFloat().coerceIn(0f, 1f)
-                    val barCd =
-                        stringResource(
-                            R.string.passbook_insights_trends_bar_cd,
-                            point.monthLabel,
-                            amountText,
-                        )
-                    Column(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .testTag(PassbookAnalyticsTestTags.trendMonthRow(point.yearMonth.toString()))
-                                .clearAndSetSemantics {
-                                    contentDescription = barCd
-                                },
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            itemVerticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = point.monthLabel,
-                                style =
-                                    if (point.isSelectedMonth) {
-                                        MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
-                                    } else {
-                                        MaterialTheme.typography.bodySmall
-                                    },
-                                color =
-                                    if (point.isSelectedMonth) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                modifier = Modifier.padding(end = 8.dp),
-                            )
-                            Text(
-                                text = amountText,
-                                style =
-                                    MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (point.isSelectedMonth) FontWeight.SemiBold else FontWeight.Normal,
-                                    ),
-                                color =
-                                    if (point.isSelectedMonth) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                            )
-                        }
-                        AccessibleProgressIndicator(
-                            contentDescription = barCd,
-                            variant = AccessibleProgressIndicatorVariant.Linear,
-                            progress = { fraction },
-                            modifier =
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(if (point.isSelectedMonth) 8.dp else 6.dp),
-                            color =
-                                if (point.isSelectedMonth) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.tertiary
-                                },
-                        )
-                    }
+                    val isDrillDownSelected = selectedTrendYearMonth == point.yearMonth
+                    SpendTrendMonthRow(
+                        point = point,
+                        maxSpend = maxSpend,
+                        hideBalances = hideBalances,
+                        isSelected = isDrillDownSelected,
+                        isEmphasized = isDrillDownSelected || (selectedTrendYearMonth == null && point.isSelectedMonth),
+                        onClick = onSelectTrendMonth?.let { callback -> { callback(point) } },
+                    )
                 }
             }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun SpendTrendMonthRow(
+    point: PassbookMonthlySpendTrendPoint,
+    maxSpend: Long,
+    hideBalances: Boolean,
+    isSelected: Boolean,
+    isEmphasized: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    val amountText = InrCurrencyFormatter.formatMaskedOrValue(point.spendPaise, hideBalances)
+    val fraction = (point.spendPaise.toDouble() / maxSpend.toDouble()).toFloat().coerceIn(0f, 1f)
+    val barCd =
+        stringResource(
+            R.string.passbook_insights_trends_bar_cd,
+            point.monthLabel,
+            amountText,
+        )
+    AnalyticsSelectableRowContainer(
+        isSelected = isSelected,
+        testTag = PassbookAnalyticsTestTags.trendMonthRow(point.yearMonth.toString()),
+        contentDescription = barCd,
+        onClick = onClick,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isSelected) 8.dp else 4.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = point.monthLabel,
+                    style =
+                        if (isEmphasized) {
+                            MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+                        } else {
+                            MaterialTheme.typography.bodySmall
+                        },
+                    color =
+                        when {
+                            isSelected -> MaterialTheme.colorScheme.onSecondaryContainer
+                            isEmphasized -> MaterialTheme.colorScheme.onSurface
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    modifier = Modifier.padding(end = 8.dp),
+                )
+                Text(
+                    text = amountText,
+                    style =
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isEmphasized) FontWeight.SemiBold else FontWeight.Normal,
+                        ),
+                    color =
+                        if (isEmphasized) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                )
+            }
+            AccessibleProgressIndicator(
+                contentDescription = barCd,
+                variant = AccessibleProgressIndicatorVariant.Linear,
+                progress = { fraction },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(if (isEmphasized) 8.dp else 6.dp),
+                color =
+                    if (isEmphasized) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
+                    },
+            )
         }
     }
 }
@@ -417,6 +514,8 @@ internal fun PassbookRecurringBillsCard(
     summary: PassbookRecurringBillsSummary,
     hideBalances: Boolean,
     modifier: Modifier = Modifier,
+    selectedRecurringMerchantKey: String? = null,
+    onSelectRecurringBill: ((PassbookRecurringBillItem) -> Unit)? = null,
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -478,6 +577,8 @@ internal fun PassbookRecurringBillsCard(
                         index = index,
                         item = item,
                         hideBalances = hideBalances,
+                        isSelected = selectedRecurringMerchantKey == item.merchantKey,
+                        onClick = onSelectRecurringBill?.let { callback -> { callback(item) } },
                     )
                 }
             }
@@ -485,11 +586,14 @@ internal fun PassbookRecurringBillsCard(
     }
 }
 
+@Suppress("LongMethod")
 @Composable
 private fun RecurringBillRow(
     index: Int,
     item: PassbookRecurringBillItem,
     hideBalances: Boolean,
+    isSelected: Boolean,
+    onClick: (() -> Unit)?,
 ) {
     val amountText = InrCurrencyFormatter.formatMaskedOrValue(item.amountPaise, hideBalances)
     val dateLabel = PassbookDateFormatters.formatDayMonth(item.dateEpochMillis)
@@ -521,64 +625,117 @@ private fun RecurringBillRow(
             statusLabel,
             detailText,
         )
-    FlowRow(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag(PassbookAnalyticsTestTags.recurringBillRow(index))
-                .clearAndSetSemantics {
-                    contentDescription = rowCd
-                },
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
+    AnalyticsSelectableRowContainer(
+        isSelected = isSelected,
+        testTag = PassbookAnalyticsTestTags.recurringBillRow(index),
+        contentDescription = rowCd,
+        onClick = onClick,
     ) {
-        Column(
-            modifier = Modifier.padding(end = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isSelected) 8.dp else 4.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+            Column(
+                modifier = Modifier.padding(end = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = merchantName,
+                        style =
+                            MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                        color =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                    )
+                    StateBadgePill(
+                        text = statusLabel,
+                        backgroundColor =
+                            if (isUpcoming) {
+                                MaterialTheme.colorScheme.tertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                        textColor =
+                            if (isUpcoming) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                    )
+                }
                 Text(
-                    text = merchantName,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                StateBadgePill(
-                    text = statusLabel,
-                    backgroundColor =
-                        if (isUpcoming) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.secondaryContainer
-                        },
-                    textColor =
-                        if (isUpcoming) {
-                            MaterialTheme.colorScheme.onTertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        },
+                    text = detailText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             Text(
-                text = detailText,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = amountText,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color =
+                    if (isSelected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
             )
         }
-        Text(
-            text = amountText,
-            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onSurface,
-        )
     }
 }
 
 @Composable
-private fun formatTransactionCountLabel(count: Int): String = pluralStringResource(R.plurals.passbook_insights_txn_count, count, count)
+private fun AnalyticsSelectableRowContainer(
+    isSelected: Boolean,
+    testTag: String,
+    contentDescription: String,
+    onClick: (() -> Unit)?,
+    content: @Composable () -> Unit,
+) {
+    val selectedStateLabel = stringResource(R.string.passbook_insights_row_selected_state)
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(MaterialTheme.shapes.small)
+                .then(
+                    if (onClick != null) {
+                        Modifier.clickable(role = Role.Button, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                ).testTag(testTag)
+                .clearAndSetSemantics {
+                    if (onClick != null) {
+                        role = Role.Button
+                    }
+                    selected = isSelected
+                    if (isSelected) {
+                        stateDescription = selectedStateLabel
+                    }
+                    this.contentDescription = contentDescription
+                },
+        content = content,
+    )
+}
 
 @Composable
 private fun formatSpendTrendDeltaText(
