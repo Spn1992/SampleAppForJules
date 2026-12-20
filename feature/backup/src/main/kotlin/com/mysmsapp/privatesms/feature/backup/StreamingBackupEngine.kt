@@ -89,7 +89,10 @@ class PreparedStreamingRestore<S>
         private var closed: Boolean = false
 
         @Throws(IOException::class, GeneralSecurityException::class)
-        suspend fun <T> executePass2Suspend(restorer: suspend (InputStream, RestoredBackupMetadata) -> T): T {
+        suspend fun <T> executePass2Suspend(
+            transactionRunner: SuspendRestoreTransactionRunner = SuspendRestoreTransactionRunner.NO_OP,
+            restorer: suspend (InputStream, RestoredBackupMetadata) -> T,
+        ): T {
             check(!closed) { "PreparedStreamingRestore session has already been closed" }
             val openCiphertextStream: suspend () -> InputStream = {
                 val cached = cloudCiphertextCache
@@ -102,6 +105,7 @@ class PreparedStreamingRestore<S>
                 expectedPlaintextBytes = expectedPlaintextBytes,
                 expectedPlaintextSha256 = expectedPlaintextSha256,
                 metadata = metadata,
+                transactionRunner = transactionRunner,
                 restorer = restorer,
             )
         }
@@ -141,6 +145,22 @@ interface RestoreTransactionRunner {
         val NO_OP: RestoreTransactionRunner =
             object : RestoreTransactionRunner {
                 override fun <T> runInTransaction(block: () -> T): T = block()
+            }
+    }
+}
+
+/**
+ * Coroutine-friendly reversible transaction boundary (e.g., Room `withTransaction`) wrapping Pass 2
+ * of [PreparedStreamingRestore.executePass2Suspend]. Any midway I/O error, cancellation, or
+ * ciphertext tamper detected before or during `finishAndVerify()` aborts and rolls back all writes.
+ */
+interface SuspendRestoreTransactionRunner {
+    suspend fun <T> runInTransaction(block: suspend () -> T): T
+
+    companion object {
+        val NO_OP: SuspendRestoreTransactionRunner =
+            object : SuspendRestoreTransactionRunner {
+                override suspend fun <T> runInTransaction(block: suspend () -> T): T = block()
             }
     }
 }
@@ -515,30 +535,31 @@ class StreamingBackupEngine(
                     plaintextSha256Hex = pass1Sha256Hex,
                 )
 
-            // Pass 2: Re-open ciphertext, confirm constant-time header byte equality, reuse the unlocked
-            // Pass 1 envelope, and stream directly into BackupArchiveRestorer inside a reversible transaction.
-            return transactionRunner.runInTransaction {
-                openCiphertextStream().use { pass2CiphertextStream ->
-                    val pass2Header = BackupEnvelopeHeader.readFrom(pass2CiphertextStream)
-                    if (!SecretMemory.constantTimeEquals(pass1Header.rawHeaderBytes, pass2Header.rawHeaderBytes)) {
-                        throw GeneralSecurityException(
-                            "Pass 2 restore aborted: backup envelope header mutated between Pass 1 and Pass 2",
-                        )
-                    }
-                    pass1Opened.streamingAead
-                        .newDecryptingStream(pass2CiphertextStream, pass1Opened.associatedData)
-                        .use { pass2DecryptingStream ->
-                            val verifyingStream =
-                                Pass2VerifyingInputStream(
-                                    delegate = pass2DecryptingStream,
-                                    expectedPlaintextBytes = pass1PlaintextBytes,
-                                    expectedPlaintextSha256 = pass1Sha256,
-                                )
+            // Pass 2: Re-open ciphertext on the caller's IO dispatcher, confirm constant-time header byte
+            // equality, reuse the unlocked Pass 1 envelope, and execute BackupArchiveRestorer + final
+            // AEAD/SHA-256 verification atomically inside a reversible transaction.
+            return openCiphertextStream().use { pass2CiphertextStream ->
+                val pass2Header = BackupEnvelopeHeader.readFrom(pass2CiphertextStream)
+                if (!SecretMemory.constantTimeEquals(pass1Header.rawHeaderBytes, pass2Header.rawHeaderBytes)) {
+                    throw GeneralSecurityException(
+                        "Pass 2 restore aborted: backup envelope header mutated between Pass 1 and Pass 2",
+                    )
+                }
+                pass1Opened.streamingAead
+                    .newDecryptingStream(pass2CiphertextStream, pass1Opened.associatedData)
+                    .use { pass2DecryptingStream ->
+                        val verifyingStream =
+                            Pass2VerifyingInputStream(
+                                delegate = pass2DecryptingStream,
+                                expectedPlaintextBytes = pass1PlaintextBytes,
+                                expectedPlaintextSha256 = pass1Sha256,
+                            )
+                        transactionRunner.runInTransaction {
                             val result = restorer.applyVerifiedArchive(verifyingStream, metadata)
                             verifyingStream.finishAndVerify()
                             result
                         }
-                }
+                    }
             }
         } finally {
             zeroizeCredentialIfPassphrase(credential)
@@ -677,6 +698,7 @@ class StreamingBackupEngine(
         expectedPlaintextBytes: Long,
         expectedPlaintextSha256: ByteArray,
         metadata: RestoredBackupMetadata,
+        transactionRunner: SuspendRestoreTransactionRunner = SuspendRestoreTransactionRunner.NO_OP,
         restorer: suspend (InputStream, RestoredBackupMetadata) -> T,
     ): T =
         openCiphertextStream().use { pass2CiphertextStream ->
@@ -695,9 +717,11 @@ class StreamingBackupEngine(
                             expectedPlaintextBytes = expectedPlaintextBytes,
                             expectedPlaintextSha256 = expectedPlaintextSha256,
                         )
-                    val result = restorer(verifyingStream, metadata)
-                    verifyingStream.finishAndVerify()
-                    result
+                    transactionRunner.runInTransaction {
+                        val result = restorer(verifyingStream, metadata)
+                        verifyingStream.finishAndVerify()
+                        result
+                    }
                 }
         }
 

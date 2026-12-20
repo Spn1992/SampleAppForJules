@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import kotlinx.serialization.Serializable
 
@@ -10,6 +11,14 @@ import kotlinx.serialization.Serializable
  */
 object BackupSettingsAllowlist {
     const val SIM_SIGNATURE_KEY_PREFIX: String = "sms_signature_sim_"
+    const val PASSBOOK_CUSTOM_CATEGORIES_KEY: String = "passbook_custom_categories_json"
+    const val PASSBOOK_MERCHANT_CATEGORY_RULES_KEY: String = "passbook_merchant_category_rules_json"
+
+    val PASSBOOK_METADATA_KEYS: Set<String> =
+        setOf(
+            PASSBOOK_CUSTOM_CATEGORIES_KEY,
+            PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
+        )
 
     val ALLOWED_KEYS: Set<String> =
         setOf(
@@ -36,6 +45,8 @@ object BackupSettingsAllowlist {
             "sms_simple_characters_enabled",
             "chat_font_size_option",
             "chat_font_scale",
+            PASSBOOK_CUSTOM_CATEGORIES_KEY,
+            PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
         )
 
     fun isAllowedKey(key: String): Boolean =
@@ -327,6 +338,8 @@ internal object CanonicalMessageIdCodec {
     private const val PREFIX_MMS: String = "mms:"
     private const val PREFIX_TXN: String = "txn_"
 
+    fun smsMessageId(providerId: Long): String = "$PREFIX_SMS$providerId"
+
     fun parse(messageId: String): ParsedCanonicalMessageId? {
         val trimmed = messageId.trim()
         if (trimmed.isEmpty()) return null
@@ -396,5 +409,38 @@ internal object CanonicalMessageIdCodec {
             PROTOCOL_SMS -> "$PREFIX_TXN$PREFIX_SMS$newProviderId"
             else -> "$PREFIX_TXN$newProviderId"
         }
+    }
+}
+
+private const val MMS_INSERT_ADDRESS_PLACEHOLDER = "insert-address-token"
+private const val GROUP_PARTICIPANT_SEPARATOR = ","
+
+/**
+ * Produces a deterministic thread address key from an MMS message's participant addresses:
+ * - For 1:1 MMS threads (1 unique non-placeholder participant), returns that single normalized
+ *   address (matching 1:1 SMS threads).
+ * - For group MMS threads (2+ unique participants), returns the sorted comma-joined normalized
+ *   participant set so group preferences never collide with 1:1 chats.
+ */
+internal fun canonicalMmsThreadAddressKey(
+    rawAddresses: Iterable<String>,
+    normalizer: SenderAddressNormalizer,
+): String? {
+    val participants = sortedSetOf<String>()
+    for (raw in rawAddresses) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.equals(MMS_INSERT_ADDRESS_PLACEHOLDER, ignoreCase = true)) {
+            continue
+        }
+        val normalized = normalizer.normalize(trimmed)
+        if (normalized.isNotEmpty()) {
+            participants.add(normalized)
+        }
+    }
+    if (participants.isEmpty()) return null
+    return if (participants.size == 1) {
+        participants.first()
+    } else {
+        participants.joinToString(GROUP_PARTICIPANT_SEPARATOR)
     }
 }

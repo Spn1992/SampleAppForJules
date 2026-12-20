@@ -14,7 +14,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -92,7 +94,8 @@ class OkHttpGoogleDriveSyncClient(
             logger = logger,
             executeCancellable = ::executeCancellable,
         )
-    private val folderResolutionLock = Any()
+    private val rootFolderMutexes = ConcurrentHashMap<FolderCacheKey, Mutex>()
+    private val subfolderMutexes = ConcurrentHashMap<SubfolderCacheKey, Mutex>()
     private val rootFolderCache = ConcurrentHashMap<FolderCacheKey, String>()
     private val subfolderCache = ConcurrentHashMap<SubfolderCacheKey, String>()
     private val blobFileIdCache = ConcurrentHashMap<FolderCacheKey, ConcurrentHashMap<String, String>>()
@@ -538,7 +541,7 @@ class OkHttpGoogleDriveSyncClient(
         }
     }
 
-    private fun openFallbackBlobInputStream(
+    private suspend fun openFallbackBlobInputStream(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         cacheKey: FolderCacheKey,
@@ -969,7 +972,7 @@ class OkHttpGoogleDriveSyncClient(
         ) : FolderResolution
     }
 
-    private fun resolveBackupRootFolder(
+    private suspend fun resolveBackupRootFolder(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         createIfMissing: Boolean = true,
@@ -978,8 +981,10 @@ class OkHttpGoogleDriveSyncClient(
             DriveSyncScopeMode.DRIVE_FILE_VISIBLE -> {
                 val key = FolderCacheKey(scopeMode, tokenFingerprint(accessToken))
                 rootFolderCache[key]?.let { return FolderResolution.Ok(it) }
-                synchronized(folderResolutionLock) {
-                    rootFolderCache[key]?.let { return FolderResolution.Ok(it) }
+                val mutex = mutexForKey(rootFolderMutexes, key)
+                mutex.withLock {
+                    currentCoroutineContext().ensureActive()
+                    rootFolderCache[key]?.let { return@withLock FolderResolution.Ok(it) }
                     getOrCreateVisibleBackupFolder(accessToken, createIfMissing).also { res ->
                         if (res is FolderResolution.Ok) {
                             cacheEntry(rootFolderCache, key, res.folderId)
@@ -991,7 +996,7 @@ class OkHttpGoogleDriveSyncClient(
                 FolderResolution.Ok("appDataFolder")
         }
 
-    private fun getOrCreateVisibleBackupFolder(
+    private suspend fun getOrCreateVisibleBackupFolder(
         accessToken: String,
         createIfMissing: Boolean = true,
     ): FolderResolution {
@@ -1015,7 +1020,7 @@ class OkHttpGoogleDriveSyncClient(
                 .get()
                 .build()
 
-        httpClient.newCall(listReq).execute().use { resp ->
+        executeCancellable(listReq).use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
@@ -1042,7 +1047,7 @@ class OkHttpGoogleDriveSyncClient(
                 .post(json.encodeToString(createMeta).toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-        httpClient.newCall(createReq).execute().use { resp ->
+        executeCancellable(createReq).use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
@@ -1053,7 +1058,7 @@ class OkHttpGoogleDriveSyncClient(
         }
     }
 
-    private fun resolveSubfolder(
+    private suspend fun resolveSubfolder(
         accessToken: String,
         scopeMode: DriveSyncScopeMode,
         parentFolderId: String,
@@ -1063,8 +1068,10 @@ class OkHttpGoogleDriveSyncClient(
         val cacheKey = SubfolderCacheKey(scopeMode, tokenFingerprint(accessToken), parentFolderId, folderName)
         subfolderCache[cacheKey]?.let { return FolderResolution.Ok(it) }
 
-        return synchronized(folderResolutionLock) {
-            subfolderCache[cacheKey]?.let { return FolderResolution.Ok(it) }
+        val mutex = mutexForKey(subfolderMutexes, cacheKey)
+        return mutex.withLock {
+            currentCoroutineContext().ensureActive()
+            subfolderCache[cacheKey]?.let { return@withLock FolderResolution.Ok(it) }
             queryOrCreateSubfolder(
                 accessToken = accessToken,
                 cacheKey = cacheKey,
@@ -1073,7 +1080,7 @@ class OkHttpGoogleDriveSyncClient(
         }
     }
 
-    private fun queryOrCreateSubfolder(
+    private suspend fun queryOrCreateSubfolder(
         accessToken: String,
         cacheKey: SubfolderCacheKey,
         createIfMissing: Boolean,
@@ -1099,7 +1106,7 @@ class OkHttpGoogleDriveSyncClient(
                 .get()
                 .build()
 
-        httpClient.newCall(listReq).execute().use { resp ->
+        executeCancellable(listReq).use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
@@ -1128,7 +1135,7 @@ class OkHttpGoogleDriveSyncClient(
                 .post(json.encodeToString(createMeta).toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-        httpClient.newCall(createReq).execute().use { resp ->
+        executeCancellable(createReq).use { resp ->
             val body = resp.body?.string().orEmpty()
             if (!resp.isSuccessful) {
                 val errType = DriveOAuthTokenTracker.classifyOAuthErrorPayload(resp.code, body)
@@ -1352,6 +1359,16 @@ class OkHttpGoogleDriveSyncClient(
         cache[key] = value
     }
 
+    private fun <K> mutexForKey(
+        mutexes: ConcurrentHashMap<K, Mutex>,
+        key: K,
+    ): Mutex {
+        if (mutexes.size >= MAX_FOLDER_MUTEX_ENTRIES && !mutexes.containsKey(key)) {
+            mutexes.clear()
+        }
+        return mutexes.computeIfAbsent(key) { Mutex() }
+    }
+
     private fun tokenFingerprint(accessToken: String): String {
         val digest =
             MessageDigest
@@ -1398,6 +1415,7 @@ class OkHttpGoogleDriveSyncClient(
         private const val OCTET_STREAM_MIME = "application/octet-stream"
         private const val BLOB_LIST_PAGE_SIZE = 1000
         private const val MAX_FOLDER_CACHE_ENTRIES = 16
+        private const val MAX_FOLDER_MUTEX_ENTRIES = 64
         private const val MAX_BLOB_FILE_ID_CACHE_ENTRIES = 10_000
         private const val TOKEN_FINGERPRINT_BYTES = 8
         private const val HTTP_UNAUTHORIZED = 401

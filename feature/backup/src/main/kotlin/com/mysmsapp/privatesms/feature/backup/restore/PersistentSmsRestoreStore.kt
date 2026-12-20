@@ -8,6 +8,7 @@ import android.content.OperationApplicationException
 import android.database.Cursor
 import android.net.Uri
 import android.provider.Telephony
+import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
@@ -85,6 +86,7 @@ import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.canonicalMmsThreadAddressKey
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
@@ -225,6 +227,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val record: SmsMessageRecord,
         val customFolderName: String?,
     )
+
+    override suspend fun <T> runInRestoreTransaction(block: suspend () -> T): T =
+        databaseProvider.get().withTransaction {
+            block()
+        }
 
     private inner class PersistentSmsRestoreSession : SmsRestoreSession {
         private var index: SmsRestoreSessionIndex? = null
@@ -1019,23 +1026,17 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 .appendPath("addr")
                 .build()
         val addrCursor = queryMmsAddrCursor(addrUri) ?: return false
-        var mappedAny = false
+        val rawAddresses = ArrayList<String>()
         addrCursor.use { cursor ->
             val addressCol = cursor.getColumnIndex(Telephony.Mms.Addr.ADDRESS)
             if (addressCol < 0) return false
             while (cursor.moveToNext()) {
-                val rawAddress = cursor.getStringOrEmpty(addressCol).trim()
-                if (rawAddress.isEmpty() || rawAddress.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) {
-                    continue
-                }
-                val normalized = addressNormalizer.normalize(rawAddress)
-                if (normalized.isNotEmpty()) {
-                    index.threadIdByNormalizedAddress.putIfAbsent(normalized, threadId)
-                    mappedAny = true
-                }
+                rawAddresses.add(cursor.getStringOrEmpty(addressCol))
             }
         }
-        return mappedAny
+        val canonicalKey = canonicalMmsThreadAddressKey(rawAddresses, addressNormalizer) ?: return false
+        index.threadIdByNormalizedAddress.putIfAbsent(canonicalKey, threadId)
+        return true
     }
 
     private fun queryMmsThreadCursor(): Cursor? =
@@ -2118,19 +2119,28 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private suspend fun persistClassificationMetadata(links: List<ClassificationMetadataLink>) {
         withContext(dispatcherProvider.io) {
             val dao = databaseProvider.get().classificationAuditDao()
-            val uniqueMessageIds = links.map { it.localProviderId.toString() }.distinct()
-            val existingById = HashMap<String, ClassificationAuditEntity>(uniqueMessageIds.size * 2)
-            for (chunk in uniqueMessageIds.chunked(AUDIT_LOOKUP_CHUNK_SIZE)) {
+            val lookupMessageIds =
+                links
+                    .map { it.localProviderId }
+                    .distinct()
+                    .flatMap { id -> listOf(CanonicalMessageIdCodec.smsMessageId(id), id.toString()) }
+            val existingById = HashMap<String, ClassificationAuditEntity>(lookupMessageIds.size * 2)
+            for (chunk in lookupMessageIds.chunked(AUDIT_LOOKUP_CHUNK_SIZE)) {
                 for (entity in dao.getByMessageIds(chunk)) {
                     existingById[entity.messageId] = entity
                 }
             }
 
-            val auditsById = LinkedHashMap<String, ClassificationAuditEntity>(uniqueMessageIds.size * 2)
+            val auditsById = LinkedHashMap<String, ClassificationAuditEntity>(links.size * 2)
             for (link in links) {
-                val messageIdKey = link.localProviderId.toString()
-                val existing = auditsById[messageIdKey] ?: existingById[messageIdKey]
-                auditsById[messageIdKey] = mergeClassificationAudit(messageIdKey, existing, link.record, link.customFolderName)
+                val canonicalKey = CanonicalMessageIdCodec.smsMessageId(link.localProviderId)
+                val legacyBareKey = link.localProviderId.toString()
+                val existing =
+                    auditsById[canonicalKey]
+                        ?: existingById[canonicalKey]
+                        ?: existingById[legacyBareKey]
+                auditsById[canonicalKey] =
+                    mergeClassificationAudit(canonicalKey, existing, link.record, link.customFolderName)
             }
             if (auditsById.isNotEmpty()) {
                 dao.upsertAll(auditsById.values.toList())
@@ -2167,6 +2177,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         val mergedCustomFolder = existing?.customFolderName?.takeIf { it.isNotBlank() } ?: normalizedIncomingFolder
         return if (existing != null) {
             existing.copy(
+                messageId = messageIdKey,
                 category = mergedCategory,
                 customFolderName = mergedCustomFolder,
                 labelsCsv = mergedLabelsCsv,
@@ -2283,7 +2294,6 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         private const val DB_BATCH_CHUNK_SIZE = 250
         private const val AUDIT_LOOKUP_CHUNK_SIZE = 500
         private const val THREAD_KEY_PREFIX = "thread:"
-        private const val MMS_INSERT_ADDRESS_TOKEN = "insert-address-token"
 
         private val EMPTY_CHECK_PROJECTION = arrayOf(Telephony.Sms._ID)
         private val THREAD_ADDRESS_PROJECTION = arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS)
