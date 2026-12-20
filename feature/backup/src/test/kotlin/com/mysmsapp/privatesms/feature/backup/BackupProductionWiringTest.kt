@@ -399,7 +399,7 @@ class BackupProductionWiringTest {
 
                 val archives = safStorage.listBackups(safUri)
                 assertEquals(1, archives.size)
-                val archiveBytes = safStorage.readBackup(safUri, archives.first().uriString)
+                val archiveBytes = safStorage.openBackupStream(safUri, archives.first().uriString).use { it.readBytes() }
                 var smsCount = 0
                 var ruleCount = 0
                 var financeCount = 0
@@ -437,8 +437,8 @@ class BackupProductionWiringTest {
                     val restoreManager = BackupRestoreManager(persistentStore, logger)
 
                     val firstRestore =
-                        restoreManager.restoreFromArchiveBytes(
-                            archiveBytes = archiveBytes,
+                        restoreManager.restoreFromArchiveStream(
+                            openArchiveStream = { archiveBytes.inputStream() },
                             credential = BackupUnlockCredential.RecoveryKey(configRepo.getPrintableRecoveryKey()),
                         ) as RestoreOutcome.Completed
                     assertEquals(2, firstRestore.summary.messagesInserted)
@@ -457,8 +457,8 @@ class BackupProductionWiringTest {
                             logger = logger,
                         )
                     val secondRestore =
-                        BackupRestoreManager(secondStore, logger).restoreFromArchiveBytes(
-                            archiveBytes = archiveBytes,
+                        BackupRestoreManager(secondStore, logger).restoreFromArchiveStream(
+                            openArchiveStream = { archiveBytes.inputStream() },
                             credential = BackupUnlockCredential.RecoveryKey(configRepo.getPrintableRecoveryKey()),
                         ) as RestoreOutcome.Completed
                     assertEquals(0, secondRestore.summary.messagesInserted)
@@ -639,11 +639,13 @@ class BackupProductionWiringTest {
 
             // Restore with REQUIRE_USER_CONFIRMATION -> zero false conflict prompts, inserts all 50!
             val firstOutcome =
-                restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
-                    credential = BackupUnlockCredential.Passphrase(passphrase),
-                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-                )
+                runBlocking {
+                    restoreManager.restoreFromArchiveStream(
+                        openArchiveStream = { archiveBytes.inputStream() },
+                        credential = BackupUnlockCredential.Passphrase(passphrase),
+                        conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                    )
+                }
             assertTrue("Expected Completed without false conflicts, got $firstOutcome", firstOutcome is RestoreOutcome.Completed)
             val firstSummary = (firstOutcome as RestoreOutcome.Completed).summary
             assertEquals(50, firstSummary.messagesInserted)
@@ -661,11 +663,13 @@ class BackupProductionWiringTest {
 
             // Re-restoring the same archive on Device B skips 100% as duplicates and keeps total count unchanged.
             val secondOutcome =
-                restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
-                    credential = BackupUnlockCredential.Passphrase(passphrase),
-                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-                )
+                runBlocking {
+                    restoreManager.restoreFromArchiveStream(
+                        openArchiveStream = { archiveBytes.inputStream() },
+                        credential = BackupUnlockCredential.Passphrase(passphrase),
+                        conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                    )
+                }
             assertTrue("Expected Completed on re-restore, got $secondOutcome", secondOutcome is RestoreOutcome.Completed)
             val secondSummary = (secondOutcome as RestoreOutcome.Completed).summary
             assertEquals(0, secondSummary.messagesInserted)
@@ -720,8 +724,8 @@ class BackupProductionWiringTest {
                     val restoreManager = BackupRestoreManager(noRoleStore, logger)
 
                     val outcome =
-                        restoreManager.restoreFromArchiveBytes(
-                            archiveBytes = archiveBytes,
+                        restoreManager.restoreFromArchiveStream(
+                            openArchiveStream = { archiveBytes.inputStream() },
                             credential = BackupUnlockCredential.Passphrase(passphrase),
                         )
                     assertTrue("Expected RoleRequired when ROLE_SMS is not held, got $outcome", outcome is RestoreOutcome.RoleRequired)
@@ -775,6 +779,7 @@ class BackupProductionWiringTest {
                                     logger = logger,
                                     dispatcherProvider = testDispatchers,
                                 ),
+                            archiveStreamOpener = { archiveBytes.inputStream() },
                             dispatcherProvider = testDispatchers,
                             options =
                                 com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModelOptions(
@@ -782,7 +787,7 @@ class BackupProductionWiringTest {
                                 ),
                         )
 
-                    viewModel.onRestoreArchiveBytesSelected(archiveBytes)
+                    viewModel.onRestoreArchiveUriSelected("content://test/role-required.psmsbak")
                     viewModel.onUnlockAndRestore(BackupUnlockCredential.Passphrase(passphrase.copyOf()))
                     advanceUntilIdle()
                     val status =
@@ -997,10 +1002,12 @@ class BackupProductionWiringTest {
                     logger = logger,
                 )
             val outcome =
-                BackupRestoreManager(restoreStore, logger).restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
-                    credential = BackupUnlockCredential.Passphrase(passphrase),
-                ) as RestoreOutcome.Completed
+                runBlocking {
+                    BackupRestoreManager(restoreStore, logger).restoreFromArchiveStream(
+                        openArchiveStream = { archiveBytes.inputStream() },
+                        credential = BackupUnlockCredential.Passphrase(passphrase),
+                    )
+                } as RestoreOutcome.Completed
             assertEquals(5, outcome.summary.messagesInserted)
             assertEquals(1, outcome.summary.remindersMerged)
             assertEquals(1, outcome.summary.financeRecordsMerged)
@@ -1276,7 +1283,9 @@ class BackupProductionWiringTest {
                 assertEquals(1, archives.size)
                 val archiveFile =
                     File(tempFolder.root, "dispatcher-regression.psmsbak").apply {
-                        writeBytes(fixture.safStorage.readBackup(fixture.safUri, archives.single().uriString))
+                        writeBytes(
+                            fixture.safStorage.openBackupStream(fixture.safUri, archives.single().uriString).use { it.readBytes() },
+                        )
                     }
                 fixture.setArchiveFile(archiveFile)
 
@@ -1512,11 +1521,13 @@ class BackupProductionWiringTest {
 
             smsProvider.resetCounters()
             val pass1 =
-                restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
-                    credential = BackupUnlockCredential.Passphrase(passphrase),
-                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-                )
+                runBlocking {
+                    restoreManager.restoreFromArchiveStream(
+                        openArchiveStream = { archiveBytes.inputStream() },
+                        credential = BackupUnlockCredential.Passphrase(passphrase),
+                        conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                    )
+                }
             assertTrue("Expected ConfirmationRequired, got $pass1", pass1 is RestoreOutcome.ConfirmationRequired)
             val confirmation = pass1 as RestoreOutcome.ConfirmationRequired
             assertEquals(500, confirmation.conflictingMessageCount)
@@ -1528,11 +1539,13 @@ class BackupProductionWiringTest {
             smsProvider.resetCounters()
             auditSelectQueries.set(0)
             val pass2 =
-                restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = archiveBytes,
-                    credential = BackupUnlockCredential.Passphrase(passphrase),
-                    conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
-                ) as RestoreOutcome.Completed
+                runBlocking {
+                    restoreManager.restoreFromArchiveStream(
+                        openArchiveStream = { archiveBytes.inputStream() },
+                        credential = BackupUnlockCredential.Passphrase(passphrase),
+                        conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                    )
+                } as RestoreOutcome.Completed
             assertPopulatedPass2Results(pass2, auditSelectQueries, instrumentedDb)
         } finally {
             instrumentedDb.close()
@@ -1577,7 +1590,9 @@ class BackupProductionWiringTest {
                 val benchEntry = fixture.safStorage.listBackups(fixture.safUri).single()
                 val archiveFile =
                     File(tempFolder.root, "bench-2000.psmsbak").apply {
-                        writeBytes(fixture.safStorage.readBackup(fixture.safUri, benchEntry.uriString))
+                        writeBytes(
+                            fixture.safStorage.openBackupStream(fixture.safUri, benchEntry.uriString).use { it.readBytes() },
+                        )
                     }
                 fixture.setArchiveFile(archiveFile)
 
@@ -1654,6 +1669,7 @@ class BackupProductionWiringTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun applyBatchFallback_onUnsupportedAndOperationApplicationExceptions_insertsAndLinksMetadata() {
         Shadows.shadowOf(application).grantPermissions(Manifest.permission.READ_SMS)
         val logger = PrivacySafeLogger()
@@ -1700,11 +1716,13 @@ class BackupProductionWiringTest {
                         logger = logger,
                     )
                 val outcome =
-                    BackupRestoreManager(store, logger).restoreFromArchiveBytes(
-                        archiveBytes = archiveBytes,
-                        credential = BackupUnlockCredential.Passphrase(passphrase),
-                        conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-                    ) as RestoreOutcome.Completed
+                    runBlocking {
+                        BackupRestoreManager(store, logger).restoreFromArchiveStream(
+                            openArchiveStream = { archiveBytes.inputStream() },
+                            credential = BackupUnlockCredential.Passphrase(passphrase),
+                            conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                        )
+                    } as RestoreOutcome.Completed
 
                 assertEquals(5, outcome.summary.messagesInserted)
                 assertEquals(5, smsProvider.rowCount())
@@ -1756,11 +1774,13 @@ class BackupProductionWiringTest {
 
         smsProvider.resetCounters()
         val outcome =
-            BackupRestoreManager(store, logger).restoreFromArchiveBytes(
-                archiveBytes = archiveBytes,
-                credential = BackupUnlockCredential.Passphrase(passphrase),
-                conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
-            ) as RestoreOutcome.Completed
+            runBlocking {
+                BackupRestoreManager(store, logger).restoreFromArchiveStream(
+                    openArchiveStream = { archiveBytes.inputStream() },
+                    credential = BackupUnlockCredential.Passphrase(passphrase),
+                    conflictPolicy = ConflictResolutionPolicy.REQUIRE_USER_CONFIRMATION,
+                )
+            } as RestoreOutcome.Completed
 
         assertEquals(120, outcome.summary.messagesInserted)
         assertEquals(120, smsProvider.rowCount())

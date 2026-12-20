@@ -49,14 +49,6 @@ class DriveRestoreConcurrencyAndCancellationTest {
                 object : DriveSyncClient {
                     override val isSupportedInFlavor: Boolean = true
 
-                    override suspend fun uploadEncryptedArchive(
-                        accessToken: String,
-                        scopeMode: DriveSyncScopeMode,
-                        fileName: String,
-                        encryptedPsmsbakBytes: ByteArray,
-                        keepLastN: Int,
-                    ): DriveUploadOutcome = throw UnsupportedOperationException()
-
                     override suspend fun uploadEncryptedArchiveStream(
                         accessToken: String,
                         scopeMode: DriveSyncScopeMode,
@@ -109,14 +101,6 @@ class DriveRestoreConcurrencyAndCancellationTest {
                 object : DriveSyncClient {
                     override val isSupportedInFlavor: Boolean = true
 
-                    override suspend fun uploadEncryptedArchive(
-                        accessToken: String,
-                        scopeMode: DriveSyncScopeMode,
-                        fileName: String,
-                        encryptedPsmsbakBytes: ByteArray,
-                        keepLastN: Int,
-                    ): DriveUploadOutcome = throw UnsupportedOperationException()
-
                     override suspend fun uploadEncryptedArchiveStream(
                         accessToken: String,
                         scopeMode: DriveSyncScopeMode,
@@ -160,14 +144,6 @@ class DriveRestoreConcurrencyAndCancellationTest {
             val drive =
                 object : DriveSyncClient {
                     override val isSupportedInFlavor: Boolean = true
-
-                    override suspend fun uploadEncryptedArchive(
-                        accessToken: String,
-                        scopeMode: DriveSyncScopeMode,
-                        fileName: String,
-                        encryptedPsmsbakBytes: ByteArray,
-                        keepLastN: Int,
-                    ): DriveUploadOutcome = throw UnsupportedOperationException()
 
                     override suspend fun uploadEncryptedArchiveStream(
                         accessToken: String,

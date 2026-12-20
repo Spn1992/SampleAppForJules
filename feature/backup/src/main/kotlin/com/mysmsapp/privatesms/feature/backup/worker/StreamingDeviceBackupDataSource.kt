@@ -38,7 +38,9 @@ import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
 import com.mysmsapp.privatesms.feature.backup.MmsPartBackupSource
+import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
@@ -508,6 +510,38 @@ internal class StreamingDeviceBackupDataSource(
                         note = wire.note,
                         tags = wire.tags,
                         updatedAtEpochMillis = wire.updatedAtEpochMillis,
+                    ),
+                )
+            }
+        }
+
+    override fun passbookHiddenAccounts(): Flow<PassbookHiddenAccountBackupRecord> =
+        flow {
+            val raw =
+                database
+                    .appMetadataDao()
+                    .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS)
+                    ?.metadataValue
+            for (accountId in PassbookLocalMetadataJsonCodec.decodeHiddenAccountIds(raw).sorted()) {
+                currentCoroutineContext().ensureActive()
+                emit(PassbookHiddenAccountBackupRecord(accountId = accountId))
+            }
+        }
+
+    override fun passbookAccountNicknames(): Flow<PassbookAccountNicknameBackupRecord> =
+        flow {
+            val raw =
+                database
+                    .appMetadataDao()
+                    .getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES)
+                    ?.metadataValue
+            val decoded = PassbookLocalMetadataJsonCodec.decodeAccountNicknames(raw)
+            for (accountId in decoded.keys.sorted()) {
+                currentCoroutineContext().ensureActive()
+                emit(
+                    PassbookAccountNicknameBackupRecord(
+                        accountId = accountId,
+                        nickname = decoded.getValue(accountId),
                     ),
                 )
             }

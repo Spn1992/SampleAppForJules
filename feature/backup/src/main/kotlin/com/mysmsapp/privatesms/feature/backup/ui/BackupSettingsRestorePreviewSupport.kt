@@ -48,7 +48,8 @@ internal suspend fun executePendingPreviewStreamingRestore(
         throw e
     } catch (e: Exception) {
         PendingRestoreStepResult.Failure(
-            sanitizeBackupErrorMessage(e.message, "Backup restore could not be completed. Please try again."),
+            message = sanitizeBackupErrorMessage(e.message, "Backup restore could not be completed. Please try again."),
+            failedOperation = restoreRetryOperationFor(pending.archiveSource, pending.blobTreeUri),
         )
     } finally {
         clearPendingRestorePreview(pending)

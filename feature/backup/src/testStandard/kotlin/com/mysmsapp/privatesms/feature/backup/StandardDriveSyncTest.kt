@@ -188,8 +188,8 @@ class StandardDriveSyncTest {
             val restoreStore = InMemorySmsRestoreStore()
             val restoreManager = BackupRestoreManager(restoreStore, logger)
             val restored =
-                restoreManager.restoreFromArchiveBytes(
-                    archiveBytes = encryptedArchive,
+                restoreManager.restoreFromArchiveStream(
+                    openArchiveStream = { ByteArrayInputStream(encryptedArchive) },
                     credential = CoreUnlockCredential.Passphrase(passphrase),
                 ) as RestoreOutcome.Completed
             assertEquals(1, restored.summary.messagesInserted)

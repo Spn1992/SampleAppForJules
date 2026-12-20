@@ -254,11 +254,13 @@ class BackupArchiveNdjsonCodecTest {
 
         val ex =
             assertThrows(IOException::class.java) {
-                manager.restoreFromStream(
-                    openArchiveStream = { archiveFile.inputStream() },
-                    credential = CoreBackupUnlockCredential.Passphrase(passphrase.toCharArray()),
-                    stagingDirectory = File(tempDir, "staging"),
-                )
+                kotlinx.coroutines.runBlocking {
+                    manager.restoreFromArchiveStream(
+                        openArchiveStream = { archiveFile.inputStream() },
+                        credential = CoreBackupUnlockCredential.Passphrase(passphrase.toCharArray()),
+                        stagingDirectory = File(tempDir, "staging"),
+                    )
+                }
             }
         assertTrue(ex.message.orEmpty().contains("exceeds maximum allowed length"))
         assertTrue(restoreStore.currentMessages().isEmpty(), "Zero messages may be mutated when Pass 1 fails")
@@ -291,24 +293,26 @@ class BackupArchiveNdjsonCodecTest {
 
         val storage = SafBackupStorage(gateway = gateway, logger = PrivacySafeLogger())
         val result =
-            storage.writeStreamVerifyAndRotate(
-                treeUri = treeUri,
-                passphrase = passphrase.toCharArray(),
-                recoveryKey = recoveryKey,
-                argon2Config = fastArgon2Config,
-                keepLastN = 5,
-                nowEpochMs = 1_765_100_000_000L,
-                writePlaintextNdjson = { out ->
-                    val writer = BackupArchiveNdjsonCodec.openWriter(out)
-                    writer.writeRecord(
-                        NdjsonArchiveRecord.Header(
-                            backupId = UUID.randomUUID().toString(),
-                            createdAtEpochMs = 1_765_100_000_000L,
-                        ),
-                    )
-                    writer.flush()
-                },
-            )
+            kotlinx.coroutines.runBlocking {
+                storage.writeStreamVerifyAndRotateSuspend(
+                    treeUri = treeUri,
+                    passphrase = passphrase.toCharArray(),
+                    recoveryKey = recoveryKey,
+                    argon2Config = fastArgon2Config,
+                    keepLastN = 5,
+                    nowEpochMs = 1_765_100_000_000L,
+                    writePlaintextNdjson = { out ->
+                        val writer = BackupArchiveNdjsonCodec.openWriter(out)
+                        writer.writeRecord(
+                            NdjsonArchiveRecord.Header(
+                                backupId = UUID.randomUUID().toString(),
+                                createdAtEpochMs = 1_765_100_000_000L,
+                            ),
+                        )
+                        writer.flush()
+                    },
+                )
+            }
 
         assertEquals(0, result.prunedBlobCount)
         assertNull(result.confirmedReferencedBlobShas)

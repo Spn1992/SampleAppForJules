@@ -81,14 +81,26 @@ class StreamingBackupEngineTest {
         assertTrue(backupFile.length() > totalBytes, "Encrypted backup must exceed plaintext size due to header + GCM tags")
 
         // Verify unlock & streaming SHA-256 via printable 256-bit Recovery Key (Slot 2)
-        val recoveryVerification =
-            engine.verifyBackup(
-                sourceStore = store,
-                credential = BackupUnlockCredential.PrintableRecoveryKey(recoveryKey.printableCode),
-            )
-        assertEquals(UnlockSlot.RECOVERY_KEY_SLOT_2, recoveryVerification.unlockedSlot)
-        assertEquals(totalBytes, recoveryVerification.plaintextByteCount)
-        assertEquals(summary.plaintextSha256Hex, recoveryVerification.plaintextSha256Hex)
+        val (verifiedBytes, verifiedSha256Hex) =
+            store.openInputStream().use { cipherStream ->
+                engine.readAuthenticatedStream(
+                    encryptedInputStream = cipherStream,
+                    credential = BackupUnlockCredential.PrintableRecoveryKey(recoveryKey.printableCode),
+                ) { decryptStream, _ ->
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    val buf = ByteArray(StreamingBackupEngine.STREAM_BUFFER_SIZE_BYTES)
+                    var count = 0L
+                    while (true) {
+                        val r = decryptStream.read(buf)
+                        if (r < 0) break
+                        digest.update(buf, 0, r)
+                        count += r
+                    }
+                    count to digest.digest().joinToString("") { "%02x".format(it) }
+                }
+            }
+        assertEquals(totalBytes, verifiedBytes)
+        assertEquals(summary.plaintextSha256Hex, verifiedSha256Hex)
 
         // Restore using Recovery Key via two-pass StreamingAead without writing any plaintext to disk
         val restoredDigestHex =

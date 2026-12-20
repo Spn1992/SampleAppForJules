@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.backup.drive
 import com.mysmsapp.privatesms.core.model.DriveOAuthErrorType
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
-import java.io.ByteArrayInputStream
 import java.io.InputStream
 
 sealed interface DriveUploadOutcome {
@@ -86,22 +85,6 @@ interface DriveSyncClient {
         openArchiveStream: () -> InputStream,
         keepLastN: Int,
     ): DriveUploadOutcome
-
-    suspend fun uploadEncryptedArchive(
-        accessToken: String,
-        scopeMode: DriveSyncScopeMode,
-        fileName: String,
-        encryptedPsmsbakBytes: ByteArray,
-        keepLastN: Int,
-    ): DriveUploadOutcome =
-        uploadEncryptedArchiveStream(
-            accessToken = accessToken,
-            scopeMode = scopeMode,
-            fileName = fileName,
-            archiveSizeBytes = encryptedPsmsbakBytes.size.toLong(),
-            openArchiveStream = { ByteArrayInputStream(encryptedPsmsbakBytes) },
-            keepLastN = keepLastN,
-        )
 
     suspend fun listRemoteArchives(
         accessToken: String,

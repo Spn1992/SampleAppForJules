@@ -119,16 +119,18 @@ class WaveI3BackupSanitizationAndTypedStatusTest {
 
         val storagePermError =
             runCatching {
-                storage.writeStreamVerifyAndRotate(
-                    treeUri = treeUri,
-                    passphrase = "password123".toCharArray(),
-                    recoveryKey =
-                        com.mysmsapp.privatesms.core.security.RecoveryKey
-                            .generate(),
-                    argon2Config = testArgon2,
-                    keepLastN = 3,
-                    nowEpochMs = 1_765_000_000_000L,
-                ) {}
+                kotlinx.coroutines.runBlocking {
+                    storage.writeStreamVerifyAndRotateSuspend(
+                        treeUri = treeUri,
+                        passphrase = "password123".toCharArray(),
+                        recoveryKey =
+                            com.mysmsapp.privatesms.core.security.RecoveryKey
+                                .generate(),
+                        argon2Config = testArgon2,
+                        keepLastN = 3,
+                        nowEpochMs = 1_765_000_000_000L,
+                    ) {}
+                }
             }.exceptionOrNull()
         assertTrue(storagePermError is SecurityException)
         assertNoTechnicalJargon(storagePermError!!.message.orEmpty())

@@ -182,6 +182,18 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("passbook_hidden_account")
+    data class PassbookHiddenAccount(
+        val record: PassbookHiddenAccountBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("passbook_account_nickname")
+    data class PassbookAccountNickname(
+        val record: PassbookAccountNicknameBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("saved_offer_bookmark")
     data class SavedOfferBookmark(
         val record: SavedOfferBookmarkBackupRecord,

@@ -101,10 +101,12 @@ class BoundedLegacyArchiveReadTest {
         val streamSizeBytes = 128L * 1024L * 1024L
 
         try {
-            manager.restoreFromStream(
-                openArchiveStream = { SyntheticOversizedLegacyStream(streamSizeBytes) },
-                credential = BackupUnlockCredential.Passphrase("inert-test-passphrase".toCharArray()),
-            )
+            kotlinx.coroutines.runBlocking {
+                manager.restoreFromArchiveStream(
+                    openArchiveStream = { SyntheticOversizedLegacyStream(streamSizeBytes) },
+                    credential = BackupUnlockCredential.Passphrase("inert-test-passphrase".toCharArray()),
+                )
+            }
             fail("Expected IOException for oversized legacy PSMSBAK1 stream")
         } catch (expected: IOException) {
             assertTrue(expected.message.orEmpty().contains("exceeds maximum legacy size"))
@@ -125,7 +127,7 @@ class BoundedLegacyArchiveReadTest {
             val manager = BackupRestoreManager(store = legacyStore, logger = PrivacySafeLogger())
 
             val legacyOutcome =
-                manager.restoreFromStream(
+                manager.restoreFromArchiveStream(
                     openArchiveStream = { ByteArrayInputStream(legacyBytes) },
                     credential = BackupUnlockCredential.Passphrase(passphrase.toCharArray()),
                 )
@@ -138,7 +140,7 @@ class BoundedLegacyArchiveReadTest {
             val streamingManager = BackupRestoreManager(store = streamingStore, logger = PrivacySafeLogger())
 
             val streamingOutcome =
-                streamingManager.restoreFromStream(
+                streamingManager.restoreFromArchiveStream(
                     openArchiveStream = { ByteArrayInputStream(streamingBytes) },
                     credential = BackupUnlockCredential.Passphrase(passphrase.toCharArray()),
                 )
@@ -171,24 +173,26 @@ class BoundedLegacyArchiveReadTest {
             )
         val storage = SafBackupStorage(gateway = gateway, logger = PrivacySafeLogger())
         val result =
-            storage.writeStreamVerifyAndRotate(
-                treeUri = treeUri,
-                passphrase = "gc-test-passphrase".toCharArray(),
-                recoveryKey = RecoveryKey.generate(),
-                argon2Config = TestHelpers.fastArgon2Config,
-                keepLastN = 5,
-                nowEpochMs = 1_765_100_000_000L,
-                writePlaintextNdjson = { out ->
-                    val writer = BackupArchiveNdjsonCodec.openWriter(out)
-                    writer.writeRecord(
-                        NdjsonArchiveRecord.Header(
-                            backupId = UUID.randomUUID().toString(),
-                            createdAtEpochMs = 1_765_100_000_000L,
-                        ),
-                    )
-                    writer.flush()
-                },
-            )
+            kotlinx.coroutines.runBlocking {
+                storage.writeStreamVerifyAndRotateSuspend(
+                    treeUri = treeUri,
+                    passphrase = "gc-test-passphrase".toCharArray(),
+                    recoveryKey = RecoveryKey.generate(),
+                    argon2Config = TestHelpers.fastArgon2Config,
+                    keepLastN = 5,
+                    nowEpochMs = 1_765_100_000_000L,
+                    writePlaintextNdjson = { out ->
+                        val writer = BackupArchiveNdjsonCodec.openWriter(out)
+                        writer.writeRecord(
+                            NdjsonArchiveRecord.Header(
+                                backupId = UUID.randomUUID().toString(),
+                                createdAtEpochMs = 1_765_100_000_000L,
+                            ),
+                        )
+                        writer.flush()
+                    },
+                )
+            }
 
         assertEquals(0, result.prunedBlobCount)
         assertNull(result.confirmedReferencedBlobShas)

@@ -421,6 +421,149 @@ class PassbookLocalMetadataBackupRestoreTest {
             assertEquals("cash_existing", remainingExpenses.single().id)
         }
 
+    @Test
+    fun ndjsonCodec_roundTripsHiddenAccountsAndAccountNicknames() {
+        val hiddenAccount = PassbookHiddenAccountBackupRecord(accountId = "hdfc:1234")
+        val nickname = PassbookAccountNicknameBackupRecord(accountId = "hdfc:1234", nickname = "Salary Account")
+
+        val out = ByteArrayOutputStream()
+        val writer = BackupArchiveNdjsonCodec.openWriter(out)
+        writer.writeRecord(NdjsonArchiveRecord.PassbookHiddenAccount(hiddenAccount))
+        writer.writeRecord(NdjsonArchiveRecord.PassbookAccountNickname(nickname))
+        writer.flush()
+
+        val serialized = out.toString(StandardCharsets.UTF_8.name())
+        assertTrue(serialized.contains("\"type\":\"passbook_hidden_account\""))
+        assertTrue(serialized.contains("\"type\":\"passbook_account_nickname\""))
+
+        val decoded = mutableListOf<NdjsonArchiveRecord>()
+        BackupArchiveNdjsonCodec.forEachRecord(ByteArrayInputStream(out.toByteArray())) { decoded.add(it) }
+
+        assertEquals(2, decoded.size)
+        assertEquals(NdjsonArchiveRecord.PassbookHiddenAccount(hiddenAccount), decoded[0])
+        assertEquals(NdjsonArchiveRecord.PassbookAccountNickname(nickname), decoded[1])
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun exportAndRestore_roundTripsHiddenAccountsAndAccountNicknamesWithMergeOverwriteAndBackwardCompat() =
+        runBlocking {
+            val now = 1_765_500_000_000L
+            seedPassbookAccountMetadata(
+                db = sourceDb,
+                hiddenAccountIds = setOf("hdfc:1111", "icici:2222"),
+                accountNicknames =
+                    mapOf(
+                        "hdfc:1111" to "Backup Salary",
+                        "sbi:3333" to "Backup Savings",
+                    ),
+                now = now,
+            )
+
+            // Seed targetDb with existing local hidden account and conflicting nickname
+            seedPassbookAccountMetadata(
+                db = targetDb,
+                hiddenAccountIds = setOf("axis:9999"),
+                accountNicknames =
+                    mapOf(
+                        "hdfc:1111" to "Local Salary",
+                        "axis:9999" to "Local Axis",
+                    ),
+                now = now,
+            )
+
+            val passphrase = "passbook-accounts-meta-pass!".toCharArray()
+            val archiveFile = writeArchiveFromSourceDb(sourceDb, passphrase, now)
+
+            // 1. KEEP_EXISTING: merges hidden accounts (union), preserves existing nickname, adds missing nickname
+            val keepOutcome =
+                restoreArchiveToTargetDb(
+                    archiveFile = archiveFile,
+                    passphrase = passphrase,
+                    db = targetDb,
+                    conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                )
+            assertEquals(2, keepOutcome.organizationCounts.passbookHiddenAccountsRestored)
+            assertEquals(1, keepOutcome.organizationCounts.passbookAccountNicknamesRestored)
+
+            val hiddenAfterKeep =
+                PassbookLocalMetadataJsonCodec.decodeHiddenAccountIds(
+                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS)?.metadataValue,
+                )
+            val nicknamesAfterKeep =
+                PassbookLocalMetadataJsonCodec.decodeAccountNicknames(
+                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES)?.metadataValue,
+                )
+            assertEquals(setOf("axis:9999", "hdfc:1111", "icici:2222"), hiddenAfterKeep)
+            assertEquals(
+                mapOf(
+                    "axis:9999" to "Local Axis",
+                    "hdfc:1111" to "Local Salary",
+                    "sbi:3333" to "Backup Savings",
+                ),
+                nicknamesAfterKeep,
+            )
+
+            // 2. Re-restoring with KEEP_EXISTING is idempotent (0 newly restored)
+            val idempotentOutcome =
+                restoreArchiveToTargetDb(
+                    archiveFile = archiveFile,
+                    passphrase = passphrase,
+                    db = targetDb,
+                    conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+                )
+            assertEquals(0, idempotentOutcome.organizationCounts.passbookHiddenAccountsRestored)
+            assertEquals(0, idempotentOutcome.organizationCounts.passbookAccountNicknamesRestored)
+
+            // 3. OVERWRITE_CONFIRMED: overwrites conflicting nickname while preserving unrelated local nicknames
+            val overwriteOutcome =
+                restoreArchiveToTargetDb(
+                    archiveFile = archiveFile,
+                    passphrase = passphrase,
+                    db = targetDb,
+                    conflictPolicy = ConflictResolutionPolicy.OVERWRITE_CONFIRMED,
+                )
+            assertEquals(0, overwriteOutcome.organizationCounts.passbookHiddenAccountsRestored)
+            assertEquals(1, overwriteOutcome.organizationCounts.passbookAccountNicknamesRestored)
+
+            val nicknamesAfterOverwrite =
+                PassbookLocalMetadataJsonCodec.decodeAccountNicknames(
+                    targetDb.appMetadataDao().getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES)?.metadataValue,
+                )
+            assertEquals(
+                mapOf(
+                    "axis:9999" to "Local Axis",
+                    "hdfc:1111" to "Backup Salary",
+                    "sbi:3333" to "Backup Savings",
+                ),
+                nicknamesAfterOverwrite,
+            )
+        }
+
+    private suspend fun seedPassbookAccountMetadata(
+        db: PrivateSmsDatabase,
+        hiddenAccountIds: Set<String>,
+        accountNicknames: Map<String, String>,
+        now: Long,
+    ) {
+        db.appMetadataDao().upsertAll(
+            listOf(
+                AppMetadataEntity(
+                    metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_HIDDEN_ACCOUNTS,
+                    metadataValue = PassbookLocalMetadataJsonCodec.encodeHiddenAccountIds(hiddenAccountIds),
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+                AppMetadataEntity(
+                    metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_ACCOUNT_NICKNAMES,
+                    metadataValue = PassbookLocalMetadataJsonCodec.encodeAccountNicknames(accountNicknames),
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            ),
+        )
+    }
+
     private suspend fun seedPassbookLocalMetadata(
         db: PrivateSmsDatabase,
         expenses: List<PassbookManualCashExpenseBackupRecord>,
@@ -507,6 +650,12 @@ class PassbookLocalMetadataBackupRestoreTest {
                 ds.passbookTransactionAnnotations().collect { annotation ->
                     writer.writeRecord(NdjsonArchiveRecord.PassbookTransactionAnnotation(annotation))
                 }
+                ds.passbookHiddenAccounts().collect { hidden ->
+                    writer.writeRecord(NdjsonArchiveRecord.PassbookHiddenAccount(hidden))
+                }
+                ds.passbookAccountNicknames().collect { nickname ->
+                    writer.writeRecord(NdjsonArchiveRecord.PassbookAccountNickname(nickname))
+                }
                 writer.flush()
             }
         }
@@ -517,6 +666,7 @@ class PassbookLocalMetadataBackupRestoreTest {
         archiveFile: File,
         passphrase: CharArray,
         db: PrivateSmsDatabase,
+        conflictPolicy: ConflictResolutionPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
     ): RestoreOutcome.Completed {
         val dispatcherProvider = RoundTripTestDispatcherProvider(UnconfinedTestDispatcher())
         val restoreStore =
@@ -536,7 +686,7 @@ class PassbookLocalMetadataBackupRestoreTest {
         return restoreManager.restoreFromArchiveStream(
             openArchiveStream = { archiveFile.inputStream() },
             credential = BackupUnlockCredential.Passphrase(passphrase.copyOf()),
-            conflictPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+            conflictPolicy = conflictPolicy,
         ) as RestoreOutcome.Completed
     }
 

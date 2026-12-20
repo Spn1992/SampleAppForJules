@@ -351,25 +351,27 @@ class WaveAS1MonthlyAndSnapshotTest {
                             ),
                         ),
                 )
-            safStorage.writeStreamVerifyAndRotate(
-                treeUri = treeUri,
-                passphrase = passphrase.copyOf(),
-                recoveryKey = recoveryKey,
-                argon2Config = fastArgon2,
-                keepLastN = 5,
-                nowEpochMs = payload.createdAtEpochMs,
-            ) { out ->
-                val writer = BackupArchiveNdjsonCodec.openWriter(out)
-                writer.writeRecord(
-                    NdjsonArchiveRecord.Header(
-                        backupId = UUID.randomUUID().toString(),
-                        schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
-                        createdAtEpochMs = payload.createdAtEpochMs,
-                        appVersion = payload.appVersion,
-                    ),
-                )
-                payload.messages.forEach { writer.writeRecord(NdjsonArchiveRecord.Sms(it)) }
-                writer.flush()
+            kotlinx.coroutines.runBlocking {
+                safStorage.writeStreamVerifyAndRotateSuspend(
+                    treeUri = treeUri,
+                    passphrase = passphrase.copyOf(),
+                    recoveryKey = recoveryKey,
+                    argon2Config = fastArgon2,
+                    keepLastN = 5,
+                    nowEpochMs = payload.createdAtEpochMs,
+                ) { out ->
+                    val writer = BackupArchiveNdjsonCodec.openWriter(out)
+                    writer.writeRecord(
+                        NdjsonArchiveRecord.Header(
+                            backupId = UUID.randomUUID().toString(),
+                            schemaVersion = BackupPayload.CURRENT_SCHEMA_VERSION,
+                            createdAtEpochMs = payload.createdAtEpochMs,
+                            appVersion = payload.appVersion,
+                        ),
+                    )
+                    payload.messages.forEach { writer.writeRecord(NdjsonArchiveRecord.Sms(it)) }
+                    writer.flush()
+                }
             }
         }
         return safStorage

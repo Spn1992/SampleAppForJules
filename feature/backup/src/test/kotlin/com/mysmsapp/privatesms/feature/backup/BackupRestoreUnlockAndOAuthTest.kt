@@ -484,10 +484,9 @@ class BackupRestoreUnlockAndOAuthTest {
                 assertEquals("MyCustomBackupPass!2026", String(repo.getPassphraseChars()))
 
                 val report = orchestrator.runBackupNow(1_765_000_000_000L)
-                val archiveBytes = safStorage.readBackup(safUri, report.safResult.writtenEntry.uriString)
                 val outcome =
-                    BackupRestoreManager(restoreStore, logger).restoreFromArchiveBytes(
-                        archiveBytes = archiveBytes,
+                    BackupRestoreManager(restoreStore, logger).restoreFromArchiveStream(
+                        openArchiveStream = { safStorage.openBackupStream(safUri, report.safResult.writtenEntry.uriString) },
                         credential = BackupUnlockCredential.Passphrase("MyCustomBackupPass!2026".toCharArray()),
                     )
                 assertTrue(outcome is RestoreOutcome.Completed)

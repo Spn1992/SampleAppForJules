@@ -40,9 +40,13 @@ data class PassbookTransactionAnnotationWireRecord(
  * Canonical pure-JVM JSON codec for Passbook local metadata stored in `app_metadata`.
  * Shared by `:feature:finance` and `:feature:backup` without cross-feature dependencies.
  */
+@Suppress("TooManyFunctions")
 object PassbookLocalMetadataJsonCodec {
     const val METADATA_KEY_MANUAL_EXPENSES: String = "passbook_local_manual_cash_expenses_json"
     const val METADATA_KEY_ANNOTATIONS: String = "passbook_local_transaction_annotations_json"
+    const val METADATA_KEY_HIDDEN_ACCOUNTS: String = "passbook_local_hidden_account_ids_json"
+    const val METADATA_KEY_ACCOUNT_NICKNAMES: String = "passbook_local_account_nicknames_json"
+    const val MAX_ACCOUNT_NICKNAME_LENGTH: Int = 48
 
     private val json =
         Json {
@@ -121,6 +125,71 @@ object PassbookLocalMetadataJsonCodec {
         return array.toString()
     }
 
+    fun decodeHiddenAccountIds(rawJson: String?): Set<String> {
+        val array = parseJsonArrayOrNull(rawJson) ?: return emptySet()
+        val result = LinkedHashSet<String>(array.size)
+        for (element in array) {
+            val primitive = element as? JsonPrimitive ?: continue
+            if (!primitive.isString) continue
+            val id = primitive.content.trim()
+            if (id.isNotEmpty()) {
+                result.add(id)
+            }
+        }
+        return result
+    }
+
+    fun encodeHiddenAccountIds(hiddenIds: Collection<String>): String {
+        val sorted =
+            hiddenIds
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .sorted()
+                .toList()
+        val array =
+            buildJsonArray {
+                sorted.forEach { add(JsonPrimitive(it)) }
+            }
+        return array.toString()
+    }
+
+    fun normalizeAccountNickname(rawNickname: String): String = rawNickname.trim().take(MAX_ACCOUNT_NICKNAME_LENGTH).trim()
+
+    fun decodeAccountNicknames(rawJson: String?): Map<String, String> {
+        val obj = parseJsonObjectOrNull(rawJson) ?: return emptyMap()
+        val result = LinkedHashMap<String, String>(obj.size)
+        for ((rawKey, value) in obj) {
+            val primitive = value as? JsonPrimitive ?: continue
+            if (!primitive.isString) continue
+            val accountId = rawKey.trim()
+            val nickname = normalizeAccountNickname(primitive.content)
+            if (accountId.isNotEmpty() && nickname.isNotEmpty()) {
+                result[accountId] = nickname
+            }
+        }
+        return result
+    }
+
+    fun encodeAccountNicknames(nicknames: Map<String, String>): String {
+        val normalized = LinkedHashMap<String, String>(nicknames.size)
+        for ((rawKey, rawValue) in nicknames) {
+            val accountId = rawKey.trim()
+            val nickname = normalizeAccountNickname(rawValue)
+            if (accountId.isNotEmpty() && nickname.isNotEmpty()) {
+                normalized[accountId] = nickname
+            }
+        }
+        val obj =
+            buildJsonObject {
+                normalized.keys.sorted().forEach { accountId ->
+                    put(accountId, normalized.getValue(accountId))
+                }
+            }
+        return obj.toString()
+    }
+
     fun normalizeTagList(tags: List<String>): List<String> {
         if (tags.isEmpty()) return emptyList()
         val seen = HashSet<String>(tags.size)
@@ -147,6 +216,18 @@ object PassbookLocalMetadataJsonCodec {
         if (raw.isEmpty()) return null
         return try {
             json.parseToJsonElement(raw) as? JsonArray
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun parseJsonObjectOrNull(rawJson: String?): JsonObject? {
+        val raw = rawJson?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        return try {
+            json.parseToJsonElement(raw) as? JsonObject
         } catch (_: SerializationException) {
             null
         } catch (_: IllegalArgumentException) {
