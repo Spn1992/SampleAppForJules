@@ -66,5 +66,6 @@
     <string name="sms_send_failure_short_code">This SIM or plan does not allow sending messages to short-code numbers.</string>
     <string name="sms_send_failure_carrier_format">Your carrier could not process this message format. Try editing the message and sending again.</string>
     <string name="sms_send_failure_permission">SMS sending permission or default messaging app access is required.</string>
+    <string name="sms_send_failure_inactive_sim">The selected SIM is no longer active. Switch to an active SIM and try again.</string>
     <string name="sms_send_failure_generic">Could not send this text message. Check your signal or retry with another SIM.</string>
 </resources>

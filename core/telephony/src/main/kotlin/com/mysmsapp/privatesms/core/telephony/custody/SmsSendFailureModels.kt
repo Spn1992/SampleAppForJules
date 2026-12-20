@@ -42,6 +42,10 @@ enum class SmsSendFailureReason(
         suggestsAlternateSim = false,
         messageResId = R.string.sms_send_failure_permission,
     ),
+    INACTIVE_SIM(
+        suggestsAlternateSim = true,
+        messageResId = R.string.sms_send_failure_inactive_sim,
+    ),
     GENERIC_FAILURE(
         suggestsAlternateSim = true,
         messageResId = R.string.sms_send_failure_generic,
@@ -85,6 +89,16 @@ object SmsSendFailureMapper {
     private const val RESULT_ENCODING_ERROR = 18
     private const val RESULT_OPERATION_NOT_ALLOWED = 20
     private const val RESULT_NO_DEFAULT_SMS_APP = 32
+    internal const val RESULT_INACTIVE_SUBSCRIPTION = 1001
+
+    fun inactiveSimFailure(): SmsSendFailureDetails =
+        SmsSendFailureDetails(
+            reason = SmsSendFailureReason.INACTIVE_SIM,
+            resultCode = RESULT_INACTIVE_SUBSCRIPTION,
+            carrierErrorCode = 0,
+            suggestsAlternateSim = SmsSendFailureReason.INACTIVE_SIM.suggestsAlternateSim,
+            messageResId = SmsSendFailureReason.INACTIVE_SIM.messageResId,
+        )
 
     fun fromSmsManagerResult(
         resultCode: Int,
@@ -152,6 +166,8 @@ object SmsSendFailureMapper {
             RESULT_OPERATION_NOT_ALLOWED,
             RESULT_NO_DEFAULT_SMS_APP,
             -> SmsSendFailureReason.PERMISSION_DENIED
+
+            RESULT_INACTIVE_SUBSCRIPTION -> SmsSendFailureReason.INACTIVE_SIM
 
             else -> SmsSendFailureReason.GENERIC_FAILURE
         }
