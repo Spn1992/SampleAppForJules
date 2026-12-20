@@ -41,6 +41,49 @@ object SafBackupFolderManager {
             perm.uri == treeUri && perm.isReadPermission && perm.isWritePermission
         }
 
+    /**
+     * Releases persistable URI permissions for the optionally supplied [configuredTreeUri] and any
+     * persisted SAF document tree URIs currently held by [contentResolver].
+     *
+     * Non-tree persisted URIs (such as single-file shared attachments) are left untouched.
+     */
+    fun releasePersistedTreeUriPermissions(
+        contentResolver: ContentResolver,
+        configuredTreeUri: String? = null,
+    ): Int {
+        val persistedPermissions =
+            runCatching { contentResolver.persistedUriPermissions }.getOrDefault(emptyList())
+        val flagsByUri = LinkedHashMap<Uri, Int>()
+
+        if (!configuredTreeUri.isNullOrBlank()) {
+            runCatching { Uri.parse(configuredTreeUri) }
+                .getOrNull()
+                ?.let { parsedUri -> flagsByUri[parsedUri] = PERSISTABLE_RW_FLAGS }
+        }
+
+        for (perm in persistedPermissions) {
+            val isTreeUri = runCatching { DocumentsContract.isTreeUri(perm.uri) }.getOrDefault(false)
+            if (isTreeUri || flagsByUri.containsKey(perm.uri)) {
+                val flags =
+                    (if (perm.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                        (if (perm.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+                flagsByUri[perm.uri] = if (flags != 0) flags else PERSISTABLE_RW_FLAGS
+            }
+        }
+
+        var releasedCount = 0
+        for ((uri, flags) in flagsByUri) {
+            val released =
+                runCatching {
+                    contentResolver.releasePersistableUriPermission(uri, flags)
+                }.isSuccess
+            if (released) {
+                releasedCount++
+            }
+        }
+        return releasedCount
+    }
+
     fun detectProviderType(authority: String?): SafProviderType {
         val normalized = authority?.lowercase().orEmpty()
         return when {

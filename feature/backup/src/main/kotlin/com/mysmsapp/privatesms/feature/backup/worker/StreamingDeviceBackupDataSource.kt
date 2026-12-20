@@ -31,8 +31,10 @@ import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.feature.backup.AndroidBackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
+import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
@@ -50,6 +52,7 @@ import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsPartBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.SimSubscriptionBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SmsRecordWithThread
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
@@ -79,6 +82,7 @@ internal class StreamingDeviceBackupDataSource(
     private val providerGateway: TelephonyProviderGateway?,
     private val attachmentCrypto: TinkStreamingAttachmentCrypto?,
     override val createdAtEpochMs: Long,
+    private val simMetadataProvider: BackupSimMetadataProvider = AndroidBackupSimMetadataProvider(context),
 ) : StreamingBackupDataSource {
     private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
     private val currentBatchSmsCustomFolders = HashMap<Long, String>()
@@ -118,6 +122,11 @@ internal class StreamingDeviceBackupDataSource(
         currentCoroutineContext().ensureActive()
         collectDynamicSimSignatureSettings(dao, collected)
         return BackupSettingsAllowlist.filterAllowed(collected).also { cachedSettings = it }
+    }
+
+    override suspend fun loadSimSubscriptions(): List<SimSubscriptionBackupRecord> {
+        currentCoroutineContext().ensureActive()
+        return runCatching { simMetadataProvider.loadActiveSimSubscriptions() }.getOrDefault(emptyList())
     }
 
     override fun close() {

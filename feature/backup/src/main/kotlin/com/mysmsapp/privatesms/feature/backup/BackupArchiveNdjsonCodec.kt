@@ -33,6 +33,7 @@ sealed interface NdjsonArchiveRecord {
         val createdAtEpochMs: Long,
         val appVersion: String = "1.0.0",
         val settings: Map<String, String> = emptyMap(),
+        val simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList(),
     ) : NdjsonArchiveRecord
 
     @Serializable

@@ -13,7 +13,9 @@ import com.mysmsapp.privatesms.core.model.ReminderRecord
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.feature.backup.AndroidBackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
+import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
@@ -47,6 +49,7 @@ class DeviceBackupPayloadProvider
         private val dispatcherProvider: DispatcherProvider,
         private val providerGateway: TelephonyProviderGateway? = null,
         private val attachmentCrypto: TinkStreamingAttachmentCrypto? = null,
+        private val simMetadataProvider: BackupSimMetadataProvider = AndroidBackupSimMetadataProvider(context),
     ) : BackupPayloadProvider,
         StreamingBackupSourceProvider {
         constructor(
@@ -58,6 +61,7 @@ class DeviceBackupPayloadProvider
             dispatcherProvider = DefaultDispatcherProvider(),
             providerGateway = null,
             attachmentCrypto = null,
+            simMetadataProvider = AndroidBackupSimMetadataProvider(context),
         )
 
         override suspend fun openStreamingSource(nowEpochMs: Long): StreamingBackupDataSource =
@@ -69,6 +73,7 @@ class DeviceBackupPayloadProvider
                     providerGateway = providerGateway,
                     attachmentCrypto = attachmentCrypto,
                     createdAtEpochMs = nowEpochMs,
+                    simMetadataProvider = simMetadataProvider,
                 )
             }
 
