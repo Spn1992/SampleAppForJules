@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -131,13 +132,14 @@ class AppSecurityHostsTest {
 
         composeRule.setContent {
             MySmsTheme {
+                val isVaultUnlocked by authSession.isUnlocked.collectAsStateWithLifecycle()
                 AppLockSecurityGateHost(
                     authSessionManager = authSession,
                     securityPreferencesStore = securityStore,
                     biometricAuthenticator = fakeBiometricAuthenticator(),
                     appName = "PrivateSMS",
                     presentation = AppLockGatePresentation.OVERLAY,
-                    extraTimerActive = authSession.isUnlocked.value,
+                    extraTimerActive = isVaultUnlocked,
                 ) {
                     Text(
                         text = "Vault Active",
