@@ -72,7 +72,7 @@ internal fun resolveUndoSnackbarDuration(recommendedTimeoutMillis: Long?): Snack
         SnackbarDuration.Long
     }
 
-private suspend fun showUndoSnackbar(
+internal suspend fun showUndoSnackbar(
     snackbarHostState: SnackbarHostState,
     accessibilityManager: AccessibilityManager?,
     message: String,
@@ -89,7 +89,7 @@ private suspend fun showUndoSnackbar(
     return snackbarHostState.showSnackbar(
         message = message,
         actionLabel = actionLabel,
-        withDismissAction = undoDuration == SnackbarDuration.Indefinite,
+        withDismissAction = true,
         duration = undoDuration,
     )
 }

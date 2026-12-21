@@ -2,15 +2,21 @@ package com.mysmsapp.privatesms.feature.inbox
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.telephony.SubscriptionManager
 import android.util.LruCache
+import android.view.accessibility.AccessibilityManager
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS
 import com.mysmsapp.privatesms.core.common.QuickReplyDefaults
+import com.mysmsapp.privatesms.core.common.SEND_DELAY_EXTEND_SECONDS
 import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
+import com.mysmsapp.privatesms.core.common.extendSmsSendDelaySeconds
+import com.mysmsapp.privatesms.core.common.resolveAccessibleSmsSendDelaySeconds
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
@@ -115,6 +121,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -272,6 +279,7 @@ class LiveConversationViewModel(
     private var nextThreadSearchScanCursor: ThreadMessageCursor? = null
     private var pendingSendCountdownJob: Job? = null
     private val pendingDelayedSendRef = AtomicReference<PendingDelayedSmsSend?>(null)
+    private var accessibilityRecommendedSendDelayMillis: Long? = null
     private var manualSelectedSubscriptionId: Int? = null
     private var persistedThreadSubscriptionId: Int? = null
     private var currentIncomingMessages: List<IncomingSms> = emptyList()
@@ -3376,6 +3384,28 @@ class LiveConversationViewModel(
         )
     }
 
+    fun onAccessibilityRecommendedSendDelayMillisChanged(recommendedMillis: Long?) {
+        accessibilityRecommendedSendDelayMillis = recommendedMillis
+    }
+
+    private fun resolveRecommendedSendDelayMillis(baseDelaySeconds: Int): Long? {
+        accessibilityRecommendedSendDelayMillis?.let { return it }
+        if (baseDelaySeconds <= 0 || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val context = appContext ?: return null
+        return runCatching {
+            val manager = context.getSystemService(AccessibilityManager::class.java) ?: return null
+            val baseMillis =
+                (baseDelaySeconds * DEFAULT_SMS_SEND_DELAY_TICK_MS)
+                    .coerceAtMost(Int.MAX_VALUE.toLong())
+                    .toInt()
+            manager
+                .getRecommendedTimeoutMillis(
+                    baseMillis,
+                    AccessibilityManager.FLAG_CONTENT_TEXT or AccessibilityManager.FLAG_CONTENT_CONTROLS,
+                ).toLong()
+        }.getOrNull()
+    }
+
     private fun startDelayedSmsSend(
         recipient: String,
         draft: String,
@@ -3384,6 +3414,11 @@ class LiveConversationViewModel(
         delaySeconds: Int,
     ) {
         pendingSendCountdownJob?.cancel()
+        val effectiveDelaySeconds =
+            resolveAccessibleSmsSendDelaySeconds(
+                baseDelaySeconds = delaySeconds,
+                recommendedTimeoutMillis = resolveRecommendedSendDelayMillis(delaySeconds),
+            ).coerceAtLeast(1)
         val originThreadId = boundThreadId
         val initialPending =
             PendingDelayedSmsSend(
@@ -3391,9 +3426,12 @@ class LiveConversationViewModel(
                 draft = draft,
                 bodyToSend = bodyToSend,
                 subscriptionId = subId,
-                totalSeconds = delaySeconds,
-                remainingSeconds = delaySeconds,
+                totalSeconds = effectiveDelaySeconds,
+                remainingSeconds = effectiveDelaySeconds,
                 threadId = originThreadId,
+                isPaused = false,
+                onTogglePause = ::togglePausePendingDelayedSend,
+                onExtend = ::extendPendingDelayedSend,
             )
         pendingDelayedSendRef.set(initialPending)
         if (draft.isNotBlank()) {
@@ -3417,24 +3455,83 @@ class LiveConversationViewModel(
         }
         pendingSendCountdownJob =
             viewModelScope.launch {
-                for (remaining in delaySeconds downTo 1) {
-                    if (pendingDelayedSendRef.get() !== initialPending) return@launch
-                    _uiState.update { current ->
-                        val active = current.pendingDelayedSend ?: return@update current
-                        current.copy(pendingDelayedSend = active.copy(remainingSeconds = remaining))
-                    }
-                    delay(sendDelayTickMs)
-                }
-                if (!pendingDelayedSendRef.compareAndSet(initialPending, null)) return@launch
-                _uiState.update { it.copy(pendingDelayedSend = null) }
-                pendingSendCountdownJob = null
-                sendSmsReply(
-                    recipient = recipient,
-                    draft = draft,
-                    bodyToSend = bodyToSend,
-                    subId = subId,
-                )
+                runDelayedSmsCountdownLoop(token = initialPending, initialRemainingSeconds = effectiveDelaySeconds)
             }
+    }
+
+    private suspend fun runDelayedSmsCountdownLoop(
+        token: PendingDelayedSmsSend,
+        initialRemainingSeconds: Int,
+    ) {
+        var remaining = initialRemainingSeconds.coerceAtLeast(1)
+        while (remaining > 0) {
+            if (pendingDelayedSendRef.get() !== token) return
+            delay(sendDelayTickMs)
+            if (pendingDelayedSendRef.get() !== token) return
+            val updated =
+                _uiState.updateAndGet { current ->
+                    val active = current.pendingDelayedSend
+                    if (active == null || active.isPaused) {
+                        current
+                    } else {
+                        current.copy(
+                            pendingDelayedSend =
+                                active.copy(remainingSeconds = (active.remainingSeconds - 1).coerceAtLeast(0)),
+                        )
+                    }
+                }
+            val activeAfterTick = updated.pendingDelayedSend
+            if (activeAfterTick == null || activeAfterTick.isPaused) return
+            remaining = activeAfterTick.remainingSeconds
+        }
+        if (!pendingDelayedSendRef.compareAndSet(token, null)) return
+        _uiState.update { it.copy(pendingDelayedSend = null) }
+        pendingSendCountdownJob = null
+        sendSmsReply(
+            recipient = token.recipient,
+            draft = token.draft,
+            bodyToSend = token.bodyToSend,
+            subId = token.subscriptionId,
+        )
+    }
+
+    fun togglePausePendingDelayedSend() {
+        val token = pendingDelayedSendRef.get() ?: return
+        val active = _uiState.value.pendingDelayedSend ?: return
+        val remaining = active.remainingSeconds.takeIf { it > 0 } ?: return
+        if (active.isPaused) {
+            _uiState.update { current ->
+                val currentActive = current.pendingDelayedSend ?: return@update current
+                current.copy(pendingDelayedSend = currentActive.copy(isPaused = false))
+            }
+            pendingSendCountdownJob?.cancel()
+            pendingSendCountdownJob =
+                viewModelScope.launch {
+                    runDelayedSmsCountdownLoop(token = token, initialRemainingSeconds = remaining)
+                }
+        } else {
+            pendingSendCountdownJob?.cancel()
+            pendingSendCountdownJob = null
+            _uiState.update { current ->
+                val currentActive = current.pendingDelayedSend ?: return@update current
+                current.copy(pendingDelayedSend = currentActive.copy(isPaused = true))
+            }
+        }
+    }
+
+    fun extendPendingDelayedSend(extraSeconds: Int = SEND_DELAY_EXTEND_SECONDS) {
+        if (extraSeconds <= 0 || pendingDelayedSendRef.get() == null) return
+        _uiState.update { current ->
+            val active = current.pendingDelayedSend ?: return@update current
+            val extended = extendSmsSendDelaySeconds(active.remainingSeconds, extraSeconds)
+            current.copy(
+                pendingDelayedSend =
+                    active.copy(
+                        remainingSeconds = extended,
+                        totalSeconds = maxOf(active.totalSeconds, extended),
+                    ),
+            )
+        }
     }
 
     fun cancelPendingDelayedSend() {

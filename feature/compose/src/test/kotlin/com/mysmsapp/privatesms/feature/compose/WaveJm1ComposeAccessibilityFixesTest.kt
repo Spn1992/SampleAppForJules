@@ -141,6 +141,24 @@ class WaveJm1ComposeAccessibilityFixesTest {
         assertEquals(listOf("Adjustable timing SMS"), sent)
     }
 
+    @Test
+    fun thirtySecondPreset_supportsAtLeastTenRepeatedExtensions() {
+        val viewModel = buildViewModel(delayRawValue = "30", onSendSms = { _, _, _ -> })
+        ShadowLooper.idleMainLooper()
+        assertEquals(30, viewModel.uiState.value.smsSendDelaySeconds)
+
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Longer delay SMS")
+        viewModel.onSendClicked()
+        assertEquals(30, viewModel.uiState.value.pendingSmsSendCountdownSeconds)
+
+        repeat(10) { index ->
+            viewModel.onExtendPendingSmsSend()
+            assertEquals(30 + (index + 1) * SEND_DELAY_EXTEND_SECONDS, viewModel.uiState.value.pendingSmsSendCountdownSeconds)
+        }
+        assertEquals(130, viewModel.uiState.value.pendingSmsSendCountdownSeconds)
+    }
+
     private fun contentDescriptionOfTag(tag: String): String =
         composeRule
             .onNodeWithTag(tag)

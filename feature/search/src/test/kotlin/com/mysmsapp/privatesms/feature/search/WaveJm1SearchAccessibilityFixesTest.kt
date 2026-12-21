@@ -1,9 +1,13 @@
 package com.mysmsapp.privatesms.feature.search
 
 import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -19,6 +23,7 @@ import androidx.compose.ui.unit.Density
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,6 +46,40 @@ class WaveJm1SearchAccessibilityFixesTest {
         assertEquals(SnackbarDuration.Long, resolveUndoSnackbarDuration(10_000L))
         assertEquals(SnackbarDuration.Indefinite, resolveUndoSnackbarDuration(30_000L))
         assertEquals(SnackbarDuration.Indefinite, resolveUndoSnackbarDuration(Long.MAX_VALUE))
+    }
+
+    @Test
+    fun showUndoSnackbar_alwaysProvidesUndoAndDismissControlsAndSurvivesPastFourSeconds() {
+        lateinit var hostState: SnackbarHostState
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            hostState = remember { SnackbarHostState() }
+            MySmsTheme {
+                SnackbarHost(hostState = hostState)
+            }
+            LaunchedEffect(hostState) {
+                showUndoSnackbar(
+                    snackbarHostState = hostState,
+                    accessibilityManager = null,
+                    message = "Deleted saved search \"Bills\".",
+                    actionLabel = "Undo",
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+
+        val visuals = hostState.currentSnackbarData?.visuals
+        assertNotNull("Expected undo snackbar to be active", visuals)
+        assertTrue("Expected withDismissAction = true on undo snackbar", visuals?.withDismissAction == true)
+        assertEquals(SnackbarDuration.Long, visuals?.duration)
+        composeRule.onNodeWithText("Undo").assertIsDisplayed()
+
+        // Must NOT auto-dismiss after the legacy 4-second SnackbarDuration.Short window
+        composeRule.mainClock.advanceTimeBy(4_500L)
+        composeRule.waitForIdle()
+        assertNotNull("Undo snackbar must remain visible beyond 4 seconds", hostState.currentSnackbarData)
+        composeRule.onNodeWithText("Undo").assertIsDisplayed()
     }
 
     private fun assertFiltersTriggerSemantics(expectedVisibleLabel: String) {
