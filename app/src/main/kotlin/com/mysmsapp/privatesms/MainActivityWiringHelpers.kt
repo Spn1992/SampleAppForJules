@@ -137,6 +137,17 @@ internal fun rememberHydratedThreadDraftPreviews(
     }
 }
 
+internal fun filterFallbackReplyDrafts(rows: List<AppMetadataEntity>): Map<String, String> {
+    if (rows.isEmpty()) return emptyMap()
+    return buildMap(rows.size) {
+        for (row in rows) {
+            if (row.metadataKey.isNotBlank() && row.metadataValue.isNotBlank()) {
+                put(row.metadataKey, row.metadataValue)
+            }
+        }
+    }
+}
+
 /**
  * Launches the system default SMS role picker inline via [roleLauncher], falling back to the
  * system default apps picker intent and finally [onFallbackOpenSettings] if unavailable.
