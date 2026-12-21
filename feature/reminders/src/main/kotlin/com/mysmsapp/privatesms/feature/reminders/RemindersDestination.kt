@@ -40,6 +40,7 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.EventAvailable
+import androidx.compose.material.icons.outlined.FilterListOff
 import androidx.compose.material.icons.outlined.Flight
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Language
@@ -152,6 +153,8 @@ object RemindersTestTags {
     const val SEARCH_CLEAR_BUTTON = "reminders_search_clear_button"
     const val SEARCH_EMPTY_STATE = "reminders_search_empty_state"
     const val SEARCH_EMPTY_CLEAR_BUTTON = "reminders_search_empty_clear_button"
+    const val FILTER_EMPTY_STATE = "reminders_filter_empty_state"
+    const val FILTER_EMPTY_RESET_BUTTON = "reminders_filter_empty_reset_button"
     const val CLEAR_COMPLETED_BUTTON = "reminders_clear_completed_button"
     const val CLEAR_COMPLETED_CONFIRM_DIALOG = "reminders_clear_completed_confirm_dialog"
     const val CLEAR_COMPLETED_CONFIRM_BUTTON = "reminders_clear_completed_confirm_button"
@@ -617,10 +620,14 @@ fun RemindersScreen(
     val upcomingHeader = stringResource(R.string.reminders_upcoming_header, upcomingFilteredActive.size)
     val completedHeader = stringResource(R.string.reminders_completed_header, state.completedReminders.size)
     val loadingLabel = stringResource(R.string.reminders_loading)
+    val selectedFilterLabel = stringResource(selectedFilter.labelRes)
     val emptyCompletedTitle = stringResource(R.string.reminders_empty_completed_title)
     val emptyCompletedBody = stringResource(R.string.reminders_empty_completed_body)
     val emptyUpcomingTitle = stringResource(R.string.reminders_empty_upcoming_title)
     val emptyUpcomingBody = stringResource(R.string.reminders_empty_upcoming_body)
+    val filteredEmptyTitle = stringResource(R.string.reminders_empty_filtered_title, selectedFilterLabel)
+    val filteredEmptyBody = stringResource(R.string.reminders_empty_filtered_body, selectedFilterLabel)
+    val filteredEmptyResetActionLabel = stringResource(R.string.reminders_empty_filtered_reset_action)
     val searchEmptyTitle = stringResource(R.string.reminders_search_empty_title)
     val searchEmptyBody = stringResource(R.string.reminders_search_empty_body, trimmedSearchQuery)
     val searchClearActionLabel = stringResource(R.string.reminders_search_clear_action)
@@ -1030,7 +1037,7 @@ fun RemindersScreen(
                             isCompletedFilter &&
                             !state.isLoading &&
                             state.completedReminders.isEmpty()
-                    val showUpcomingEmptyState =
+                    val isUpcomingRemindersEmpty =
                         !hasActiveSearchQuery &&
                             !isCompletedFilter &&
                             !showLockedAutoPayNotice &&
@@ -1041,6 +1048,10 @@ fun RemindersScreen(
                                 needsAttention = visibleNeedsAttention,
                                 visibleAutoPay = visibleAutoPay,
                             )
+                    val showFilteredEmptyState =
+                        isUpcomingRemindersEmpty && selectedFilter != ReminderFilterCategory.ALL
+                    val showUpcomingEmptyState =
+                        isUpcomingRemindersEmpty && selectedFilter == ReminderFilterCategory.ALL
                     if (showSearchEmptyState) {
                         item(key = "empty_search_reminders_card") {
                             AccessibleStatePlaceholder(
@@ -1066,6 +1077,24 @@ fun RemindersScreen(
                             body = emptyCompletedBody,
                             cardTestTag = RemindersTestTags.EMPTY_STATE,
                         )
+                    } else if (showFilteredEmptyState) {
+                        item(key = "empty_filtered_reminders_card") {
+                            AccessibleStatePlaceholder(
+                                kind = AccessibleStatePlaceholderKind.Empty,
+                                title = filteredEmptyTitle,
+                                message = filteredEmptyBody,
+                                icon = Icons.Outlined.FilterListOff,
+                                titleIsHeading = true,
+                                actionLabel = filteredEmptyResetActionLabel,
+                                onActionClick = { selectedFilterName = ReminderFilterCategory.ALL.name },
+                                actionTestTag = RemindersTestTags.FILTER_EMPTY_RESET_BUTTON,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp)
+                                        .testTag(RemindersTestTags.FILTER_EMPTY_STATE),
+                            )
+                        }
                     } else if (showUpcomingEmptyState) {
                         scheduleEmptyStateItem(
                             key = "empty_reminders_card",
@@ -1609,7 +1638,7 @@ private fun AutoPayNoticeCard(
                 )
                 item.umnOrMandateRef?.let { umn ->
                     Text(
-                        text = stringResource(R.string.reminders_autopay_mandate_source, umn, item.sourceSmsId),
+                        text = stringResource(R.string.reminders_autopay_mandate_source, umn),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

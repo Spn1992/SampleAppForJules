@@ -31,6 +31,9 @@
     <string name="reminders_empty_completed_body">Reminders you mark as Done or Paid will appear here for easy reference.</string>
     <string name="reminders_empty_upcoming_title">No upcoming reminders</string>
     <string name="reminders_empty_upcoming_body">Bill dues, IRCTC trains, flights, deliveries, and AutoPay notices extracted on-device will appear here automatically. Tap New Reminder to add one anytime.</string>
+    <string name="reminders_empty_filtered_title">No %1$s reminders</string>
+    <string name="reminders_empty_filtered_body">No reminders match the %1$s filter. Show all reminders to view other categories.</string>
+    <string name="reminders_empty_filtered_reset_action">Show all reminders</string>
     <string name="reminders_create_sheet_title">New Reminder</string>
     <string name="reminders_edit_sheet_title">Edit Reminder</string>
     <string name="reminders_snoozed_snackbar">Snoozed \"%1$s\" (%2$s)</string>
@@ -38,11 +41,11 @@
     <string name="reminders_confirm_action">Confirm</string>
     <string name="reminders_dismiss_action">Dismiss</string>
     <string name="reminders_autopay_status_upcoming">Upcoming 24h Notice</string>
-    <string name="reminders_autopay_status_settled">Settled via RRN</string>
-    <string name="reminders_autopay_status_expired">Expired (48h Opt-Out)</string>
+    <string name="reminders_autopay_status_settled">Paid</string>
+    <string name="reminders_autopay_status_expired">Expired</string>
     <string name="reminders_autopay_status_dismissed">Dismissed</string>
     <string name="reminders_autopay_provider_schedule">%1$s · Scheduled %2$s</string>
-    <string name="reminders_autopay_mandate_source">Mandate %1$s · Tap for source SMS (%2$s)</string>
+    <string name="reminders_autopay_mandate_source">Mandate %1$s · Tap to view source SMS</string>
     <string name="reminders_autopay_recovery_guidance">Open the Finance tab to unlock Passbook and view RBI AutoPay notices.</string>
     <string name="reminders_autopay_unlock_snackbar">Open the Finance tab to unlock Passbook and view AutoPay notices.</string>
     <string name="reminders_direct_boot_badge">Alert shown while locked · Full details now available</string>
