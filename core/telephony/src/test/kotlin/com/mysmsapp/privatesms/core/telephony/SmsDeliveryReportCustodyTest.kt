@@ -82,198 +82,208 @@ class SmsDeliveryReportCustodyTest {
     }
 
     @Test
-    fun `OutboundSmsCustodyHandler wires explicit unexported deliveryIntent and transitions STATUS_PENDING to STATUS_COMPLETE`() {
-        val transport = CapturingSmsTransportGateway()
-        val handler = createOutboundHandler(transport)
+    fun `OutboundSmsCustodyHandler wires explicit unexported deliveryIntent and transitions STATUS_PENDING to STATUS_COMPLETE`() =
+        runTest {
+            val transport = CapturingSmsTransportGateway()
+            val handler = createOutboundHandler(transport)
 
-        val result =
-            handler.sendAndPersistSms(
-                recipients = listOf("+919876543210"),
-                body = "Hello delivery report!",
-                subId = 1,
-            ) as OutboundSmsResult.Sent
+            val result =
+                handler.sendAndPersistSmsSuspend(
+                    recipients = listOf("+919876543210"),
+                    body = "Hello delivery report!",
+                    subId = 1,
+                ) as OutboundSmsResult.Sent
 
-        val smsUri = result.messageUris.single()
-        val smsId = ContentUris.parseId(smsUri)
-        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
-        assertEquals(1, transport.capturedDeliveryIntents.size)
+            val smsUri = result.messageUris.single()
+            val smsId = ContentUris.parseId(smsUri)
+            assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+            assertEquals(1, transport.capturedDeliveryIntents.size)
 
-        val sentShadow = shadowOf(transport.capturedSentIntents.single())
-        val deliveryShadow = shadowOf(transport.capturedDeliveryIntents.single())
-        assertNotEquals(sentShadow.requestCode, deliveryShadow.requestCode)
+            val sentShadow = shadowOf(transport.capturedSentIntents.single())
+            val deliveryShadow = shadowOf(transport.capturedDeliveryIntents.single())
+            assertNotEquals(sentShadow.requestCode, deliveryShadow.requestCode)
 
-        val deliveryIntent = deliveryShadow.savedIntent
-        assertEquals(context.packageName, deliveryIntent.`package`)
-        assertEquals(SmsDeliveryStatusReceiver::class.java.name, deliveryIntent.component?.className)
-        assertEquals(smsUri, deliveryIntent.data)
+            val deliveryIntent = deliveryShadow.savedIntent
+            assertEquals(context.packageName, deliveryIntent.`package`)
+            assertEquals(SmsDeliveryStatusReceiver::class.java.name, deliveryIntent.component?.className)
+            assertEquals(smsUri, deliveryIntent.data)
 
-        handler.onSendStatusResult(
-            smsUri = smsUri,
-            recipient = "+919876543210",
-            partIndex = 0,
-            totalParts = 1,
-            resultCode = Activity.RESULT_OK,
-        )
-        assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, smsProvider.rows[smsId]?.type)
-        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+            handler.onSendStatusResult(
+                smsUri = smsUri,
+                recipient = "+919876543210",
+                partIndex = 0,
+                totalParts = 1,
+                resultCode = Activity.RESULT_OK,
+            )
+            assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, smsProvider.rows[smsId]?.type)
+            assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
 
-        val receiver = createDeliveryReceiver(roleHeld = true, handler = handler)
-        deliverBroadcast(receiver, deliveryIntent, Activity.RESULT_OK)
-        assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[smsId]?.status)
-    }
-
-    @Test
-    fun `multipart SMS stays STATUS_PENDING until all parts deliver and marks STATUS_FAILED if any part fails`() {
-        val handler = createOutboundHandler(CapturingSmsTransportGateway())
-
-        val okUri =
-            (handler.sendAndPersistSms(listOf("+919876543211"), "Part test ok", 1) as OutboundSmsResult.Sent)
-                .messageUris
-                .single()
-        val okId = ContentUris.parseId(okUri)
-
-        handler.onDeliveryStatusResult(okUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
-        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[okId]?.status)
-
-        handler.onDeliveryStatusResult(okUri, partIndex = 1, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
-        assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[okId]?.status)
-
-        val failUri =
-            (handler.sendAndPersistSms(listOf("+919876543212"), "Part test fail", 1) as OutboundSmsResult.Sent)
-                .messageUris
-                .single()
-        val failId = ContentUris.parseId(failUri)
-        handler.onDeliveryStatusResult(failUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_FAILED)
-        assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[failId]?.status)
-    }
+            val receiver = createDeliveryReceiver(roleHeld = true, handler = handler)
+            deliverBroadcast(receiver, deliveryIntent, Activity.RESULT_OK)
+            assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[smsId]?.status)
+        }
 
     @Test
-    fun `multipart SMS send and delivery trackers survive process death without storing PII`() {
-        val sensitiveRecipient = "+919876540001"
-        val sensitiveBody = "Confidential multipart secret 998877"
-        val firstHandler = createOutboundHandler(CapturingSmsTransportGateway(partCount = 2))
-        val okUri =
-            (firstHandler.sendAndPersistSms(listOf(sensitiveRecipient), sensitiveBody, 1) as OutboundSmsResult.Sent)
-                .messageUris
-                .single()
-        val okId = ContentUris.parseId(okUri)
+    fun `multipart SMS stays STATUS_PENDING until all parts deliver and marks STATUS_FAILED if any part fails`() =
+        runTest {
+            val handler = createOutboundHandler(CapturingSmsTransportGateway())
 
-        // Part 0 succeeds before process death
-        firstHandler.onSendStatusResult(okUri, sensitiveRecipient, partIndex = 0, totalParts = 2, resultCode = Activity.RESULT_OK)
-        firstHandler.onDeliveryStatusResult(okUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
-        assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, smsProvider.rows[okId]?.type)
-        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[okId]?.status)
+            val okUri =
+                (handler.sendAndPersistSmsSuspend(listOf("+919876543211"), "Part test ok", 1) as OutboundSmsResult.Sent)
+                    .messageUris
+                    .single()
+            val okId = ContentUris.parseId(okUri)
 
-        val prefs = context.getSharedPreferences(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, Context.MODE_PRIVATE)
-        val prefsDump = prefs.all.toString()
-        assertFalse("Persisted tracker store must not contain phone numbers", prefsDump.contains(sensitiveRecipient))
-        assertFalse("Persisted tracker store must not contain message body", prefsDump.contains(sensitiveBody))
+            handler.onDeliveryStatusResult(okUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
+            assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[okId]?.status)
 
-        // Simulate process death: instantiate a fresh OutboundSmsCustodyHandler backed by the same Context
-        val restartedHandler = createOutboundHandler(CapturingSmsTransportGateway(partCount = 2))
-        restartedHandler.onSendStatusResult(okUri, sensitiveRecipient, partIndex = 1, totalParts = 2, resultCode = Activity.RESULT_OK)
-        assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, smsProvider.rows[okId]?.type)
+            handler.onDeliveryStatusResult(okUri, partIndex = 1, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE)
+            assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[okId]?.status)
 
-        restartedHandler.onDeliveryStatusResult(
-            okUri,
-            partIndex = 1,
-            totalParts = 2,
-            providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE,
-        )
-        assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[okId]?.status)
-        assertTrue(prefs.all.isEmpty())
-    }
+            val failUri =
+                (handler.sendAndPersistSmsSuspend(listOf("+919876543212"), "Part test fail", 1) as OutboundSmsResult.Sent)
+                    .messageUris
+                    .single()
+            val failId = ContentUris.parseId(failUri)
+            handler.onDeliveryStatusResult(failUri, partIndex = 0, totalParts = 2, providerDeliveryStatus = Telephony.Sms.STATUS_FAILED)
+            assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[failId]?.status)
+        }
 
     @Test
-    fun `multipart SMS failure notification is deduplicated across process death`() {
-        val sensitiveRecipient = "+919876540002"
-        val failedNotifications = mutableListOf<Pair<Uri?, String>>()
-        val recordingDispatcher =
-            object : SmsNotificationDispatcher {
-                override fun ensureChannelsRegistered() = Unit
+    fun `multipart SMS send and delivery trackers survive process death without storing PII`() =
+        runTest {
+            val sensitiveRecipient = "+919876540001"
+            val sensitiveBody = "Confidential multipart secret 998877"
+            val firstHandler = createOutboundHandler(CapturingSmsTransportGateway(partCount = 2))
+            val okUri =
+                (firstHandler.sendAndPersistSmsSuspend(listOf(sensitiveRecipient), sensitiveBody, 1) as OutboundSmsResult.Sent)
+                    .messageUris
+                    .single()
+            val okId = ContentUris.parseId(okUri)
 
-                override fun notifyIncomingSms(
-                    messageUri: Uri?,
-                    sender: String,
-                    body: String,
-                    subId: Int,
-                    threadId: Long?,
-                ) = Unit
+            // Part 0 succeeds before process death
+            firstHandler.onSendStatusResult(okUri, sensitiveRecipient, partIndex = 0, totalParts = 2, resultCode = Activity.RESULT_OK)
+            firstHandler.onDeliveryStatusResult(
+                okUri,
+                partIndex = 0,
+                totalParts = 2,
+                providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE,
+            )
+            assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, smsProvider.rows[okId]?.type)
+            assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[okId]?.status)
 
-                override fun notifyIncomingMms(
-                    mmsUri: Uri?,
-                    sender: String?,
-                    subject: String?,
-                    retryableDownloadPending: Boolean,
-                    subId: Int,
-                    threadId: Long?,
-                ) = Unit
+            val prefs = context.getSharedPreferences(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, Context.MODE_PRIVATE)
+            val prefsDump = prefs.all.toString()
+            assertFalse("Persisted tracker store must not contain phone numbers", prefsDump.contains(sensitiveRecipient))
+            assertFalse("Persisted tracker store must not contain message body", prefsDump.contains(sensitiveBody))
 
-                override fun notifyFailedMessage(
-                    messageUri: Uri?,
-                    recipient: String,
-                ) {
-                    failedNotifications += messageUri to recipient
+            // Simulate process death: instantiate a fresh OutboundSmsCustodyHandler backed by the same Context
+            val restartedHandler = createOutboundHandler(CapturingSmsTransportGateway(partCount = 2))
+            restartedHandler.onSendStatusResult(okUri, sensitiveRecipient, partIndex = 1, totalParts = 2, resultCode = Activity.RESULT_OK)
+            assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, smsProvider.rows[okId]?.type)
+
+            restartedHandler.onDeliveryStatusResult(
+                okUri,
+                partIndex = 1,
+                totalParts = 2,
+                providerDeliveryStatus = Telephony.Sms.STATUS_COMPLETE,
+            )
+            assertEquals(Telephony.Sms.STATUS_COMPLETE, smsProvider.rows[okId]?.status)
+            assertTrue(prefs.all.isEmpty())
+        }
+
+    @Test
+    fun `multipart SMS failure notification is deduplicated across process death`() =
+        runTest {
+            val sensitiveRecipient = "+919876540002"
+            val failedNotifications = mutableListOf<Pair<Uri?, String>>()
+            val recordingDispatcher =
+                object : SmsNotificationDispatcher {
+                    override fun ensureChannelsRegistered() = Unit
+
+                    override fun notifyIncomingSms(
+                        messageUri: Uri?,
+                        sender: String,
+                        body: String,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyIncomingMms(
+                        mmsUri: Uri?,
+                        sender: String?,
+                        subject: String?,
+                        retryableDownloadPending: Boolean,
+                        subId: Int,
+                        threadId: Long?,
+                    ) = Unit
+
+                    override fun notifyFailedMessage(
+                        messageUri: Uri?,
+                        recipient: String,
+                    ) {
+                        failedNotifications += messageUri to recipient
+                    }
                 }
-            }
 
-        val firstHandler =
-            OutboundSmsCustodyHandler(
-                context = context,
-                smsTransportGateway = CapturingSmsTransportGateway(partCount = 2),
-                notificationDispatcher = recordingDispatcher,
-                backgroundInboxSorter = NoOpInboxSorter(),
-                preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = true),
-            )
-        val failUri =
-            (firstHandler.sendAndPersistSms(listOf(sensitiveRecipient), "Fail across restart", 1) as OutboundSmsResult.Sent)
-                .messageUris
-                .single()
-        val failId = ContentUris.parseId(failUri)
-        firstHandler.onSendStatusResult(failUri, sensitiveRecipient, 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
-        assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, smsProvider.rows[failId]?.type)
-        assertEquals(1, failedNotifications.size)
+            val firstHandler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = CapturingSmsTransportGateway(partCount = 2),
+                    notificationDispatcher = recordingDispatcher,
+                    backgroundInboxSorter = NoOpInboxSorter(),
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = true),
+                )
+            val failUri =
+                (firstHandler.sendAndPersistSmsSuspend(listOf(sensitiveRecipient), "Fail across restart", 1) as OutboundSmsResult.Sent)
+                    .messageUris
+                    .single()
+            val failId = ContentUris.parseId(failUri)
+            firstHandler.onSendStatusResult(failUri, sensitiveRecipient, 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+            assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, smsProvider.rows[failId]?.type)
+            assertEquals(1, failedNotifications.size)
 
-        // Process dies and restarts before part 1 fails -> must NOT emit duplicate failure notification
-        val restartedHandler =
-            OutboundSmsCustodyHandler(
-                context = context,
-                smsTransportGateway = CapturingSmsTransportGateway(partCount = 2),
-                notificationDispatcher = recordingDispatcher,
-                backgroundInboxSorter = NoOpInboxSorter(),
-                preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = true),
+            // Process dies and restarts before part 1 fails -> must NOT emit duplicate failure notification
+            val restartedHandler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = CapturingSmsTransportGateway(partCount = 2),
+                    notificationDispatcher = recordingDispatcher,
+                    backgroundInboxSorter = NoOpInboxSorter(),
+                    preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = true),
+                )
+            restartedHandler.onSendStatusResult(failUri, sensitiveRecipient, 1, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+            assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, smsProvider.rows[failId]?.type)
+            assertEquals("Failure notification must be deduplicated across process death", 1, failedNotifications.size)
+            assertTrue(
+                context
+                    .getSharedPreferences(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, Context.MODE_PRIVATE)
+                    .all
+                    .isEmpty(),
             )
-        restartedHandler.onSendStatusResult(failUri, sensitiveRecipient, 1, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
-        assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, smsProvider.rows[failId]?.type)
-        assertEquals("Failure notification must be deduplicated across process death", 1, failedNotifications.size)
-        assertTrue(
-            context
-                .getSharedPreferences(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, Context.MODE_PRIVATE)
-                .all
-                .isEmpty(),
-        )
-    }
+        }
 
     @Test
-    fun `retryFailedSms resets status to STATUS_PENDING and wires deliveryIntent`() {
-        val transport = CapturingSmsTransportGateway()
-        val handler = createOutboundHandler(transport)
+    fun `retryFailedSmsSuspend resets status to STATUS_PENDING and wires deliveryIntent`() =
+        runTest {
+            val transport = CapturingSmsTransportGateway()
+            val handler = createOutboundHandler(transport)
 
-        val initialUri =
-            (handler.sendAndPersistSms(listOf("+919876543213"), "Retry me", 1) as OutboundSmsResult.Sent)
-                .messageUris
-                .single()
-        val smsId = ContentUris.parseId(initialUri)
-        handler.onSendStatusResult(initialUri, "+919876543213", 0, 1, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
-        handler.onDeliveryStatusResult(initialUri, 0, 1, Telephony.Sms.STATUS_FAILED)
-        assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[smsId]?.status)
+            val initialUri =
+                (handler.sendAndPersistSmsSuspend(listOf("+919876543213"), "Retry me", 1) as OutboundSmsResult.Sent)
+                    .messageUris
+                    .single()
+            val smsId = ContentUris.parseId(initialUri)
+            handler.onSendStatusResult(initialUri, "+919876543213", 0, 1, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+            handler.onDeliveryStatusResult(initialUri, 0, 1, Telephony.Sms.STATUS_FAILED)
+            assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[smsId]?.status)
 
-        transport.capturedDeliveryIntents.clear()
-        val retried = handler.retryFailedSms(initialUri)
-        assertTrue(retried is OutboundSmsResult.Sent)
-        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
-        assertEquals(1, transport.capturedDeliveryIntents.size)
-    }
+            transport.capturedDeliveryIntents.clear()
+            val retried = handler.retryFailedSmsSuspend(initialUri)
+            assertTrue(retried is OutboundSmsResult.Sent)
+            assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+            assertEquals(1, transport.capturedDeliveryIntents.size)
+        }
 
     @Test
     fun `SmsDeliveryStatusMapper maps 3GPP and 3GPP2 TP-Status codes and falls back safely on malformed PDU`() {
@@ -306,45 +316,46 @@ class SmsDeliveryReportCustodyTest {
     }
 
     @Test
-    fun `SmsDeliveryStatusReceiver rejects malformed URIs, invalid part indices, and revoked SMS role, and is unexported`() {
-        val handler = createOutboundHandler(CapturingSmsTransportGateway())
-        val sentUri =
-            (handler.sendAndPersistSms(listOf("+919876543214"), "Guard test", 1) as OutboundSmsResult.Sent)
-                .messageUris
-                .single()
-        val smsId = ContentUris.parseId(sentUri)
+    fun `SmsDeliveryStatusReceiver rejects malformed URIs, invalid part indices, and revoked SMS role, and is unexported`() =
+        runTest {
+            val handler = createOutboundHandler(CapturingSmsTransportGateway())
+            val sentUri =
+                (handler.sendAndPersistSmsSuspend(listOf("+919876543214"), "Guard test", 1) as OutboundSmsResult.Sent)
+                    .messageUris
+                    .single()
+            val smsId = ContentUris.parseId(sentUri)
 
-        val deniedReceiver = createDeliveryReceiver(roleHeld = false, handler = handler)
-        val validIntent =
-            Intent(context, SmsDeliveryStatusReceiver::class.java).apply {
-                data = sentUri
-                putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, 0)
-                putExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, 1)
-            }
-        deliverBroadcast(deniedReceiver, validIntent, Activity.RESULT_OK)
-        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+            val deniedReceiver = createDeliveryReceiver(roleHeld = false, handler = handler)
+            val validIntent =
+                Intent(context, SmsDeliveryStatusReceiver::class.java).apply {
+                    data = sentUri
+                    putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, 0)
+                    putExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, 1)
+                }
+            deliverBroadcast(deniedReceiver, validIntent, Activity.RESULT_OK)
+            assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
 
-        val receiver = createDeliveryReceiver(roleHeld = true, handler = handler)
-        deliverBroadcast(receiver, null, Activity.RESULT_OK)
-        deliverBroadcast(
-            receiver,
-            Intent(context, SmsDeliveryStatusReceiver::class.java).apply { data = Uri.parse("content://mms/$smsId") },
-            Activity.RESULT_OK,
-        )
-        deliverBroadcast(
-            receiver,
-            Intent(context, SmsDeliveryStatusReceiver::class.java).apply {
-                data = sentUri
-                putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, 5)
-                putExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, 2)
-            },
-            Activity.RESULT_OK,
-        )
-        assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
+            val receiver = createDeliveryReceiver(roleHeld = true, handler = handler)
+            deliverBroadcast(receiver, null, Activity.RESULT_OK)
+            deliverBroadcast(
+                receiver,
+                Intent(context, SmsDeliveryStatusReceiver::class.java).apply { data = Uri.parse("content://mms/$smsId") },
+                Activity.RESULT_OK,
+            )
+            deliverBroadcast(
+                receiver,
+                Intent(context, SmsDeliveryStatusReceiver::class.java).apply {
+                    data = sentUri
+                    putExtra(SmsDeliveryStatusReceiver.EXTRA_PART_INDEX, 5)
+                    putExtra(SmsDeliveryStatusReceiver.EXTRA_TOTAL_PARTS, 2)
+                },
+                Activity.RESULT_OK,
+            )
+            assertEquals(Telephony.Sms.STATUS_PENDING, smsProvider.rows[smsId]?.status)
 
-        val receiverInfo = context.packageManager.getReceiverInfo(ComponentName(context, SmsDeliveryStatusReceiver::class.java), 0)
-        assertFalse("SmsDeliveryStatusReceiver must be unexported", receiverInfo.exported)
-    }
+            val receiverInfo = context.packageManager.getReceiverInfo(ComponentName(context, SmsDeliveryStatusReceiver::class.java), 0)
+            assertFalse("SmsDeliveryStatusReceiver must be unexported", receiverInfo.exported)
+        }
 
     @Test
     fun `AndroidTelephonyThreadRepository exposes smsStatus and deliveryReportStatus and invalidates thread signature on status change`() =
@@ -388,35 +399,36 @@ class SmsDeliveryReportCustodyTest {
         }
 
     @Test
-    fun `OutboundSmsCustodyHandler writes STATUS_NONE and passes null deliveryIntentFactory when delivery reports disabled`() {
-        val transport = CapturingSmsTransportGateway(partCount = 2)
-        val handler = createOutboundHandler(transport, deliveryReportsEnabled = false)
+    fun `OutboundSmsCustodyHandler writes STATUS_NONE and passes null deliveryIntentFactory when delivery reports disabled`() =
+        runTest {
+            val transport = CapturingSmsTransportGateway(partCount = 2)
+            val handler = createOutboundHandler(transport, deliveryReportsEnabled = false)
 
-        val result =
-            handler.sendAndPersistSms(
-                recipients = listOf("+919876543220"),
-                body = "Long multipart message sent with delivery reports disabled",
-                subId = 1,
-            ) as OutboundSmsResult.Sent
+            val result =
+                handler.sendAndPersistSmsSuspend(
+                    recipients = listOf("+919876543220"),
+                    body = "Long multipart message sent with delivery reports disabled",
+                    subId = 1,
+                ) as OutboundSmsResult.Sent
 
-        val smsUri = result.messageUris.single()
-        val smsId = ContentUris.parseId(smsUri)
-        assertEquals(Telephony.Sms.STATUS_NONE, smsProvider.rows[smsId]?.status)
-        assertEquals(2, transport.capturedSentIntents.size)
-        assertTrue(transport.capturedDeliveryIntents.isEmpty())
-        assertTrue(transport.sawNullDeliveryIntentFactory)
+            val smsUri = result.messageUris.single()
+            val smsId = ContentUris.parseId(smsUri)
+            assertEquals(Telephony.Sms.STATUS_NONE, smsProvider.rows[smsId]?.status)
+            assertEquals(2, transport.capturedSentIntents.size)
+            assertTrue(transport.capturedDeliveryIntents.isEmpty())
+            assertTrue(transport.sawNullDeliveryIntentFactory)
 
-        handler.onSendStatusResult(smsUri, "+919876543220", 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
-        transport.capturedSentIntents.clear()
-        transport.capturedDeliveryIntents.clear()
-        transport.sawNullDeliveryIntentFactory = false
+            handler.onSendStatusResult(smsUri, "+919876543220", 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+            transport.capturedSentIntents.clear()
+            transport.capturedDeliveryIntents.clear()
+            transport.sawNullDeliveryIntentFactory = false
 
-        val retried = handler.retryFailedSms(smsUri)
-        assertTrue(retried is OutboundSmsResult.Sent)
-        assertEquals(Telephony.Sms.STATUS_NONE, smsProvider.rows[smsId]?.status)
-        assertTrue(transport.capturedDeliveryIntents.isEmpty())
-        assertTrue(transport.sawNullDeliveryIntentFactory)
-    }
+            val retried = handler.retryFailedSmsSuspend(smsUri)
+            assertTrue(retried is OutboundSmsResult.Sent)
+            assertEquals(Telephony.Sms.STATUS_NONE, smsProvider.rows[smsId]?.status)
+            assertTrue(transport.capturedDeliveryIntents.isEmpty())
+            assertTrue(transport.sawNullDeliveryIntentFactory)
+        }
 
     @Test
     fun `TelephonyMetadataPreferenceReader reads AppMetadataDao and fails closed when locked or unavailable`() =
@@ -432,7 +444,6 @@ class SmsDeliveryReportCustodyTest {
                 val dao = db.appMetadataDao()
                 val reader = TelephonyMetadataPreferenceReader(context = context, appMetadataDao = dao)
 
-                assertFalse("Default must be false when key absent", reader.isSmsDeliveryReportsEnabled())
                 assertFalse("Suspend default must be false when key absent", reader.isSmsDeliveryReportsEnabledSuspend())
 
                 dao.upsert(
@@ -443,13 +454,11 @@ class SmsDeliveryReportCustodyTest {
                         updatedAtEpochMillis = 1000L,
                     ),
                 )
-                assertTrue(reader.isSmsDeliveryReportsEnabled())
                 assertTrue(reader.isSmsDeliveryReportsEnabledSuspend())
 
                 val userManager = context.getSystemService(UserManager::class.java)
                 if (userManager != null) {
                     shadowOf(userManager).setUserUnlocked(false)
-                    assertFalse("Direct Boot locked must fail closed to false", reader.isSmsDeliveryReportsEnabled())
                     assertFalse("Direct Boot locked suspend must fail closed to false", reader.isSmsDeliveryReportsEnabledSuspend())
                     shadowOf(userManager).setUserUnlocked(true)
                 }
@@ -465,7 +474,6 @@ class SmsDeliveryReportCustodyTest {
                         override suspend fun deleteByKey(key: String) = Unit
                     }
                 val failingReader = TelephonyMetadataPreferenceReader(context = context, appMetadataDao = throwingDao)
-                assertFalse(failingReader.isSmsDeliveryReportsEnabled())
                 assertFalse(failingReader.isSmsDeliveryReportsEnabledSuspend())
                 assertNull(dao.getByKey("nonexistent_key"))
             } finally {

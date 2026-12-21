@@ -205,7 +205,7 @@ class WaveAw2QuarantineAndSmsFeaturesTest {
                 )
 
             val result =
-                handler.sendAndPersistSms(
+                handler.sendAndPersistSmsSuspend(
                     recipients = listOf("+919876543210"),
                     body = "\u201CHello\u201D \u2014 na\u00EFve\u2026",
                     subId = -1,

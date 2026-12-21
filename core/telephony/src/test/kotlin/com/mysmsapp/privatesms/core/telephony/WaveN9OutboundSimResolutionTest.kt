@@ -56,6 +56,7 @@ import com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionRe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -106,33 +107,35 @@ class WaveN9OutboundSimResolutionTest {
     }
 
     @Test
-    fun `OutboundSmsCustodyHandler falls back on single SIM and persists resolved subId for direct send and retry`() {
-        val sim1 = ActiveSimSlot(subscriptionId = 11, simSlotIndex = 0, carrierName = "Airtel", displayName = "SIM 1", isDefaultSms = true)
-        val simProvider = FakeActiveSimProvider(hasPermission = true, sims = listOf(sim1), defaultSmsSubId = 11)
-        val gateway = RecordingSmsTransportGateway()
-        val notifications = RecordingNotificationDispatcher()
-        val handler = createOutboundSmsHandler(gateway, notifications, simProvider)
+    fun `OutboundSmsCustodyHandler falls back on single SIM and persists resolved subId for direct send and retry`() =
+        runTest {
+            val sim1 =
+                ActiveSimSlot(subscriptionId = 11, simSlotIndex = 0, carrierName = "Airtel", displayName = "SIM 1", isDefaultSms = true)
+            val simProvider = FakeActiveSimProvider(hasPermission = true, sims = listOf(sim1), defaultSmsSubId = 11)
+            val gateway = RecordingSmsTransportGateway()
+            val notifications = RecordingNotificationDispatcher()
+            val handler = createOutboundSmsHandler(gateway, notifications, simProvider)
 
-        // Direct send with stale subId 99 -> falls back to active subId 11 and persists 11 on outbox row.
-        val sendResult = handler.sendAndPersistSms(recipients = listOf("+919876543210"), body = "Hello", subId = 99)
-        assertTrue(sendResult is OutboundSmsResult.Sent)
-        val sent = sendResult as OutboundSmsResult.Sent
-        assertEquals(11, sent.resolvedSubId)
-        assertEquals(listOf(11), gateway.dispatchedSubIds)
-        val insertedRow = smsProvider.rows[ContentUris.parseId(sent.messageUris.single())]!!
-        assertEquals(11, insertedRow.subId)
-        assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, insertedRow.type)
+            // Direct send with stale subId 99 -> falls back to active subId 11 and persists 11 on outbox row.
+            val sendResult = handler.sendAndPersistSmsSuspend(recipients = listOf("+919876543210"), body = "Hello", subId = 99)
+            assertTrue(sendResult is OutboundSmsResult.Sent)
+            val sent = sendResult as OutboundSmsResult.Sent
+            assertEquals(11, sent.resolvedSubId)
+            assertEquals(listOf(11), gateway.dispatchedSubIds)
+            val insertedRow = smsProvider.rows[ContentUris.parseId(sent.messageUris.single())]!!
+            assertEquals(11, insertedRow.subId)
+            assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, insertedRow.type)
 
-        // Failed-SMS retry with stale stored row subId 88 -> falls back to active subId 11 and updates row subId.
-        val failedUri = smsProvider.seedFailedRow(recipient = "+919876543210", body = "Retry body", subId = 88)
-        val retryResult = handler.retryFailedSms(smsUri = failedUri)
-        assertTrue(retryResult is OutboundSmsResult.Sent)
-        assertEquals(11, (retryResult as OutboundSmsResult.Sent).resolvedSubId)
-        assertEquals(listOf(11, 11), gateway.dispatchedSubIds)
-        val retriedRow = smsProvider.rows[ContentUris.parseId(failedUri)]!!
-        assertEquals(11, retriedRow.subId)
-        assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, retriedRow.type)
-    }
+            // Failed-SMS retry with stale stored row subId 88 -> falls back to active subId 11 and updates row subId.
+            val failedUri = smsProvider.seedFailedRow(recipient = "+919876543210", body = "Retry body", subId = 88)
+            val retryResult = handler.retryFailedSmsSuspend(smsUri = failedUri)
+            assertTrue(retryResult is OutboundSmsResult.Sent)
+            assertEquals(11, (retryResult as OutboundSmsResult.Sent).resolvedSubId)
+            assertEquals(listOf(11, 11), gateway.dispatchedSubIds)
+            val retriedRow = smsProvider.rows[ContentUris.parseId(failedUri)]!!
+            assertEquals(11, retriedRow.subId)
+            assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, retriedRow.type)
+        }
 
     @Test
     fun `OutboundSmsCustodyHandler rejects ambiguous multi-SIM and zero-SIM before SmsManager and persists failed row`() =

@@ -633,7 +633,7 @@ class TelephonyCustodyReceiversAndServiceTest {
             // Dispatch a 3-part Hindi SMS on SIM 2 (subId = 2)
             val longHindi = "नमस्ते आरव, ".repeat(15)
             val result =
-                outboundHandler.sendAndPersistSms(
+                outboundHandler.sendAndPersistSmsSuspend(
                     recipients = listOf("+919820144120"),
                     body = longHindi,
                     subId = 2,
@@ -678,7 +678,7 @@ class TelephonyCustodyReceiversAndServiceTest {
             assertTrue("Expected recipient in failure alert, got: $notifText", notifText.contains("+919820144120"))
 
             // Retry failed SMS on SIM 2 -> resets row to OUTBOX, then transitions to SENT when all 3 parts return RESULT_OK
-            val retryResult = outboundHandler.retryFailedSms(smsUri = smsUri, subIdOverride = 2)
+            val retryResult = outboundHandler.retryFailedSmsSuspend(smsUri = smsUri, subIdOverride = 2)
             assertTrue(retryResult is com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult.Sent)
             assertEquals(Telephony.Sms.MESSAGE_TYPE_OUTBOX, initialRow.getAsInteger(Telephony.Sms.TYPE).toInt())
             assertEquals(listOf(2, 2), capturedSubIds)
