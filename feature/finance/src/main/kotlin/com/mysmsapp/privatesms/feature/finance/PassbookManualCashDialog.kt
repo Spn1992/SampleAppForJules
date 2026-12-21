@@ -480,7 +480,6 @@ internal fun ManualCashDateSelectorField(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ManualCashDatePickerModal(
     initialEpochMillis: Long,

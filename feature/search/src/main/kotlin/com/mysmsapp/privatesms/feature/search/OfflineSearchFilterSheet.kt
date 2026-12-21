@@ -467,7 +467,6 @@ private fun DateRangeFilterSection(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CustomDateBoundsPickerControls(
     customStartMillis: Long?,

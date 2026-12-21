@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.blocking
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -729,7 +728,6 @@ private fun QuarantinedMessagesTabContent(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuarantinedMessageCard(
     item: QuarantinedMessageItem,

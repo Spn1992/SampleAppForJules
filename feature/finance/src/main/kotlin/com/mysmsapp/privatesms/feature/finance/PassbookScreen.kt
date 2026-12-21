@@ -1855,7 +1855,6 @@ private fun periodNavigationCdRes(
             if (isNext) R.string.passbook_next_year_cd else R.string.passbook_prev_year_cd
     }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PassbookCustomDateRangeDialog(
     initialStartDate: LocalDate,

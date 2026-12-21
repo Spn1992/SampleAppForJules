@@ -82,7 +82,6 @@ internal val InboxScheduleSendTestTags =
         timePickerConfirmButton = "inbox_schedule_time_picker_confirm",
     )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Suppress("LongParameterList")
 internal fun InboxScheduleSendModalSheet(

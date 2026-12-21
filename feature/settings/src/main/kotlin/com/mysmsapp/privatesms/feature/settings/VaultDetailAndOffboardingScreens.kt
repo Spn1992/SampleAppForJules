@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.settings
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -250,7 +249,6 @@ fun DefaultSmsOffboardingScreen(
  * and requiring biometric/PIN unlock (`SPEC.md` Section 4.15), matching the approved Stitch design
  * (`eaecdb59cc4e4a50ae9c8183eddf5b25`).
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
 @Composable
 fun PrivateVaultManagementScreen(
@@ -875,7 +873,6 @@ private fun shouldShowLockedVaultPinSheet(
  * trashed messages behind a locked summary card while Vault is locked (matching Stitch mockup
  * `28a9a9a62b844cd19e8e3637d507f017`), and allowing restoration of visible items.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Suppress("CyclomaticComplexMethod", "LongMethod", "LongParameterList")
 @Composable
 fun RecycleBinReviewScreen(

@@ -1500,7 +1500,6 @@ private fun canRetryDriveBackupOperation(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BackupScheduleDialog(
     scheduleConfig: BackupScheduleConfig,
