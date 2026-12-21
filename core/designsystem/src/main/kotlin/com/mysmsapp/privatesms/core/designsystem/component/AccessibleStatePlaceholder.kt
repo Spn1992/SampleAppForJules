@@ -1,8 +1,12 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +26,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -174,3 +179,66 @@ private fun Modifier.verticalScrollIfBounded(hasBoundedHeight: Boolean): Modifie
     } else {
         this
     }
+
+/**
+ * Shared accessible list empty-state primitive rendering a centered `42.dp` icon,
+ * a [FontWeight.SemiBold] `titleMedium` heading with [heading] semantics, and a
+ * centered `bodySmall` message inside a [LiveRegionMode.Polite] merged column.
+ *
+ * Optional [actionContent] is rendered outside the merged semantics column so
+ * recovery buttons and follow-up cards remain independently focusable in TalkBack.
+ */
+@Composable
+fun AccessibleListEmptyState(
+    icon: ImageVector,
+    title: String,
+    message: String,
+    modifier: Modifier = Modifier,
+    iconContentDescription: String? = null,
+    iconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    actionContent: (@Composable ColumnScope.() -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = modifier.padding(24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier =
+                    Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    },
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = iconContentDescription,
+                    tint = iconTint,
+                    modifier = Modifier.size(42.dp),
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            if (actionContent != null) {
+                Spacer(modifier = Modifier.height(4.dp))
+                actionContent()
+            }
+        }
+    }
+}

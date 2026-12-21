@@ -4,12 +4,10 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -18,11 +16,9 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,14 +28,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -109,42 +105,21 @@ internal fun RecycleBinSearchAndFilterBar(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField(
+        PrivateSmsSearchField(
             value = searchQuery,
             onValueChange = onSearchQueryChange,
+            label = stringResource(R.string.recycle_bin_search_label),
+            placeholder = stringResource(R.string.recycle_bin_search_placeholder),
+            clearButtonContentDescription = stringResource(R.string.recycle_bin_search_clear_cd),
+            clearButtonTestTag = "recycle_bin_search_clear_btn",
+            shape = MaterialTheme.shapes.large,
+            colors = OutlinedTextFieldDefaults.colors(),
+            leadingIcon = Icons.Filled.Search,
+            clearIcon = Icons.Filled.Close,
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .testTag("recycle_bin_search_input"),
-            singleLine = true,
-            label = { Text(stringResource(R.string.recycle_bin_search_label)) },
-            placeholder = { Text(stringResource(R.string.recycle_bin_search_placeholder)) },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.Search,
-                    contentDescription = null,
-                )
-            },
-            trailingIcon =
-                if (searchQuery.isNotEmpty()) {
-                    {
-                        IconButton(
-                            onClick = { onSearchQueryChange("") },
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .testTag("recycle_bin_search_clear_btn"),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.recycle_bin_search_clear_cd),
-                            )
-                        }
-                    }
-                } else {
-                    null
-                },
-            shape = MaterialTheme.shapes.large,
         )
 
         val filters =
@@ -191,102 +166,59 @@ internal fun RecycleBinSelectionBar(
     onDeleteSelectedForever: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag("recycle_bin_selection_bar"),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.secondaryContainer,
+    PrivateSmsBulkSelectionBar(
+        selectedCountText =
+            pluralStringResource(
+                R.plurals.recycle_bin_selected_count,
+                selectedCount,
+                selectedCount,
+            ),
+        selectAllLabel = stringResource(R.string.recycle_bin_select_all_cta),
+        clearSelectionLabel = stringResource(R.string.recycle_bin_clear_selection_cta),
+        onSelectAll = onSelectAllVisible,
+        onClearSelection = onClearSelection,
+        modifier = modifier,
+        barTestTag = "recycle_bin_selection_bar",
+        selectedCountTestTag = "recycle_bin_selected_count",
+        selectAllTestTag = "recycle_bin_select_all_btn",
+        clearSelectionTestTag = "recycle_bin_clear_selection_btn",
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Button(
+            onClick = onRestoreSelectedToInbox,
+            enabled = selectedCount > 0,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("recycle_bin_bulk_restore_inbox_btn"),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text =
-                        pluralStringResource(
-                            R.plurals.recycle_bin_selected_count,
-                            selectedCount,
-                            selectedCount,
-                        ),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("recycle_bin_selected_count"),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = onSelectAllVisible,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("recycle_bin_select_all_btn"),
-                    ) {
-                        Text(text = stringResource(R.string.recycle_bin_select_all_cta))
-                    }
-                    TextButton(
-                        onClick = onClearSelection,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("recycle_bin_clear_selection_btn"),
-                    ) {
-                        Text(text = stringResource(R.string.recycle_bin_clear_selection_cta))
-                    }
-                }
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onRestoreSelectedToInbox,
-                    enabled = selectedCount > 0,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("recycle_bin_bulk_restore_inbox_btn"),
-                ) {
-                    Text(text = stringResource(R.string.bin_detail_restore_inbox_cta))
-                }
-                OutlinedButton(
-                    onClick = onRestoreSelectedToVault,
-                    enabled = selectedCount > 0,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("recycle_bin_bulk_restore_vault_btn"),
-                ) {
-                    Text(text = stringResource(R.string.bin_detail_restore_vault_cta))
-                }
-                OutlinedButton(
-                    onClick = onDeleteSelectedForever,
-                    enabled = selectedCount > 0,
-                    shape = CircleShape,
-                    colors =
-                        ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("recycle_bin_bulk_delete_forever_btn"),
-                ) {
-                    Text(text = stringResource(R.string.recycle_bin_delete_forever_cta))
-                }
-            }
+            Text(text = stringResource(R.string.bin_detail_restore_inbox_cta))
+        }
+        OutlinedButton(
+            onClick = onRestoreSelectedToVault,
+            enabled = selectedCount > 0,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("recycle_bin_bulk_restore_vault_btn"),
+        ) {
+            Text(text = stringResource(R.string.bin_detail_restore_vault_cta))
+        }
+        OutlinedButton(
+            onClick = onDeleteSelectedForever,
+            enabled = selectedCount > 0,
+            shape = CircleShape,
+            colors =
+                ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("recycle_bin_bulk_delete_forever_btn"),
+        ) {
+            Text(text = stringResource(R.string.recycle_bin_delete_forever_cta))
         }
     }
 }

@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -645,45 +646,16 @@ private fun QuarantinedMessagesTabContent(
         }
 
         QuarantinedContentState.Empty -> {
-            val colors = MaterialTheme.colorScheme
-            Box(
+            AccessibleListEmptyState(
+                icon = Icons.Outlined.Shield,
+                title = stringResource(R.string.blocking_empty_quarantined_title),
+                message = stringResource(R.string.blocking_empty_quarantined_body),
                 modifier =
                     Modifier
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(24.dp)
                         .testTag("blocking_quarantined_empty_state"),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier =
-                        Modifier.semantics(mergeDescendants = true) {
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Shield,
-                        contentDescription = null,
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(42.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.blocking_empty_quarantined_title),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = stringResource(R.string.blocking_empty_quarantined_body),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
+            )
         }
 
         is QuarantinedContentState.FilteredEmpty -> {
@@ -1147,63 +1119,30 @@ private fun BlockRulesTabContent(
                     onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
                     onRequestContactsPermission = onRequestContactsPermission,
                 )
-                Box(
+                AccessibleListEmptyState(
+                    icon = Icons.Outlined.Block,
+                    title = stringResource(R.string.blocking_empty_rules_title),
+                    message = stringResource(R.string.blocking_empty_rules_body),
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .padding(24.dp)
                             .testTag("blocking_empty_state"),
-                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    PrivateSmsOutlinedButton(
+                        onClick = onOpenAddRule,
+                        modifier = Modifier.testTag("blocking_empty_add_button"),
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier =
-                                Modifier.semantics(mergeDescendants = true) {
-                                    liveRegion = LiveRegionMode.Polite
-                                },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Block,
-                                contentDescription = null,
-                                tint = colors.onSurfaceVariant,
-                                modifier = Modifier.size(42.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.blocking_empty_rules_title),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.onSurface,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                            Text(
-                                text = stringResource(R.string.blocking_empty_rules_body),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.onSurfaceVariant,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        PrivateSmsOutlinedButton(
-                            onClick = onOpenAddRule,
-                            modifier = Modifier.testTag("blocking_empty_add_button"),
-                        ) {
-                            Text(stringResource(R.string.blocking_add_rule_cta))
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TrustedSendersAllowlistCard(
-                            trustedSenders = state.trustedSenders,
-                            inputValue = state.trustedSenderInput,
-                            inputError = resolvedTrustedSenderError,
-                            onInputChanged = onTrustedSenderInputChanged,
-                            onAddClick = onAddTrustedSender,
-                            onRemoveClick = onRemoveTrustedSender,
-                        )
+                        Text(stringResource(R.string.blocking_add_rule_cta))
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    TrustedSendersAllowlistCard(
+                        trustedSenders = state.trustedSenders,
+                        inputValue = state.trustedSenderInput,
+                        inputError = resolvedTrustedSenderError,
+                        onInputChanged = onTrustedSenderInputChanged,
+                        onAddClick = onAddTrustedSender,
+                        onRemoveClick = onRemoveTrustedSender,
+                    )
                 }
             }
         }

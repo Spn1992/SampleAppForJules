@@ -7,7 +7,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.BrokenImage
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
@@ -352,5 +354,85 @@ class AccessibleProgressAndStatePlaceholderTest {
             .performClick()
 
         assertEquals(1, actionClicks)
+    }
+
+    @Test
+    fun `AccessibleListEmptyState merges heading and body in Polite liveRegion while keeping actions focusable`() {
+        var actionClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                AccessibleListEmptyState(
+                    icon = Icons.Outlined.Block,
+                    title = "No matching block rules",
+                    message = "Clear your filter to view all rules.",
+                    modifier = Modifier.fillMaxWidth().testTag("list_empty_state"),
+                ) {
+                    OutlinedButton(
+                        onClick = { actionClicks += 1 },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("list_empty_action_btn"),
+                    ) {
+                        Text("Clear filter")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("list_empty_state").assertIsDisplayed()
+
+        // The merged column exposes Polite liveRegion and includes heading + body text.
+        composeRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
+
+        composeRule
+            .onNodeWithText("No matching block rules", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule
+            .onNodeWithText("Clear your filter to view all rules.", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // Action button must remain outside the merged liveRegion node and independently clickable.
+        composeRule
+            .onNodeWithTag("list_empty_action_btn")
+            .assertIsDisplayed()
+            .assertHasClickAction()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.LiveRegion))
+            .performClick()
+
+        assertEquals(1, actionClicks)
+    }
+
+    @Test
+    fun `AccessibleListEmptyState renders without actionContent`() {
+        composeRule.setContent {
+            MySmsTheme {
+                AccessibleListEmptyState(
+                    icon = Icons.Outlined.Shield,
+                    title = "No quarantined messages",
+                    message = "Blocked messages appear here.",
+                    modifier = Modifier.fillMaxWidth().testTag("list_empty_no_action"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("list_empty_no_action").assertIsDisplayed()
+        composeRule
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite),
+            ).assertIsDisplayed()
+        composeRule
+            .onNodeWithText("No quarantined messages", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("Blocked messages appear here.", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 }
