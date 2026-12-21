@@ -18,9 +18,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.R
 
@@ -48,6 +50,9 @@ fun PrivateSmsSearchField(
     trailingContent: (@Composable () -> Unit)? = null,
     shape: Shape = MaterialTheme.shapes.medium,
     colors: TextFieldColors = PrivateSmsTextFieldDefaults.outlinedColors(),
+    leadingIcon: ImageVector = Icons.Outlined.Search,
+    clearIcon: ImageVector = Icons.Outlined.Close,
+    singleLineLabelAndPlaceholder: Boolean = false,
 ) {
     require(label.isNotBlank()) {
         "PrivateSmsSearchField requires a non-blank label."
@@ -61,11 +66,34 @@ fun PrivateSmsSearchField(
         modifier = modifier,
         enabled = enabled,
         singleLine = true,
-        label = { Text(text = label) },
-        placeholder = placeholder?.let { hint -> { Text(text = hint) } },
+        label = {
+            if (singleLineLabelAndPlaceholder) {
+                Text(
+                    text = label,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            } else {
+                Text(text = label)
+            }
+        },
+        placeholder =
+            placeholder?.let { hint ->
+                {
+                    if (singleLineLabelAndPlaceholder) {
+                        Text(
+                            text = hint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text(text = hint)
+                    }
+                }
+            },
         leadingIcon = {
             Icon(
-                imageVector = Icons.Outlined.Search,
+                imageVector = leadingIcon,
                 contentDescription = null,
             )
         },
@@ -94,7 +122,7 @@ fun PrivateSmsSearchField(
                                 modifier = clearModifier,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Close,
+                                    imageVector = clearIcon,
                                     contentDescription = clearButtonContentDescription,
                                 )
                             }

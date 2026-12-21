@@ -4,6 +4,11 @@ import android.app.Application
 import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -169,6 +174,53 @@ class PrivateSmsInputFieldsTest {
             .onNodeWithContentDescription("Searching messages")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
+
+    @Test
+    fun `PrivateSmsSearchField supports custom icons, colors, shape, and singleLineLabelAndPlaceholder`() {
+        var query by mutableStateOf("alert")
+        var clearClicks = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PrivateSmsSearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = "Search quarantined messages by sender or keyword",
+                    placeholder = "Filter by sender, header, or body text",
+                    clearButtonContentDescription = "Clear quarantine search",
+                    clearButtonTestTag = "custom_search_clear_btn",
+                    onClear = {
+                        clearClicks += 1
+                        query = ""
+                    },
+                    shape = MaterialTheme.shapes.large,
+                    colors = OutlinedTextFieldDefaults.colors(),
+                    leadingIcon = Icons.Filled.Search,
+                    clearIcon = Icons.Filled.Close,
+                    singleLineLabelAndPlaceholder = true,
+                    modifier = Modifier.fillMaxWidth().testTag("custom_search_field"),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("custom_search_field").assertIsDisplayed()
+        composeRule.onNodeWithText("Search quarantined messages by sender or keyword").assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("custom_search_clear_btn")
+            .assertIsDisplayed()
+            .assertWidthIsAtLeast(48.dp)
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithContentDescription("Clear quarantine search")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(1, clearClicks)
+        assertEquals("", query)
+        composeRule.onNodeWithTag("custom_search_clear_btn").assertDoesNotExist()
     }
 
     @Test

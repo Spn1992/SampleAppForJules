@@ -23,10 +23,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,15 +33,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -212,42 +211,21 @@ internal fun PrivateVaultSearchBar(
     onSearchQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
+    PrivateSmsSearchField(
         value = searchQuery,
         onValueChange = onSearchQueryChange,
+        label = stringResource(R.string.private_vault_search_label),
+        placeholder = stringResource(R.string.private_vault_search_placeholder),
+        clearButtonContentDescription = stringResource(R.string.private_vault_search_clear_cd),
+        clearButtonTestTag = "private_vault_search_clear_btn",
+        shape = MaterialTheme.shapes.large,
+        colors = OutlinedTextFieldDefaults.colors(),
+        leadingIcon = Icons.Filled.Search,
+        clearIcon = Icons.Filled.Close,
         modifier =
             modifier
                 .fillMaxWidth()
                 .testTag("private_vault_search_input"),
-        singleLine = true,
-        label = { Text(stringResource(R.string.private_vault_search_label)) },
-        placeholder = { Text(stringResource(R.string.private_vault_search_placeholder)) },
-        leadingIcon = {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = null,
-            )
-        },
-        trailingIcon =
-            if (searchQuery.isNotEmpty()) {
-                {
-                    IconButton(
-                        onClick = { onSearchQueryChange("") },
-                        modifier =
-                            Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag("private_vault_search_clear_btn"),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.private_vault_search_clear_cd),
-                        )
-                    }
-                }
-            } else {
-                null
-            },
-        shape = MaterialTheme.shapes.large,
     )
 }
 
@@ -260,87 +238,44 @@ internal fun PrivateVaultSelectionBar(
     onMoveSelectedToTrash: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag("private_vault_selection_bar"),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.secondaryContainer,
+    PrivateSmsBulkSelectionBar(
+        selectedCountText =
+            pluralStringResource(
+                R.plurals.private_vault_selected_count,
+                selectedCount,
+                selectedCount,
+            ),
+        selectAllLabel = stringResource(R.string.private_vault_select_all_cta),
+        clearSelectionLabel = stringResource(R.string.private_vault_clear_selection_cta),
+        onSelectAll = onSelectAll,
+        onClearSelection = onClearSelection,
+        modifier = modifier,
+        barTestTag = "private_vault_selection_bar",
+        selectedCountTestTag = "private_vault_selected_count",
+        selectAllTestTag = "private_vault_select_all_btn",
+        clearSelectionTestTag = "private_vault_clear_selection_btn",
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Button(
+            onClick = onUnvaultSelected,
+            enabled = selectedCount > 0,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("private_vault_bulk_unvault_btn"),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text =
-                        pluralStringResource(
-                            R.plurals.private_vault_selected_count,
-                            selectedCount,
-                            selectedCount,
-                        ),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("private_vault_selected_count"),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = onSelectAll,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("private_vault_select_all_btn"),
-                    ) {
-                        Text(text = stringResource(R.string.private_vault_select_all_cta))
-                    }
-                    TextButton(
-                        onClick = onClearSelection,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("private_vault_clear_selection_btn"),
-                    ) {
-                        Text(text = stringResource(R.string.private_vault_clear_selection_cta))
-                    }
-                }
-            }
-
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Button(
-                    onClick = onUnvaultSelected,
-                    enabled = selectedCount > 0,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("private_vault_bulk_unvault_btn"),
-                ) {
-                    Text(text = stringResource(R.string.vault_detail_unvault_cta))
-                }
-                OutlinedButton(
-                    onClick = onMoveSelectedToTrash,
-                    enabled = selectedCount > 0,
-                    shape = CircleShape,
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("private_vault_bulk_trash_btn"),
-                ) {
-                    Text(text = stringResource(R.string.vault_detail_trash_cta))
-                }
-            }
+            Text(text = stringResource(R.string.vault_detail_unvault_cta))
+        }
+        OutlinedButton(
+            onClick = onMoveSelectedToTrash,
+            enabled = selectedCount > 0,
+            shape = CircleShape,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("private_vault_bulk_trash_btn"),
+        ) {
+            Text(text = stringResource(R.string.vault_detail_trash_cta))
         }
     }
 }

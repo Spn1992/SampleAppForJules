@@ -3,7 +3,6 @@ package com.mysmsapp.privatesms.feature.blocking
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -32,14 +31,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -155,7 +150,6 @@ internal fun BlockRulesFilteredEmptyContent(
     onAddTrustedSender: () -> Unit,
     onRemoveTrustedSender: (String) -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val locale = LocalLocale.current.platformLocale
     val filterLabel = stringResource(activeFilter.labelRes).lowercase(locale)
     Column(
@@ -170,78 +164,45 @@ internal fun BlockRulesFilteredEmptyContent(
             onToggleQuarantineUnknownSenders = onToggleQuarantineUnknownSenders,
             onRequestContactsPermission = onRequestContactsPermission,
         )
-        Box(
+        AccessibleListEmptyState(
+            icon = Icons.Outlined.Block,
+            title = stringResource(R.string.blocking_filtered_empty_rules_title, filterLabel),
+            message = stringResource(R.string.blocking_filtered_empty_rules_body, filterLabel),
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .padding(24.dp)
                     .testTag("blocking_filtered_empty_state"),
-            contentAlignment = Alignment.Center,
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Button(
+                    onClick = { onSelectRuleKindFilter(null) },
+                    shape = CircleShape,
                     modifier =
-                        Modifier.semantics(mergeDescendants = true) {
-                            liveRegion = LiveRegionMode.Polite
-                        },
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("blocking_clear_filter_button"),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Block,
-                        contentDescription = null,
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(42.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.blocking_filtered_empty_rules_title, filterLabel),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.semantics { heading() },
-                    )
-                    Text(
-                        text = stringResource(R.string.blocking_filtered_empty_rules_body, filterLabel),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
+                    Text(stringResource(R.string.blocking_clear_filter_cta))
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                PrivateSmsOutlinedButton(
+                    onClick = onOpenAddRule,
+                    modifier = Modifier.testTag("blocking_filtered_empty_add_button"),
                 ) {
-                    Button(
-                        onClick = { onSelectRuleKindFilter(null) },
-                        shape = CircleShape,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("blocking_clear_filter_button"),
-                    ) {
-                        Text(stringResource(R.string.blocking_clear_filter_cta))
-                    }
-                    PrivateSmsOutlinedButton(
-                        onClick = onOpenAddRule,
-                        modifier = Modifier.testTag("blocking_filtered_empty_add_button"),
-                    ) {
-                        Text(stringResource(R.string.blocking_add_rule_cta))
-                    }
+                    Text(stringResource(R.string.blocking_add_rule_cta))
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                TrustedSendersAllowlistCard(
-                    trustedSenders = state.trustedSenders,
-                    inputValue = state.trustedSenderInput,
-                    inputError = resolvedTrustedSenderError,
-                    onInputChanged = onTrustedSenderInputChanged,
-                    onAddClick = onAddTrustedSender,
-                    onRemoveClick = onRemoveTrustedSender,
-                )
             }
+            Spacer(modifier = Modifier.height(8.dp))
+            TrustedSendersAllowlistCard(
+                trustedSenders = state.trustedSenders,
+                inputValue = state.trustedSenderInput,
+                inputError = resolvedTrustedSenderError,
+                onInputChanged = onTrustedSenderInputChanged,
+                onAddClick = onAddTrustedSender,
+                onRemoveClick = onRemoveTrustedSender,
+            )
         }
     }
 }
