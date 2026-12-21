@@ -38,6 +38,19 @@ interface BoundedMessageQueryDao {
         limit: Int = DEFAULT_PAGE_LIMIT,
     ): List<MessageMetaEntity>
 
+    @Query(HAS_PROVIDER_BACKED_OLDER_THAN_FOR_THREAD_ID_SQL)
+    suspend fun hasProviderBackedMessageOlderThanForThreadId(
+        threadId: Long,
+        beforeTimestampMillis: Long,
+    ): Boolean
+
+    @Query(HAS_PROVIDER_BACKED_OLDER_THAN_FOR_ADDRESS_SQL)
+    suspend fun hasProviderBackedMessageOlderThanForAddress(
+        rawAddress: String?,
+        normalizedAddress: String?,
+        beforeTimestampMillis: Long,
+    ): Boolean
+
     @Query(
         """
         UPDATE message_meta
@@ -308,6 +321,35 @@ interface BoundedMessageQueryDao {
         WHERE storage_state = 'PROVIDER_BACKED'
           AND address = :address COLLATE NOCASE
         ORDER BY +timestamp_millis DESC, message_meta_id DESC
+        """
+
+        internal const val HAS_PROVIDER_BACKED_OLDER_THAN_FOR_THREAD_ID_SQL =
+            """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE thread_id = :threadId
+              AND storage_state = 'PROVIDER_BACKED'
+              AND +timestamp_millis < :beforeTimestampMillis
+        )
+        """
+
+        internal const val HAS_PROVIDER_BACKED_OLDER_THAN_FOR_ADDRESS_SQL =
+            """
+        SELECT EXISTS(
+            SELECT 1 FROM message_meta
+            WHERE storage_state = 'PROVIDER_BACKED'
+              AND timestamp_millis < :beforeTimestampMillis
+              AND (
+                  (:rawAddress IS NOT NULL AND address = :rawAddress COLLATE NOCASE)
+                  OR (
+                      :normalizedAddress IS NOT NULL
+                      AND (
+                          address = :normalizedAddress COLLATE NOCASE
+                          OR REPLACE(REPLACE(REPLACE(REPLACE(TRIM(address), ' ', ''), '-', ''), '(', ''), ')', '') = :normalizedAddress COLLATE NOCASE
+                      )
+                  )
+              )
+        )
         """
 
         internal const val SEARCH_PROVIDER_BACKED_FTS_FOR_THREAD_PAGE_SQL =
