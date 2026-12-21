@@ -104,6 +104,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.openAppDetailsSetting
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
+import com.mysmsapp.privatesms.core.telephony.ContactLabelGroup
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
@@ -251,8 +252,30 @@ object ComposeTestTags {
 
     const val SEND_SIM_PICKER_SHEET = "compose_send_sim_picker_sheet"
     const val SEND_SIM_PICKER_CANCEL_BUTTON = "compose_send_sim_picker_cancel_button"
+    const val GROUPS_BUTTON = "compose_groups_button"
+    const val SAVE_LIST_BUTTON = "compose_save_list_button"
+    const val RECIPIENT_GROUPS_SHEET = "compose_recipient_groups_sheet"
+    const val GROUPS_SHEET_CONTACTS_PERMISSION_ROW = "compose_groups_sheet_contacts_permission_row"
+    const val GROUPS_SHEET_ALLOW_CONTACTS_BUTTON = "compose_groups_sheet_allow_contacts_button"
+    const val GROUPS_SHEET_EMPTY_LABELS_TEXT = "compose_groups_sheet_empty_labels_text"
+    const val GROUPS_SHEET_EMPTY_SAVED_LISTS_TEXT = "compose_groups_sheet_empty_saved_lists_text"
+    const val SAVE_LIST_DIALOG = "compose_save_list_dialog"
+    const val SAVE_LIST_NAME_INPUT = "compose_save_list_name_input"
+    const val SAVE_LIST_CONFIRM_BUTTON = "compose_save_list_confirm_button"
+    const val SAVE_LIST_CANCEL_BUTTON = "compose_save_list_cancel_button"
+    const val SAVE_LIST_ERROR_TEXT = "compose_save_list_error_text"
 
     fun sendSimPickerOption(subscriptionId: Int): String = "compose_send_sim_picker_option_$subscriptionId"
+
+    fun contactLabelRow(groupId: Long): String = "compose_contact_label_$groupId"
+
+    fun savedListRow(listId: String): String = "compose_saved_list_$listId"
+
+    fun savedListRenameButton(listId: String): String = "compose_saved_list_rename_$listId"
+
+    fun savedListOverwriteButton(listId: String): String = "compose_saved_list_overwrite_$listId"
+
+    fun savedListDeleteButton(listId: String): String = "compose_saved_list_delete_$listId"
 
     fun recipientChip(index: Int): String = "compose_recipient_chip_$index"
 
@@ -388,7 +411,19 @@ data class ComposeUiState(
     val smsSendDelaySeconds: Int = 0,
     val pendingSmsSendCountdownSeconds: Int? = null,
     val isPendingSmsSendPaused: Boolean = false,
+    val showRecipientGroupsSheet: Boolean = false,
+    val isLoadingContactLabels: Boolean = false,
+    val contactLabels: List<ContactLabelGroup> = emptyList(),
+    val savedRecipientLists: List<SavedRecipientList> = emptyList(),
+    val showSaveListDialog: Boolean = false,
+    val saveListDialogTargetId: String? = null,
+    val saveListDialogInitialName: String = "",
+    val saveListDialogError: String? = null,
+    val saveListDialogErrorText: ComposeUiText? = null,
 ) {
+    val canSaveRecipientList: Boolean
+        get() = !isEditingScheduledSms && !isSendCountdownActive && parsedRecipients.size >= 2
+
     val isSendCountdownActive: Boolean
         get() = (pendingSmsSendCountdownSeconds ?: 0) > 0
 
@@ -640,6 +675,7 @@ class ComposeViewModel(
 
     private var contactSearchJob: Job? = null
     private var recentContactsJob: Job? = null
+    private var contactLabelsJob: Job? = null
     private var cachedRecentCandidateAddresses: List<String>? = null
     private var hasLoadedRecentContacts: Boolean = false
 
@@ -665,6 +701,11 @@ class ComposeViewModel(
             telephonyThreadRepository = telephonyThreadRepository,
             ioDispatcher = ioDispatcher,
         )
+    private val savedListsStorage =
+        ComposeSavedListsStorage(
+            appMetadataDao = appMetadataDao,
+            ioDispatcher = ioDispatcher,
+        )
     private var draftPersistJob: Job? = null
     private var pendingSmsSendJob: Job? = null
     private var accessibilityRecommendedSendDelayMillis: Long? = null
@@ -680,6 +721,7 @@ class ComposeViewModel(
     init {
         loadSignatureSettings()
         loadRecentContacts()
+        loadSavedRecipientLists()
         refreshCarrierGroupMmsCapability()
         if (initialScheduleUuid != null) {
             loadScheduledMessageForEdit(initialScheduleUuid)
@@ -1266,6 +1308,9 @@ class ComposeViewModel(
         if (hasContactsPerm && !previouslyHadContactsPerm) {
             loadRecentContacts(forceResolveContacts = true)
             refreshContactSuggestions(_uiState.value.effectiveRecipientQuery)
+            if (_uiState.value.showRecipientGroupsSheet) {
+                loadContactLabels()
+            }
         }
     }
 
@@ -1464,12 +1509,340 @@ class ComposeViewModel(
                 hasReadContactsPermission = granted,
                 contactsPermissionDeniedOnce = !granted,
                 contactSuggestions = if (granted) it.contactSuggestions else emptyList(),
+                contactLabels = if (granted) it.contactLabels else emptyList(),
+                isLoadingContactLabels = if (granted) it.isLoadingContactLabels else false,
             )
         }
         if (granted) {
             loadRecentContacts(forceResolveContacts = true)
             refreshContactSuggestions(_uiState.value.effectiveRecipientQuery)
+            if (_uiState.value.showRecipientGroupsSheet) {
+                loadContactLabels()
+            }
         }
+    }
+
+    fun onOpenRecipientGroupsSheet() {
+        val current = _uiState.value
+        if (current.isEditingScheduledSms || current.isSendCountdownActive) return
+        _uiState.update { it.copy(showRecipientGroupsSheet = true) }
+        loadSavedRecipientLists()
+        loadContactLabels()
+    }
+
+    fun onDismissRecipientGroupsSheet() {
+        _uiState.update { it.copy(showRecipientGroupsSheet = false) }
+    }
+
+    fun onApplyContactLabelGroup(group: ContactLabelGroup) {
+        val currentState = _uiState.value
+        if (currentState.isEditingScheduledSms || currentState.isSendCountdownActive) return
+        if (group.members.isEmpty()) {
+            _uiState.update { it.copy(showRecipientGroupsSheet = false) }
+            return
+        }
+        contactSearchJob?.cancel()
+        _uiState.update { current ->
+            var nextChips = current.selectedRecipients
+            for (member in group.members) {
+                nextChips =
+                    ComposeRecipientChipHelpers.addChipIfAbsent(
+                        nextChips,
+                        SelectedRecipientChip(
+                            phoneNumber = member.phoneNumber,
+                            displayName = member.displayName.takeIf { it.isNotBlank() && it != member.phoneNumber },
+                            photoThumbnailUri = member.photoThumbnailUri,
+                        ),
+                    )
+            }
+            current.copy(
+                selectedRecipients = nextChips,
+                recipientQuery = "",
+                recipients = ComposeRecipientChipHelpers.formatRecipientsString(nextChips, ""),
+                contactSuggestions = emptyList(),
+                showRecipientGroupsSheet = false,
+                recipientValidationError = null,
+                recipientValidationErrorText = null,
+                statusMessage = null,
+                statusText = null,
+                isStatusError = false,
+                lastFailedAction = null,
+                isDraftSaved = false,
+            )
+        }
+        scheduleDraftPersist()
+        recalculateMmsBudget()
+    }
+
+    fun onApplySavedRecipientList(savedList: SavedRecipientList) {
+        val currentState = _uiState.value
+        if (currentState.isEditingScheduledSms || currentState.isSendCountdownActive) return
+        if (savedList.members.isEmpty()) {
+            _uiState.update { it.copy(showRecipientGroupsSheet = false) }
+            return
+        }
+        contactSearchJob?.cancel()
+        _uiState.update { current ->
+            var nextChips = current.selectedRecipients
+            for (member in savedList.members) {
+                nextChips =
+                    ComposeRecipientChipHelpers.addChipIfAbsent(
+                        nextChips,
+                        SelectedRecipientChip(
+                            phoneNumber = member.phoneNumber,
+                            displayName = member.displayName,
+                        ),
+                    )
+            }
+            val restoredMode =
+                if (!current.isCarrierGroupMmsEnabled &&
+                    savedList.defaultSendMode == MultiRecipientSendMode.GROUP_MMS
+                ) {
+                    MultiRecipientSendMode.MASS_SMS
+                } else {
+                    savedList.defaultSendMode
+                }
+            current.copy(
+                selectedRecipients = nextChips,
+                recipientQuery = "",
+                recipients = ComposeRecipientChipHelpers.formatRecipientsString(nextChips, ""),
+                multiRecipientSendMode = restoredMode,
+                contactSuggestions = emptyList(),
+                showRecipientGroupsSheet = false,
+                recipientValidationError = null,
+                recipientValidationErrorText = null,
+                statusMessage = null,
+                statusText = null,
+                isStatusError = false,
+                lastFailedAction = null,
+                isDraftSaved = false,
+            )
+        }
+        scheduleDraftPersist()
+        recalculateMmsBudget()
+    }
+
+    fun onOpenSaveListDialog(targetListId: String? = null) {
+        val current = _uiState.value
+        if (current.isEditingScheduledSms || current.isSendCountdownActive) return
+        if (targetListId == null) {
+            val committed = commitPendingRecipientQueryIfPresent()
+            if (committed.selectedRecipients.size < 2) return
+        }
+        val existingName =
+            targetListId
+                ?.let { id ->
+                    _uiState.value.savedRecipientLists
+                        .firstOrNull { it.id == id }
+                        ?.name
+                }.orEmpty()
+        _uiState.update {
+            it.copy(
+                showSaveListDialog = true,
+                saveListDialogTargetId = targetListId,
+                saveListDialogInitialName = existingName,
+                saveListDialogError = null,
+                saveListDialogErrorText = null,
+            )
+        }
+    }
+
+    fun onDismissSaveListDialog() {
+        _uiState.update {
+            it.copy(
+                showSaveListDialog = false,
+                saveListDialogTargetId = null,
+                saveListDialogInitialName = "",
+                saveListDialogError = null,
+                saveListDialogErrorText = null,
+            )
+        }
+    }
+
+    fun onConfirmSaveRecipientList(rawName: String) {
+        val current = _uiState.value
+        if (current.isEditingScheduledSms || current.isSendCountdownActive) return
+        val targetId = current.saveListDialogTargetId
+        if (targetId != null) {
+            confirmRenameSavedRecipientList(current, targetId, rawName)
+        } else {
+            confirmCreateOrOverwriteSavedRecipientList(rawName)
+        }
+    }
+
+    private fun confirmRenameSavedRecipientList(
+        current: ComposeUiState,
+        targetId: String,
+        rawName: String,
+    ) {
+        val renamed =
+            ComposeSavedListsStorage.renameById(
+                existing = current.savedRecipientLists,
+                listId = targetId,
+                rawNewName = rawName,
+                nowEpochMillis = System.currentTimeMillis(),
+            )
+        if (renamed == null) {
+            setSaveListDialogError(ComposeUiText.Resource(R.string.compose_save_list_name_required))
+            return
+        }
+        val cleanedName = ComposeSavedListsStorage.sanitizeListName(rawName)
+        persistSavedRecipientLists(
+            updatedLists = renamed,
+            statusText = ComposeUiText.Resource(R.string.compose_saved_list_updated_status, listOf(cleanedName)),
+            closeDialog = true,
+        )
+    }
+
+    private fun confirmCreateOrOverwriteSavedRecipientList(rawName: String) {
+        val committed = commitPendingRecipientQueryIfPresent()
+        val members =
+            committed.selectedRecipients.map { chip ->
+                SavedRecipientListMember(
+                    phoneNumber = chip.phoneNumber,
+                    displayName = chip.displayName,
+                )
+            }
+        val result =
+            ComposeSavedListsStorage.createOrOverwrite(
+                existing = committed.savedRecipientLists,
+                rawName = rawName,
+                defaultSendMode = committed.effectiveMultiRecipientSendMode,
+                rawMembers = members,
+                nowEpochMillis = System.currentTimeMillis(),
+            )
+        when (result) {
+            SaveRecipientListResult.BlankName ->
+                setSaveListDialogError(ComposeUiText.Resource(R.string.compose_save_list_name_required))
+            SaveRecipientListResult.TooFewMembers -> onDismissSaveListDialog()
+            SaveRecipientListResult.LimitReached ->
+                setSaveListDialogError(
+                    ComposeUiText.Resource(
+                        R.string.compose_save_list_limit_reached,
+                        listOf(ComposeSavedListsStorage.MAX_SAVED_LISTS),
+                    ),
+                )
+            is SaveRecipientListResult.Success -> {
+                val statusRes =
+                    if (result.wasOverwritten) {
+                        R.string.compose_saved_list_updated_status
+                    } else {
+                        R.string.compose_saved_list_saved_status
+                    }
+                persistSavedRecipientLists(
+                    updatedLists = result.updatedLists,
+                    statusText = ComposeUiText.Resource(statusRes, listOf(result.savedList.name)),
+                    closeDialog = true,
+                )
+            }
+        }
+    }
+
+    private fun setSaveListDialogError(errorText: ComposeUiText) {
+        _uiState.update {
+            it.copy(
+                saveListDialogError = null,
+                saveListDialogErrorText = errorText,
+            )
+        }
+    }
+
+    fun onOverwriteSavedRecipientList(listId: String) {
+        val current = _uiState.value
+        if (current.isEditingScheduledSms || current.isSendCountdownActive) return
+        val committed = commitPendingRecipientQueryIfPresent()
+        val members =
+            committed.selectedRecipients.map { chip ->
+                SavedRecipientListMember(
+                    phoneNumber = chip.phoneNumber,
+                    displayName = chip.displayName,
+                )
+            }
+        val targetName = committed.savedRecipientLists.firstOrNull { it.id == listId }?.name ?: return
+        val updated =
+            ComposeSavedListsStorage.overwriteById(
+                existing = committed.savedRecipientLists,
+                listId = listId,
+                defaultSendMode = committed.effectiveMultiRecipientSendMode,
+                rawMembers = members,
+                nowEpochMillis = System.currentTimeMillis(),
+            ) ?: return
+        persistSavedRecipientLists(
+            updatedLists = updated,
+            statusText = ComposeUiText.Resource(R.string.compose_saved_list_updated_status, listOf(targetName)),
+            closeDialog = false,
+        )
+    }
+
+    fun onDeleteSavedRecipientList(listId: String) {
+        val current = _uiState.value
+        if (current.isEditingScheduledSms || current.isSendCountdownActive) return
+        val updated = ComposeSavedListsStorage.deleteById(current.savedRecipientLists, listId)
+        persistSavedRecipientLists(
+            updatedLists = updated,
+            statusText = null,
+            closeDialog = false,
+        )
+    }
+
+    private fun loadSavedRecipientLists() {
+        if (appMetadataDao == null) return
+        viewModelScope.launch {
+            val loaded = savedListsStorage.loadAll()
+            _uiState.update { it.copy(savedRecipientLists = loaded) }
+        }
+    }
+
+    private fun persistSavedRecipientLists(
+        updatedLists: List<SavedRecipientList>,
+        statusText: ComposeUiText?,
+        closeDialog: Boolean,
+    ) {
+        _uiState.update { current ->
+            current.copy(
+                savedRecipientLists = updatedLists,
+                showSaveListDialog = if (closeDialog) false else current.showSaveListDialog,
+                saveListDialogTargetId = if (closeDialog) null else current.saveListDialogTargetId,
+                saveListDialogInitialName = if (closeDialog) "" else current.saveListDialogInitialName,
+                saveListDialogError = if (closeDialog) null else current.saveListDialogError,
+                saveListDialogErrorText = if (closeDialog) null else current.saveListDialogErrorText,
+                statusMessage = if (statusText != null) null else current.statusMessage,
+                statusText = statusText ?: current.statusText,
+                isStatusError = if (statusText != null) false else current.isStatusError,
+            )
+        }
+        viewModelScope.launch {
+            val persisted = savedListsStorage.saveAll(updatedLists)
+            _uiState.update { it.copy(savedRecipientLists = persisted) }
+        }
+    }
+
+    private fun loadContactLabels() {
+        contactLabelsJob?.cancel()
+        if (!contactsResolver.hasReadContactsPermission()) {
+            _uiState.update {
+                it.copy(
+                    hasReadContactsPermission = false,
+                    isLoadingContactLabels = false,
+                    contactLabels = emptyList(),
+                )
+            }
+            return
+        }
+        _uiState.update { it.copy(isLoadingContactLabels = true) }
+        contactLabelsJob =
+            viewModelScope.launch {
+                val labels =
+                    withContext(ioDispatcher) {
+                        contactsResolver.queryContactLabels()
+                    }
+                _uiState.update {
+                    it.copy(
+                        isLoadingContactLabels = false,
+                        contactLabels = labels,
+                    )
+                }
+            }
     }
 
     fun onSelectContactSuggestion(contact: ContactSummary) {
@@ -3056,6 +3429,16 @@ fun ComposeRoute(
         onSendPendingSmsNow = viewModel::onSendPendingSmsNow,
         onTogglePausePendingSmsSend = viewModel::onTogglePausePendingSmsSend,
         onExtendPendingSmsSend = { viewModel.onExtendPendingSmsSend() },
+        onOpenRecipientGroupsClick = viewModel::onOpenRecipientGroupsSheet,
+        onDismissRecipientGroupsSheet = viewModel::onDismissRecipientGroupsSheet,
+        onSelectContactLabelGroup = viewModel::onApplyContactLabelGroup,
+        onSelectSavedRecipientList = viewModel::onApplySavedRecipientList,
+        onOpenSaveListDialog = { viewModel.onOpenSaveListDialog() },
+        onRenameSavedRecipientList = { savedList -> viewModel.onOpenSaveListDialog(targetListId = savedList.id) },
+        onOverwriteSavedRecipientList = { savedList -> viewModel.onOverwriteSavedRecipientList(savedList.id) },
+        onDeleteSavedRecipientList = { savedList -> viewModel.onDeleteSavedRecipientList(savedList.id) },
+        onConfirmSaveRecipientList = viewModel::onConfirmSaveRecipientList,
+        onDismissSaveListDialog = viewModel::onDismissSaveListDialog,
     )
 }
 
@@ -3217,6 +3600,16 @@ fun ComposeScreen(
     onSendPendingSmsNow: (() -> Unit)? = null,
     onTogglePausePendingSmsSend: (() -> Unit)? = null,
     onExtendPendingSmsSend: (() -> Unit)? = null,
+    onOpenRecipientGroupsClick: (() -> Unit)? = null,
+    onDismissRecipientGroupsSheet: () -> Unit = {},
+    onSelectContactLabelGroup: (ContactLabelGroup) -> Unit = {},
+    onSelectSavedRecipientList: (SavedRecipientList) -> Unit = {},
+    onOpenSaveListDialog: (() -> Unit)? = null,
+    onRenameSavedRecipientList: (SavedRecipientList) -> Unit = {},
+    onOverwriteSavedRecipientList: (SavedRecipientList) -> Unit = {},
+    onDeleteSavedRecipientList: (SavedRecipientList) -> Unit = {},
+    onConfirmSaveRecipientList: (String) -> Unit = {},
+    onDismissSaveListDialog: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -3229,6 +3622,7 @@ fun ComposeScreen(
     val effectiveAttachmentError = uiState.attachmentValidationErrorText?.asString() ?: uiState.attachmentValidationError
     val effectiveStatusMessage = uiState.statusText?.asString() ?: uiState.statusMessage
     val effectiveScheduleError = uiState.scheduleValidationErrorText?.asString() ?: uiState.scheduleValidationError
+    val effectiveSaveListError = uiState.saveListDialogErrorText?.asString() ?: uiState.saveListDialogError
     val localVoiceTypingLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.StartActivityForResult(),
@@ -3267,6 +3661,16 @@ fun ComposeScreen(
         onSelectMultiNumberContact = onSelectMultiNumberContact,
         onDismissMultiNumberContactDialog = onDismissMultiNumberContactDialog,
     )
+
+    if (uiState.showSaveListDialog) {
+        ComposeSaveRecipientListDialog(
+            initialName = uiState.saveListDialogInitialName,
+            isRenameMode = uiState.saveListDialogTargetId != null,
+            errorMessage = effectiveSaveListError,
+            onConfirm = onConfirmSaveRecipientList,
+            onDismiss = onDismissSaveListDialog,
+        )
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Scaffold(
@@ -3337,6 +3741,7 @@ fun ComposeScreen(
                         onCommitQuery = { onCommitRecipientQuery?.invoke() },
                         onRemoveRecipient = { phone -> onRemoveRecipientChip?.invoke(phone) },
                         onPickContactClick = onPickContactClick,
+                        onOpenGroupsClick = onOpenRecipientGroupsClick,
                     )
 
                     if (uiState.isEditingScheduledSms) {
@@ -3540,6 +3945,7 @@ fun ComposeScreen(
                 ComposeMultiRecipientModeRow(
                     uiState = uiState,
                     onSelectMode = onSelectMultiRecipientSendMode,
+                    onSaveListClick = onOpenSaveListDialog,
                 )
 
                 ComposeControlsAndCounterRow(
@@ -3780,6 +4186,20 @@ fun ComposeScreen(
                 simHighlightColors = uiState.simHighlightColors,
                 onSelectSim = onSendSimSelected,
                 onDismiss = onDismissSendSimPickerSheet,
+            )
+        }
+
+        if (uiState.showRecipientGroupsSheet) {
+            ComposeRecipientGroupsSheet(
+                uiState = uiState,
+                onDismiss = onDismissRecipientGroupsSheet,
+                onSelectContactLabel = onSelectContactLabelGroup,
+                onSelectSavedList = onSelectSavedRecipientList,
+                onRenameSavedList = onRenameSavedRecipientList,
+                onOverwriteSavedList = onOverwriteSavedRecipientList,
+                onDeleteSavedList = onDeleteSavedRecipientList,
+                onAllowContactsClick = onAllowContactsClick,
+                onOpenContactsSettingsClick = onOpenContactsSettingsClick,
             )
         }
     }

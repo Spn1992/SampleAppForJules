@@ -397,10 +397,15 @@ internal fun ComposeLongSmsAutoMmsRow(onSendAsSmsClick: (() -> Unit)?) {
 internal fun ComposeMultiRecipientModeRow(
     uiState: ComposeUiState,
     onSelectMode: ((MultiRecipientSendMode) -> Unit)?,
+    onSaveListClick: (() -> Unit)? = null,
 ) {
-    if (!uiState.hasMultipleRecipients || uiState.pendingAttachments.isNotEmpty()) return
+    if (!uiState.hasMultipleRecipients) return
+    val showModeChips = uiState.pendingAttachments.isEmpty()
+    val showSaveList = onSaveListClick != null && uiState.canSaveRecipientList
+    if (!showModeChips && !showSaveList) return
     val effectiveMode = uiState.effectiveMultiRecipientSendMode
     val massSmsEnabled = !uiState.hasSubject
+    val saveListCd = stringResource(R.string.compose_save_list_cd)
     Column(
         modifier =
             Modifier
@@ -409,38 +414,65 @@ internal fun ComposeMultiRecipientModeRow(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         FlowRow(
-            modifier = Modifier.selectableGroup(),
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            PrivateSmsFilterChip(
-                selected = effectiveMode == MultiRecipientSendMode.GROUP_MMS,
-                enabled = uiState.isCarrierGroupMmsEnabled && !uiState.isSendCountdownActive,
-                onClick = { onSelectMode?.invoke(MultiRecipientSendMode.GROUP_MMS) },
-                role = Role.RadioButton,
-                label = {
+            if (showModeChips) {
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                ) {
+                    PrivateSmsFilterChip(
+                        selected = effectiveMode == MultiRecipientSendMode.GROUP_MMS,
+                        enabled = uiState.isCarrierGroupMmsEnabled && !uiState.isSendCountdownActive,
+                        onClick = { onSelectMode?.invoke(MultiRecipientSendMode.GROUP_MMS) },
+                        role = Role.RadioButton,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.compose_group_mms_mode_label),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        modifier = Modifier.testTag(ComposeTestTags.GROUP_MMS_MODE_CHIP),
+                    )
+                    PrivateSmsFilterChip(
+                        selected = effectiveMode == MultiRecipientSendMode.MASS_SMS,
+                        enabled = massSmsEnabled && !uiState.isSendCountdownActive,
+                        onClick = { onSelectMode?.invoke(MultiRecipientSendMode.MASS_SMS) },
+                        role = Role.RadioButton,
+                        label = {
+                            Text(
+                                text = stringResource(R.string.compose_mass_sms_mode_label),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        },
+                        modifier = Modifier.testTag(ComposeTestTags.MASS_SMS_MODE_CHIP),
+                    )
+                }
+            }
+            if (showSaveList) {
+                OutlinedButton(
+                    onClick = onSaveListClick,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(ComposeTestTags.SAVE_LIST_BUTTON)
+                            .semantics { contentDescription = saveListCd },
+                ) {
                     Text(
-                        text = stringResource(R.string.compose_group_mms_mode_label),
+                        text = stringResource(R.string.compose_save_list_cta),
                         style = MaterialTheme.typography.labelMedium,
                     )
-                },
-                modifier = Modifier.testTag(ComposeTestTags.GROUP_MMS_MODE_CHIP),
-            )
-            PrivateSmsFilterChip(
-                selected = effectiveMode == MultiRecipientSendMode.MASS_SMS,
-                enabled = massSmsEnabled && !uiState.isSendCountdownActive,
-                onClick = { onSelectMode?.invoke(MultiRecipientSendMode.MASS_SMS) },
-                role = Role.RadioButton,
-                label = {
-                    Text(
-                        text = stringResource(R.string.compose_mass_sms_mode_label),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                },
-                modifier = Modifier.testTag(ComposeTestTags.MASS_SMS_MODE_CHIP),
-            )
+                }
+            }
         }
-        if (uiState.hasSubject) {
+        if (showModeChips && uiState.hasSubject) {
             Text(
                 text = stringResource(R.string.compose_subject_requires_mms_note),
                 style = MaterialTheme.typography.bodySmall,
@@ -451,7 +483,7 @@ internal fun ComposeMultiRecipientModeRow(
                         .testTag(ComposeTestTags.SUBJECT_REQUIRES_MMS_NOTE)
                         .semantics { liveRegion = LiveRegionMode.Polite },
             )
-        } else if (!uiState.isCarrierGroupMmsEnabled) {
+        } else if (showModeChips && !uiState.isCarrierGroupMmsEnabled) {
             Text(
                 text = stringResource(R.string.compose_group_mms_carrier_disabled_note),
                 style = MaterialTheme.typography.bodySmall,

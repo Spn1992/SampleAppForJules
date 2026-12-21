@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -191,6 +192,7 @@ internal fun ComposeRecipientChipsField(
     onRemoveRecipient: (String) -> Unit,
     onPickContactClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenGroupsClick: (() -> Unit)? = null,
     errorMessage: String? = null,
     isLocked: Boolean = isEditingScheduledSms,
 ) {
@@ -296,6 +298,21 @@ internal fun ComposeRecipientChipsField(
                 }
 
                 if (!isLocked) {
+                    if (onOpenGroupsClick != null) {
+                        IconButton(
+                            onClick = onOpenGroupsClick,
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag(ComposeTestTags.GROUPS_BUTTON),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Groups,
+                                contentDescription = stringResource(R.string.compose_groups_button_cd),
+                                tint = colors.primary,
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onPickContactClick,
                         modifier =
