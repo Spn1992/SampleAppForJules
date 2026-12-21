@@ -52,7 +52,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -373,15 +373,15 @@ private fun OtpExpiryOptionsRow(
     selectedMinutes: Int,
     onSelectMinutes: (Int) -> Unit,
 ) {
-    PrivateSmsSingleSelectChipRow(
+    PrivateSmsSingleSelectChipGroup(
         items = SUPPORTED_OTP_EXPIRY_MINUTES,
         key = { it },
         contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalSpacing = 8.dp,
         modifier = Modifier.testTag(RecentOtpsTestTags.EXPIRY_OPTIONS_ROW),
     ) { optionMinutes ->
         val optionCd = stringResource(R.string.recent_otps_window_option_cd, optionMinutes)
-        Chip(
+        RadioChip(
             selected = optionMinutes == selectedMinutes,
             onClick = { onSelectMinutes(optionMinutes) },
             label = {
