@@ -657,14 +657,32 @@ class BoundedMessageSearchRepositoryTest {
                 )
             assertEquals(listOf(1L), images.records.map { it.providerMessageId })
 
-            val amount =
+            var amountPage =
                 repository.searchFilteredInboxMessagesWithMetadata(
                     rawQuery = "",
                     filters = SearchFilterCriteria(amountOnly = true),
                     nowMillis = now + 1_000_000L,
                     pageSize = pageSize,
                 )
-            assertEquals(listOf(1L), amount.records.map { it.providerMessageId })
+            assertTrue("Expected scan cap to stop before scanning 30 false-positive pages", amountPage.hasMore)
+            assertTrue(amountPage.nextCursorTimestampMillis != null)
+            val collectedAmountIds = amountPage.records.map { it.providerMessageId }.toMutableList()
+            var continuationCalls = 0
+            while (amountPage.hasMore && continuationCalls < 10) {
+                continuationCalls++
+                amountPage =
+                    repository.searchFilteredInboxMessagesWithMetadata(
+                        rawQuery = "",
+                        filters = SearchFilterCriteria(amountOnly = true),
+                        nowMillis = now + 1_000_000L,
+                        pageSize = pageSize,
+                        cursorTimestampMillis = amountPage.nextCursorTimestampMillis,
+                        cursorMessageMetaId = amountPage.nextCursorMessageMetaId ?: Long.MAX_VALUE,
+                    )
+                collectedAmountIds += amountPage.records.map { it.providerMessageId }
+            }
+            assertEquals(listOf(1L), collectedAmountIds)
+            assertTrue(!amountPage.hasMore)
 
             val links =
                 repository.searchFilteredInboxMessagesWithMetadata(

@@ -14,7 +14,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
@@ -22,6 +26,8 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +40,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -318,4 +325,127 @@ class OfflineSearchViewModelAndScreenTest {
                 Dispatchers.resetMain()
             }
         }
+
+    private suspend fun seedInvoiceMessages(
+        db: PrivateSmsDatabase,
+        totalRows: Int,
+        baseTime: Long,
+    ) {
+        for (i in 1..totalRows) {
+            val body = "Invoice statement #$i"
+            val id =
+                db.vaultTrashDao().insertMessageMeta(
+                    MessageMetaEntity(
+                        threadId = i.toLong(),
+                        address = "VM-BILL-S",
+                        protocol = MessageProtocol.SMS,
+                        providerMessageId = i.toLong(),
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = baseTime + i * 1_000L,
+                        isRead = true,
+                        displayTitle = "Billing",
+                        previewSummary = body,
+                        createdAtMillis = baseTime,
+                        updatedAtMillis = baseTime,
+                    ),
+                )
+            db.vaultTrashDao().upsertFtsEntry(
+                MessageSearchFtsEntity(
+                    rowId = id,
+                    senderAddress = "VM-BILL-S",
+                    displayTitle = "Billing",
+                    searchableBody = body,
+                ),
+            )
+        }
+    }
+
+    @Test
+    fun viewModel_exposesHasMore_andLoadsOlderMatchesWithoutDuplicates() =
+        runTest {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val totalRows = MessageSearchRepository.DEFAULT_SEARCH_PAGE_LIMIT + 5
+                seedInvoiceMessages(db, totalRows, baseTime = 1_765_500_000_000L)
+                val repo =
+                    MessageSearchRepository(
+                        dao = db.vaultTrashDao(),
+                        boundedQueryDao = db.boundedMessageQueryDao(),
+                        recentSearchQueryDao = db.recentSearchQueryDao(),
+                        classificationAuditDao = db.classificationAuditDao(),
+                        activeSimProvider = EmptyActiveSimProvider,
+                        starredMessageDao = db.starredMessageDao(),
+                        contactsResolver = EmptyContactsResolver,
+                    )
+                val vm = OfflineSearchViewModel(repository = repo, ioDispatcher = dispatcher, debounceMillis = 0L)
+
+                vm.onQueryChange("Invoice")
+                advanceUntilIdle()
+                assertEquals(MessageSearchRepository.DEFAULT_SEARCH_PAGE_LIMIT, vm.uiState.value.results.size)
+                assertTrue(vm.uiState.value.hasMore)
+
+                vm.loadMoreResults()
+                advanceUntilIdle()
+                assertEquals(totalRows, vm.uiState.value.results.size)
+                assertEquals(
+                    totalRows,
+                    vm.uiState.value.results
+                        .map { it.messageMetaId }
+                        .toSet()
+                        .size,
+                )
+                assertFalse(vm.uiState.value.hasMore)
+            } finally {
+                db.close()
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    fun offlineSearchTab_showsLoadMoreButtonWhenHasMore_andInvokesCallback() {
+        var loadMoreClicks = 0
+        val sampleResult =
+            MessageMetaRecord(
+                messageMetaId = 10L,
+                threadId = 77L,
+                address = "AX-HDFCBK-S",
+                protocol = MessageProtocol.SMS,
+                providerMessageId = 100L,
+                storageState = MessageStorageState.PROVIDER_BACKED,
+                originBeforeTrash = null,
+                timestampMillis = 1_710_000_000_000L,
+                isRead = true,
+                displayTitle = "AX-HDFCBK-S",
+                previewSummary = "INR 1,250 debited via UPI",
+                attachmentCount = 0,
+                mmsPhotoCount = 0,
+                trashedAtMillis = null,
+                purgeEligibleAtMillis = null,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                OfflineSearchTab(
+                    results = listOf(sampleResult),
+                    query = "debited",
+                    onQueryChange = {},
+                    onOpenConversation = {},
+                    hasMore = true,
+                    onLoadMore = { loadMoreClicks++ },
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("offline_search_load_more_button").assertIsDisplayed().performClick()
+        assertEquals(1, loadMoreClicks)
+    }
 }

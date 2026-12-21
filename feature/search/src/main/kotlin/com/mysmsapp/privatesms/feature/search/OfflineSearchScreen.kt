@@ -247,6 +247,9 @@ fun OfflineSearchRoute(
         onRetrySearch = viewModel::retrySearch,
         onSubmitSearch = viewModel::submitSearch,
         snackbarHostState = snackbarHostState,
+        hasMore = state.hasMore,
+        isLoadingMore = state.isLoadingMore,
+        onLoadMore = viewModel::loadMoreResults,
         modifier = modifier,
     )
 }
@@ -298,6 +301,9 @@ fun OfflineSearchTab(
     onApplySavedSearch: ((SavedSearchPreset) -> Unit)? = null,
     onDeleteSavedSearch: ((String) -> Unit)? = null,
     snackbarHostState: SnackbarHostState? = null,
+    hasMore: Boolean = false,
+    isLoadingMore: Boolean = false,
+    onLoadMore: (() -> Unit)? = null,
 ) {
     val filterCallbacks =
         OfflineSearchFilterCallbacks(
@@ -391,6 +397,9 @@ fun OfflineSearchTab(
                 onDeleteRecentQuery = onDeleteRecentQuery,
                 onClearAllRecentQueries = onClearAllRecentQueries,
                 onClearFilters = onClearFilters,
+                hasMore = hasMore,
+                isLoadingMore = isLoadingMore,
+                onLoadMore = onLoadMore,
                 onResultClick = { item ->
                     dispatchOpenResult(
                         item = item,
@@ -517,6 +526,9 @@ private fun OfflineSearchBodyContent(
     onDeleteRecentQuery: (String) -> Unit,
     onClearAllRecentQueries: () -> Unit,
     onClearFilters: (() -> Unit)?,
+    hasMore: Boolean,
+    isLoadingMore: Boolean,
+    onLoadMore: (() -> Unit)?,
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -543,6 +555,9 @@ private fun OfflineSearchBodyContent(
             OfflineSearchEmptyResults(
                 hasActiveFilters = filters.hasActiveFilters && onClearFilters != null,
                 onClearFilters = { onClearFilters?.invoke() },
+                hasMore = hasMore && onLoadMore != null,
+                isLoadingMore = isLoadingMore,
+                onLoadMore = { onLoadMore?.invoke() },
                 modifier = modifier,
             )
         OfflineSearchResultsState.Results ->
@@ -550,6 +565,9 @@ private fun OfflineSearchBodyContent(
                 results = results,
                 query = query,
                 categoriesByMetaId = categoriesByMetaId,
+                hasMore = hasMore && onLoadMore != null,
+                isLoadingMore = isLoadingMore,
+                onLoadMore = { onLoadMore?.invoke() },
                 onResultClick = onResultClick,
                 modifier = modifier,
             )
@@ -593,15 +611,19 @@ private fun dispatchOpenResult(
 private fun OfflineSearchEmptyResults(
     hasActiveFilters: Boolean,
     onClearFilters: () -> Unit,
+    hasMore: Boolean = false,
+    isLoadingMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val hasActionButtons = hasActiveFilters || hasMore
     Box(
         modifier =
             modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 24.dp, horizontal = 16.dp)
-                .semantics(mergeDescendants = !hasActiveFilters) {
+                .semantics(mergeDescendants = !hasActionButtons) {
                     liveRegion = LiveRegionMode.Polite
                 }.testTag("offline_search_empty_results"),
         contentAlignment = Alignment.Center,
@@ -629,6 +651,12 @@ private fun OfflineSearchEmptyResults(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
+            if (hasMore) {
+                OfflineSearchLoadMoreButton(
+                    isLoadingMore = isLoadingMore,
+                    onLoadMore = onLoadMore,
+                )
+            }
             if (hasActiveFilters) {
                 TextButton(
                     onClick = onClearFilters,
@@ -697,11 +725,15 @@ private fun OfflineSearchErrorBanner(
     )
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun OfflineSearchResultsList(
     results: List<MessageMetaRecord>,
     query: String,
     categoriesByMetaId: Map<Long, SmsCategory>,
+    hasMore: Boolean,
+    isLoadingMore: Boolean,
+    onLoadMore: () -> Unit,
     onResultClick: (MessageMetaRecord) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -735,6 +767,43 @@ private fun OfflineSearchResultsList(
                     onClick = { onResultClick(item) },
                 )
             }
+            if (hasMore) {
+                item(key = "offline_search_load_more") {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        OfflineSearchLoadMoreButton(
+                            isLoadingMore = isLoadingMore,
+                            onLoadMore = onLoadMore,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineSearchLoadMoreButton(
+    isLoadingMore: Boolean,
+    onLoadMore: () -> Unit,
+) {
+    if (isLoadingMore) {
+        AccessibleProgressIndicator(
+            contentDescription = stringResource(R.string.offline_search_loading_more_cd),
+            variant = AccessibleProgressIndicatorVariant.Circular,
+            modifier = Modifier.padding(vertical = 8.dp).testTag("offline_search_load_more_loading"),
+        )
+    } else {
+        TextButton(
+            onClick = onLoadMore,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("offline_search_load_more_button"),
+        ) {
+            Text(stringResource(R.string.offline_search_load_more_cta))
         }
     }
 }
