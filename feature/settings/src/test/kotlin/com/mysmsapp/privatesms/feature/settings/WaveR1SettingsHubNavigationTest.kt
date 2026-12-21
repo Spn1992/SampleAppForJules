@@ -176,4 +176,116 @@ class WaveR1SettingsHubNavigationTest {
         composeRule.waitForIdle()
         composeRule.scrollToSettingsTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_CARD).assertIsDisplayed()
     }
+
+    @Test
+    fun settingsSearch_scrollsLongSubScreensToMatchedCard_andResetsToTopOnBackOrCategoryTap() {
+        val state =
+            SettingsUiState(
+                isSmsRoleHeld = true,
+                isNotificationsGranted = true,
+                isContactsGranted = true,
+                rootTamperStatus = RootTamperStatus(indicators = emptyList()),
+                installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsScreen(
+                    uiState = state,
+                    onBackClick = {},
+                    onRestoreDefaultSmsClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                )
+            }
+        }
+
+        // Tapping lower Messaging & Appearance search result displays MMS card without extra scrolling
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("mms auto download")
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("mms_auto_download")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_CARD).assertIsDisplayed()
+
+        // Navigating back returns to Hub scrolled to index 0 (search bar visible without scrolling)
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).assertIsDisplayed()
+
+        // Tapping lower Notifications & Privacy search result displays OTP clipboard card without extra scrolling
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("otp clipboard")
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("otp_clipboard")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsWaveAj1TestTags.OTP_CLIPBOARD_AUTO_CLEAR_CARD).assertIsDisplayed()
+
+        // Navigating back and opening a Hub category card still scrolls to index 0
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).assertIsDisplayed()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_DEFAULT_SMS_ROLE_CARD).assertIsDisplayed()
+
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_NOTIFICATIONS_CARD).assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsSearch_accountsForConditionalCardsWhenScrollingToTargetCard() {
+        val stateWithConditionalCards =
+            SettingsUiState(
+                isSmsRoleHeld = false,
+                showRestrictedUnlockGuide = true,
+                isNotificationsGranted = true,
+                isContactsGranted = false,
+                rootTamperStatus =
+                    RootTamperStatus(
+                        isRiskDetected = true,
+                        indicators = listOf("su_binary"),
+                    ),
+                isRootWarningDismissed = false,
+                installSource = InstallSourceClassification.fromApi33InstallSource(34, 2),
+            )
+
+        val messagingKeys =
+            settingsSubScreenItemKeys(
+                subScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                uiState = stateWithConditionalCards,
+            )
+        assertEquals(1, messagingKeys.indexOf("msg_restricted_unlock"))
+        assertEquals(10, messagingKeys.indexOf("msg_mms_auto_download"))
+
+        val notificationsKeys =
+            settingsSubScreenItemKeys(
+                subScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                uiState = stateWithConditionalCards,
+            )
+        assertEquals(2, notificationsKeys.indexOf("np_contacts"))
+        assertEquals(3, notificationsKeys.indexOf("np_root_warning"))
+        assertEquals(5, notificationsKeys.indexOf("np_otp_clipboard"))
+
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsScreen(
+                    uiState = stateWithConditionalCards,
+                    onBackClick = {},
+                    onRestoreDefaultSmsClick = {},
+                    onOpenAppInfoClick = {},
+                    onRetryRolePromptClick = {},
+                    onToggleOemGuide = {},
+                    onSelectOemSkin = {},
+                )
+            }
+        }
+
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("otp clipboard")
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("otp_clipboard")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsWaveAj1TestTags.OTP_CLIPBOARD_AUTO_CLEAR_CARD).assertIsDisplayed()
+
+        composeRule.navigateBackSettingsSubScreen()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SEARCH_INPUT).performTextInput("mms auto download")
+        composeRule.scrollToSettingsTag(SettingsTestTags.searchResultItem("mms_auto_download")).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.MMS_AUTO_DOWNLOAD_CARD).assertIsDisplayed()
+    }
 }

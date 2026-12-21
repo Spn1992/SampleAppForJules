@@ -816,6 +816,7 @@ fun SettingsScreen(
 
     var currentSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.HUB) }
     var parentSubScreen by rememberSaveable { mutableStateOf(SettingsSubScreen.HUB) }
+    var pendingScrollTargetKey by rememberSaveable { mutableStateOf<String?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var hasUnsavedSmsSignatureChanges by remember { mutableStateOf(false) }
     var showDiscardSmsSignatureDialog by remember { mutableStateOf(false) }
@@ -824,14 +825,17 @@ fun SettingsScreen(
     fun navigateToSubScreen(
         target: SettingsSubScreen,
         from: SettingsSubScreen = currentSubScreen,
+        targetItemKey: String? = null,
     ) {
         hasUnsavedSmsSignatureChanges = false
         parentSubScreen = from
+        pendingScrollTargetKey = targetItemKey
         currentSubScreen = target
     }
 
     fun navigateBackSubScreen() {
         hasUnsavedSmsSignatureChanges = false
+        pendingScrollTargetKey = null
         val target = parentSubScreen
         currentSubScreen = target
         parentSubScreen = target.defaultParent()
@@ -923,7 +927,18 @@ fun SettingsScreen(
         val snackbarClearance = if (snackbarHostState.currentSnackbarData != null) 88.dp else 0.dp
         val isSearching = searchQuery.isNotBlank()
         LaunchedEffect(currentSubScreen, isSearching) {
-            listState.scrollToItem(0)
+            val targetKey = pendingScrollTargetKey
+            val targetIndex =
+                if (targetKey != null) {
+                    settingsSubScreenItemKeys(currentSubScreen, uiState)
+                        .indexOf(targetKey)
+                        .takeIf { it >= 0 }
+                        ?: 0
+                } else {
+                    0
+                }
+            listState.scrollToItem(targetIndex)
+            pendingScrollTargetKey = null
         }
         val summaries = SettingsHubSummaries(uiState = uiState)
 
@@ -992,6 +1007,7 @@ fun SettingsScreen(
                                             navigateToSubScreen(
                                                 target = result.targetSubScreen,
                                                 from = SettingsSubScreen.HUB,
+                                                targetItemKey = result.targetItemKey,
                                             )
                                         }
                                     },
