@@ -154,12 +154,14 @@ open class PassbookLedgerEngine(
                 )
         if (excluded) return null
         onUncachedExtraction(sms)
-        return extractor.extract(
-            sms = sms,
-            header = parsedHeaders.senderHeader,
-            trimmedBody = trimmedBody,
-            lowerBody = lowerBody,
-        )
+        val extracted =
+            extractor.extract(
+                sms = sms,
+                header = parsedHeaders.senderHeader,
+                trimmedBody = trimmedBody,
+                lowerBody = lowerBody,
+            ) ?: return null
+        return BankSelfTransferRules.annotateRefundCreditIfNeeded(extracted, lowerBody)
     }
 
     protected open fun onUncachedExtraction(sms: PassbookSmsRecord) = Unit
@@ -438,6 +440,7 @@ open class PassbookLedgerEngine(
         val rrns = LinkedHashSet<String>()
         val receiptTimestamps = ArrayList<Long>()
         val receiptLast4Values = LinkedHashSet<String>()
+        val bankSelfTransferTimestamps = ArrayList<Long>()
         val affectedAccountIds = LinkedHashSet<String>()
 
         val extractedBatch = extractBatchWithCache(sortedNew, alreadyGated)
@@ -451,6 +454,9 @@ open class PassbookLedgerEngine(
                     receiptLast4Values.add(txn.last4)
                 }
             }
+            if (BankSelfTransferRules.isCandidate(txn)) {
+                bankSelfTransferTimestamps.add(txn.occurredAtEpochMillis)
+            }
             if (txn.accountId.isNotBlank()) {
                 affectedAccountIds.add(txn.accountId)
             }
@@ -463,6 +469,7 @@ open class PassbookLedgerEngine(
             cardBillReceiptTimestampsMillis = receiptTimestamps,
             cardBillReceiptLast4Values = receiptLast4Values,
             affectedAccountIds = affectedAccountIds,
+            bankSelfTransferTimestampsMillis = bankSelfTransferTimestamps,
         )
     }
 
@@ -589,6 +596,7 @@ open class PassbookLedgerEngine(
             extracted.counterpartyAccountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
         }
 
+        val newlyHiddenPersistedIds = LinkedHashSet<String>()
         for (row in overriddenRows) {
             val previous = initialById[row.id] ?: existingAccountTxnsById[row.id]
             val changed = previous == null || previous != row
@@ -597,7 +605,10 @@ open class PassbookLedgerEngine(
                 row.counterpartyAccountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
                 previous?.accountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
             }
-            if (isSecondaryPairedCardReceipt(row)) {
+            if (isSecondaryPairedTransfer(row)) {
+                if (row.id in initialById || row.id in existingAccountTxnsById) {
+                    newlyHiddenPersistedIds.add(row.id)
+                }
                 continue
             }
             visibleReconciledIds.add(row.id)
@@ -614,6 +625,7 @@ open class PassbookLedgerEngine(
             extractedTransactions
                 .mapNotNull { extracted -> extracted.id.takeIf { it !in visibleReconciledIds } }
                 .toCollection(LinkedHashSet())
+        deletedTransactionIds.addAll(newlyHiddenPersistedIds)
         for (deletedId in deletedTransactionIds) {
             val deletedTxn = initialById[deletedId] ?: existingAccountTxnsById[deletedId]
             deletedTxn?.accountId?.takeIf { it.isNotBlank() }?.let(affectedAccountIds::add)
@@ -676,7 +688,7 @@ open class PassbookLedgerEngine(
         }
 
         // 2. Pair credit card bill repayment receipt (e.g. SMS-10) with bank card-bill debit (e.g. SMS-09)
-        if (index.isRuPayCardBillReceipt(extracted)) {
+        if (isRuPayCardBillReceiptRow(extracted)) {
             val pairedBankDebitIdx = index.findPairedBankTransferIndex(ledgerRows, extracted)
             if (pairedBankDebitIdx >= 0) {
                 index.pairCardBillReceipt(ledgerRows, pairedBankDebitIdx, extracted)
@@ -694,6 +706,15 @@ open class PassbookLedgerEngine(
                 )
             if (candidateNoticeIdx >= 0) {
                 index.supersedeMatchedMandate(ledgerRows, candidateNoticeIdx, extracted)
+                return false
+            }
+        }
+
+        // 4. Pair bank-to-bank self-transfer (UPI / IMPS / NEFT) across distinct user bank accounts
+        if (BankSelfTransferRules.isCandidate(extracted)) {
+            val partnerIdx = index.findBankSelfTransferPartnerIndex(ledgerRows, extracted)
+            if (partnerIdx >= 0) {
+                index.pairBankSelfTransfer(ledgerRows, partnerIdx, extracted)
                 return false
             }
         }
@@ -759,10 +780,23 @@ open class PassbookLedgerEngine(
         userOverrides: Map<String, UserTransactionOverride>,
     ): List<FinancialTransaction> {
         if (userOverrides.isEmpty()) return rows
+        val unlinkedPairedSourceSmsIds = HashSet<String>()
+        for (row in rows) {
+            val override = userOverrides[row.id] ?: continue
+            val newState = override.overriddenState ?: row.state
+            if (shouldUnlinkBankSelfTransfer(row, newState)) {
+                unlinkedPairedSourceSmsIds.add(row.sourceSmsId)
+                row.pairedSourceSmsId?.let(unlinkedPairedSourceSmsIds::add)
+            }
+        }
         return rows.map { row ->
-            val override = userOverrides[row.id] ?: return@map row
+            val override = userOverrides[row.id]
+            if (override == null) {
+                return@map BankSelfTransferRules.restoreUnlinkedCounterpartIfNeeded(row, unlinkedPairedSourceSmsIds)
+            }
             val newMerchantRaw = override.overriddenMerchantName?.takeIf { it.isNotBlank() }
             val newState = override.overriddenState ?: row.state
+            val unlinkPair = shouldUnlinkBankSelfTransfer(row, newState)
             val updatedDirection =
                 when (newState) {
                     FinancialTransactionState.POSTED_EXPENSE ->
@@ -785,6 +819,9 @@ open class PassbookLedgerEngine(
                 state = newState,
                 direction = updatedDirection,
                 mandateStatus = updatedMandateStatus,
+                pairedSourceSmsId = if (unlinkPair) null else row.pairedSourceSmsId,
+                counterpartyAccountId = if (unlinkPair) null else row.counterpartyAccountId,
+                counterpartyLast4 = if (unlinkPair) null else row.counterpartyLast4,
                 merchantRaw = newMerchantRaw ?: row.merchantRaw,
                 merchantDisplayName = newMerchantRaw ?: row.merchantDisplayName,
                 merchantNormalized =
@@ -797,6 +834,15 @@ open class PassbookLedgerEngine(
             )
         }
     }
+
+    private fun shouldUnlinkBankSelfTransfer(
+        row: FinancialTransaction,
+        newState: FinancialTransactionState,
+    ): Boolean =
+        row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+            newState != FinancialTransactionState.INTERNAL_TRANSFER &&
+            row.accountKind == AccountKind.BANK_ACCOUNT &&
+            row.pairedSourceSmsId != null
 
     private fun findMatchingOpenMandateIndex(
         rows: List<FinancialTransaction>,
@@ -1128,6 +1174,7 @@ open class PassbookLedgerEngine(
     }
 
     companion object {
+        const val TWENTY_FOUR_HOURS_MS: Long = 24L * 60L * 60L * 1000L
         const val FORTY_EIGHT_HOURS_MS: Long = 48L * 60L * 60L * 1000L
         private const val EXTRACTION_CACHE_INITIAL_CAP = 64
         private const val MAX_EXTRACTION_CACHE_ENTRIES = 8192
@@ -1144,6 +1191,7 @@ data class PassbookDeltaExtraction(
     val cardBillReceiptTimestampsMillis: List<Long>,
     val cardBillReceiptLast4Values: Set<String>,
     val affectedAccountIds: Set<String>,
+    val bankSelfTransferTimestampsMillis: List<Long> = emptyList(),
 ) {
     companion object {
         val EMPTY =
@@ -1153,6 +1201,7 @@ data class PassbookDeltaExtraction(
                 cardBillReceiptTimestampsMillis = emptyList(),
                 cardBillReceiptLast4Values = emptySet(),
                 affectedAccountIds = emptySet(),
+                bankSelfTransferTimestampsMillis = emptyList(),
             )
     }
 }
@@ -1219,6 +1268,10 @@ private class LedgerReconciliationIndex(
     private val debitIndexByKey = HashMap<DuplicateDebitKey, Int>()
     private val bankTransferIndexByRrn = HashMap<BankTransferRrnKey, Int>()
     private val bankTransferIndexByCounterparty = HashMap<BankTransferCounterpartyKey, Int>()
+    private val unpairedBankDebitsByRrn = HashMap<BankTransferRrnKey, MutableList<Int>>()
+    private val unpairedBankCreditsByRrn = HashMap<BankTransferRrnKey, MutableList<Int>>()
+    private val unpairedBankDebitsByAmount = HashMap<Long, MutableList<Int>>()
+    private val unpairedBankCreditsByAmount = HashMap<Long, MutableList<Int>>()
     val openMandateIndicesByKey = HashMap<OpenMandateKey, MutableList<Int>>()
 
     fun findDuplicateDebitIndex(extracted: FinancialTransaction): Int? {
@@ -1227,24 +1280,11 @@ private class LedgerReconciliationIndex(
         return debitIndexByKey[DuplicateDebitKey(rrn, extracted.amountPaise, extracted.state)]
     }
 
-    fun isRuPayCardBillReceipt(row: FinancialTransaction): Boolean =
-        row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-            row.accountKind == AccountKind.RUPAY_CREDIT_CARD &&
-            row.direction == TransactionDirection.CREDIT
-
     fun isAutoPaySettlementCandidate(row: FinancialTransaction): Boolean {
         val rrn = row.rrn ?: return false
         return row.state == FinancialTransactionState.POSTED_EXPENSE &&
             row.direction == TransactionDirection.DEBIT &&
             isTwelveAsciiDigits(rrn)
-    }
-
-    private fun isTwelveAsciiDigits(value: String): Boolean {
-        if (value.length != 12) return false
-        for (i in 0 until 12) {
-            if (value[i] !in '0'..'9') return false
-        }
-        return true
     }
 
     fun findPairedBankTransferIndex(
@@ -1324,6 +1364,97 @@ private class LedgerReconciliationIndex(
         )
     }
 
+    fun findBankSelfTransferPartnerIndex(
+        rows: List<FinancialTransaction>,
+        incoming: FinancialTransaction,
+    ): Int {
+        if (!BankSelfTransferRules.isCandidate(incoming)) return -1
+        val incomingIsDebit = incoming.direction == TransactionDirection.DEBIT
+        val oppositeByAmount = if (incomingIsDebit) unpairedBankCreditsByAmount else unpairedBankDebitsByAmount
+        if (oppositeByAmount.isEmpty()) return -1
+
+        val incomingRrn = incoming.rrn?.takeIf(::isTwelveAsciiDigits)
+        if (incomingRrn != null) {
+            val oppositeByRrn = if (incomingIsDebit) unpairedBankCreditsByRrn else unpairedBankDebitsByRrn
+            val rrnMatch =
+                BankSelfTransferRules.findClosestCandidate(
+                    rows = rows,
+                    candidateIndices = oppositeByRrn[BankTransferRrnKey(incomingRrn, incoming.amountPaise)],
+                    incoming = incoming,
+                    incomingRrn = incomingRrn,
+                    requireKnownWindowFallback = false,
+                )
+            if (rrnMatch >= 0) return rrnMatch
+        }
+
+        if (!BankSelfTransferRules.isKnownUserBankAccount(incoming)) return -1
+        return BankSelfTransferRules.findClosestCandidate(
+            rows = rows,
+            candidateIndices = oppositeByAmount[incoming.amountPaise],
+            incoming = incoming,
+            incomingRrn = incomingRrn,
+            requireKnownWindowFallback = true,
+        )
+    }
+
+    fun pairBankSelfTransfer(
+        rows: MutableList<FinancialTransaction>,
+        partnerIdx: Int,
+        incoming: FinancialTransaction,
+    ) {
+        val partner = rows[partnerIdx]
+        removeUnpairedBankTransferCandidate(partner, partnerIdx)
+
+        val partnerIsDebit = partner.direction == TransactionDirection.DEBIT
+        val debitLeg = if (partnerIsDebit) partner else incoming
+        val creditLeg = if (partnerIsDebit) incoming else partner
+
+        val updatedDebit =
+            debitLeg.copy(
+                state = FinancialTransactionState.INTERNAL_TRANSFER,
+                direction = TransactionDirection.NEUTRAL,
+                pairedSourceSmsId = creditLeg.sourceSmsId,
+                counterpartyAccountId = creditLeg.accountId,
+                counterpartyLast4 = creditLeg.last4,
+            )
+        val updatedCredit =
+            creditLeg.copy(
+                state = FinancialTransactionState.INTERNAL_TRANSFER,
+                direction = TransactionDirection.CREDIT,
+                pairedSourceSmsId = debitLeg.sourceSmsId,
+                counterpartyAccountId = debitLeg.accountId,
+                counterpartyLast4 = debitLeg.last4,
+            )
+
+        if (partnerIsDebit) {
+            rows[partnerIdx] = updatedDebit
+            rows.add(updatedCredit)
+        } else {
+            rows[partnerIdx] = updatedCredit
+            val debitIdx = rows.size
+            rows.add(updatedDebit)
+            updatedDebit.rrn?.let { rrn ->
+                debitIndexByKey.putIfAbsent(
+                    DuplicateDebitKey(rrn, updatedDebit.amountPaise, FinancialTransactionState.POSTED_EXPENSE),
+                    debitIdx,
+                )
+            }
+        }
+    }
+
+    private fun removeUnpairedBankTransferCandidate(
+        row: FinancialTransaction,
+        index: Int,
+    ) {
+        val isDebit = row.direction == TransactionDirection.DEBIT
+        val byRrn = if (isDebit) unpairedBankDebitsByRrn else unpairedBankCreditsByRrn
+        val byAmount = if (isDebit) unpairedBankDebitsByAmount else unpairedBankCreditsByAmount
+        row.rrn?.takeIf(::isTwelveAsciiDigits)?.let { rrn ->
+            BankSelfTransferRules.removeIndexFromBucket(byRrn, BankTransferRrnKey(rrn, row.amountPaise), index)
+        }
+        BankSelfTransferRules.removeIndexFromBucket(byAmount, row.amountPaise, index)
+    }
+
     fun registerNewRow(
         row: FinancialTransaction,
         index: Int,
@@ -1336,6 +1467,28 @@ private class LedgerReconciliationIndex(
             row.counterpartyLast4?.let { cpLast4 ->
                 bankTransferIndexByCounterparty[BankTransferCounterpartyKey(cpLast4, row.amountPaise)] = index
             }
+        }
+        if (BankSelfTransferRules.isCandidate(row)) {
+            val byRrn =
+                if (row.direction == TransactionDirection.DEBIT) {
+                    unpairedBankDebitsByRrn
+                } else {
+                    unpairedBankCreditsByRrn
+                }
+            val byAmount =
+                if (row.direction == TransactionDirection.DEBIT) {
+                    unpairedBankDebitsByAmount
+                } else {
+                    unpairedBankCreditsByAmount
+                }
+            row.rrn?.takeIf(::isTwelveAsciiDigits)?.let { rrn ->
+                byRrn
+                    .getOrPut(BankTransferRrnKey(rrn, row.amountPaise)) { mutableListOf() }
+                    .add(index)
+            }
+            byAmount
+                .getOrPut(row.amountPaise) { mutableListOf() }
+                .add(index)
         }
         if (row.state == FinancialTransactionState.UPCOMING_MANDATE && row.mandateStatus == MandateLifecycleStatus.OPEN) {
             openMandateIndicesByKey
@@ -1458,6 +1611,165 @@ private class SummaryPassAccumulator {
     private fun shouldCreateReminder(row: FinancialTransaction): Boolean = shouldCreateReminderForRow(row)
 }
 
+private object BankSelfTransferRules {
+    private val RAILS: Set<PaymentRail> =
+        setOf(PaymentRail.UPI, PaymentRail.IMPS, PaymentRail.NEFT)
+
+    private val REFUND_OR_REVERSAL_BODY_REGEX =
+        Regex("\\b(?:refund|refunded|reversal|reversed|chargeback|rev)\\b")
+
+    fun annotateRefundCreditIfNeeded(
+        extracted: FinancialTransaction,
+        lowerBody: String,
+    ): FinancialTransaction {
+        val isUnmarkedCredit =
+            extracted.state == FinancialTransactionState.POSTED_EXPENSE &&
+                extracted.direction == TransactionDirection.CREDIT &&
+                extracted.countsTowardMonthlyIncome
+        if (!isUnmarkedCredit || !isRefundOrReversalSmsBody(lowerBody)) {
+            return extracted
+        }
+        val refundLabel =
+            if (extracted.merchantDisplayName.equals("Merchant", ignoreCase = true) ||
+                extracted.merchantDisplayName.isBlank()
+            ) {
+                "Refund"
+            } else {
+                "${extracted.merchantDisplayName} Refund"
+            }
+        return extracted.copy(
+            merchantRaw = refundLabel,
+            merchantDisplayName = refundLabel,
+            merchantNormalized = MerchantNormalizer.normalize(refundLabel),
+        )
+    }
+
+    fun restoreUnlinkedCounterpartIfNeeded(
+        row: FinancialTransaction,
+        unlinkedPairedSourceSmsIds: Set<String>,
+    ): FinancialTransaction {
+        val isPairedBankTransfer =
+            row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
+                row.accountKind == AccountKind.BANK_ACCOUNT &&
+                row.pairedSourceSmsId != null
+        if (!isPairedBankTransfer || row.sourceSmsId !in unlinkedPairedSourceSmsIds) {
+            return row
+        }
+        val restoredDirection =
+            if (row.direction == TransactionDirection.CREDIT) {
+                TransactionDirection.CREDIT
+            } else {
+                TransactionDirection.DEBIT
+            }
+        return row.copy(
+            state = FinancialTransactionState.POSTED_EXPENSE,
+            direction = restoredDirection,
+            pairedSourceSmsId = null,
+            counterpartyAccountId = null,
+            counterpartyLast4 = null,
+        )
+    }
+
+    fun findClosestCandidate(
+        rows: List<FinancialTransaction>,
+        candidateIndices: List<Int>?,
+        incoming: FinancialTransaction,
+        incomingRrn: String?,
+        requireKnownWindowFallback: Boolean,
+    ): Int {
+        if (candidateIndices.isNullOrEmpty()) return -1
+        var bestIdx = -1
+        var bestDelta = Long.MAX_VALUE
+        for (idx in candidateIndices) {
+            val candidate = rows[idx]
+            if (!isMatchingLeg(candidate, incoming, incomingRrn, requireKnownWindowFallback)) {
+                continue
+            }
+            val delta = abs(incoming.occurredAtEpochMillis - candidate.occurredAtEpochMillis)
+            if (requireKnownWindowFallback && delta > PassbookLedgerEngine.TWENTY_FOUR_HOURS_MS) {
+                continue
+            }
+            if (delta < bestDelta) {
+                bestDelta = delta
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
+
+    fun <K> removeIndexFromBucket(
+        map: MutableMap<K, MutableList<Int>>,
+        key: K,
+        index: Int,
+    ) {
+        map[key]?.let { bucket ->
+            bucket.remove(index)
+            if (bucket.isEmpty()) {
+                map.remove(key)
+            }
+        }
+    }
+
+    fun isCandidate(row: FinancialTransaction): Boolean =
+        row.state == FinancialTransactionState.POSTED_EXPENSE &&
+            row.accountKind == AccountKind.BANK_ACCOUNT &&
+            row.pairedSourceSmsId == null &&
+            row.matchedMandateId == null &&
+            row.amountPaise > 0L &&
+            row.paymentRail in RAILS &&
+            (
+                row.direction == TransactionDirection.DEBIT ||
+                    (row.direction == TransactionDirection.CREDIT && row.countsTowardMonthlyIncome)
+            )
+
+    fun isKnownUserBankAccount(row: FinancialTransaction): Boolean =
+        row.accountKind == AccountKind.BANK_ACCOUNT &&
+            row.accountId.isNotBlank() &&
+            row.last4 != IndianFinancialSmsExtractor.UNKNOWN_LAST4
+
+    private fun isMatchingLeg(
+        candidate: FinancialTransaction,
+        incoming: FinancialTransaction,
+        incomingRrn: String?,
+        requireKnownWindowFallback: Boolean,
+    ): Boolean {
+        if (!areCompatibleLegs(candidate, incoming)) return false
+        if (!requireKnownWindowFallback) return true
+        if (!isKnownUserBankAccount(candidate)) return false
+        val candidateRrn = candidate.rrn?.takeIf(::isTwelveAsciiDigits)
+        return incomingRrn == null || candidateRrn == null || incomingRrn == candidateRrn
+    }
+
+    private fun areCompatibleLegs(
+        candidate: FinancialTransaction,
+        incoming: FinancialTransaction,
+    ): Boolean =
+        isCandidate(candidate) &&
+            candidate.direction != incoming.direction &&
+            candidate.accountId.isNotBlank() &&
+            incoming.accountId.isNotBlank() &&
+            candidate.accountId != incoming.accountId &&
+            candidate.amountPaise == incoming.amountPaise &&
+            candidate.currencyCode.equals(incoming.currencyCode, ignoreCase = true)
+
+    private fun isRefundOrReversalSmsBody(lowerBody: String): Boolean =
+        (
+            lowerBody.contains("refund") ||
+                lowerBody.contains("revers") ||
+                lowerBody.contains("chargeback") ||
+                lowerBody.contains("rev")
+        ) &&
+            REFUND_OR_REVERSAL_BODY_REGEX.containsMatchIn(lowerBody)
+}
+
+private fun isTwelveAsciiDigits(value: String): Boolean {
+    if (value.length != 12) return false
+    for (i in 0 until 12) {
+        if (value[i] !in '0'..'9') return false
+    }
+    return true
+}
+
 private fun isRuPayCardBillReceiptRow(row: FinancialTransaction): Boolean =
     row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
         row.accountKind == AccountKind.RUPAY_CREDIT_CARD &&
@@ -1467,11 +1779,11 @@ private fun shouldCreateReminderForRow(row: FinancialTransaction): Boolean =
     row.state == FinancialTransactionState.UPCOMING_MANDATE ||
         (row.userOverridden && row.umnOrMandateRef != null && row.scheduledDebitEpochMillis != null)
 
-private fun isSecondaryPairedCardReceipt(row: FinancialTransaction): Boolean =
+private fun isSecondaryPairedTransfer(row: FinancialTransaction): Boolean =
     row.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-        row.accountKind == AccountKind.RUPAY_CREDIT_CARD &&
         row.direction == TransactionDirection.CREDIT &&
-        row.pairedSourceSmsId != null
+        row.pairedSourceSmsId != null &&
+        (row.accountKind == AccountKind.RUPAY_CREDIT_CARD || row.accountKind == AccountKind.BANK_ACCOUNT)
 
 private fun inspectRowTimeOrderAndMax(rows: List<FinancialTransaction>): Pair<RowTimeOrder, Long> {
     if (rows.isEmpty()) return RowTimeOrder.ASCENDING to 0L
@@ -1516,7 +1828,7 @@ private fun appendVisibleRowsForward(
     destination: MutableList<FinancialTransaction>,
 ) {
     for (row in rows) {
-        if (!isSecondaryPairedCardReceipt(row)) {
+        if (!isSecondaryPairedTransfer(row)) {
             destination.add(row)
         }
     }
@@ -1537,7 +1849,7 @@ private fun appendVisibleRowsAscendingReversed(
         }
         for (i in start..end) {
             val row = rows[i]
-            if (!isSecondaryPairedCardReceipt(row)) {
+            if (!isSecondaryPairedTransfer(row)) {
                 destination.add(row)
             }
         }
