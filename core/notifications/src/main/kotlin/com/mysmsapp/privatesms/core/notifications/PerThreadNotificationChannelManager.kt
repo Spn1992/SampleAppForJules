@@ -277,14 +277,20 @@ class PerThreadNotificationChannelManager
                     }
                 val metadataMatch =
                     appMetadataDao?.let { dao ->
-                        runCatching {
-                            candidateNotificationModeMetadataKeys(threadId = threadId, sender = sender)
-                                .firstNotNullOfOrNull { (metadataKey, canonicalKey) ->
-                                    dao.getByKey(metadataKey)?.let { entity -> canonicalKey to entity }
+                        val candidates = candidateNotificationModeMetadataKeys(threadId = threadId, sender = sender)
+                        if (candidates.isEmpty()) {
+                            null
+                        } else {
+                            runCatching {
+                                val metadataKeys = candidates.map { it.first }
+                                val entitiesByKey = dao.getByKeys(metadataKeys).associateBy { it.metadataKey }
+                                candidates.firstNotNullOfOrNull { (metadataKey, canonicalKey) ->
+                                    entitiesByKey[metadataKey]?.let { entity -> canonicalKey to entity }
                                 }
-                        }.onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.getOrNull()
+                            }.onFailure { throwable ->
+                                if (throwable is CancellationException) throw throwable
+                            }.getOrNull()
+                        }
                     } ?: return dbPref
                 return mergePreferenceWithMetadata(
                     dbPref = dbPref,
@@ -355,19 +361,22 @@ class PerThreadNotificationChannelManager
                 val snoozeKeys = candidateSnoozeMetadataKeys(threadId = threadId, sender = sender)
                 if (snoozeKeys.isEmpty()) return ChatSnoozeStatus.NONE
 
+                val entitiesByKey =
+                    runCatching {
+                        metadataDao.getByKeys(snoozeKeys).associateBy { it.metadataKey }
+                    }.onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrDefault(emptyMap())
+
                 var hasActiveSnooze = false
                 val expiredKeys = mutableListOf<String>()
                 for (key in snoozeKeys) {
                     val storedUntil =
-                        runCatching {
-                            metadataDao
-                                .getByKey(key)
-                                ?.metadataValue
-                                ?.trim()
-                                ?.toLongOrNull()
-                        }.onFailure { throwable ->
-                            if (throwable is CancellationException) throw throwable
-                        }.getOrNull() ?: continue
+                        entitiesByKey[key]
+                            ?.metadataValue
+                            ?.trim()
+                            ?.toLongOrNull()
+                            ?: continue
                     if (storedUntil > nowMillis) {
                         hasActiveSnooze = true
                     } else {
