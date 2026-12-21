@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -1075,44 +1076,68 @@ private fun CouponGridCard(
                     .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable(
-                            role = Role.Button,
-                            onClickLabel = viewDetailsLabel,
-                            onClick = onCardClick,
-                        ).testTag(OffersTestTags.couponCard(offer.offerId)),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (stackHeaderVertically) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        merchantAvatar()
-                        bookmarkAction()
-                    }
+            if (stackHeaderVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    merchantAvatar()
+                    bookmarkAction()
+                }
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = viewDetailsLabel,
+                                onClick = onCardClick,
+                            ).testTag(OffersTestTags.couponCard(offer.offerId)),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     merchantHeaderText(Modifier.fillMaxWidth())
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Text(
+                        text = offer.discountSummary,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            } else {
+                AccessibleActionRowLayout(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalSpacing = 8.dp,
+                    verticalAlignment = Alignment.Top,
+                    trailing = bookmarkAction,
+                ) { primaryModifier ->
+                    Column(
+                        modifier =
+                            primaryModifier
+                                .heightIn(min = 48.dp)
+                                .clip(MaterialTheme.shapes.small)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = viewDetailsLabel,
+                                    onClick = onCardClick,
+                                ).testTag(OffersTestTags.couponCard(offer.offerId)),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        merchantAvatar()
-                        merchantHeaderText(Modifier.weight(1f))
-                        bookmarkAction()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            merchantAvatar()
+                            merchantHeaderText(Modifier.weight(1f))
+                        }
+                        Text(
+                            text = offer.discountSummary,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
-
-                Text(
-                    text = offer.discountSummary,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
             }
 
             val code = offer.couponCode

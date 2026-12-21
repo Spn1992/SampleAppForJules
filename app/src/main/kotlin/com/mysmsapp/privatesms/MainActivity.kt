@@ -155,6 +155,7 @@ import com.mysmsapp.privatesms.core.database.SwipeGesturePreferences
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.hasExistingProtectedVaultItems
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
@@ -5274,92 +5275,155 @@ internal fun InboxThreadRow(
             }
         }
 
-    Row(
+    val selectedAvatarColors = LocalPrivateSmsExtendedColors.current.prominentContainer
+    val accentForeground = LocalPrivateSmsExtendedColors.current.accentForeground
+    val isMmsDownloading = isRetryingMms || thread.mmsDownloadState == MmsDownloadState.DOWNLOADING
+    val showMmsBadge = isMmsDownloading || thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE
+
+    AccessibleActionRowLayout(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 76.dp)
                 .background(rowBg)
-                .onKeyEvent { keyEvent ->
-                    if (keyEvent.type == KeyEventType.KeyUp &&
-                        (keyEvent.key == Key.Spacebar || keyEvent.key == Key.X)
-                    ) {
-                        onLongClick()
-                        true
-                    } else {
-                        false
-                    }
-                }.combinedClickable(
-                    role = Role.Button,
-                    onClickLabel =
-                        if (isSelected) {
-                            stringResource(R.string.inbox_thread_deselect_cd, thread.displayTitle)
-                        } else {
-                            stringResource(R.string.inbox_thread_open_cd, thread.displayTitle)
-                        },
-                    onLongClickLabel = stringResource(R.string.inbox_thread_select_cd, thread.displayTitle),
-                    onClick = onClick,
-                    onLongClick = onLongClick,
-                ).semantics {
-                    selected = isSelected
-                    if (accessibilityActions.isNotEmpty()) {
-                        customActions = accessibilityActions
-                    }
-                }.padding(horizontal = 16.dp, vertical = 14.dp)
-                .testTag(InboxTestTags.threadRow(thread.threadKey)),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalSpacing = 14.dp,
         verticalAlignment = Alignment.Top,
-    ) {
-        val selectedAvatarColors = LocalPrivateSmsExtendedColors.current.prominentContainer
-        val accentForeground = LocalPrivateSmsExtendedColors.current.accentForeground
-        Box(
-            modifier =
-                Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(
-                        color = if (isSelected) selectedAvatarColors.container else avatarBg,
-                        shape = CircleShape,
-                    ).toggleable(
-                        value = isSelected,
-                        role = Role.Checkbox,
-                        onValueChange = { onLongClick() },
-                    ).semantics {
-                        contentDescription = avatarToggleCd
-                    }.testTag(InboxTestTags.threadSelectAvatar(thread.threadKey)),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (isSelected) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = selectedAvatarColors.content,
-                    modifier = Modifier.size(22.dp),
-                )
-            } else {
-                val photo = contactPhotoBitmap
-                if (photo != null) {
-                    Image(
-                        bitmap = photo,
+        leading = {
+            Box(
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(
+                            color = if (isSelected) selectedAvatarColors.container else avatarBg,
+                            shape = CircleShape,
+                        ).toggleable(
+                            value = isSelected,
+                            role = Role.Checkbox,
+                            onValueChange = { onLongClick() },
+                        ).semantics {
+                            contentDescription = avatarToggleCd
+                        }.testTag(InboxTestTags.threadSelectAvatar(thread.threadKey)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
                         contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape),
+                        tint = selectedAvatarColors.content,
+                        modifier = Modifier.size(22.dp),
                     )
                 } else {
-                    Text(
-                        text = thread.avatarInitials,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = avatarFg,
-                    )
+                    val photo = contactPhotoBitmap
+                    if (photo != null) {
+                        Image(
+                            bitmap = photo,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .clip(CircleShape),
+                        )
+                    } else {
+                        Text(
+                            text = thread.avatarInitials,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = avatarFg,
+                        )
+                    }
                 }
             }
-        }
-
+        },
+        trailing =
+            if (showOverflowMenu) {
+                {
+                    InboxThreadOverflowMenu(
+                        thread = thread,
+                        isSmsRoleHeld = isSmsRoleHeld,
+                        actions = menuActions,
+                    )
+                }
+            } else {
+                null
+            },
+        footer =
+            if (showMmsBadge) {
+                {
+                    Box(modifier = Modifier.padding(start = 62.dp, top = 4.dp)) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .clickable(
+                                        enabled = !isMmsDownloading,
+                                        role = Role.Button,
+                                        onClickLabel = stringResource(R.string.inbox_retry_mms_cd, thread.displayTitle),
+                                        onClick = onRetryMmsClick,
+                                    ).testTag(InboxTestTags.retryMmsBadge(thread.threadKey)),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            InboxThreadBadge(
+                                text =
+                                    stringResource(
+                                        if (isMmsDownloading) {
+                                            R.string.inbox_badge_downloading
+                                        } else {
+                                            R.string.inbox_badge_retry_mms
+                                        },
+                                    ),
+                                backgroundColor =
+                                    if (isMmsDownloading) {
+                                        MaterialTheme.colorScheme.secondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.errorContainer
+                                    },
+                                contentColor =
+                                    if (isMmsDownloading) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onErrorContainer
+                                    },
+                                bold = true,
+                            )
+                        }
+                    }
+                }
+            } else {
+                null
+            },
+    ) { primaryModifier ->
         Column(
-            modifier = Modifier.weight(1f),
+            modifier =
+                primaryModifier
+                    .heightIn(min = 48.dp)
+                    .onKeyEvent { keyEvent ->
+                        if (keyEvent.type == KeyEventType.KeyUp &&
+                            (keyEvent.key == Key.Spacebar || keyEvent.key == Key.X)
+                        ) {
+                            onLongClick()
+                            true
+                        } else {
+                            false
+                        }
+                    }.combinedClickable(
+                        role = Role.Button,
+                        onClickLabel =
+                            if (isSelected) {
+                                stringResource(R.string.inbox_thread_deselect_cd, thread.displayTitle)
+                            } else {
+                                stringResource(R.string.inbox_thread_open_cd, thread.displayTitle)
+                            },
+                        onLongClickLabel = stringResource(R.string.inbox_thread_select_cd, thread.displayTitle),
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                    ).semantics {
+                        selected = isSelected
+                        if (accessibilityActions.isNotEmpty()) {
+                            customActions = accessibilityActions
+                        }
+                    }.testTag(InboxTestTags.threadRow(thread.threadKey)),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
@@ -5500,26 +5564,16 @@ internal fun InboxThreadRow(
                         modifier = Modifier.testTag(InboxTestTags.unreadBadge(thread.threadKey)),
                     )
                 }
-                if (showOverflowMenu) {
-                    InboxThreadOverflowMenu(
-                        thread = thread,
-                        isSmsRoleHeld = isSmsRoleHeld,
-                        actions = menuActions,
-                    )
-                }
             }
 
-            val isMmsDownloading = isRetryingMms || thread.mmsDownloadState == MmsDownloadState.DOWNLOADING
-            val showMmsBadge = isMmsDownloading || thread.mmsDownloadState == MmsDownloadState.RETRYABLE_FAILURE
             val simBadgeLabel = thread.simBadgeLabel?.takeIf { it.isNotBlank() }
-            val hasBadges =
+            val hasInfoBadges =
                 thread.isOtp ||
                     thread.hasAutoPayNotice ||
                     thread.isArchived ||
                     simBadgeLabel != null ||
-                    showMmsBadge ||
                     unansweredNudge != null
-            if (hasBadges) {
+            if (hasInfoBadges) {
                 FlowRow(
                     modifier = Modifier.padding(top = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -5554,44 +5608,6 @@ internal fun InboxThreadRow(
                             contentColor = extended.onAutoPayBadgeContainer,
                             bold = true,
                         )
-                    }
-                    if (showMmsBadge) {
-                        Box(
-                            modifier =
-                                Modifier
-                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                    .clickable(
-                                        enabled = !isMmsDownloading,
-                                        role = Role.Button,
-                                        onClickLabel = stringResource(R.string.inbox_retry_mms_cd, thread.displayTitle),
-                                        onClick = onRetryMmsClick,
-                                    ).testTag(InboxTestTags.retryMmsBadge(thread.threadKey)),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            InboxThreadBadge(
-                                text =
-                                    stringResource(
-                                        if (isMmsDownloading) {
-                                            R.string.inbox_badge_downloading
-                                        } else {
-                                            R.string.inbox_badge_retry_mms
-                                        },
-                                    ),
-                                backgroundColor =
-                                    if (isMmsDownloading) {
-                                        MaterialTheme.colorScheme.secondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.errorContainer
-                                    },
-                                contentColor =
-                                    if (isMmsDownloading) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    },
-                                bold = true,
-                            )
-                        }
                     }
                     simBadgeLabel?.let { simLabel ->
                         val surfaceColor = MaterialTheme.colorScheme.surface

@@ -321,3 +321,34 @@ fun PrivateSmsSingleSelectChipGroup(
         }
     }
 }
+
+/**
+ * Shared non-clickable sibling layout helper satisfying WCAG 2.2 SC 4.1.2.
+ *
+ * Places [leading], [primaryContent], [trailing], and optional [footer] controls as semantic
+ * siblings so secondary interactive actions never nest inside a clickable parent container.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun AccessibleActionRowLayout(
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    footer: (@Composable () -> Unit)? = null,
+    horizontalSpacing: Dp = 14.dp,
+    verticalAlignment: Alignment.Vertical = Alignment.Top,
+    primaryContent: @Composable (Modifier) -> Unit,
+) {
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+            verticalAlignment = verticalAlignment,
+        ) {
+            leading?.invoke()
+            primaryContent(Modifier.weight(1f))
+            trailing?.invoke()
+        }
+        footer?.invoke()
+    }
+}
