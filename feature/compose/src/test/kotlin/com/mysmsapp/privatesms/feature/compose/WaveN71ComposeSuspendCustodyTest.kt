@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -127,6 +128,51 @@ class WaveN71ComposeSuspendCustodyTest {
             "Preference reads must run on caller coroutine thread, not Dispatchers.IO runBlocking: ${dao.preferenceQueryThreads}",
             dao.preferenceQueryThreads.isNotEmpty() &&
                 dao.preferenceQueryThreads.none { it.startsWith("DefaultDispatcher-worker") },
+        )
+        assertEquals(0, notifications.syncFailedCalls.get())
+    }
+
+    @Test
+    fun `paused flushPendingSmsSendOnExit skips sendAndPersistSmsSuspend and keeps persisted draft`() {
+        val dao =
+            TrackingPreferenceDao(
+                values =
+                    mapOf(
+                        KEY_SMS_SEND_DELAY_SECONDS to "5",
+                        TelephonyMetadataPreferenceReader.KEY_SMS_DELIVERY_REPORTS_ENABLED to "true",
+                        TelephonyMetadataPreferenceReader.KEY_SMS_SIMPLE_CHARACTERS_ENABLED to "true",
+                    ),
+            )
+        val gateway = CapturingGateway()
+        val notifications = TrackingNotificationDispatcher()
+        val viewModel = buildViewModel(dao, gateway, notifications)
+        ShadowLooper.idleMainLooper()
+
+        viewModel.onRecipientsChanged("+919876543210")
+        viewModel.onBodyChanged("Paused custody draft")
+        viewModel.onSendClicked()
+        assertEquals(5, viewModel.uiState.value.pendingSmsSendCountdownSeconds)
+
+        viewModel.onTogglePausePendingSmsSend()
+        assertTrue(viewModel.uiState.value.isPendingSmsSendPaused)
+
+        viewModel.flushPendingSmsSendOnExit()
+        ShadowLooper.idleMainLooper()
+
+        assertNull("Paused exit flush must not transmit SMS via gateway", gateway.lastSentText)
+        assertTrue(
+            "Paused exit flush must not delete persisted compose draft body or recipient metadata: ${dao.deletedKeys}",
+            dao.deletedKeys.none { it == ComposeDraftStorage.KEY_BODY || it == ComposeDraftStorage.KEY_RECIPIENTS },
+        )
+        assertEquals(
+            "Paused exit flush must keep compose draft body persisted in metadata",
+            "Paused custody draft",
+            dao.upsertedValues[ComposeDraftStorage.KEY_BODY],
+        )
+        assertEquals(
+            "Paused exit flush must keep compose draft recipients persisted in metadata",
+            "+919876543210",
+            dao.upsertedValues[ComposeDraftStorage.KEY_RECIPIENTS],
         )
         assertEquals(0, notifications.syncFailedCalls.get())
     }
@@ -291,6 +337,8 @@ class WaveN71ComposeSuspendCustodyTest {
     ) : AppMetadataDao {
         val queryThreads = CopyOnWriteArrayList<String>()
         val preferenceQueryThreads = CopyOnWriteArrayList<String>()
+        val upsertedValues = LinkedHashMap<String, String>()
+        val deletedKeys = CopyOnWriteArrayList<String>()
 
         override fun observeByKey(key: String): Flow<AppMetadataEntity?> = flowOf(values[key]?.let { AppMetadataEntity(key, it, 0L, 0L) })
 
@@ -306,9 +354,14 @@ class WaveN71ComposeSuspendCustodyTest {
             return values[key]?.let { AppMetadataEntity(key, it, 0L, 0L) }
         }
 
-        override suspend fun upsert(entity: AppMetadataEntity) = Unit
+        override suspend fun upsert(entity: AppMetadataEntity) {
+            upsertedValues[entity.metadataKey] = entity.metadataValue
+        }
 
-        override suspend fun deleteByKey(key: String) = Unit
+        override suspend fun deleteByKey(key: String) {
+            deletedKeys += key
+            upsertedValues.remove(key)
+        }
     }
 
     private class CapturingGateway(
