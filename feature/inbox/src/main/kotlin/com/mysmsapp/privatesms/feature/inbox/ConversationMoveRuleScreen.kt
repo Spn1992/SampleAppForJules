@@ -6880,7 +6880,7 @@ private fun CustomFolderExistingOptionsList(
 }
 
 @Composable
-private fun CustomFolderPickerOverlay(
+internal fun CustomFolderPickerOverlay(
     existingFolders: List<String>,
     selectedFolderName: String?,
     onSelectFolder: (String) -> Unit,
@@ -6892,6 +6892,7 @@ private fun CustomFolderPickerOverlay(
     val errorText = resolveCustomFolderErrorText(validateCustomFolderName(newFolderName), hasAttemptedSave)
     val inputContentDescription = stringResource(R.string.inbox_custom_folder_name_input_cd)
     val helperText = stringResource(R.string.inbox_custom_folder_name_helper)
+    val dismissScrimLabel = stringResource(R.string.inbox_custom_folder_dismiss_scrim_action)
 
     MySmsModalDialog(
         onDismissRequest = onDismiss,
@@ -6907,7 +6908,11 @@ private fun CustomFolderPickerOverlay(
                     .background(colors.onSurface.copy(alpha = 0.45f))
                     .imePadding()
                     .navigationBarsPadding()
-                    .clickable(onClick = onDismiss),
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = dismissScrimLabel,
+                        onClick = onDismiss,
+                    ).testTag("custom_folder_picker_scrim"),
             contentAlignment = Alignment.Center,
         ) {
             Surface(

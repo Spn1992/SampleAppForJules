@@ -156,4 +156,9 @@
     <string name="url_risk_userinfo_spoof">Deceptive @ link prefix</string>
     <string name="url_risk_shortener">Shortened URL</string>
     <string name="url_risk_apk_download">Android app download (.apk)</string>
+
+    <!-- SelectableActionCard -->
+    <string name="selectable_card_select_action">Select item</string>
+    <string name="selectable_card_deselect_action">Deselect item</string>
+    <string name="selectable_card_enter_selection_action">Select items</string>
 </resources>

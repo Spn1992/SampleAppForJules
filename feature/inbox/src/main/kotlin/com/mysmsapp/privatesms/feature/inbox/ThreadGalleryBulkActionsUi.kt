@@ -4,12 +4,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.filled.CheckCircle
@@ -20,7 +23,6 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,10 +41,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -99,33 +104,39 @@ internal fun ThreadGalleryStorageSummaryCard(
                         )
                     }
                 }
-                FilterChip(
-                    selected = sortOrder == ThreadGallerySortOrder.LARGEST_FIRST,
+                val sortLabel =
+                    stringResource(
+                        if (sortOrder == ThreadGallerySortOrder.LARGEST_FIRST) {
+                            R.string.inbox_gallery_sort_largest
+                        } else {
+                            R.string.inbox_gallery_sort_newest
+                        },
+                    )
+                val toggleSortActionLabel =
+                    stringResource(
+                        if (sortOrder == ThreadGallerySortOrder.LARGEST_FIRST) {
+                            R.string.inbox_gallery_sort_switch_to_newest_action
+                        } else {
+                            R.string.inbox_gallery_sort_switch_to_largest_action
+                        },
+                    )
+                PrivateSmsOutlinedButton(
                     onClick = onToggleSortOrder,
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Sort,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
-                    label = {
-                        Text(
-                            text =
-                                stringResource(
-                                    if (sortOrder == ThreadGallerySortOrder.LARGEST_FIRST) {
-                                        R.string.inbox_gallery_sort_largest
-                                    } else {
-                                        R.string.inbox_gallery_sort_newest
-                                    },
-                                ),
-                        )
-                    },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("thread_gallery_sort_toggle"),
-                )
+                            .semantics {
+                                onClick(label = toggleSortActionLabel, action = null)
+                            }.testTag("thread_gallery_sort_toggle"),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Sort,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(text = sortLabel)
+                }
             }
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -428,8 +439,6 @@ internal fun ThreadGalleryFileLeadingIcon(
     index: Int,
     isSelectionMode: Boolean,
     isSelected: Boolean,
-    selectedStateLabel: String,
-    notSelectedStateLabel: String,
 ) {
     val colors = MaterialTheme.colorScheme
     val icon =
@@ -438,21 +447,13 @@ internal fun ThreadGalleryFileLeadingIcon(
             isSelected -> Icons.Filled.CheckCircle
             else -> Icons.Outlined.RadioButtonUnchecked
         }
-    val contentDesc =
-        if (!isSelectionMode) {
-            null
-        } else if (isSelected) {
-            selectedStateLabel
-        } else {
-            notSelectedStateLabel
-        }
     val iconModifier =
         Modifier
             .size(22.dp)
             .then(if (isSelectionMode) Modifier.testTag("thread_gallery_file_checkbox_$index") else Modifier)
     Icon(
         imageVector = icon,
-        contentDescription = contentDesc,
+        contentDescription = null,
         tint = if (isSelectionMode && isSelected) colors.primary else colors.onSurfaceVariant,
         modifier = iconModifier,
     )
@@ -473,4 +474,57 @@ internal fun formatThreadGalleryFileSubtitle(
         sizeText,
         dateText.takeIf { it.isNotBlank() },
     ).joinToString(" · ")
+}
+
+@Composable
+internal fun ThreadGalleryStackedFileActions(showInChatButton: @Composable () -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        showInChatButton()
+    }
+}
+
+@Composable
+internal fun ThreadGalleryFileItemCardBody(
+    index: Int,
+    displayName: String,
+    subtitle: String,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    allowFullWrap: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val textMaxLines = if (allowFullWrap) Int.MAX_VALUE else 1
+    val textOverflow = if (allowFullWrap) TextOverflow.Clip else TextOverflow.Ellipsis
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = if (allowFullWrap) Alignment.Top else Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        ThreadGalleryFileLeadingIcon(
+            index = index,
+            isSelectionMode = isSelectionMode,
+            isSelected = isSelected,
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = displayName,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSurface,
+                maxLines = textMaxLines,
+                overflow = textOverflow,
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+                maxLines = textMaxLines,
+                overflow = textOverflow,
+            )
+        }
+    }
 }

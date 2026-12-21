@@ -2,11 +2,15 @@ package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -32,12 +36,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 /**
@@ -181,6 +192,185 @@ fun ToggleableChecklistRow(
         }
     }
 }
+
+/**
+ * Shared accessible selectable card container satisfying WCAG 2.2 SC 4.1.2 (G10, G135).
+ *
+ * Separates a non-interactive outer [Surface], a primary clickable/toggleable [content] region,
+ * and optional sibling [trailingActions] / [actions] slots so interactive controls never nest.
+ *
+ * When [isSelectionMode] is `true`, the primary region exposes [Role.Checkbox], [selected],
+ * [ToggleableState], optional [stateDescription], and a localized [selectionClickLabel], while
+ * rendering an optional visual [Checkbox] with `onCheckedChange = null` for single-stop TalkBack
+ * navigation.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun SelectableActionCard(
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    onToggleSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentModifier: Modifier = Modifier,
+    onPrimaryClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    primaryClickLabel: String? = null,
+    selectionClickLabel: String? = null,
+    longClickLabel: String? = null,
+    stateDescription: String? = null,
+    showCheckbox: Boolean = isSelectionMode,
+    checkboxModifier: Modifier = Modifier,
+    shape: Shape = MaterialTheme.shapes.medium,
+    containerColor: Color =
+        if (isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+    border: BorderStroke =
+        BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color =
+                if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    LocalPrivateSmsExtendedColors.current.controlBorder
+                },
+        ),
+    contentPadding: PaddingValues = PaddingValues(16.dp),
+    sectionSpacing: Dp = 8.dp,
+    contentVerticalSpacing: Dp = 8.dp,
+    contentRowAlignment: Alignment.Vertical = Alignment.CenterVertically,
+    trailingActions: (@Composable () -> Unit)? = null,
+    actions: (@Composable () -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val defaultSelectionLabel =
+        stringResource(
+            if (isSelected) {
+                R.string.selectable_card_deselect_action
+            } else {
+                R.string.selectable_card_select_action
+            },
+        )
+    val defaultLongClickLabel = stringResource(R.string.selectable_card_enter_selection_action)
+    val primaryModifier =
+        buildSelectableActionPrimaryModifier(
+            isSelected = isSelected,
+            isSelectionMode = isSelectionMode,
+            onToggleSelect = onToggleSelect,
+            onPrimaryClick = onPrimaryClick,
+            onLongClick = onLongClick,
+            primaryClickLabel = primaryClickLabel,
+            selectionClickLabel = selectionClickLabel ?: defaultSelectionLabel,
+            longClickLabel = longClickLabel ?: defaultLongClickLabel,
+            stateDescription = stateDescription,
+            contentModifier = contentModifier,
+        )
+
+    Surface(
+        shape = shape,
+        color = containerColor,
+        border = border,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+            verticalArrangement = Arrangement.spacedBy(sectionSpacing),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = contentRowAlignment,
+            ) {
+                Row(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .then(primaryModifier),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = contentRowAlignment,
+                ) {
+                    if (showCheckbox) {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = null,
+                            modifier = checkboxModifier,
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(contentVerticalSpacing),
+                        content = content,
+                    )
+                }
+                trailingActions?.invoke()
+            }
+            actions?.invoke()
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+private fun buildSelectableActionPrimaryModifier(
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    onToggleSelect: () -> Unit,
+    onPrimaryClick: (() -> Unit)?,
+    onLongClick: (() -> Unit)?,
+    primaryClickLabel: String?,
+    selectionClickLabel: String,
+    longClickLabel: String,
+    stateDescription: String?,
+    contentModifier: Modifier,
+): Modifier =
+    when {
+        isSelectionMode -> {
+            Modifier
+                .combinedClickable(
+                    role = Role.Checkbox,
+                    onClickLabel = selectionClickLabel,
+                    onLongClickLabel = onLongClick?.let { longClickLabel },
+                    onClick = onToggleSelect,
+                    onLongClick = onLongClick,
+                ).semantics {
+                    selected = isSelected
+                    toggleableState = ToggleableState(isSelected)
+                    if (!stateDescription.isNullOrBlank()) {
+                        this.stateDescription = stateDescription
+                    }
+                }.then(contentModifier)
+        }
+
+        onPrimaryClick != null -> {
+            Modifier
+                .combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = primaryClickLabel,
+                    onLongClickLabel = onLongClick?.let { longClickLabel },
+                    onClick = onPrimaryClick,
+                    onLongClick = onLongClick,
+                ).then(contentModifier)
+        }
+
+        onLongClick != null -> {
+            Modifier
+                .pointerInput(onLongClick) {
+                    detectTapGestures(onLongPress = { onLongClick() })
+                }.semantics(mergeDescendants = true) {
+                    onLongClick(label = longClickLabel) {
+                        onLongClick()
+                        true
+                    }
+                }.then(contentModifier)
+        }
+
+        else -> contentModifier
+    }
 
 /**
  * Layout mode for [PrivateSmsSingleSelectChipGroup].

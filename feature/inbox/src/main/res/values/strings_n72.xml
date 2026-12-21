@@ -1,0 +1,7 @@
+<resources>
+    <string name="inbox_gallery_sort_switch_to_largest_action">Sort by largest first</string>
+    <string name="inbox_gallery_sort_switch_to_newest_action">Sort by newest</string>
+    <string name="inbox_custom_folder_dismiss_scrim_action">Dismiss folder picker</string>
+    <string name="inbox_gallery_select_file_action">Select %1$s</string>
+    <string name="inbox_gallery_deselect_file_action">Deselect %1$s</string>
+</resources>

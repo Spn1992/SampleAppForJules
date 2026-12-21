@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -79,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
+import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -1314,125 +1314,65 @@ internal fun ThreadGalleryFileItemCard(
         item.part.filename?.takeIf { it.isNotBlank() }
             ?: stringResource(R.string.inbox_gallery_attachment_fallback, localizedMediaLabel)
     val subtitle = formatThreadGalleryFileSubtitle(item, resolvedTypeLabel, locale)
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = if (isSelected) colors.secondaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow,
-        border =
-            BorderStroke(
-                width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) colors.primary else LocalPrivateSmsExtendedColors.current.controlBorder,
-            ),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .semantics {
-                    if (isSelectionMode) {
-                        selected = isSelected
-                        stateDescription = if (isSelected) selectedStateLabel else notSelectedStateLabel
-                    }
-                }.testTag("thread_gallery_file_item_$index"),
-    ) {
-        BoxWithConstraints(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        role = Role.Button,
-                        onClickLabel = stringResource(R.string.inbox_gallery_open_file_action, resolvedDisplayName),
-                        onClick = { if (isSelectionMode) onToggleSelect() else onFileClick() },
-                        onLongClick = onToggleSelect,
-                    ),
+    val openFileLabel = stringResource(R.string.inbox_gallery_open_file_action, resolvedDisplayName)
+    val selectionActionLabel =
+        stringResource(
+            if (isSelected) {
+                R.string.inbox_gallery_deselect_file_action
+            } else {
+                R.string.inbox_gallery_select_file_action
+            },
+            resolvedDisplayName,
+        )
+    val selectionStateDesc = if (isSelected) selectedStateLabel else notSelectedStateLabel
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val allowFullWrap = LocalDensity.current.fontScale >= 1.3f || maxWidth < 300.dp
+        val stackAction = !isSelectionMode && allowFullWrap
+        val showInChatButton: @Composable () -> Unit = {
+            TextButton(
+                onClick = onShowInChat,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("thread_gallery_file_show_in_chat_$index"),
+            ) {
+                Text(stringResource(R.string.inbox_gallery_show_in_chat))
+            }
+        }
+        SelectableActionCard(
+            isSelected = isSelected,
+            isSelectionMode = isSelectionMode,
+            onToggleSelect = onToggleSelect,
+            onPrimaryClick = onFileClick,
+            onLongClick = onToggleSelect,
+            primaryClickLabel = openFileLabel,
+            selectionClickLabel = selectionActionLabel,
+            stateDescription = if (isSelectionMode) selectionStateDesc else null,
+            showCheckbox = false,
+            containerColor = if (isSelected) colors.secondaryContainer.copy(alpha = 0.45f) else colors.surfaceContainerLow,
+            border =
+                BorderStroke(
+                    width = if (isSelected) 2.dp else 1.dp,
+                    color = if (isSelected) colors.primary else LocalPrivateSmsExtendedColors.current.controlBorder,
+                ),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            sectionSpacing = 6.dp,
+            contentVerticalSpacing = 0.dp,
+            contentRowAlignment = if (allowFullWrap) Alignment.Top else Alignment.CenterVertically,
+            contentModifier = Modifier.testTag("thread_gallery_file_item_$index"),
+            trailingActions = if (!isSelectionMode && !stackAction) showInChatButton else null,
+            actions =
+                if (stackAction) {
+                    { ThreadGalleryStackedFileActions(showInChatButton) }
+                } else {
+                    null
+                },
         ) {
-            val allowFullWrap = LocalDensity.current.fontScale >= 1.3f || maxWidth < 300.dp
-            ThreadGalleryFileItemCardContent(
+            ThreadGalleryFileItemCardBody(
                 index = index,
                 displayName = resolvedDisplayName,
                 subtitle = subtitle,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
-                selectedStateLabel = selectedStateLabel,
-                notSelectedStateLabel = notSelectedStateLabel,
                 allowFullWrap = allowFullWrap,
-                onShowInChat = onShowInChat,
             )
-        }
-    }
-}
-
-@Composable
-@Suppress("LongParameterList")
-private fun ThreadGalleryFileItemCardContent(
-    index: Int,
-    displayName: String,
-    subtitle: String,
-    isSelectionMode: Boolean,
-    isSelected: Boolean,
-    selectedStateLabel: String,
-    notSelectedStateLabel: String,
-    allowFullWrap: Boolean,
-    onShowInChat: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val stackAction = !isSelectionMode && allowFullWrap
-    val textMaxLines = if (allowFullWrap) Int.MAX_VALUE else 1
-    val textOverflow = if (allowFullWrap) TextOverflow.Clip else TextOverflow.Ellipsis
-    val showInChatButton: @Composable () -> Unit = {
-        TextButton(
-            onClick = onShowInChat,
-            modifier = Modifier.heightIn(min = 48.dp).testTag("thread_gallery_file_show_in_chat_$index"),
-        ) {
-            Text(stringResource(R.string.inbox_gallery_show_in_chat))
-        }
-    }
-
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = if (allowFullWrap) Alignment.Top else Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            ThreadGalleryFileLeadingIcon(
-                index = index,
-                isSelectionMode = isSelectionMode,
-                isSelected = isSelected,
-                selectedStateLabel = selectedStateLabel,
-                notSelectedStateLabel = notSelectedStateLabel,
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = displayName,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                    color = colors.onSurface,
-                    maxLines = textMaxLines,
-                    overflow = textOverflow,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = textMaxLines,
-                    overflow = textOverflow,
-                )
-            }
-            if (!isSelectionMode && !stackAction) {
-                showInChatButton()
-            }
-        }
-        if (stackAction) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
-            ) {
-                showInChatButton()
-            }
         }
     }
 }

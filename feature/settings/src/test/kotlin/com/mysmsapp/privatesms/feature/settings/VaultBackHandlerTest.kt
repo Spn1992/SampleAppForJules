@@ -241,14 +241,15 @@ class VaultBackHandlerTest {
         // Enter multi-select and select the item
         composeRule.onNodeWithTag("private_vault_select_btn").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("vault_select_checkbox_$insertedId").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("vault_select_checkbox_$insertedId", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_item_$insertedId").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         // First system Back clears selection mode without leaving Private Vault
         triggerSystemBack()
         composeRule.onNodeWithTag("private_vault_management_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("private_vault_select_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("vault_select_checkbox_$insertedId").assertDoesNotExist()
+        composeRule.onNodeWithTag("vault_select_checkbox_$insertedId", useUnmergedTree = true).assertDoesNotExist()
         assertTrue(authSession.isUnlocked.value)
 
         // Second system Back returns to Vault Hub while keeping Vault unlocked
@@ -307,14 +308,15 @@ class VaultBackHandlerTest {
         // Enter multi-select and select the item
         composeRule.onNodeWithTag("recycle_bin_select_btn").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("trash_select_checkbox_$insertedId").assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("trash_select_checkbox_$insertedId", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("trash_item_$insertedId").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         // First system Back clears selection mode without leaving Recycle Bin
         triggerSystemBack()
         composeRule.onNodeWithTag("recycle_bin_review_screen").assertIsDisplayed()
         composeRule.onNodeWithTag("recycle_bin_select_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("trash_select_checkbox_$insertedId").assertDoesNotExist()
+        composeRule.onNodeWithTag("trash_select_checkbox_$insertedId", useUnmergedTree = true).assertDoesNotExist()
         assertTrue(authSession.isUnlocked.value)
 
         // Second system Back returns to Vault Hub while keeping Vault unlocked
