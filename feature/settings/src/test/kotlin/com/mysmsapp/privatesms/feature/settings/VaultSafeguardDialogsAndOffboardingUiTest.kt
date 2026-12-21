@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -123,7 +124,15 @@ class VaultSafeguardDialogsAndOffboardingUiTest {
             kotlinx.coroutines.runBlocking {
                 dao.getMessagesByState(MessageStorageState.VAULT_OWNED).single()
             }
-        composeRule.onNodeWithTag("offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}").performClick()
+        val vaultRowTag = "offboarding_thread_row_VAULT_OWNED_${vaultMeta.threadId}"
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule
+                .onAllNodesWithTag(vaultRowTag)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(vaultRowTag).performClick()
         composeRule.waitForIdle()
         assertEquals(1, fakeBiometric.invocationCount)
         assertFalse(pickerLaunched)

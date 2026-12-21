@@ -30,6 +30,9 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyReceiverFallbackFactory
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.autoreply.AndroidAwayModeStatusNotifier
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreferencesStore
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeStatusNotifier
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
@@ -81,6 +84,10 @@ interface NotificationActionEntryPoint {
     fun preferenceReader(): TelephonyMetadataPreferenceReader
 
     fun activeSimProvider(): ActiveSimProvider
+
+    fun awayModePreferencesStore(): AwayModePreferencesStore
+
+    fun awayModeStatusNotifier(): AwayModeStatusNotifier
 }
 
 private data class ResolvedNotificationActionDependencies(
@@ -98,6 +105,8 @@ private data class ResolvedNotificationActionDependencies(
     val backgroundInboxSorter: BackgroundInboxSorter? = null,
     val preferenceReader: TelephonyMetadataPreferenceReader? = null,
     val activeSimProvider: ActiveSimProvider? = null,
+    val awayModePreferencesStore: AwayModePreferencesStore? = null,
+    val awayModeStatusNotifier: AwayModeStatusNotifier? = null,
 )
 
 private object NotificationActionDependencyResolver {
@@ -150,6 +159,8 @@ private object NotificationActionDependencyResolver {
                 backgroundInboxSorter = ep.backgroundInboxSorter(),
                 preferenceReader = ep.preferenceReader(),
                 activeSimProvider = ep.activeSimProvider(),
+                awayModePreferencesStore = ep.awayModePreferencesStore(),
+                awayModeStatusNotifier = ep.awayModeStatusNotifier(),
             )
         }
         val fallback = TelephonyReceiverFallbackFactory.create(appContext)
@@ -183,7 +194,7 @@ private object NotificationActionDependencyResolver {
  * Mark as read, Copy OTP, Copy & Delete OTP, Block sender, Reminder Snooze / Mark done,
  * and Scheduled SMS Retry broadcasts via `goAsync()`.
  */
-@Suppress("LongParameterList", "TooManyFunctions")
+@Suppress("LongParameterList", "TooManyFunctions", "LargeClass")
 class NotificationActionReceiver(
     private val outboundSmsHandlerOverride: OutboundSmsCustodyHandler? = null,
     private val threadRepositoryOverride: TelephonyThreadRepository? = null,
@@ -202,6 +213,8 @@ class NotificationActionReceiver(
     private val clipboardClearSchedulerOverride: ClipboardClearScheduler? = null,
     private val preferenceReaderOverride: TelephonyMetadataPreferenceReader? = null,
     private val activeSimProviderOverride: ActiveSimProvider? = null,
+    private val awayModePreferencesStoreOverride: AwayModePreferencesStore? = null,
+    private val awayModeStatusNotifierOverride: AwayModeStatusNotifier? = null,
 ) : BroadcastReceiver() {
     constructor() : this(
         outboundSmsHandlerOverride = null,
@@ -235,6 +248,7 @@ class NotificationActionReceiver(
             -> handleMarkReminderDone(context, intent)
             NotificationActionContract.ACTION_PAY_BILL -> handlePayBill(context, intent)
             NotificationActionContract.ACTION_RETRY_SCHEDULED_SMS -> handleRetryScheduledSms(context, intent)
+            AwayModeStatusNotifier.ACTION_TURN_OFF_AWAY_MODE -> handleTurnOffAwayMode(context, intent)
         }
     }
 
@@ -725,6 +739,45 @@ class NotificationActionReceiver(
                 runCatching { radioDispatcher.retryFailedParts(scheduleUuid = scheduleUuid) }
             }
         }
+    }
+
+    private fun handleTurnOffAwayMode(
+        context: Context,
+        intent: Intent,
+    ) {
+        val notificationId =
+            intent.getIntExtra(
+                NotificationActionContract.EXTRA_NOTIFICATION_ID,
+                AwayModeStatusNotifier.AWAY_MODE_STATUS_NOTIFICATION_ID,
+            )
+        val pendingResult = goAsync()
+        lastAsyncJob =
+            receiverScope.launch {
+                try {
+                    if (!isUserUnlocked(context)) return@launch
+                    val resolved =
+                        if (awayModePreferencesStoreOverride != null && awayModeStatusNotifierOverride != null) {
+                            null
+                        } else {
+                            NotificationActionDependencyResolver.resolve(context)
+                        }
+                    val store = awayModePreferencesStoreOverride ?: resolved?.awayModePreferencesStore
+                    val notifier =
+                        awayModeStatusNotifierOverride
+                            ?: resolved?.awayModeStatusNotifier
+                            ?: AndroidAwayModeStatusNotifier(context.applicationContext ?: context)
+                    if (store != null) {
+                        runCatching { store.deactivateAwayMode() }
+                            .onFailure { if (it is CancellationException) throw it }
+                    }
+                    notifier.cancel()
+                    if (notificationId > 0) {
+                        runCatching { NotificationManagerCompat.from(context).cancel(notificationId) }
+                    }
+                } finally {
+                    pendingResult?.finish()
+                }
+            }
     }
 
     private fun launchUnlockedNotificationAction(

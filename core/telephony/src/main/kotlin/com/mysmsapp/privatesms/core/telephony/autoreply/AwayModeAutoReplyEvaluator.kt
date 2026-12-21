@@ -1,0 +1,276 @@
+package com.mysmsapp.privatesms.core.telephony.autoreply
+
+import android.content.Context
+import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.custody.CellularRoamingChecker
+import com.mysmsapp.privatesms.core.telephony.custody.DirectBootGuard
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
+import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import com.mysmsapp.privatesms.core.telephony.custody.runCatchingNonCancellation
+import com.mysmsapp.privatesms.core.telephony.mms.persistence.resolveActiveSimSelfNumbers
+import dagger.Lazy
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Inbound SMS metadata supplied by `InboundMessagePostPersistenceCoordinator` to evaluate
+ * Away Mode auto-reply eligibility.
+ */
+data class AwayModeInboundCandidate(
+    val senderAddress: String?,
+    val body: String,
+    val subId: Int,
+    val threadId: Long?,
+    val receivedAtEpochMs: Long,
+    val isOneToOneSms: Boolean = true,
+    val isSavedContact: Boolean = false,
+    val isVaulted: Boolean = false,
+    val isQuarantined: Boolean = false,
+    val isMuted: Boolean = false,
+    val category: SmsCategory? = null,
+    val isOtpMessage: Boolean = false,
+    val isScamFlagged: Boolean = false,
+)
+
+/**
+ * Evaluates inbound 1-to-1 SMS messages against offline Away Mode settings and strict anti-loop
+ * safety guards, persisting per-sender cooldown timestamps *before* dispatching outbound replies.
+ */
+@Singleton
+@Suppress("LongParameterList")
+class AwayModeAutoReplyEvaluator private constructor(
+    private val preferencesStoreProvider: () -> AwayModePreferencesStore?,
+    private val statusNotifier: AwayModeStatusNotifier,
+    private val sendOutboundSms: suspend (recipient: String, body: String, subId: Int, timestampEpochMs: Long) -> OutboundSmsResult,
+    private val cellularRoamingChecker: CellularRoamingChecker,
+    private val activeSimProvider: ActiveSimProvider,
+    private val blockRuleMatcherProvider: (() -> BlockRuleMatcher?)?,
+    private val vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
+    private val isUserUnlocked: () -> Boolean,
+    private val clockMillis: () -> Long,
+) {
+    private val cooldownMutex = Mutex()
+
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        preferencesStore: Lazy<AwayModePreferencesStore>,
+        statusNotifier: AwayModeStatusNotifier,
+        outboundSmsCustodyHandler: Lazy<OutboundSmsCustodyHandler>,
+        cellularRoamingChecker: CellularRoamingChecker,
+        activeSimProvider: ActiveSimProvider,
+        blockRuleMatcher: Lazy<BlockRuleMatcher>,
+        vaultTrashDao: Lazy<VaultTrashDao>,
+    ) : this(
+        preferencesStoreProvider = { preferencesStore.get() },
+        statusNotifier = statusNotifier,
+        sendOutboundSms = { recipient, body, subId, timestampEpochMs ->
+            outboundSmsCustodyHandler.get().sendAndPersistSmsSuspend(
+                recipients = listOf(recipient),
+                body = body,
+                subId = subId,
+                timestampEpochMs = timestampEpochMs,
+            )
+        },
+        cellularRoamingChecker = cellularRoamingChecker,
+        activeSimProvider = activeSimProvider,
+        blockRuleMatcherProvider = { blockRuleMatcher.get() },
+        vaultTrashDaoProvider = { vaultTrashDao.get() },
+        isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
+        clockMillis = { System.currentTimeMillis() },
+    )
+
+    internal constructor(
+        preferencesStore: AwayModePreferencesStore,
+        statusNotifier: AwayModeStatusNotifier = NoOpAwayModeStatusNotifier,
+        sendOutboundSms: suspend (recipient: String, body: String, subId: Int, timestampEpochMs: Long) -> OutboundSmsResult,
+        cellularRoamingChecker: CellularRoamingChecker = CellularRoamingChecker { false },
+        activeSimProvider: ActiveSimProvider = com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider,
+        blockRuleMatcher: BlockRuleMatcher? = null,
+        vaultTrashDao: VaultTrashDao? = null,
+        isUserUnlocked: () -> Boolean = { true },
+        clockMillis: () -> Long = { System.currentTimeMillis() },
+    ) : this(
+        preferencesStoreProvider = { preferencesStore },
+        statusNotifier = statusNotifier,
+        sendOutboundSms = sendOutboundSms,
+        cellularRoamingChecker = cellularRoamingChecker,
+        activeSimProvider = activeSimProvider,
+        blockRuleMatcherProvider = blockRuleMatcher?.let { matcher -> { matcher } },
+        vaultTrashDaoProvider = vaultTrashDao?.let { dao -> { dao } },
+        isUserUnlocked = isUserUnlocked,
+        clockMillis = clockMillis,
+    )
+
+    @Suppress("ReturnCount", "CyclomaticComplexMethod", "LongMethod")
+    suspend fun evaluateAndReplyIfEligible(candidate: AwayModeInboundCandidate): AwayModeEvaluationOutcome {
+        if (!runCatchingNonCancellation { isUserUnlocked() }.getOrDefault(false)) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.DIRECT_BOOT_LOCKED)
+        }
+        preCheckSkipReason(candidate)?.let { reason ->
+            return AwayModeEvaluationOutcome.Skipped(reason)
+        }
+
+        val store =
+            runCatchingNonCancellation { preferencesStoreProvider() }.getOrNull()
+                ?: return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.DISABLED)
+        val nowMillis = clockMillis()
+        val settings = store.loadSettings()
+        if (!settings.isEnabled) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.DISABLED)
+        }
+        if (settings.isExpiredAt(nowMillis)) {
+            runCatchingNonCancellation { store.deactivateAwayMode(nowMillis) }
+            statusNotifier.cancel()
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.EXPIRED)
+        }
+
+        val replyBody = settings.activeReplyText().trim()
+        if (replyBody.isEmpty()) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.EMPTY_REPLY)
+        }
+        if (!settings.isSimEnabled(candidate.subId)) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.SIM_DISABLED)
+        }
+        if (settings.pauseWhileRoaming && isRoamingSafely(candidate.subId)) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.ROAMING_PAUSED)
+        }
+
+        val rawSender = candidate.senderAddress?.trim().orEmpty()
+        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(rawSender)
+        if (!isPersonalPhoneAddress(rawSender, normalizedSender)) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.NON_PERSONAL_SENDER)
+        }
+        if (isSelfSimNumber(rawSender, normalizedSender)) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.SELF_NUMBER)
+        }
+        if (isVaultedThreadInDbSuspend(candidate.threadId, normalizedSender)) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.VAULTED_THREAD)
+        }
+        if (isBlockedSenderSuspend(rawSender, candidate.body)) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.BLOCKED_SENDER)
+        }
+        if (settings.isSenderExcluded(rawSender, normalizedSender)) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.EXCLUDED_SENDER)
+        }
+        if (settings.audienceScope == AwayModeAudienceScope.SAVED_CONTACTS_ONLY && !candidate.isSavedContact) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.NOT_SAVED_CONTACT)
+        }
+
+        val claimed = claimCooldownWindowSuspend(store, normalizedSender, settings.cooldownMinutes, nowMillis)
+        if (!claimed) {
+            return AwayModeEvaluationOutcome.Skipped(AwayModeSkipReason.COOLDOWN_ACTIVE)
+        }
+
+        val result = sendOutboundSms(rawSender, replyBody, candidate.subId, nowMillis)
+        return AwayModeEvaluationOutcome.Replied(
+            normalizedSender = normalizedSender,
+            subId = candidate.subId,
+            result = result,
+        )
+    }
+
+    private fun preCheckSkipReason(candidate: AwayModeInboundCandidate): AwayModeSkipReason? =
+        when {
+            !candidate.isOneToOneSms -> AwayModeSkipReason.NOT_ONE_TO_ONE_SMS
+            candidate.isVaulted -> AwayModeSkipReason.VAULTED_THREAD
+            candidate.isQuarantined -> AwayModeSkipReason.QUARANTINED_SENDER
+            candidate.isMuted -> AwayModeSkipReason.MUTED_THREAD
+            candidate.isOtpMessage || OtpCodeExtractor.extractOtpCode(candidate.body) != null ->
+                AwayModeSkipReason.OTP_MESSAGE
+            candidate.isScamFlagged || candidate.category == SmsCategory.SPAM ->
+                AwayModeSkipReason.SCAM_FLAGGED
+            else -> null
+        }
+
+    private suspend fun claimCooldownWindowSuspend(
+        store: AwayModePreferencesStore,
+        normalizedSender: String,
+        cooldownMinutes: Int,
+        nowMillis: Long,
+    ): Boolean =
+        cooldownMutex.withLock {
+            val cooldownMillis = AwayModeSettings.clampCooldownMinutes(cooldownMinutes) * MILLIS_PER_MINUTE
+            val lastSentAt = store.getLastAutoReplyTimestampMillis(normalizedSender)
+            if (lastSentAt != null && nowMillis >= lastSentAt && (nowMillis - lastSentAt) < cooldownMillis) {
+                return@withLock false
+            }
+            // Write-ahead persistence before sending prevents SMS loops on rapid bursts or process restart.
+            store.recordAutoReplyTimestampMillis(
+                normalizedSender = normalizedSender,
+                sentAtEpochMillis = nowMillis,
+            )
+            true
+        }
+
+    private fun isRoamingSafely(subId: Int): Boolean =
+        runCatchingNonCancellation { cellularRoamingChecker.isNetworkRoaming(subId) }.getOrDefault(false)
+
+    private fun isSelfSimNumber(
+        rawSender: String,
+        normalizedSender: String,
+    ): Boolean {
+        val selfNumbers = runCatchingNonCancellation { resolveActiveSimSelfNumbers(activeSimProvider) }.getOrDefault(emptySet())
+        if (selfNumbers.isEmpty()) return false
+        val senderKey = ActiveSimProvider.normalizePhoneKey(rawSender)
+        return selfNumbers.any { selfRaw ->
+            val normalizedSelf = SenderAddressNormalizer.DEFAULT.normalize(selfRaw)
+            (normalizedSelf.isNotEmpty() && normalizedSelf == normalizedSender) ||
+                (senderKey.isNotEmpty() && ActiveSimProvider.normalizePhoneKey(selfRaw) == senderKey)
+        }
+    }
+
+    private suspend fun isVaultedThreadInDbSuspend(
+        threadId: Long?,
+        normalizedSender: String,
+    ): Boolean {
+        val dao = vaultTrashDaoProvider?.let { runCatchingNonCancellation { it() }.getOrNull() } ?: return false
+        return runCatchingNonCancellation {
+            val threadVaulted = threadId != null && threadId > 0L && dao.getVaultedThread(threadId) != null
+            if (threadVaulted) return@runCatchingNonCancellation true
+            normalizedSender.isNotEmpty() &&
+                dao.getAllVaultedThreads().any { it.normalizedAddressKey == normalizedSender }
+        }.getOrDefault(true)
+    }
+
+    private suspend fun isBlockedSenderSuspend(
+        rawSender: String,
+        messageBody: String,
+    ): Boolean {
+        val matcher = blockRuleMatcherProvider?.let { runCatchingNonCancellation { it() }.getOrNull() } ?: return false
+        return runCatchingNonCancellation {
+            matcher.isBlocked(senderAddress = rawSender, messageBody = messageBody)
+        }.getOrDefault(true)
+    }
+
+    companion object {
+        private const val MILLIS_PER_MINUTE: Long = 60_000L
+        private const val MIN_PERSONAL_E164_DIGITS: Int = 7
+        private const val MAX_PERSONAL_E164_DIGITS: Int = 15
+
+        /**
+         * Returns `true` only for personal E.164 phone numbers; strictly rejects empty addresses,
+         * email gateways, alphanumeric / TRAI headers, short codes, and non-numeric symbols.
+         */
+        internal fun isPersonalPhoneAddress(
+            rawSender: String,
+            normalizedSender: String = SenderAddressNormalizer.DEFAULT.normalize(rawSender),
+        ): Boolean {
+            if (rawSender.isBlank() || normalizedSender.isBlank()) return false
+            if ('@' in rawSender || '@' in normalizedSender) return false
+            if (rawSender.any { it.isLetter() } || normalizedSender.any { it.isLetter() }) return false
+            if (!normalizedSender.startsWith('+')) return false
+            val digits = normalizedSender.substring(1)
+            return digits.length in MIN_PERSONAL_E164_DIGITS..MAX_PERSONAL_E164_DIGITS &&
+                digits.all { it in '0'..'9' }
+        }
+    }
+}

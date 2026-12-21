@@ -21,6 +21,8 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
 import com.mysmsapp.privatesms.core.telephony.SyncReconciliationReport
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAutoReplyEvaluator
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeInboundCandidate
 import com.mysmsapp.privatesms.intelligence.rules.JointSmsScorer
 import com.mysmsapp.privatesms.intelligence.scam.DeterministicScamDetector
 import com.mysmsapp.privatesms.intelligence.scam.ScamSignalBoundary
@@ -123,6 +125,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
     private val singleMessageOverrideDaoProvider: (() -> SingleMessageOverrideDao?)?,
     private val trustedSenderDaoProvider: (() -> TrustedSenderDao?)?,
     private val vaultTrashDaoProvider: (() -> VaultTrashDao?)?,
+    private val awayModeAutoReplyEvaluatorProvider: (() -> AwayModeAutoReplyEvaluator?)?,
     private val isUserUnlocked: () -> Boolean,
 ) {
     @Inject
@@ -142,6 +145,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         trustedSenderDao: Lazy<TrustedSenderDao>,
         vaultTrashDao: Lazy<VaultTrashDao>,
+        awayModeAutoReplyEvaluator: Lazy<AwayModeAutoReplyEvaluator>,
     ) : this(
         context = context,
         notificationDispatcher = notificationDispatcher,
@@ -160,6 +164,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         singleMessageOverrideDaoProvider = { singleMessageOverrideDao.get() },
         trustedSenderDaoProvider = { trustedSenderDao.get() },
         vaultTrashDaoProvider = { vaultTrashDao.get() },
+        awayModeAutoReplyEvaluatorProvider = { awayModeAutoReplyEvaluator.get() },
         isUserUnlocked = { DirectBootGuard.isUserUnlocked(context) },
     )
 
@@ -181,6 +186,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         trustedSenderDao: TrustedSenderDao? = null,
         singleMessageOverrideDao: SingleMessageOverrideDao? = null,
         vaultTrashDao: VaultTrashDao? = null,
+        awayModeAutoReplyEvaluator: AwayModeAutoReplyEvaluator? = null,
         isUserUnlocked: () -> Boolean = { DirectBootGuard.isUserUnlocked(context) },
     ) : this(
         context = context,
@@ -200,6 +206,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         singleMessageOverrideDaoProvider = singleMessageOverrideDao?.let { dao -> { dao } },
         trustedSenderDaoProvider = trustedSenderDao?.let { dao -> { dao } },
         vaultTrashDaoProvider = vaultTrashDao?.let { dao -> { dao } },
+        awayModeAutoReplyEvaluatorProvider = awayModeAutoReplyEvaluator?.let { evaluator -> { evaluator } },
         isUserUnlocked = isUserUnlocked,
     )
 
@@ -227,7 +234,14 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                         messageBody = request.previewText,
                     )
             if (allowNotification) {
-                dispatchInboundNotificationSuspend(request)
+                val dispatchResult = dispatchInboundNotificationSuspend(request)
+                if (request is InboundSmsPostPersistenceRequest) {
+                    evaluateAwayModeAutoReplySuspend(
+                        request = request,
+                        isSavedContact = dispatchResult.isSavedContact,
+                        evaluation = dispatchResult.evaluation,
+                    )
+                }
             }
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
@@ -322,7 +336,12 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
         } ?: false
     }
 
-    private suspend fun dispatchInboundNotificationSuspend(request: InboundPostPersistenceRequest) {
+    private data class NotificationDispatchContext(
+        val isSavedContact: Boolean,
+        val evaluation: InboundSmsSafetyEvaluation,
+    )
+
+    private suspend fun dispatchInboundNotificationSuspend(request: InboundPostPersistenceRequest): NotificationDispatchContext {
         val resolvedContact =
             request.senderAddress?.let { address ->
                 resolveContactSafely(
@@ -368,6 +387,39 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                 evaluation = evaluation,
                 otpMetadata = otpMetadata,
                 routingOptions = routingOptions,
+            )
+        }
+        return NotificationDispatchContext(
+            isSavedContact = resolvedContact != null,
+            evaluation = evaluation,
+        )
+    }
+
+    private suspend fun evaluateAwayModeAutoReplySuspend(
+        request: InboundSmsPostPersistenceRequest,
+        isSavedContact: Boolean,
+        evaluation: InboundSmsSafetyEvaluation,
+    ) {
+        val evaluator =
+            awayModeAutoReplyEvaluatorProvider
+                ?.let { runCatchingNonCancellation { it.invoke() }.getOrNull() }
+                ?: return
+        runCatchingNonCancellation {
+            evaluator.evaluateAndReplyIfEligible(
+                AwayModeInboundCandidate(
+                    senderAddress = request.sender,
+                    body = request.body,
+                    subId = request.subId,
+                    threadId = request.threadId,
+                    receivedAtEpochMs = request.receivedAtEpochMs,
+                    isOneToOneSms = true,
+                    isSavedContact = isSavedContact,
+                    isVaulted = false,
+                    isQuarantined = false,
+                    isMuted = false,
+                    category = evaluation.category,
+                    isScamFlagged = evaluation.isScamFlagged,
+                ),
             )
         }
     }

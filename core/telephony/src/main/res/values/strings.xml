@@ -68,4 +68,15 @@
     <string name="sms_send_failure_permission">SMS sending permission or default messaging app access is required.</string>
     <string name="sms_send_failure_inactive_sim">The selected SIM is no longer active. Switch to an active SIM and try again.</string>
     <string name="sms_send_failure_generic">Could not send this text message. Check your signal or retry with another SIM.</string>
+
+    <!-- Ongoing Away Mode auto-reply status notification -->
+    <string name="away_mode_notification_channel_name">Away Mode Status</string>
+    <string name="away_mode_notification_channel_description">Ongoing local indicator while offline Away Mode auto-reply is active.</string>
+    <string name="away_mode_notification_title">Away Mode active · %1$s</string>
+    <string name="away_mode_notification_body_manual">Auto-reply is on. Tap Turn Off to stop automatic replies.</string>
+    <string name="away_mode_notification_body_until">Auto-reply is on until %1$s. Tap Turn Off to stop early.</string>
+    <string name="away_mode_notification_action_turn_off">Turn Off</string>
+    <string name="away_mode_preset_driving">Driving</string>
+    <string name="away_mode_preset_meeting">Meeting</string>
+    <string name="away_mode_preset_vacation">Vacation</string>
 </resources>

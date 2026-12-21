@@ -142,6 +142,7 @@ internal data class SettingsSearchVisibility(
     val showMmsAutoDownload: Boolean,
     val showSmsSignature: Boolean,
     val showQuickReplies: Boolean,
+    val showAutoReply: Boolean,
     val showNotifications: Boolean,
     val showBatteryExemption: Boolean,
     val showContacts: Boolean,
@@ -173,7 +174,8 @@ internal data class SettingsSearchVisibility(
                 showSmsSendDelay ||
                 showMmsAutoDownload ||
                 showSmsSignature ||
-                showQuickReplies
+                showQuickReplies ||
+                showAutoReply
 
     val showNotificationsPrivacySection: Boolean
         get() =
@@ -323,6 +325,13 @@ internal fun evaluateSettingsSearchVisibility(
             stringResource(R.string.settings_quick_replies_title),
             stringResource(R.string.settings_quick_replies_subtitle),
         )
+    val showAutoReply =
+        matchesSettingsSearch(
+            searchQuery,
+            "auto reply away mode driving meeting vacation out of office roaming cooldown do not reply",
+            stringResource(R.string.settings_auto_reply_title),
+            stringResource(R.string.settings_auto_reply_subtitle),
+        )
     val showNotifications =
         matchesSettingsSearch(
             searchQuery,
@@ -468,6 +477,7 @@ internal fun evaluateSettingsSearchVisibility(
         showMmsAutoDownload = showMmsAutoDownload,
         showSmsSignature = showSmsSignature,
         showQuickReplies = showQuickReplies,
+        showAutoReply = showAutoReply,
         showNotifications = showNotifications,
         showBatteryExemption = showBatteryExemption,
         showContacts = showContacts,

@@ -34,6 +34,8 @@ import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.autoreply.AndroidAwayModeStatusNotifier
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeStatusNotifier
 import com.mysmsapp.privatesms.core.telephony.custody.AndroidSmsTransportGateway
 import com.mysmsapp.privatesms.core.telephony.custody.CellularRoamingChecker
 import com.mysmsapp.privatesms.core.telephony.custody.MobileDataAvailabilityChecker
@@ -153,6 +155,10 @@ abstract class TelephonyModule {
     @Binds
     @Singleton
     abstract fun bindTelephonyThreadRepository(impl: AndroidTelephonyThreadRepository): TelephonyThreadRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAwayModeStatusNotifier(impl: AndroidAwayModeStatusNotifier): AwayModeStatusNotifier
 
     companion object {
         @Provides

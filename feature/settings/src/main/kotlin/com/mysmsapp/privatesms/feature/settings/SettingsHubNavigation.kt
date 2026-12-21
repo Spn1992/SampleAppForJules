@@ -42,6 +42,7 @@ internal enum class SettingsSubScreen {
     SMART_SORTING_RULES,
     SMS_SIGNATURES,
     QUICK_REPLIES,
+    AUTO_REPLY,
 }
 
 internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
@@ -55,6 +56,7 @@ internal fun SettingsSubScreen.defaultParent(): SettingsSubScreen =
         -> SettingsSubScreen.HUB
         SettingsSubScreen.SMS_SIGNATURES,
         SettingsSubScreen.QUICK_REPLIES,
+        SettingsSubScreen.AUTO_REPLY,
         -> SettingsSubScreen.MESSAGING_APPEARANCE
         SettingsSubScreen.AUTO_DELETE_CLEANUP,
         SettingsSubScreen.SMART_SORTING_RULES,
@@ -74,6 +76,7 @@ internal fun SettingsSubScreen.titleText(): String =
         SettingsSubScreen.SMART_SORTING_RULES -> stringResource(R.string.settings_smart_sorting_title)
         SettingsSubScreen.SMS_SIGNATURES -> stringResource(R.string.settings_sms_signature_title)
         SettingsSubScreen.QUICK_REPLIES -> stringResource(R.string.settings_quick_replies_title)
+        SettingsSubScreen.AUTO_REPLY -> stringResource(R.string.settings_auto_reply_title)
     }
 
 @Composable
@@ -360,6 +363,16 @@ internal fun buildSettingsSearchResults(
                 ),
             )
         }
+        if (visibility.showAutoReply) {
+            add(
+                SettingsSearchResultItem(
+                    key = "auto_reply",
+                    title = stringResource(R.string.settings_auto_reply_title),
+                    categoryTitle = messagingCat,
+                    targetSubScreen = SettingsSubScreen.AUTO_REPLY,
+                ),
+            )
+        }
         if (visibility.showNotifications) {
             add(
                 SettingsSearchResultItem(
@@ -614,6 +627,15 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
                 uiState.quickReplyTemplates.size,
                 uiState.quickReplyTemplates.size,
             ),
+        autoReply =
+            if (uiState.awayModeSettings.isEnabled) {
+                stringResource(
+                    R.string.settings_subscreen_auto_reply_summary_on_format,
+                    awayModePresetLabel(uiState.awayModeSettings.activePreset),
+                )
+            } else {
+                stringResource(R.string.settings_subscreen_auto_reply_summary_off)
+            },
         autoDelete =
             stringResource(
                 R.string.settings_subscreen_auto_delete_summary_format,
@@ -637,6 +659,7 @@ internal data class SettingsHubSummaryTexts(
     val aboutSupport: String,
     val smsSignatures: String,
     val quickReplies: String,
+    val autoReply: String,
     val autoDelete: String,
     val smartSorting: String,
 )
