@@ -37,6 +37,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
@@ -159,8 +160,13 @@ class BackupDriveRestoreUiAndViewModelTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("optional_drive_card").assertDoesNotExist()
         composeRule.onNodeWithTag("restore_drive_btn").assertDoesNotExist()
+        composeRule.onNodeWithText("Wi-Fi only", substring = true).assertDoesNotExist()
+
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("optional_drive_card").assertDoesNotExist()
         composeRule.onNodeWithText("Wi-Fi only", substring = true).assertDoesNotExist()
 
         composeRule.onNodeWithTag("schedule_row").performScrollTo().performClick()
@@ -210,8 +216,12 @@ class BackupDriveRestoreUiAndViewModelTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("optional_drive_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("restore_drive_btn").performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("optional_drive_card").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Wi-Fi only", substring = true).performScrollTo().assertIsDisplayed()
 
         composeRule.onNodeWithTag("schedule_row").performScrollTo().performClick()

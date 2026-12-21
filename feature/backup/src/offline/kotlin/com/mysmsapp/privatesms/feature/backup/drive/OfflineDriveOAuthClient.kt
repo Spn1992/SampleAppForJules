@@ -13,7 +13,7 @@ class OfflineDriveOAuthClient(
 
     private fun disabledMessage(): String =
         resources?.getString(R.string.backup_drive_offline_oauth_disabled)
-            ?: "Google Drive OAuth is disabled in the offline flavor"
+            ?: "Google Drive backup is not available in this version of the app."
 
     override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest =
         throw UnsupportedOperationException(disabledMessage())

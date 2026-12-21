@@ -56,10 +56,13 @@ class PkceBrowserDriveOAuthClient(
 
     override val isSupportedInFlavor: Boolean = true
 
+    private fun clientIdMissingMessage(): String =
+        resources?.getString(R.string.backup_drive_client_id_missing)
+            ?: "Google Drive sign-in is not available in this app build."
+
     override fun createAuthorizationRequest(scopeMode: DriveSyncScopeMode): DriveOAuthRequest {
         require(clientId.isNotBlank()) {
-            resources?.getString(R.string.backup_drive_client_id_missing)
-                ?: "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID)."
+            clientIdMissingMessage()
         }
         require(redirectUri.isNotBlank()) {
             resources?.getString(R.string.backup_drive_signin_unavailable_build)
@@ -112,9 +115,7 @@ class PkceBrowserDriveOAuthClient(
             if (clientId.isBlank()) {
                 return@withContext DriveOAuthResult.Failed(
                     errorType = DriveOAuthErrorType.CLIENT_USER_MISMATCH,
-                    message =
-                        resources?.getString(R.string.backup_drive_client_id_missing)
-                            ?: "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).",
+                    message = clientIdMissingMessage(),
                 )
             }
             val formBody =
@@ -143,9 +144,7 @@ class PkceBrowserDriveOAuthClient(
             if (clientId.isBlank()) {
                 return@withContext DriveOAuthResult.Failed(
                     errorType = DriveOAuthErrorType.CLIENT_USER_MISMATCH,
-                    message =
-                        resources?.getString(R.string.backup_drive_client_id_missing)
-                            ?: "Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).",
+                    message = clientIdMissingMessage(),
                 )
             }
             if (refreshToken.isBlank()) {

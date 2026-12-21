@@ -325,8 +325,8 @@
     <string name="backup_drive_signin_scope_reconnect">Google Drive is missing folder permissions. Tap Reconnect to sign in again.</string>
     <string name="backup_drive_connected">Google Drive connected</string>
     <string name="backup_drive_offline_unavailable">Google Drive backup is not available in this offline version of the app.</string>
-    <string name="backup_drive_offline_oauth_disabled">Google Drive OAuth is disabled in the offline flavor</string>
-    <string name="backup_drive_client_id_missing">Google Drive OAuth client ID is not configured for this build (set DRIVE_OAUTH_CLIENT_ID).</string>
+    <string name="backup_drive_offline_oauth_disabled">Google Drive backup is not available in this version of the app.</string>
+    <string name="backup_drive_client_id_missing">Google Drive sign-in is not available in this app build.</string>
     <string name="backup_drive_signin_unavailable_build">Google Drive sign-in is not available in this build.</string>
     <string name="backup_drive_unsupported_folder_option">Unsupported Google Drive folder option selected.</string>
     <string name="backup_content_updated">Backup content updated: %1$s</string>
@@ -494,4 +494,21 @@
         <item quantity="one">%1$d message</item>
         <item quantity="other">%1$d messages</item>
     </plurals>
+
+    <!-- Backup hub and dedicated sub-screens -->
+    <string name="backup_restore_card_title">Restore messages</string>
+    <string name="backup_hub_settings_section_title">Backup settings</string>
+    <string name="backup_hub_open_chevron_cd">Open %1$s</string>
+    <string name="backup_hub_cloud_sync_schedule_title">Cloud sync &amp; schedule</string>
+    <string name="backup_hub_security_recovery_title">Security &amp; recovery</string>
+    <string name="backup_hub_security_recovery_summary">Passphrase &amp; printable recovery key</string>
+    <string name="backup_hub_security_recovery_reset_summary">Recovery key reset · Save new key</string>
+    <string name="backup_hub_import_export_summary">Import XML or export TXT, CSV, JSON, PDF</string>
+    <string name="backup_hub_drive_status_on">Google Drive on</string>
+    <string name="backup_hub_drive_status_off">Google Drive off</string>
+    <string name="backup_hub_drive_status_attention">Google Drive needs attention</string>
+    <string name="backup_hub_summary_join">%1$s · %2$s</string>
+    <string name="backup_hub_content_filtered_suffix">Filtered</string>
+    <string name="backup_schedule_retention_header">Schedule &amp; retention</string>
+    <string name="backup_security_recovery_header">Encryption &amp; recovery</string>
 </resources>
