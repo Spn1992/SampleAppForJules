@@ -40,13 +40,6 @@ class PassbookFormattersTest {
     }
 
     @Test
-    fun `areEquivalent delegates to normalize and areNormalizedEquivalent`() {
-        assertTrue(MerchantNormalizer.areEquivalent("Netflix Entertainment Pvt Ltd", "netflix.com"))
-        assertTrue(MerchantNormalizer.areEquivalent("CloudDrive Plus Pvt Ltd", "CloudDrive Services"))
-        assertFalse(MerchantNormalizer.areEquivalent("Uber India", "UberEats India"))
-    }
-
-    @Test
     fun `toDisplayTitle reuses whitespace splitting and preserves short uppercase acronyms`() {
         assertEquals("Unknown Merchant", MerchantNormalizer.toDisplayTitle("   "))
         assertEquals("ABC Coffee House", MerchantNormalizer.toDisplayTitle("  ABC   coffee\thouse "))

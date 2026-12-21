@@ -9,7 +9,6 @@ import com.mysmsapp.privatesms.core.telephony.mms.carrier.AndroidMmsCarrierConfi
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionMode
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionReason
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsPolicy
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsPolicyEvaluator
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfig
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSmsManagerGateway
 import org.junit.Assert.assertEquals
@@ -233,7 +232,7 @@ class LongSmsToMmsPolicyAndCarrierConfigTest {
     }
 
     @Test
-    fun `LongSmsToMmsPolicyEvaluator evaluates using per-SIM carrier bundle`() {
+    fun `AndroidMmsCarrierConfigResolver resolves per-SIM carrier bundle for LongSmsToMmsPolicy evaluate`() {
         val bundlesBySubId =
             mapOf(
                 101 to
@@ -245,14 +244,19 @@ class LongSmsToMmsPolicyAndCarrierConfigTest {
                         putInt(SmsManager.MMS_CONFIG_SMS_TO_MMS_TEXT_THRESHOLD, 5)
                     },
             )
-        val evaluator =
-            LongSmsToMmsPolicyEvaluator(
-                carrierConfigResolver = AndroidMmsCarrierConfigResolver(FakeCarrierBundleGateway(bundlesBySubId)),
-            )
+        val carrierConfigResolver = AndroidMmsCarrierConfigResolver(FakeCarrierBundleGateway(bundlesBySubId))
         val twoPartBody = "a".repeat(161)
 
-        val sim101Decision = evaluator.evaluateForSubscription(101, twoPartBody)
-        val sim202Decision = evaluator.evaluateForSubscription(202, twoPartBody)
+        val sim101Decision =
+            LongSmsToMmsPolicy.evaluate(
+                body = twoPartBody,
+                carrierConfig = carrierConfigResolver.resolveForSubscription(101),
+            )
+        val sim202Decision =
+            LongSmsToMmsPolicy.evaluate(
+                body = twoPartBody,
+                carrierConfig = carrierConfigResolver.resolveForSubscription(202),
+            )
 
         assertTrue(sim101Decision.shouldConvertToMms)
         assertEquals(LongSmsToMmsConversionReason.CARRIER_SEGMENT_THRESHOLD, sim101Decision.reason)

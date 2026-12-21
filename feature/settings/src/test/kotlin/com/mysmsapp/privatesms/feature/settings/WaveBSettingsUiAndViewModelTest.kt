@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -174,7 +175,7 @@ class WaveBSettingsUiAndViewModelTest {
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
                 composeRule.waitForIdle()
-                assertEquals(InboxFilterTab.TRANSACTIONS, defaultTabStore.getDefaultTab())
+                assertEquals(InboxFilterTab.TRANSACTIONS, defaultTabStore.observeDefaultTab().first())
 
                 // 2. Notifications card rendered with 4 category channels and >=48dp touch targets
                 composeRule.navigateBackSettingsSubScreen()

@@ -53,9 +53,6 @@ class PerThreadNotificationChannelManager
     constructor(
         @ApplicationContext private val context: Context,
     ) {
-        fun ensureChannelForPreference(preference: ConversationNotificationPreferenceEntity): String =
-            ensurePerThreadChannel(context = context, preference = preference)
-
         @Suppress("LongParameterList")
         fun ensureChannelForConversation(
             threadId: Long?,
@@ -88,10 +85,6 @@ class PerThreadNotificationChannelManager
                 alertLevel = alertLevel,
                 preference = preference,
             )
-
-        fun deleteChannelForThreadKey(threadKey: String) {
-            deletePerThreadChannel(context = context, threadKey = threadKey)
-        }
 
         fun deleteChannelById(channelId: String) {
             Companion.deleteChannelById(context = context, channelId = channelId)

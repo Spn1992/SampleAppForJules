@@ -189,16 +189,16 @@ class SensitiveDataRedactorTest {
                 "phishing=false passbook=false latencyUs=320"
         assertEquals(validAuditLine, SensitiveDataRedactor.scrubDiagnosticLine(validAuditLine))
 
-        val rawExport =
+        val rawLines =
             listOf(
                 "InboxTrace sender=AX-HDFCBK-S body=Hey, are we still meeting at Indiranagar metro station?",
                 "SearchTrace count=3 query=electricity bill bangalore apartment",
                 "SearchTrace searchQuery=\"HDFC home loan\" latencyMs=14",
                 "{\"sender\":\"VM-SBIINB-T\",\"body\":\"Reached home safely, call me!\",\"cat\":\"PERSONAL\"}",
                 "BackupTrace slot=2 printableCode=ABCD-EFGH-JKLM-NPQR-STVW-XYZ0-1234-5678-9ABC-DEFG-HJKM-NPQR-S000",
-            ).joinToString("\n")
+            )
 
-        val scrubbedExport = SensitiveDataRedactor.scrubDiagnosticExport(rawExport)
+        val scrubbedExport = rawLines.joinToString("\n", transform = SensitiveDataRedactor::scrubDiagnosticLine)
         for (leaked in listOf(
             "Indiranagar",
             "meeting",

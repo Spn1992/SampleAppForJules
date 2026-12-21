@@ -26,7 +26,7 @@ class RecoveryKeyRedactionTest {
             assertFalse(diagnosticLine.contains(rawPrintable.take(4)))
         }
 
-        val legacyKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val legacyKey = LegacyPrintableRecoveryKeyTestFixture.nextLegacyPrintableKey()
         val redactedLegacy = SensitiveDataRedactor.redact("Archive key $legacyKey")
         assertEquals("Archive key [REDACTED_RECOVERY_KEY]", redactedLegacy)
     }
