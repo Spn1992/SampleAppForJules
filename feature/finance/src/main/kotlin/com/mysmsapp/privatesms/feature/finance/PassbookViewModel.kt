@@ -25,6 +25,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +35,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -224,6 +229,9 @@ class PassbookDerivedCache {
     private var cachedMonthSummary: MonthlyPassbookSummary? = null
 
     @Volatile
+    private var cachedPersistedAvailableYearMonths: List<YearMonth> = emptyList()
+
+    @Volatile
     private var cachedMonthMetadata: MonthMetadata? = null
 
     @Volatile
@@ -244,8 +252,11 @@ class PassbookDerivedCache {
     @Volatile
     private var cachedAnalytics: AnalyticsResult? = null
 
-    internal fun monthMetadata(summary: MonthlyPassbookSummary): MonthMetadata {
-        if (cachedMonthSummary === summary) {
+    internal fun monthMetadata(
+        summary: MonthlyPassbookSummary,
+        persistedAvailableYearMonths: List<YearMonth> = emptyList(),
+    ): MonthMetadata {
+        if (cachedMonthSummary === summary && cachedPersistedAvailableYearMonths == persistedAvailableYearMonths) {
             cachedMonthMetadata?.let { return it }
         }
         monthMetadataComputeCount.incrementAndGet()
@@ -253,10 +264,12 @@ class PassbookDerivedCache {
             summary.monthLabel
                 .takeIf { it.isNotBlank() }
                 ?.let(PassbookDateFormatters::parseMonthYearOrNull)
-        val availableYearMonths =
+        val summaryYearMonths =
             summary.allTransactions
                 .asSequence()
                 .map { SmsDateFormatter.yearMonthOf(it.occurredAtEpochMillis) }
+        val availableYearMonths =
+            (persistedAvailableYearMonths.asSequence() + summaryYearMonths)
                 .distinct()
                 .sorted()
                 .toList()
@@ -286,11 +299,12 @@ class PassbookDerivedCache {
         ).also { computed ->
             cachedMonthMetadata = computed
             cachedMonthSummary = summary
+            cachedPersistedAvailableYearMonths = persistedAvailableYearMonths
         }
     }
 
     internal fun activePeriodBounds(state: PassbookUiState): Pair<Long, Long>? {
-        val meta = monthMetadata(state.summary)
+        val meta = monthMetadata(state.summary, state.persistedAvailableYearMonths)
         val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
         return periodEpochBounds(state.periodScope, activeMonth)
     }
@@ -619,7 +633,7 @@ class PassbookDerivedCache {
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
         val computed =
             PassbookBudgetCalculator.computeSummaryByCategoryKey(
-                activeYearMonth = monthMetadata(state.summary).selectedYearMonth?.toString().orEmpty(),
+                activeYearMonth = monthMetadata(state.summary, state.persistedAvailableYearMonths).selectedYearMonth?.toString().orEmpty(),
                 netSpendPaise = periodTotals(state).netSpendPaise,
                 categoryTotalsByKeyPaise = categoryTotalsByKeyPaise(state),
                 budgets = state.budgetConfigs,
@@ -646,7 +660,7 @@ class PassbookDerivedCache {
                 refundLinks = state.refundLinks,
             )
         cachedAnalytics?.takeIf { it.key == key }?.let { return it }
-        val meta = monthMetadata(state.summary)
+        val meta = monthMetadata(state.summary, state.persistedAvailableYearMonths)
         val periodBounds = activePeriodBounds(state)
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
         val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
@@ -1005,6 +1019,8 @@ data class PassbookUiState(
     val loadErrorMessage: String? = null,
     @StringRes val loadErrorMessageRes: Int? = null,
     val cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
+    internal val persistedAvailableYearMonths: List<YearMonth> = emptyList(),
+    internal val loadedSelectedTransaction: FinancialTransaction? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
     internal val manualCashCategories: Map<String, PassbookExpenseCategory> by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -1027,22 +1043,22 @@ data class PassbookUiState(
     }
 
     val selectedYearMonth: YearMonth?
-        get() = derivedCache.monthMetadata(summary).selectedYearMonth
+        get() = derivedCache.monthMetadata(summary, persistedAvailableYearMonths).selectedYearMonth
 
     val availableYearMonths: List<YearMonth>
-        get() = derivedCache.monthMetadata(summary).availableYearMonths
+        get() = derivedCache.monthMetadata(summary, persistedAvailableYearMonths).availableYearMonths
 
     val availableMonths: List<String>
-        get() = derivedCache.monthMetadata(summary).availableMonths
+        get() = derivedCache.monthMetadata(summary, persistedAvailableYearMonths).availableMonths
 
     val availableQuarters: List<Pair<Int, Int>>
-        get() = derivedCache.monthMetadata(summary).availableQuarters
+        get() = derivedCache.monthMetadata(summary, persistedAvailableYearMonths).availableQuarters
 
     val availableYears: List<Int>
-        get() = derivedCache.monthMetadata(summary).availableYears
+        get() = derivedCache.monthMetadata(summary, persistedAvailableYearMonths).availableYears
 
     val selectedMonthIndex: Int
-        get() = derivedCache.monthMetadata(summary).selectedMonthIndex
+        get() = derivedCache.monthMetadata(summary, persistedAvailableYearMonths).selectedMonthIndex
 
     val canNavigatePreviousMonth: Boolean
         get() = selectedMonthIndex > 0
@@ -1178,6 +1194,7 @@ data class PassbookUiState(
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedTransactionId?.let { targetId ->
             summary.allTransactions.firstOrNull { it.id == targetId }
+                ?: loadedSelectedTransaction?.takeIf { it.id == targetId }
         }
     }
 
@@ -1239,6 +1256,7 @@ class PassbookViewModel(
     private val localMetadataStore: PassbookLocalMetadataStore = InMemoryPassbookLocalMetadataStore(),
     private val customCategoryStore: PassbookCustomCategoryStore = InMemoryPassbookCustomCategoryStore(),
     private val reminderScheduleDao: ReminderScheduleDao? = null,
+    private val ledgerDebounceMillis: Long = DEFAULT_LEDGER_DEBOUNCE_MILLIS,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -1262,11 +1280,17 @@ class PassbookViewModel(
         localMetadataStore = localMetadataStore,
         customCategoryStore = customCategoryStore,
         reminderScheduleDao = reminderScheduleDao,
+        ledgerDebounceMillis = DEFAULT_LEDGER_DEBOUNCE_MILLIS,
     )
 
     private data class LedgerTimeConfig(
         val pinnedReferenceTimeMillis: Long? = null,
         val monthLabelOverride: String? = null,
+    )
+
+    private data class LedgerMetadataSnapshot(
+        val maxTimestampMillis: Long?,
+        val availableYearMonths: List<YearMonth>,
     )
 
     private data class BaseLedgerState(
@@ -1276,6 +1300,7 @@ class PassbookViewModel(
         val monthLabelOverride: String?,
         val overrides: Map<String, UserTransactionOverride>,
         val isHydrated: Boolean,
+        val persistedAvailableYearMonths: List<YearMonth> = emptyList(),
     )
 
     private data class LocalSummaryAdjustments(
@@ -1299,6 +1324,7 @@ class PassbookViewModel(
     ) -> Pair<MonthlyPassbookSummary, List<FinancialAccountRef>> = ::applyLocalAdjustmentsToSummary
 
     private val timeConfigFlow = MutableStateFlow(LedgerTimeConfig(pinnedReferenceTimeMillis = initialReferenceTimeMillis))
+    private val periodScopeFlow = MutableStateFlow<PassbookPeriodScope>(PassbookPeriodScope.Month)
 
     @Volatile
     private var latestPersistedSnapshot: PersistedLedgerSnapshot? = null
@@ -1428,6 +1454,7 @@ class PassbookViewModel(
                         isFinanceLockEnabled = lockEnabled,
                         isFinanceLocked = locked,
                         selectedTransactionId = if (locked) null else current.selectedTransactionId,
+                        loadedSelectedTransaction = if (locked) null else current.loadedSelectedTransaction,
                         loadedSelectedSourceSms = if (locked) null else current.loadedSelectedSourceSms,
                         highlightedSmsId = if (locked) null else current.highlightedSmsId,
                         messages = if (locked) emptyList() else current.messages,
@@ -1579,6 +1606,12 @@ class PassbookViewModel(
                     if (projection.base.isHydrated) projection.base.referenceTimeMillis else current.referenceTimeMillis,
                 userOverrides =
                     if (projection.base.isHydrated) projection.base.overrides else current.userOverrides,
+                persistedAvailableYearMonths =
+                    if (projection.base.isHydrated) {
+                        projection.base.persistedAvailableYearMonths
+                    } else {
+                        current.persistedAvailableYearMonths
+                    },
                 isLoading = if (projection.base.isHydrated) false else current.isLoading,
                 loadErrorMessage = if (projection.base.isHydrated) null else current.loadErrorMessage,
                 loadErrorMessageRes = if (projection.base.isHydrated) null else current.loadErrorMessageRes,
@@ -1586,6 +1619,22 @@ class PassbookViewModel(
         }
     }
 
+    private data class LedgerWindowRequest(
+        val startInclusiveMillis: Long,
+        val endExclusiveMillis: Long,
+        val timeConfig: LedgerTimeConfig,
+        val periodScope: PassbookPeriodScope,
+        val metadata: LedgerMetadataSnapshot,
+    )
+
+    private data class LedgerPipelineInput(
+        val persisted: PersistedLedgerSnapshot,
+        val metadata: LedgerMetadataSnapshot,
+        val timeConfig: LedgerTimeConfig,
+        val periodScope: PassbookPeriodScope,
+    )
+
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
     private fun startObservingLedger(showLoading: Boolean = true) {
         val repo = repository ?: return
         ledgerLoadJob?.cancel()
@@ -1594,51 +1643,168 @@ class PassbookViewModel(
         }
         ledgerLoadJob =
             viewModelScope.launch(defaultDispatcher) {
-                val persistedFlow =
-                    combine(
-                        repo.observeTransactions(),
-                        repo.observeAccounts(),
-                        repo.observeReminders(),
-                        repo.observeUserOverrides(),
-                    ) { transactions, accounts, reminders, overrides ->
-                        PersistedLedgerSnapshot(transactions, accounts, reminders, overrides)
-                    }
-                combine(persistedFlow, timeConfigFlow) { persisted, timeConfig ->
-                    val startedGeneration = baseSummaryGeneration.get()
-                    startedGeneration to computeBaseLedgerState(persisted = persisted, timeConfig = timeConfig)
-                }.catch { err ->
-                    if (err is CancellationException) throw err
-                    _uiState.update { current ->
-                        current.copy(
-                            isLoading = false,
-                            loadErrorMessage = LOAD_ERROR_MESSAGE,
-                            loadErrorMessageRes = R.string.passbook_error_load,
-                        )
-                    }
-                }.collectLatest { (startedGeneration, baseState) ->
-                    if (startedGeneration == baseSummaryGeneration.get()) {
-                        val currentBase = baseSummaryFlow.value
-                        val isEquivalent =
-                            currentBase.isHydrated &&
-                                currentBase.summary == baseState.summary &&
-                                currentBase.referenceTimeMillis == baseState.referenceTimeMillis &&
-                                currentBase.monthLabelOverride == baseState.monthLabelOverride &&
-                                currentBase.overrides == baseState.overrides
-                        if (!isEquivalent) {
-                            baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
+                var hasEmittedInitial = false
+                var lastObservedTimeConfig: LedgerTimeConfig? = null
+                var lastObservedPeriodScope: PassbookPeriodScope? = null
+                buildLedgerPipelineFlow(repo)
+                    .conflate()
+                    .debounce { input ->
+                        val isInitial = !hasEmittedInitial
+                        val isUserNavigation =
+                            input.timeConfig != lastObservedTimeConfig ||
+                                input.periodScope != lastObservedPeriodScope
+                        hasEmittedInitial = true
+                        lastObservedTimeConfig = input.timeConfig
+                        lastObservedPeriodScope = input.periodScope
+                        if (isInitial || isUserNavigation) 0L else ledgerDebounceMillis
+                    }.map { input ->
+                        baseSummaryGeneration.get() to
+                            computeBaseLedgerState(
+                                persisted = input.persisted,
+                                timeConfig = input.timeConfig,
+                                maxTimestampMillis = input.metadata.maxTimestampMillis,
+                                persistedAvailableYearMonths = input.metadata.availableYearMonths,
+                            )
+                    }.catch { err ->
+                        if (err is CancellationException) throw err
+                        _uiState.update { current ->
+                            current.copy(
+                                isLoading = false,
+                                loadErrorMessage = LOAD_ERROR_MESSAGE,
+                                loadErrorMessageRes = R.string.passbook_error_load,
+                            )
                         }
+                    }.collectLatest { (startedGeneration, baseState) ->
+                        applyObservedBaseLedgerState(startedGeneration, baseState)
                     }
-                }
             }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun buildLedgerPipelineFlow(repo: OfflinePassbookRepository): Flow<LedgerPipelineInput> {
+        val metadataFlow =
+            combine(
+                repo.observeTransactionTimeBounds(),
+                repo.observeDistinctTransactionYearMonths(),
+            ) { (_, maxTimestampMillis), availableYearMonths ->
+                LedgerMetadataSnapshot(
+                    maxTimestampMillis = maxTimestampMillis,
+                    availableYearMonths = availableYearMonths,
+                )
+            }.distinctUntilChanged()
+
+        val windowRequestFlow =
+            combine(metadataFlow, timeConfigFlow, periodScopeFlow) { metadata, timeConfig, periodScope ->
+                val (startInclusiveMillis, endExclusiveMillis) =
+                    resolveLedgerWindowBounds(
+                        timeConfig = timeConfig,
+                        periodScope = periodScope,
+                        maxTimestampMillis = metadata.maxTimestampMillis,
+                        availableYearMonths = metadata.availableYearMonths,
+                    )
+                LedgerWindowRequest(
+                    startInclusiveMillis = startInclusiveMillis,
+                    endExclusiveMillis = endExclusiveMillis,
+                    timeConfig = timeConfig,
+                    periodScope = periodScope,
+                    metadata = metadata,
+                )
+            }.distinctUntilChanged()
+
+        return windowRequestFlow.flatMapLatest { request ->
+            combine(
+                repo.observeTransactionsInWindow(
+                    startInclusiveMillis = request.startInclusiveMillis,
+                    endExclusiveMillis = request.endExclusiveMillis,
+                ),
+                repo.observeActiveMandates(),
+                repo.observeAccounts(),
+                repo.observeReminders(),
+                repo.observeUserOverrides(),
+            ) { windowTransactions, activeMandates, accounts, reminders, overrides ->
+                LedgerPipelineInput(
+                    persisted =
+                        PersistedLedgerSnapshot(
+                            transactions = mergeWindowTransactionsAndMandates(windowTransactions, activeMandates),
+                            accounts = accounts,
+                            reminders = reminders,
+                            overrides = overrides,
+                        ),
+                    metadata = request.metadata,
+                    timeConfig = request.timeConfig,
+                    periodScope = request.periodScope,
+                )
+            }
+        }
+    }
+
+    private fun applyObservedBaseLedgerState(
+        startedGeneration: Long,
+        baseState: BaseLedgerState,
+    ) {
+        if (startedGeneration != baseSummaryGeneration.get()) return
+        val currentBase = baseSummaryFlow.value
+        val isEquivalent =
+            currentBase.isHydrated &&
+                currentBase.summary == baseState.summary &&
+                currentBase.referenceTimeMillis == baseState.referenceTimeMillis &&
+                currentBase.monthLabelOverride == baseState.monthLabelOverride &&
+                currentBase.overrides == baseState.overrides &&
+                currentBase.persistedAvailableYearMonths == baseState.persistedAvailableYearMonths
+        if (!isEquivalent) {
+            baseSummaryFlow.value = baseState.copy(generation = baseSummaryGeneration.incrementAndGet())
+        }
+    }
+
+    private fun resolveLedgerWindowBounds(
+        timeConfig: LedgerTimeConfig,
+        periodScope: PassbookPeriodScope,
+        maxTimestampMillis: Long?,
+        availableYearMonths: List<YearMonth>,
+    ): Pair<Long, Long> {
+        val anchorTimeMillis =
+            timeConfig.pinnedReferenceTimeMillis
+                ?: maxTimestampMillis
+                ?: initialEffectiveRefTime
+        val activeMonth =
+            timeConfig.monthLabelOverride?.let(PassbookDateFormatters::parseMonthYearOrNull)
+                ?: SmsDateFormatter.yearMonthOf(anchorTimeMillis)
+        return when (periodScope) {
+            PassbookPeriodScope.Month -> {
+                val defaultLookbackStart = activeMonth.minusMonths(MONTH_TREND_LOOKBACK_OFFSET)
+                val earliestTrendMonth =
+                    availableYearMonths
+                        .filter { !it.isAfter(activeMonth) }
+                        .takeLast(PassbookSpendTrendComparison.MAX_TREND_MONTHS)
+                        .firstOrNull()
+                        ?: defaultLookbackStart
+                val windowStartMonth = minOf(earliestTrendMonth, defaultLookbackStart)
+                val startInclusive = SmsDateFormatter.monthEpochBounds(windowStartMonth).first
+                val endExclusive = SmsDateFormatter.monthEpochBounds(activeMonth).second
+                startInclusive to endExclusive
+            }
+            is PassbookPeriodScope.Quarter -> {
+                val quarterStartMonth = YearMonth.of(periodScope.year, (periodScope.quarter - 1) * 3 + 1)
+                val startInclusive = SmsDateFormatter.monthEpochBounds(quarterStartMonth.minusMonths(1)).first
+                val endExclusive = periodEpochBounds(periodScope, activeMonth)!!.second
+                startInclusive to endExclusive
+            }
+            is PassbookPeriodScope.Year,
+            is PassbookPeriodScope.CustomRange,
+            -> periodEpochBounds(periodScope, activeMonth)!!
+        }
     }
 
     private fun computeBaseLedgerState(
         persisted: PersistedLedgerSnapshot,
         timeConfig: LedgerTimeConfig,
+        maxTimestampMillis: Long? = null,
+        persistedAvailableYearMonths: List<YearMonth> = emptyList(),
     ): BaseLedgerState {
         latestPersistedSnapshot = persisted
         val effectiveRefTime =
             timeConfig.pinnedReferenceTimeMillis
+                ?: maxTimestampMillis
                 ?: persisted.transactions.maxOfOrNull { it.occurredAtEpochMillis }
                 ?: System.currentTimeMillis()
         val summary =
@@ -1657,6 +1823,7 @@ class PassbookViewModel(
             monthLabelOverride = timeConfig.monthLabelOverride,
             overrides = persisted.overrides,
             isHydrated = true,
+            persistedAvailableYearMonths = persistedAvailableYearMonths,
         )
     }
 
@@ -2024,6 +2191,9 @@ class PassbookViewModel(
     }
 
     fun clearActivityFilters() {
+        if (periodScopeFlow.value is PassbookPeriodScope.CustomRange) {
+            periodScopeFlow.value = PassbookPeriodScope.Month
+        }
         _uiState.update { current ->
             current.copy(
                 selectedAccountId = null,
@@ -2050,6 +2220,9 @@ class PassbookViewModel(
     }
 
     fun setPeriodScope(scope: PassbookPeriodScope) {
+        if (periodScopeFlow.value != scope) {
+            periodScopeFlow.value = scope
+        }
         _uiState.update { current ->
             if (current.periodScope == scope) current else current.copy(periodScope = scope)
         }
@@ -2200,31 +2373,81 @@ class PassbookViewModel(
                     current.loadedSelectedSourceSms?.takeIf { it.smsId == t.sourceSmsId }
                         ?: current.messages.firstOrNull { it.smsId == t.sourceSmsId }
                 }
+            val retainedLoaded =
+                if (txn != null || transactionId == null) {
+                    null
+                } else {
+                    current.loadedSelectedTransaction?.takeIf { it.id == transactionId }
+                }
             current.copy(
                 selectedTransactionId = transactionId,
+                loadedSelectedTransaction = retainedLoaded,
                 loadedSelectedSourceSms = cached,
             )
         }
-        val repo = repository
-        val isSmsTxn = txn != null && !isManualCashTransaction(txn)
-        val needsLookup = isSmsTxn && repo != null && _uiState.value.loadedSelectedSourceSms == null
-        if (needsLookup) {
-            val smsId = txn!!.sourceSmsId
-            sourceSmsLookupJob =
-                viewModelScope.launch {
-                    val loaded =
-                        withContext(ioDispatcher) {
-                            repo!!.getSmsById(smsId)
-                        }
-                    _uiState.update { current ->
-                        if (!current.isFinanceLocked && current.selectedTransactionId == transactionId) {
-                            current.copy(loadedSelectedSourceSms = loaded)
-                        } else {
-                            current
-                        }
+        val repo = repository ?: return
+        if (transactionId == null || isManualCashTransactionId(transactionId)) return
+        if (txn != null) {
+            if (_uiState.value.loadedSelectedSourceSms == null) {
+                loadSelectedTransactionSourceSms(repo, transactionId, txn.sourceSmsId)
+            }
+        } else {
+            loadOutOfWindowSelectedTransaction(repo, transactionId)
+        }
+    }
+
+    private fun loadSelectedTransactionSourceSms(
+        repo: OfflinePassbookRepository,
+        transactionId: String,
+        smsId: String,
+    ) {
+        sourceSmsLookupJob =
+            viewModelScope.launch {
+                val loaded = withContext(ioDispatcher) { repo.getSmsById(smsId) }
+                _uiState.update { current ->
+                    if (!current.isFinanceLocked && current.selectedTransactionId == transactionId) {
+                        current.copy(loadedSelectedSourceSms = loaded)
+                    } else {
+                        current
                     }
                 }
-        }
+            }
+    }
+
+    private fun loadOutOfWindowSelectedTransaction(
+        repo: OfflinePassbookRepository,
+        transactionId: String,
+    ) {
+        sourceSmsLookupJob =
+            viewModelScope.launch {
+                val loadedTxn = withContext(ioDispatcher) { repo.getTransactionById(transactionId) }
+                val resolvedTxn =
+                    loadedTxn?.let { row ->
+                        val currentState = _uiState.value
+                        engine
+                            .buildSummaryFromPersistedRows(
+                                transactions = listOf(row),
+                                userOverrides = currentState.userOverrides,
+                                referenceTimeEpochMillis = currentState.referenceTimeMillis,
+                            ).allTransactions
+                            .firstOrNull { it.id == row.id }
+                            ?: row
+                    }
+                val loadedSms =
+                    resolvedTxn?.let { row ->
+                        withContext(ioDispatcher) { repo.getSmsById(row.sourceSmsId) }
+                    }
+                _uiState.update { current ->
+                    if (!current.isFinanceLocked && current.selectedTransactionId == transactionId) {
+                        current.copy(
+                            loadedSelectedTransaction = resolvedTxn,
+                            loadedSelectedSourceSms = loadedSms,
+                        )
+                    } else {
+                        current
+                    }
+                }
+            }
     }
 
     fun highlightSourceSms(smsId: String?) {
@@ -2361,6 +2584,21 @@ class PassbookViewModel(
         }
     }
 
+    private fun resolvePreservedAvailableMonths(
+        baseSummary: MonthlyPassbookSummary,
+        ingestedMessages: List<PassbookSmsRecord>?,
+    ): List<YearMonth> =
+        if (ingestedMessages != null) {
+            baseSummary.allTransactions
+                .asSequence()
+                .map { SmsDateFormatter.yearMonthOf(it.occurredAtEpochMillis) }
+                .distinct()
+                .sorted()
+                .toList()
+        } else {
+            baseSummaryFlow.value.persistedAvailableYearMonths
+        }
+
     private suspend fun publishBaseSummaryWithLocalAdjustments(
         baseSummary: MonthlyPassbookSummary,
         referenceTimeMillis: Long,
@@ -2369,6 +2607,7 @@ class PassbookViewModel(
         ingestedMessages: List<PassbookSmsRecord>? = null,
     ) {
         val nextGeneration = baseSummaryGeneration.incrementAndGet()
+        val preservedAvailableMonths = resolvePreservedAvailableMonths(baseSummary, ingestedMessages)
         val nextBase =
             BaseLedgerState(
                 generation = nextGeneration,
@@ -2377,6 +2616,7 @@ class PassbookViewModel(
                 monthLabelOverride = monthLabelOverride,
                 overrides = overrides,
                 isHydrated = true,
+                persistedAvailableYearMonths = preservedAvailableMonths,
             )
         val local =
             LocalSummaryAdjustments(
@@ -2409,6 +2649,7 @@ class PassbookViewModel(
                 hiddenAccounts = hiddenAccounts,
                 referenceTimeMillis = referenceTimeMillis,
                 userOverrides = overrides,
+                persistedAvailableYearMonths = preservedAvailableMonths,
                 isLoading = if (ingestedMessages != null) false else current.isLoading,
                 loadErrorMessage = if (ingestedMessages != null) null else current.loadErrorMessage,
                 loadErrorMessageRes = if (ingestedMessages != null) null else current.loadErrorMessageRes,
@@ -2573,6 +2814,7 @@ class PassbookViewModel(
                 ioDispatcher = ioDispatcher,
                 snapshot = validSnapshot,
                 current = current,
+                transactionId = transactionId,
                 nextOverrides = nextOverrides,
                 now = now,
                 monthLabelOverride = timeConfigFlow.value.monthLabelOverride,
@@ -2621,7 +2863,30 @@ class PassbookViewModel(
 
     companion object {
         const val LOAD_ERROR_MESSAGE = "Could not load passbook transactions. Tap Retry to try again."
+        const val DEFAULT_LEDGER_DEBOUNCE_MILLIS: Long = 50L
+        private const val MONTH_TREND_LOOKBACK_OFFSET: Long =
+            (PassbookSpendTrendComparison.MAX_TREND_MONTHS - 1).toLong()
     }
+}
+
+private fun mergeWindowTransactionsAndMandates(
+    windowTransactions: List<FinancialTransaction>,
+    activeMandates: List<FinancialTransaction>,
+): List<FinancialTransaction> {
+    if (activeMandates.isEmpty()) return windowTransactions
+    val seenIds = HashSet<String>(windowTransactions.size + activeMandates.size)
+    for (txn in windowTransactions) {
+        seenIds.add(txn.id)
+    }
+    val extraMandates = activeMandates.filter { it.id !in seenIds }
+    if (extraMandates.isEmpty()) return windowTransactions
+    val sortedExtras =
+        if (extraMandates.size <= 1) {
+            extraMandates
+        } else {
+            extraMandates.sortedByDescending { it.occurredAtEpochMillis }
+        }
+    return mergeDescendingByTimestamp(windowTransactions, sortedExtras)
 }
 
 private data class PersistedLedgerSnapshot(
@@ -2688,6 +2953,7 @@ private suspend fun computeOverriddenSummary(
     ioDispatcher: CoroutineDispatcher,
     snapshot: PersistedLedgerSnapshot?,
     current: PassbookUiState,
+    transactionId: String,
     nextOverrides: Map<String, UserTransactionOverride>,
     now: Long,
     monthLabelOverride: String?,
@@ -2704,12 +2970,23 @@ private suspend fun computeOverriddenSummary(
             previousSnapshot = null,
         )
     }
-    val sourceTransactions =
+    val baseTransactions =
         snapshot?.transactions?.takeIf { it.isNotEmpty() }
             ?: current.summary.allTransactions
                 .filterNot(::isManualCashTransaction)
                 .takeIf { it.isNotEmpty() }
             ?: withContext(ioDispatcher) { repo.getTransactionsSnapshot() }
+    val sourceTransactions =
+        if (baseTransactions.any { it.id == transactionId }) {
+            baseTransactions
+        } else {
+            val outOfWindowTxn = withContext(ioDispatcher) { repo.getTransactionById(transactionId) }
+            if (outOfWindowTxn != null) {
+                mergeDescendingByTimestamp(baseTransactions, listOf(outOfWindowTxn))
+            } else {
+                baseTransactions
+            }
+        }
     val sourceAccounts =
         snapshot?.accounts?.takeIf { it.isNotEmpty() }
             ?: current.summary.accounts

@@ -93,7 +93,10 @@ data class SmsMessageMetaEntity(
 
 @Entity(
     tableName = "financial_accounts",
-    indices = [Index(value = ["institution", "last4", "accountKind"], unique = true)],
+    indices = [
+        Index(value = ["institution", "last4", "accountKind"], unique = true),
+        Index(value = ["accountKind", "displayName"]),
+    ],
 )
 data class FinancialAccountEntity(
     @PrimaryKey val accountId: String,
@@ -242,6 +245,7 @@ data class UserTransactionOverrideEntity(
     indices = [
         Index(value = ["linkedTransactionId"], unique = true),
         Index(value = ["sourceSmsId"]),
+        Index(value = ["dueAtEpochMillis"]),
     ],
 )
 data class SmartReminderEntity(
