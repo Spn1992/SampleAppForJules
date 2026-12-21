@@ -227,7 +227,6 @@
 
     <string name="settings_smart_sorting_title">Smart Sorting &amp; Rules</string>
     <string name="settings_smart_sorting_subtitle">Manage saved move rules and custom folders, or re-sort your inbox offline.</string>
-    <string name="settings_smart_sorting_counts_format">%1$d saved rules · %2$d custom folders</string>
     <string name="settings_smart_sorting_manage_cta">Manage rules &amp; folders</string>
     <string name="settings_smart_sorting_hide_cta">Hide rules &amp; folders</string>
     <string name="settings_smart_sorting_resort_cta">Re-sort all messages</string>
@@ -463,9 +462,6 @@
     <string name="settings_section_backup_storage">Backup &amp; Storage</string>
     <string name="settings_section_advanced">Advanced &amp; Maintenance</string>
     <string name="settings_section_about_support">About &amp; Support</string>
-    <string name="settings_advanced_toggle_subtitle">Database encryption keys, storage cleanup, and data erasure</string>
-    <string name="settings_advanced_state_expanded">Expanded</string>
-    <string name="settings_advanced_state_collapsed">Collapsed</string>
     <string name="settings_db_encryption_state_recovery">Recovery required</string>
     <string name="settings_db_encryption_state_reset_pending">Restart required</string>
     <string name="settings_db_encryption_state_healthy">Encryption active</string>
@@ -780,7 +776,6 @@
     <string name="private_vault_select_cta">Select</string>
     <string name="private_vault_select_all_cta">Select All</string>
     <string name="private_vault_clear_selection_cta">Clear</string>
-    <string name="private_vault_reader_title">Private Message</string>
     <string name="private_vault_reader_close_cd">Close private message reader</string>
     <string name="private_vault_reader_loading">Loading encrypted message…</string>
     <string name="private_vault_reader_subject_format">Subject: %1$s</string>
@@ -806,7 +801,6 @@
     <!-- Wave R1: Categorized Settings Hub & Sub-Screens -->
     <string name="settings_hub_messaging_summary_format">%1$s • %2$s • Default tab: %3$s</string>
     <string name="settings_hub_notifications_summary_format">Notifications %1$s • Screen block %2$s</string>
-    <string name="settings_hub_backup_summary_format">OTP cleanup: %1$s • %2$d rules</string>
     <string name="settings_hub_advanced_summary">Database encryption, key rotation, and storage maintenance</string>
     <string name="settings_hub_about_summary_format">Version %1$s • Privacy policy, FAQ &amp; diagnostics</string>
     <string name="settings_hub_status_on">On</string>
@@ -815,8 +809,6 @@
     <string name="settings_subscreen_sms_signatures_summary_on">Enabled • Customize global &amp; per-SIM signatures</string>
     <string name="settings_subscreen_sms_signatures_summary_off">Off • Tap to configure global &amp; per-SIM signatures</string>
     <string name="settings_subscreen_auto_delete_summary_format">OTP: %1$s • Promotions: %2$s</string>
-    <string name="settings_subscreen_smart_sorting_summary_format">%1$d rules • %2$d custom folders</string>
-    <string name="settings_search_result_category_format">In %1$s</string>
 
     <!-- Wave U9: Destructive action & unsaved edit discard confirmations -->
     <string name="settings_auto_delete_run_now_confirm_title">Run cleanup now?</string>

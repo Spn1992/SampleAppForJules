@@ -232,7 +232,7 @@ class SettingsWaveU2Test {
             advanceUntilIdle()
             assertTrue(fakeMaintenance.selectiveClearCalled)
 
-            viewModel.onEraseAllAppManagedDataConfirmed()
+            viewModel.onRequestEraseAllAppManagedData(isBiometricAvailable = false)
             advanceUntilIdle()
             assertTrue(fakeMaintenance.fullErasureCalled)
             assertNotNull(viewModel.uiState.value.snackbarEvent)

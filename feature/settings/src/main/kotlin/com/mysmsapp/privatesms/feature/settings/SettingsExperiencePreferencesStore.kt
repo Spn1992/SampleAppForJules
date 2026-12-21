@@ -4,7 +4,6 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -146,20 +145,7 @@ data class SettingsExperiencePreferences(
     val smsSendDelay: SmsSendDelayOption = SmsSendDelayOption.OFF,
     val repeatUnreadIntervalMinutes: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
     val repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
-) {
-    fun toLongSmsToMmsConversionMode(): LongSmsToMmsConversionMode =
-        when (longSmsToMmsMode) {
-            LongSmsToMmsModeOption.CARRIER_DEFAULT -> LongSmsToMmsConversionMode.CarrierDefault
-            LongSmsToMmsModeOption.ALWAYS_SMS -> LongSmsToMmsConversionMode.AlwaysSms
-            LongSmsToMmsModeOption.CUSTOM_THRESHOLD ->
-                LongSmsToMmsConversionMode.CustomSegmentThreshold(
-                    segmentThreshold =
-                        SettingsExperiencePreferencesStore.normalizeCustomThreshold(
-                            longSmsToMmsCustomThreshold,
-                        ),
-                )
-        }
-}
+)
 
 /**
  * Persists Wave AR6 Settings experience preferences inside encrypted [AppMetadataDao]
@@ -183,17 +169,6 @@ class SettingsExperiencePreferencesStore
                 .observeByKey(KEY_SMS_SEND_DELAY_SECONDS)
                 .map { entity ->
                     SmsSendDelayOption.fromStorageValue(entity?.metadataValue)
-                }.distinctUntilChanged()
-
-        fun observeHideNotificationPreviews(): Flow<Boolean> =
-            appMetadataDao
-                .observeByKeys(NOTIFICATION_PREVIEW_KEYS)
-                .map { entities ->
-                    val byKey = entities.associateBy { it.metadataKey }
-                    resolveHideNotificationPreviews(
-                        privacyMode = byKey[KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE],
-                        legacyHidePreviews = byKey[KEY_HIDE_NOTIFICATION_PREVIEWS],
-                    )
                 }.distinctUntilChanged()
 
         private fun parsePreferences(entities: List<AppMetadataEntity>): SettingsExperiencePreferences {
@@ -352,11 +327,6 @@ class SettingsExperiencePreferencesStore
                 NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES
             const val KEY_REPEAT_UNREAD_MAX_COUNT =
                 NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_MAX_COUNT
-            private val NOTIFICATION_PREVIEW_KEYS: List<String> =
-                listOf(
-                    KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
-                    KEY_HIDE_NOTIFICATION_PREVIEWS,
-                )
             private val ALL_KEYS: List<String> =
                 listOf(
                     KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,

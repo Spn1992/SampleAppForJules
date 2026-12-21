@@ -229,9 +229,8 @@ class WaveV20SettingsIoMetadataAndErasureTest {
 
             val experienceStore = SettingsExperiencePreferencesStore(spyDao)
             experienceStore.observePreferences().first()
-            experienceStore.observeHideNotificationPreviews().first()
             assertEquals(0, spyDao.observeByKeyCalls.get())
-            assertEquals(2, spyDao.observeByKeysCalls.get())
+            assertEquals(1, spyDao.observeByKeysCalls.get())
 
             spyDao.resetCounts()
             val inboxStore = InboxPreferencesStore(spyDao)
@@ -311,7 +310,7 @@ class WaveV20SettingsIoMetadataAndErasureTest {
         }
 
     @Test
-    fun `onEraseAllAppManagedDataConfirmed clears stale in-memory SMS signatures`() =
+    fun `onRequestEraseAllAppManagedData clears stale in-memory SMS signatures`() =
         runTest(testDispatcher) {
             val signatureStore = SmsSignaturePreferencesStore(database.appMetadataDao())
             signatureStore.setGlobalSignature("Sent from Private SMS", nowMillis = 1_000L)
@@ -366,7 +365,7 @@ class WaveV20SettingsIoMetadataAndErasureTest {
             assertEquals("Work SIM", viewModel.uiState.value.perSimSignatures[7])
             assertFalse(viewModel.uiState.value.isSmsSignatureEnabled)
 
-            viewModel.onEraseAllAppManagedDataConfirmed()
+            viewModel.onRequestEraseAllAppManagedData(isBiometricAvailable = false)
             advanceUntilIdle()
 
             assertEquals("", viewModel.uiState.value.globalSmsSignature)

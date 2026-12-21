@@ -26,7 +26,6 @@ import com.mysmsapp.privatesms.core.telephony.OnboardingStateStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.TelephonyInboxCounter
-import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -80,22 +79,16 @@ class WaveV8LongSmsToMmsSettingsTest {
                 SettingsExperiencePreferencesStore.DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
                 defaults.longSmsToMmsCustomThreshold,
             )
-            assertEquals(LongSmsToMmsConversionMode.CarrierDefault, defaults.toLongSmsToMmsConversionMode())
 
             store.setLongSmsToMmsMode(LongSmsToMmsModeOption.ALWAYS_SMS, nowMillis = 100L)
             val alwaysSms = store.observePreferences().first()
             assertEquals(LongSmsToMmsModeOption.ALWAYS_SMS, alwaysSms.longSmsToMmsMode)
-            assertEquals(LongSmsToMmsConversionMode.AlwaysSms, alwaysSms.toLongSmsToMmsConversionMode())
 
             store.setLongSmsToMmsMode(LongSmsToMmsModeOption.CUSTOM_THRESHOLD, nowMillis = 200L)
             store.setLongSmsToMmsCustomThreshold(threshold = 5, nowMillis = 201L)
             val custom5 = store.observePreferences().first()
             assertEquals(LongSmsToMmsModeOption.CUSTOM_THRESHOLD, custom5.longSmsToMmsMode)
             assertEquals(5, custom5.longSmsToMmsCustomThreshold)
-            assertEquals(
-                LongSmsToMmsConversionMode.CustomSegmentThreshold(5),
-                custom5.toLongSmsToMmsConversionMode(),
-            )
 
             // Out-of-bounds values clamp safely to MIN..MAX
             store.setLongSmsToMmsCustomThreshold(threshold = 0, nowMillis = 300L)

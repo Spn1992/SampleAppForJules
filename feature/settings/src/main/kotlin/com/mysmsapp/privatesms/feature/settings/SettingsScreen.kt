@@ -177,7 +177,6 @@ object SettingsTestTags {
     const val SETTINGS_SECTION_NOTIFICATIONS_PRIVACY = "settings_section_notifications_privacy"
     const val SETTINGS_SECTION_BACKUP_STORAGE = "settings_section_backup_storage"
     const val SETTINGS_SECTION_ADVANCED = "settings_section_advanced"
-    const val SETTINGS_ADVANCED_SECTION_TOGGLE = "settings_advanced_section_toggle"
     const val SETTINGS_SECTION_ABOUT_SUPPORT = "settings_section_about_support"
     const val SETTINGS_HUB_LIST = "settings_hub_list"
     const val SETTINGS_HUB_CARD_MESSAGING = "settings_hub_card_messaging"

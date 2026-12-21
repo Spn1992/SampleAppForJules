@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -175,23 +174,6 @@ class KeywordSortingRulesStore
                     createdAtEpochMs = createdAtEpochMs,
                     updatedAtEpochMs = updatedAtEpochMs,
                 )
-
-            internal fun encodeRules(rules: List<SavedKeywordRuleSummary>): String {
-                val array = JSONArray()
-                rules.forEach { rule ->
-                    val obj =
-                        JSONObject().apply {
-                            put("ruleId", rule.ruleId)
-                            put("keyword", rule.keyword)
-                            put("matchStrategy", rule.matchStrategy.name)
-                            put("destinationCategory", rule.destinationCategory.name)
-                            put("customFolderName", rule.customFolderName ?: JSONObject.NULL)
-                            put("isEnabled", rule.isEnabled)
-                        }
-                    array.put(obj)
-                }
-                return array.toString()
-            }
 
             internal fun decodeRules(rawJson: String?): List<SavedKeywordRuleSummary> {
                 if (rawJson.isNullOrBlank()) return emptyList()

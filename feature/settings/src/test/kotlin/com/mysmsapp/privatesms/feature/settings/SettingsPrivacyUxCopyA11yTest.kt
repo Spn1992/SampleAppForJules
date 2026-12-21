@@ -92,7 +92,6 @@ class SettingsPrivacyUxCopyA11yTest {
                 dao.getByKey(SettingsExperiencePreferencesStore.KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)?.metadataValue,
             )
             assertTrue(store.observePreferences().first().hideNotificationPreviews)
-            assertTrue(store.observeHideNotificationPreviews().first())
 
             store.setHideNotificationPreviews(enabled = false, nowMillis = 2_000L)
             assertEquals(
@@ -100,7 +99,6 @@ class SettingsPrivacyUxCopyA11yTest {
                 dao.getByKey(SettingsExperiencePreferencesStore.KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE)?.metadataValue,
             )
             assertFalse(store.observePreferences().first().hideNotificationPreviews)
-            assertFalse(store.observeHideNotificationPreviews().first())
 
             // External write to canonical key is immediately reflected
             dao.upsertValue(
