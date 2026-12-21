@@ -127,6 +127,7 @@ class PassbookDerivedCache {
         val totalIncomePaise: Long = 0L,
         val settledIncomeCount: Int = 0,
         val netCashflowPaise: Long = totalIncomePaise - netSpendPaise,
+        val foreignCurrencySpendByCode: Map<String, Long> = emptyMap(),
     )
 
     internal data class PeriodTotalsKey(
@@ -151,6 +152,7 @@ class PassbookDerivedCache {
         val selectedAccountId: String?,
         val searchQuery: String,
         val directionFilter: PassbookDirectionFilter,
+        val selectedCurrencyCode: String?,
         val selectedCategoryKey: PassbookCategoryKey?,
         val selectedMerchantKey: String?,
         val selectedTrendYearMonth: YearMonth?,
@@ -314,30 +316,12 @@ class PassbookDerivedCache {
             state.transactionAnnotations.values.any { it.excludedFromSpend || it.personalSharePaise != null }
         val hasRefundLinks = refundTotalsByDebitId.isNotEmpty()
         if (state.periodScope is PassbookPeriodScope.Month && !hasSpendModifyingAnnotations && !hasRefundLinks) {
-            val bounds = activePeriodBounds(state)
-            var computedIncome = 0L
-            var computedIncomeCount = 0
-            for (txn in state.summary.settledActivity) {
-                if (bounds != null && txn.occurredAtEpochMillis !in bounds.first until bounds.second) continue
-                if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds, linkedRefundCreditIds)) {
-                    computedIncome += txn.amountPaise
-                    computedIncomeCount += 1
-                }
-            }
-            val totalIncome =
-                if (computedIncomeCount > 0) computedIncome else state.summary.totalIncomePaise
-            val settledIncomeCount =
-                if (computedIncomeCount > 0) computedIncomeCount else state.summary.settledIncomeCount
-            return PeriodTotalsResult(
+            return computeUnmodifiedMonthPeriodTotals(
                 key = key,
-                netSpendPaise = state.summary.netSpendPaise,
-                settledExpenseCount = state.summary.settledExpenseCount,
-                excludedInternalTransferPaise = state.summary.excludedInternalTransferPaise,
-                excludedMandateCapPaise = state.summary.excludedMandateCapPaise,
-                spendChartBuckets = state.summary.spendChartBuckets,
-                totalIncomePaise = totalIncome,
-                settledIncomeCount = settledIncomeCount,
-                netCashflowPaise = totalIncome - state.summary.netSpendPaise,
+                summary = state.summary,
+                bounds = activePeriodBounds(state),
+                excludedIncomeSmsIds = excludedIncomeSmsIds,
+                linkedRefundCreditIds = linkedRefundCreditIds,
             ).also { cachedPeriodTotals = it }
         }
         val bounds = activePeriodBounds(state)
@@ -350,8 +334,18 @@ class PassbookDerivedCache {
         var ruPayPaise = 0L
         var directPaise = 0L
         var manualCashPaise = 0L
+        val foreignSpendAccumulator = LinkedHashMap<String, Long>()
         for (txn in state.summary.settledActivity) {
             if (bounds != null && txn.occurredAtEpochMillis !in bounds.first until bounds.second) continue
+            if (!txn.isInr) {
+                val effectiveForeignSpend =
+                    effectiveSpendPaise(txn, state.transactionAnnotations[txn.id], refundTotalsByDebitId[txn.id] ?: 0L)
+                if (effectiveForeignSpend > 0L) {
+                    val code = txn.currencyCode
+                    foreignSpendAccumulator[code] = (foreignSpendAccumulator[code] ?: 0L) + effectiveForeignSpend
+                }
+                continue
+            }
             if (txn.state == FinancialTransactionState.INTERNAL_TRANSFER) {
                 excludedTransfers += txn.amountPaise
                 continue
@@ -375,7 +369,7 @@ class PassbookDerivedCache {
         }
         var excludedCaps = 0L
         for (mandate in state.summary.mandateRegistrations) {
-            if (bounds == null || mandate.occurredAtEpochMillis in bounds.first until bounds.second) {
+            if (mandate.isInr && (bounds == null || mandate.occurredAtEpochMillis in bounds.first until bounds.second)) {
                 excludedCaps += mandate.maxMandateCapPaise ?: mandate.amountPaise
             }
         }
@@ -403,6 +397,7 @@ class PassbookDerivedCache {
             totalIncomePaise = totalIncome,
             settledIncomeCount = incomeCount,
             netCashflowPaise = totalIncome - netSpend,
+            foreignCurrencySpendByCode = sortForeignCurrencySpend(foreignSpendAccumulator),
         ).also { cachedPeriodTotals = it }
     }
 
@@ -479,6 +474,7 @@ class PassbookDerivedCache {
                 selectedAccountId = state.selectedAccountId,
                 searchQuery = state.searchQuery,
                 directionFilter = state.directionFilter,
+                selectedCurrencyCode = state.selectedCurrencyCode,
                 selectedCategoryKey = effectiveCategoryKey,
                 selectedMerchantKey = state.selectedMerchantKey,
                 selectedTrendYearMonth = state.selectedTrendYearMonth,
@@ -503,6 +499,7 @@ class PassbookDerivedCache {
                 periodBounds = periodBounds,
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
+                selectedCurrencyCode = state.selectedCurrencyCode,
                 selectedCategoryKey = effectiveCategoryKey,
                 selectedMerchantKey = state.selectedMerchantKey,
                 selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
@@ -522,6 +519,7 @@ class PassbookDerivedCache {
                 periodBounds = periodBounds,
                 selectedAccountId = state.selectedAccountId,
                 directionFilter = state.directionFilter,
+                selectedCurrencyCode = state.selectedCurrencyCode,
                 selectedCategoryKey = effectiveCategoryKey,
                 selectedMerchantKey = state.selectedMerchantKey,
                 selectedRecurringMerchantKey = state.selectedRecurringMerchantKey,
@@ -564,6 +562,7 @@ class PassbookDerivedCache {
         val totalsByKey = LinkedHashMap<PassbookCategoryKey, Long>()
         val totalsBuiltIn = LinkedHashMap<PassbookExpenseCategory, Long>()
         state.summary.settledActivity.forEach { txn ->
+            if (!txn.isInr) return@forEach
             val inPeriod =
                 periodBounds == null ||
                     txn.occurredAtEpochMillis in periodBounds.first until periodBounds.second
@@ -753,6 +752,7 @@ class PassbookDerivedCache {
         periodBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         directionFilter: PassbookDirectionFilter,
+        selectedCurrencyCode: String?,
         selectedCategoryKey: PassbookCategoryKey?,
         selectedMerchantKey: String?,
         selectedRecurringMerchantKey: String?,
@@ -772,6 +772,7 @@ class PassbookDerivedCache {
                     periodBounds = periodBounds,
                     selectedAccountId = selectedAccountId,
                     directionFilter = directionFilter,
+                    selectedCurrencyCode = selectedCurrencyCode,
                     selectedMerchantKey = selectedMerchantKey,
                     selectedRecurringMerchantKey = selectedRecurringMerchantKey,
                     minAmountPaise = minAmountPaise,
@@ -901,6 +902,7 @@ private fun matchesCheapTransactionFilters(
     periodBounds: Pair<Long, Long>?,
     selectedAccountId: String?,
     directionFilter: PassbookDirectionFilter,
+    selectedCurrencyCode: String?,
     selectedMerchantKey: String?,
     selectedRecurringMerchantKey: String?,
     minAmountPaise: Long?,
@@ -910,6 +912,9 @@ private fun matchesCheapTransactionFilters(
         return false
     }
     if (selectedAccountId != null && txn.accountId != selectedAccountId) {
+        return false
+    }
+    if (selectedCurrencyCode != null && !txn.currencyCode.equals(selectedCurrencyCode, ignoreCase = true)) {
         return false
     }
     if (selectedMerchantKey != null && resolvePassbookMerchantKey(txn) != selectedMerchantKey) {
@@ -940,6 +945,7 @@ private fun matchesCheapSearchFields(
         txn.merchantRaw.contains(query, ignoreCase = true) ||
         txn.institution.contains(query, ignoreCase = true) ||
         txn.last4.contains(query, ignoreCase = true) ||
+        txn.currencyCode.contains(query, ignoreCase = true) ||
         txn.rrn?.contains(query, ignoreCase = true) == true ||
         annotation?.note?.contains(query, ignoreCase = true) == true ||
         annotation?.tags?.any { it.contains(query, ignoreCase = true) } == true
@@ -980,6 +986,7 @@ data class PassbookUiState(
     val loadedSelectedSourceSms: PassbookSmsRecord? = null,
     val searchQuery: String = "",
     val directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
+    val selectedCurrencyCode: String? = null,
     val selectedCategory: PassbookExpenseCategory? = null,
     val selectedCategoryKey: PassbookCategoryKey? = null,
     val selectedMerchantKey: String? = null,
@@ -1073,6 +1080,25 @@ data class PassbookUiState(
     val activePeriodSpendChartBuckets: List<SpendBreakdownBucket>
         get() = derivedCache.periodTotals(this).spendChartBuckets
 
+    val activePeriodForeignCurrencySpendByCode: Map<String, Long>
+        get() = derivedCache.periodTotals(this).foreignCurrencySpendByCode
+
+    val availableCurrencyCodes: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        val codes =
+            summary.settledActivity
+                .asSequence()
+                .map { it.currencyCode.uppercase(Locale.ROOT) }
+                .distinct()
+                .toList()
+        if (codes.size <= 1) {
+            codes
+        } else {
+            val hasInr = FinancialTransaction.DEFAULT_CURRENCY_CODE in codes
+            val others = codes.filterNot { it == FinancialTransaction.DEFAULT_CURRENCY_CODE }.sorted()
+            if (hasInr) listOf(FinancialTransaction.DEFAULT_CURRENCY_CODE) + others else others
+        }
+    }
+
     val canNavigatePreviousPeriod: Boolean
         get() =
             when (val scope = periodScope) {
@@ -1111,6 +1137,7 @@ data class PassbookUiState(
             selectedAccountId != null ||
                 searchQuery.isNotBlank() ||
                 directionFilter != PassbookDirectionFilter.ALL ||
+                selectedCurrencyCode != null ||
                 effectiveSelectedCategoryKey != null ||
                 selectedMerchantKey != null ||
                 selectedTrendYearMonth != null ||
@@ -1693,6 +1720,15 @@ class PassbookViewModel(
         }
     }
 
+    fun toggleCurrencyFilter(currencyCode: String) {
+        val normalized = currencyCode.trim().uppercase(Locale.ROOT)
+        if (normalized.isEmpty()) return
+        _uiState.update { current ->
+            val next = if (current.selectedCurrencyCode.equals(normalized, ignoreCase = true)) null else normalized
+            current.copy(selectedCurrencyCode = next)
+        }
+    }
+
     fun toggleMerchantFilter(
         merchantKey: String,
         merchantLabel: String? = null,
@@ -1993,6 +2029,7 @@ class PassbookViewModel(
                 selectedAccountId = null,
                 searchQuery = "",
                 directionFilter = PassbookDirectionFilter.ALL,
+                selectedCurrencyCode = null,
                 selectedCategory = null,
                 selectedCategoryKey = null,
                 selectedMerchantKey = null,
@@ -2758,7 +2795,7 @@ private fun enrichMonthlyIncomeTotals(
     var totalIncome = 0L
     var incomeCount = 0
     for (txn in summary.settledActivity) {
-        if (txn.occurredAtEpochMillis in monthStart until monthEnd && txn.countsTowardMonthlyIncome) {
+        if (txn.isInr && txn.occurredAtEpochMillis in monthStart until monthEnd && txn.countsTowardMonthlyIncome) {
             totalIncome += txn.amountPaise
             incomeCount += 1
         }
@@ -2815,6 +2852,7 @@ private fun excludeHiddenAccountsFromSummary(
             excludedInternalTransferPaise = totals.excludedTransferPaise,
             excludedMandateCapPaise = totals.excludedMandateCapPaise,
             spendChartBuckets = totals.buckets,
+            foreignCurrencySpendByCode = totals.foreignCurrencySpendByCode,
         )
     return filteredSummary to hiddenAccounts
 }
@@ -2825,7 +2863,80 @@ private data class VisibleMonthTotals(
     val excludedTransferPaise: Long,
     val excludedMandateCapPaise: Long,
     val buckets: List<SpendBreakdownBucket>,
+    val foreignCurrencySpendByCode: Map<String, Long>,
 )
+
+private fun sortForeignCurrencySpend(raw: Map<String, Long>): Map<String, Long> {
+    if (raw.isEmpty()) return emptyMap()
+    val sorted = LinkedHashMap<String, Long>(raw.size)
+    raw.entries
+        .filter { it.value > 0L }
+        .sortedBy { it.key }
+        .forEach { (code, amount) -> sorted[code] = amount }
+    return sorted
+}
+
+private fun computeUnmodifiedMonthPeriodTotals(
+    key: PassbookDerivedCache.PeriodTotalsKey,
+    summary: MonthlyPassbookSummary,
+    bounds: Pair<Long, Long>?,
+    excludedIncomeSmsIds: Set<String>,
+    linkedRefundCreditIds: Set<String>,
+): PassbookDerivedCache.PeriodTotalsResult {
+    var computedIncome = 0L
+    var computedIncomeCount = 0
+    val fallbackForeignSpend = LinkedHashMap<String, Long>()
+    for (txn in summary.settledActivity) {
+        if (bounds != null && txn.occurredAtEpochMillis !in bounds.first until bounds.second) continue
+        if (!txn.isInr) {
+            accumulateRawForeignSpend(txn, fallbackForeignSpend)
+            continue
+        }
+        if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds, linkedRefundCreditIds)) {
+            computedIncome += txn.amountPaise
+            computedIncomeCount += 1
+        }
+    }
+    val totalIncome = if (computedIncomeCount > 0) computedIncome else summary.totalIncomePaise
+    val settledIncomeCount = if (computedIncomeCount > 0) computedIncomeCount else summary.settledIncomeCount
+    val foreignSpend =
+        summary.foreignCurrencySpendByCode.ifEmpty { sortForeignCurrencySpend(fallbackForeignSpend) }
+    return PassbookDerivedCache.PeriodTotalsResult(
+        key = key,
+        netSpendPaise = summary.netSpendPaise,
+        settledExpenseCount = summary.settledExpenseCount,
+        excludedInternalTransferPaise = summary.excludedInternalTransferPaise,
+        excludedMandateCapPaise = summary.excludedMandateCapPaise,
+        spendChartBuckets = summary.spendChartBuckets,
+        totalIncomePaise = totalIncome,
+        settledIncomeCount = settledIncomeCount,
+        netCashflowPaise = totalIncome - summary.netSpendPaise,
+        foreignCurrencySpendByCode = foreignSpend,
+    )
+}
+
+private fun accumulateRawForeignSpend(
+    txn: FinancialTransaction,
+    target: MutableMap<String, Long>,
+) {
+    if (txn.countsTowardMonthlySpend) {
+        target[txn.currencyCode] = (target[txn.currencyCode] ?: 0L) + txn.amountPaise
+    }
+}
+
+private fun sumVisibleInrMandateCaps(
+    visibleMandates: List<FinancialTransaction>,
+    monthStart: Long,
+    monthEnd: Long,
+): Long {
+    var excludedCaps = 0L
+    for (mandate in visibleMandates) {
+        if (mandate.isInr && mandate.occurredAtEpochMillis in monthStart until monthEnd) {
+            excludedCaps += mandate.maxMandateCapPaise ?: mandate.amountPaise
+        }
+    }
+    return excludedCaps
+}
 
 private fun aggregateVisibleMonthTotals(
     visibleSettled: List<FinancialTransaction>,
@@ -2839,8 +2950,13 @@ private fun aggregateVisibleMonthTotals(
     var autoPayPaise = 0L
     var ruPayPaise = 0L
     var directPaise = 0L
+    val foreignSpend = LinkedHashMap<String, Long>()
     for (txn in visibleSettled) {
         if (txn.occurredAtEpochMillis !in monthStart until monthEnd) continue
+        if (!txn.isInr) {
+            accumulateRawForeignSpend(txn, foreignSpend)
+            continue
+        }
         if (txn.state == FinancialTransactionState.INTERNAL_TRANSFER) {
             excludedTransfers += txn.amountPaise
         } else if (txn.countsTowardMonthlySpend) {
@@ -2853,12 +2969,7 @@ private fun aggregateVisibleMonthTotals(
             }
         }
     }
-    var excludedCaps = 0L
-    for (mandate in visibleMandates) {
-        if (mandate.occurredAtEpochMillis in monthStart until monthEnd) {
-            excludedCaps += mandate.maxMandateCapPaise ?: mandate.amountPaise
-        }
-    }
+    val excludedCaps = sumVisibleInrMandateCaps(visibleMandates, monthStart, monthEnd)
     val buckets = buildVisibleSpendBuckets(netSpend, autoPayPaise, ruPayPaise, directPaise)
     return VisibleMonthTotals(
         netSpendPaise = netSpend,
@@ -2866,6 +2977,7 @@ private fun aggregateVisibleMonthTotals(
         excludedTransferPaise = excludedTransfers,
         excludedMandateCapPaise = excludedCaps,
         buckets = buckets,
+        foreignCurrencySpendByCode = sortForeignCurrencySpend(foreignSpend),
     )
 }
 

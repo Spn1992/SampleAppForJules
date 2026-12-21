@@ -919,6 +919,7 @@ open class PassbookLedgerEngine(
             allTransactions = descendingVisibleRows,
             syncedReminders = reminders,
             spendChartBuckets = chartBuckets,
+            foreignCurrencySpendByCode = summaryAcc.sortedForeignCurrencySpend(),
         )
     }
 
@@ -950,7 +951,8 @@ open class PassbookLedgerEngine(
                 acc.latestWithLimit = row
             }
             if (row.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND &&
-                row.direction == TransactionDirection.DEBIT
+                row.direction == TransactionDirection.DEBIT &&
+                row.isInr
             ) {
                 acc.upiSpendPaise += row.amountPaise
             }
@@ -1355,11 +1357,21 @@ private class SummaryPassAccumulator {
     var autoPayPaise: Long = 0L
     var directBankAndWalletPaise: Long = 0L
     var ruPayUpiPaise: Long = 0L
+    private val foreignCurrencySpendTotals: MutableMap<String, Long> = LinkedHashMap()
     val expiredMandates: MutableList<FinancialTransaction> = mutableListOf()
     val openUpcomingMandates: MutableList<FinancialTransaction> = mutableListOf()
     val mandateRegistrations: MutableList<FinancialTransaction> = mutableListOf()
     val settledActivity: MutableList<FinancialTransaction> = mutableListOf()
     val derivedReminders: MutableList<SmartReminderItem> = mutableListOf()
+
+    fun sortedForeignCurrencySpend(): Map<String, Long> =
+        if (foreignCurrencySpendTotals.isEmpty()) {
+            emptyMap()
+        } else {
+            foreignCurrencySpendTotals.entries
+                .sortedBy { it.key }
+                .associate { it.key to it.value }
+        }
 
     fun recordRow(
         row: FinancialTransaction,
@@ -1376,6 +1388,11 @@ private class SummaryPassAccumulator {
     }
 
     private fun recordMonthlySpend(row: FinancialTransaction) {
+        if (!row.isInr) {
+            val code = row.currencyCode.uppercase(java.util.Locale.ENGLISH)
+            foreignCurrencySpendTotals[code] = (foreignCurrencySpendTotals[code] ?: 0L) + row.amountPaise
+            return
+        }
         netSpendPaise += row.amountPaise
         settledExpenseCount++
         when (row.state) {
@@ -1400,11 +1417,11 @@ private class SummaryPassAccumulator {
             -> settledActivity.add(row)
             FinancialTransactionState.INTERNAL_TRANSFER -> {
                 settledActivity.add(row)
-                if (inTargetMonth) excludedInternalTransfersPaise += row.amountPaise
+                if (inTargetMonth && row.isInr) excludedInternalTransfersPaise += row.amountPaise
             }
             FinancialTransactionState.MANDATE_REGISTRATION -> {
                 mandateRegistrations.add(row)
-                if (inTargetMonth) excludedMandateCapsPaise += row.maxMandateCapPaise ?: row.amountPaise
+                if (inTargetMonth && row.isInr) excludedMandateCapsPaise += row.maxMandateCapPaise ?: row.amountPaise
             }
             FinancialTransactionState.UPCOMING_MANDATE -> recordUpcomingMandate(row, inTargetMonth)
         }
@@ -1418,7 +1435,7 @@ private class SummaryPassAccumulator {
             MandateLifecycleStatus.OPEN -> openUpcomingMandates.add(row)
             MandateLifecycleStatus.EXPIRED -> {
                 expiredMandates.add(row)
-                if (inTargetMonth) monthlyExpiredOptOutMandatePaise += row.amountPaise
+                if (inTargetMonth && row.isInr) monthlyExpiredOptOutMandatePaise += row.amountPaise
             }
             MandateLifecycleStatus.SUPERSEDED -> supersededCount++
             MandateLifecycleStatus.NONE -> Unit

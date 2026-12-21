@@ -179,6 +179,8 @@ data class FinancialTransactionEntity(
     val userOverridden: Boolean,
     val createdAt: Long,
     val updatedAt: Long,
+    @ColumnInfo(defaultValue = "'INR'")
+    val currencyCode: String = FinancialTransaction.DEFAULT_CURRENCY_CODE,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
@@ -215,6 +217,7 @@ data class FinancialTransactionEntity(
             availableLimitAfterPaise = availableLimitAfterPaise,
             confidence = confidence,
             userOverridden = userOverridden,
+            currencyCode = currencyCode,
         )
 }
 

@@ -103,11 +103,15 @@ data class FinancialTransaction(
     val availableLimitAfterPaise: Long? = null,
     val confidence: Float = 0.98f,
     val userOverridden: Boolean = false,
+    val currencyCode: String = DEFAULT_CURRENCY_CODE,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
         counterpartyLast4?.let { AccountMaskValidator.requireMaskedLast4(it) }
     }
+
+    val isInr: Boolean
+        get() = currencyCode.equals(DEFAULT_CURRENCY_CODE, ignoreCase = true)
 
     val isAutoPayMatched: Boolean
         get() = state == FinancialTransactionState.POSTED_EXPENSE && matchedMandateId != null
@@ -132,6 +136,8 @@ data class FinancialTransaction(
     }
 
     companion object {
+        const val DEFAULT_CURRENCY_CODE: String = "INR"
+
         private val REFUND_OR_REVERSAL_REGEX =
             Regex("refund|reversal|reversed|chargeback|\\brev\\b", RegexOption.IGNORE_CASE)
     }
@@ -195,4 +201,5 @@ data class MonthlyPassbookSummary(
     val totalIncomePaise: Long = 0L,
     val settledIncomeCount: Int = 0,
     val netCashflowPaise: Long = totalIncomePaise - netSpendPaise,
+    val foreignCurrencySpendByCode: Map<String, Long> = emptyMap(),
 )

@@ -73,6 +73,8 @@ internal fun LazyListScope.settledActivityItems(
     topPadding: Dp,
     searchQuery: String = "",
     directionFilter: PassbookDirectionFilter = PassbookDirectionFilter.ALL,
+    availableCurrencyCodes: List<String> = emptyList(),
+    selectedCurrencyCode: String? = null,
     selectedCategory: PassbookExpenseCategory? = null,
     selectedCategoryKey: PassbookCategoryKey? = selectedCategory?.let(PassbookCategoryKey::of),
     selectedMerchantKey: String? = null,
@@ -93,6 +95,8 @@ internal fun LazyListScope.settledActivityItems(
     hasActiveFilters: Boolean = selectedAccount != null,
     onSearchQueryChange: (String) -> Unit = {},
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit = {},
+    onToggleCurrencyFilter: (String) -> Unit = {},
+    onClearCurrencyFilter: () -> Unit = {},
     onToggleCategoryFilter: (PassbookExpenseCategory) -> Unit = {},
     onToggleCategoryKeyFilter: ((PassbookCategoryKey) -> Unit)? = null,
     onClearMerchantFilter: () -> Unit = {},
@@ -136,6 +140,7 @@ internal fun LazyListScope.settledActivityItems(
                 selectedRecurringMerchantLabel = selectedRecurringMerchantLabel,
                 searchQuery = searchQuery,
                 directionFilter = directionFilter,
+                selectedCurrencyCode = selectedCurrencyCode,
                 minAmountPaise = minAmountPaise,
                 maxAmountPaise = maxAmountPaise,
                 periodScope = periodScope,
@@ -147,6 +152,7 @@ internal fun LazyListScope.settledActivityItems(
                 onClearRecurringBillFilter = onClearRecurringBillFilter,
                 onClearSearchQuery = { onSearchQueryChange("") },
                 onClearDirectionFilter = { onSelectDirectionFilter(PassbookDirectionFilter.ALL) },
+                onClearCurrencyFilter = onClearCurrencyFilter,
                 onClearAmountFilter = onClearAmountFilter,
                 onClearDateRangeFilter = onClearDateRangeFilter,
                 onClearAllFilters = onClearAllFilters,
@@ -158,6 +164,8 @@ internal fun LazyListScope.settledActivityItems(
         PassbookActivityFiltersBar(
             searchQuery = searchQuery,
             directionFilter = directionFilter,
+            availableCurrencyCodes = availableCurrencyCodes,
+            selectedCurrencyCode = selectedCurrencyCode,
             selectedCategoryKey = selectedCategoryKey,
             customCategories = customCategories,
             minAmountPaise = minAmountPaise,
@@ -165,6 +173,7 @@ internal fun LazyListScope.settledActivityItems(
             hideBalances = hideBalances,
             onSearchQueryChange = onSearchQueryChange,
             onSelectDirectionFilter = onSelectDirectionFilter,
+            onToggleCurrencyFilter = onToggleCurrencyFilter,
             onToggleCategoryKeyFilter = toggleCategoryKey,
             onOpenAmountFilterClick = onOpenAmountFilterClick,
         )
@@ -216,6 +225,8 @@ internal fun LazyListScope.settledActivityItems(
 private fun PassbookActivityFiltersBar(
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
+    availableCurrencyCodes: List<String>,
+    selectedCurrencyCode: String?,
     selectedCategoryKey: PassbookCategoryKey?,
     customCategories: List<PassbookCustomCategory>,
     minAmountPaise: Long?,
@@ -223,6 +234,7 @@ private fun PassbookActivityFiltersBar(
     hideBalances: Boolean,
     onSearchQueryChange: (String) -> Unit,
     onSelectDirectionFilter: (PassbookDirectionFilter) -> Unit,
+    onToggleCurrencyFilter: (String) -> Unit,
     onToggleCategoryKeyFilter: (PassbookCategoryKey) -> Unit,
     onOpenAmountFilterClick: (() -> Unit)?,
 ) {
@@ -271,6 +283,23 @@ private fun PassbookActivityFiltersBar(
                         label = { Text(stringResource(dir.labelResId)) },
                         role = Role.RadioButton,
                         modifier = Modifier.testTag("passbook_direction_${dir.name}"),
+                    )
+                }
+            }
+            if (availableCurrencyCodes.size > 1) {
+                availableCurrencyCodes.forEach { code ->
+                    val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
+                    val chipCd = stringResource(R.string.passbook_currency_filter_chip_cd, code)
+                    PrivateSmsFilterChip(
+                        selected = isSelected,
+                        onClick = { onToggleCurrencyFilter(code) },
+                        label = { Text(code) },
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .semantics {
+                                    contentDescription = chipCd
+                                }.testTag("passbook_currency_filter_$code"),
                     )
                 }
             }
@@ -792,8 +821,9 @@ internal fun formatActivityTransactionSubtitle(
                 shortInst,
                 txn.last4,
                 InrCurrencyFormatter.formatMaskedOrValue(
-                    txn.maxMandateCapPaise ?: txn.amountPaise,
-                    hideBalances,
+                    paise = txn.maxMandateCapPaise ?: txn.amountPaise,
+                    hideBalances = hideBalances,
+                    currencyCode = txn.currencyCode,
                 ),
             )
         }

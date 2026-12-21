@@ -476,6 +476,13 @@ class LegacyDatabaseImporter(
                         userOverridden = c.int("userOverridden") != 0,
                         createdAt = c.lng("createdAt"),
                         updatedAt = c.lng("updatedAt"),
+                        currencyCode =
+                            c
+                                .getColumnIndex("currencyCode")
+                                .takeIf { it >= 0 && !c.isNull(it) }
+                                ?.let { c.getString(it) }
+                                ?.takeIf { it.isNotBlank() }
+                                ?: com.mysmsapp.privatesms.core.model.FinancialTransaction.DEFAULT_CURRENCY_CODE,
                     )
             }
         }

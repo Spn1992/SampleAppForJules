@@ -198,6 +198,7 @@ fun PassbookScreen(
     onOpenBillReminder: (String) -> Unit = {},
     onLinkRefund: ((String, String, Long) -> Unit)? = null,
     onUnlinkRefund: ((String, String) -> Unit)? = null,
+    onToggleCurrencyFilter: ((String) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -362,6 +363,7 @@ fun PassbookScreen(
     var pendingCsvScope by remember { mutableStateOf<PassbookCsvExportScope?>(null) }
     var localCsvFeedback by remember { mutableStateOf<String?>(null) }
     var localCustomCategoryFilter by remember { mutableStateOf<PassbookCategoryKey?>(null) }
+    var localSelectedCurrencyCode by remember { mutableStateOf<String?>(null) }
     var localSelectedMerchantKey by remember { mutableStateOf<String?>(null) }
     var localSelectedMerchantLabel by remember { mutableStateOf<String?>(null) }
     var localSelectedTrendYearMonth by remember { mutableStateOf<YearMonth?>(null) }
@@ -386,6 +388,12 @@ fun PassbookScreen(
             onSetAmountRangeFilter != null -> state.maxAmountPaise
             hasLocalAmountFilter -> localMaxAmountPaise
             else -> state.maxAmountPaise
+        }
+    val effectiveSelectedCurrencyCode =
+        if (onToggleCurrencyFilter != null) {
+            state.selectedCurrencyCode
+        } else {
+            localSelectedCurrencyCode ?: state.selectedCurrencyCode
         }
     val effectiveSelectedMerchantKey =
         if (onToggleMerchantFilter != null) state.selectedMerchantKey else (localSelectedMerchantKey ?: state.selectedMerchantKey)
@@ -419,6 +427,7 @@ fun PassbookScreen(
             effectivePeriodScope,
             effectiveMinAmountPaise,
             effectiveMaxAmountPaise,
+            effectiveSelectedCurrencyCode,
             effectiveSelectedMerchantKey,
             effectiveSelectedMerchantLabel,
             effectiveSelectedTrendYearMonth,
@@ -430,6 +439,7 @@ fun PassbookScreen(
                     periodScope = effectivePeriodScope,
                     minAmountPaise = effectiveMinAmountPaise,
                     maxAmountPaise = effectiveMaxAmountPaise,
+                    selectedCurrencyCode = effectiveSelectedCurrencyCode,
                     selectedMerchantKey = effectiveSelectedMerchantKey,
                     selectedMerchantLabel = effectiveSelectedMerchantLabel,
                     selectedTrendYearMonth = effectiveSelectedTrendYearMonth,
@@ -535,6 +545,17 @@ fun PassbookScreen(
             localCustomCategoryFilter = if (localCustomCategoryFilter == key) null else key
         }
     }
+    val effectiveOnToggleCurrencyFilter: (String) -> Unit = { code ->
+        val normalized = code.trim().uppercase()
+        if (normalized.isNotEmpty()) {
+            if (onToggleCurrencyFilter != null) {
+                onToggleCurrencyFilter(normalized)
+            } else {
+                localSelectedCurrencyCode =
+                    if (localSelectedCurrencyCode.equals(normalized, ignoreCase = true)) null else normalized
+            }
+        }
+    }
     val effectiveOnToggleMerchantFilter: (String, String?) -> Unit = { merchantKey, merchantLabel ->
         if (onToggleMerchantFilter != null) {
             onToggleMerchantFilter(merchantKey, merchantLabel)
@@ -576,6 +597,7 @@ fun PassbookScreen(
             effectiveState.selectedAccountId,
             effectiveState.searchQuery,
             effectiveState.directionFilter,
+            effectiveState.selectedCurrencyCode,
             effectiveState.selectedCategory,
             effectiveState.selectedCategoryKey,
             effectiveState.selectedMerchantKey,
@@ -694,6 +716,7 @@ fun PassbookScreen(
             effectiveState.selectedAccountId,
             effectiveState.searchQuery,
             effectiveState.directionFilter,
+            effectiveState.selectedCurrencyCode,
             effectiveState.selectedCategory,
             effectiveState.selectedCategoryKey,
             effectiveState.selectedMerchantKey,
@@ -1023,6 +1046,9 @@ fun PassbookScreen(
                                 budgetEditorInitialCategoryKey = null
                                 showBudgetEditor = true
                             },
+                            foreignCurrencySpendByCode = effectiveState.activePeriodForeignCurrencySpendByCode,
+                            selectedCurrencyCode = effectiveState.selectedCurrencyCode,
+                            onToggleCurrencyFilter = effectiveOnToggleCurrencyFilter,
                         )
                     }
                 }
@@ -1088,6 +1114,8 @@ fun PassbookScreen(
                     topPadding = settledTopPadding,
                     searchQuery = state.searchQuery,
                     directionFilter = state.directionFilter,
+                    availableCurrencyCodes = effectiveState.availableCurrencyCodes,
+                    selectedCurrencyCode = effectiveState.selectedCurrencyCode,
                     selectedCategory = state.selectedCategory,
                     selectedCategoryKey = effectiveSelectedCategoryKey,
                     selectedMerchantKey = effectiveState.selectedMerchantKey,
@@ -1107,6 +1135,10 @@ fun PassbookScreen(
                     hasActiveFilters = effectiveState.hasActiveActivityFilters || localCustomCategoryFilter != null,
                     onSearchQueryChange = onSearchQueryChange,
                     onSelectDirectionFilter = onSelectDirectionFilter,
+                    onToggleCurrencyFilter = effectiveOnToggleCurrencyFilter,
+                    onClearCurrencyFilter = {
+                        effectiveState.selectedCurrencyCode?.let(effectiveOnToggleCurrencyFilter)
+                    },
                     onToggleCategoryFilter = onToggleCategoryFilter,
                     onToggleCategoryKeyFilter = effectiveOnToggleCategoryKeyFilter,
                     onClearMerchantFilter = {
@@ -1130,6 +1162,7 @@ fun PassbookScreen(
                     },
                     onClearAllFilters = {
                         localCustomCategoryFilter = null
+                        localSelectedCurrencyCode = null
                         localSelectedMerchantKey = null
                         localSelectedMerchantLabel = null
                         localSelectedTrendYearMonth = null
@@ -1901,6 +1934,9 @@ private fun NetSpendHeroCard(
     overallBudgetProgress: PassbookBudgetProgress? = null,
     hasAnyBudget: Boolean = false,
     onOpenBudgetEditor: () -> Unit = {},
+    foreignCurrencySpendByCode: Map<String, Long> = emptyMap(),
+    selectedCurrencyCode: String? = null,
+    onToggleCurrencyFilter: (String) -> Unit = {},
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -1979,6 +2015,15 @@ private fun NetSpendHeroCard(
                 NetSpendBreakdownSection(buckets = buckets)
             }
 
+            if (foreignCurrencySpendByCode.isNotEmpty()) {
+                ForeignCurrencySpendStrip(
+                    foreignCurrencySpendByCode = foreignCurrencySpendByCode,
+                    hideBalances = hideBalances,
+                    selectedCurrencyCode = selectedCurrencyCode,
+                    onToggleCurrencyFilter = onToggleCurrencyFilter,
+                )
+            }
+
             if (isMonthlyBudgetScope) {
                 PassbookBudgetHeroStrip(
                     overallProgress = overallBudgetProgress,
@@ -1987,6 +2032,56 @@ private fun NetSpendHeroCard(
                     hideBalances = hideBalances,
                     onOpenBudgetEditor = onOpenBudgetEditor,
                     modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForeignCurrencySpendStrip(
+    foreignCurrencySpendByCode: Map<String, Long>,
+    hideBalances: Boolean,
+    selectedCurrencyCode: String?,
+    onToggleCurrencyFilter: (String) -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .testTag("foreign_currency_spend_strip"),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.passbook_foreign_spend_strip_title),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            foreignCurrencySpendByCode.forEach { (code, minorUnits) ->
+                val formatted =
+                    InrCurrencyFormatter.formatMaskedOrValue(
+                        paise = minorUnits,
+                        hideBalances = hideBalances,
+                        currencyCode = code,
+                    )
+                val isSelected = selectedCurrencyCode.equals(code, ignoreCase = true)
+                val pillCd = stringResource(R.string.passbook_foreign_spend_pill_cd, code, formatted)
+                PrivateSmsFilterChip(
+                    selected = isSelected,
+                    onClick = { onToggleCurrencyFilter(code) },
+                    label = { Text("$code · $formatted") },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = pillCd
+                            }.testTag("foreign_currency_spend_pill_$code"),
                 )
             }
         }
@@ -2172,7 +2267,12 @@ private fun UpcomingAutoPayBanner(
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = InrCurrencyFormatter.formatMaskedOrValue(notice.amountPaise, hideBalances),
+                        text =
+                            InrCurrencyFormatter.formatMaskedOrValue(
+                                paise = notice.amountPaise,
+                                hideBalances = hideBalances,
+                                currencyCode = notice.currencyCode,
+                            ),
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
@@ -2322,13 +2422,18 @@ internal fun ActivityTransactionRow(
                 if (txn.state == FinancialTransactionState.MANDATE_REGISTRATION) {
                     stringResource(
                         R.string.passbook_cap_amount,
-                        InrCurrencyFormatter.formatMaskedOrValue(txn.amountPaise, hideBalances),
+                        InrCurrencyFormatter.formatMaskedOrValue(
+                            paise = txn.amountPaise,
+                            hideBalances = hideBalances,
+                            currencyCode = txn.currencyCode,
+                        ),
                     )
                 } else {
                     InrCurrencyFormatter.formatMaskedOrValue(
                         paise = txn.amountPaise,
                         hideBalances = hideBalances,
                         showNegativeSign = isExpense,
+                        currencyCode = txn.currencyCode,
                     )
                 },
             style = MaterialTheme.typography.titleMedium,
@@ -2357,7 +2462,11 @@ private fun SpendAdjustmentBadge(
             text =
                 stringResource(
                     R.string.passbook_badge_split_share,
-                    InrCurrencyFormatter.formatMaskedOrValue(effectiveShare, hideBalances),
+                    InrCurrencyFormatter.formatMaskedOrValue(
+                        paise = effectiveShare,
+                        hideBalances = hideBalances,
+                        currencyCode = txn.currencyCode,
+                    ),
                 ),
             backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
             textColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -2405,8 +2514,16 @@ private fun RefundStatusBadge(
                 } else {
                     stringResource(
                         R.string.passbook_badge_refunded_partial,
-                        InrCurrencyFormatter.formatMaskedOrValue(info.cappedRefundedPaise, hideBalances),
-                        InrCurrencyFormatter.formatMaskedOrValue(netSpend, hideBalances),
+                        InrCurrencyFormatter.formatMaskedOrValue(
+                            paise = info.cappedRefundedPaise,
+                            hideBalances = hideBalances,
+                            currencyCode = txn.currencyCode,
+                        ),
+                        InrCurrencyFormatter.formatMaskedOrValue(
+                            paise = netSpend,
+                            hideBalances = hideBalances,
+                            currencyCode = txn.currencyCode,
+                        ),
                     )
                 }
             StateBadgePill(
@@ -2535,7 +2652,7 @@ private fun TransactionDetailOverlay(
             parsedPersonalSharePaise > transaction.amountPaise ->
                 stringResource(
                     R.string.passbook_detail_personal_share_error_exceeds,
-                    InrCurrencyFormatter.formatRupeesFromPaise(transaction.amountPaise),
+                    InrCurrencyFormatter.formatAmount(transaction.amountPaise, transaction.currencyCode),
                 )
             else -> null
         }
@@ -2650,6 +2767,7 @@ private fun TransactionDetailOverlay(
                         InrCurrencyFormatter.formatMaskedOrValue(
                             paise = transaction.amountPaise,
                             hideBalances = isEffectivelyMasked,
+                            currencyCode = transaction.currencyCode,
                         )
                     val headerPrefix =
                         if (isManualCashTransaction(transaction)) {

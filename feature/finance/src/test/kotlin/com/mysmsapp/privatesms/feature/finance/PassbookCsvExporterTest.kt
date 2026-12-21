@@ -111,4 +111,44 @@ class PassbookCsvExporterTest {
         assertTrue("Expected overridden Food & Dining category", overriddenCsv.contains(",Food & Dining,"))
         assertFalse("Automatic category must not be emitted when overridden", overriddenCsv.contains(",Other,"))
     }
+
+    @Test
+    fun `csv export includes currency column and formats decimal and zero-decimal foreign currencies`() {
+        val usdTxn =
+            FinancialTransaction(
+                id = "txn-usd",
+                sourceSmsId = "sms-usd",
+                accountId = "card_hdfc_4321",
+                institution = "HDFC Bank",
+                accountKind = AccountKind.BANK_ACCOUNT,
+                last4 = "4321",
+                state = FinancialTransactionState.POSTED_EXPENSE,
+                merchantRaw = "OPENAI",
+                merchantNormalized = "openai",
+                merchantDisplayName = "OpenAI",
+                amountPaise = 2000L,
+                currencyCode = "USD",
+                occurredAtEpochMillis = 1_710_000_000_000L,
+                paymentRail = PaymentRail.CARD,
+                direction = TransactionDirection.DEBIT,
+            )
+        val jpyTxn =
+            usdTxn.copy(
+                id = "txn-jpy",
+                sourceSmsId = "sms-jpy",
+                merchantRaw = "TOKYO RAIL",
+                merchantNormalized = "tokyo rail",
+                merchantDisplayName = "Tokyo Rail",
+                amountPaise = 1500L,
+                currencyCode = "JPY",
+            )
+
+        val out = ByteArrayOutputStream()
+        PassbookCsvExporter.writeTransactionsToStream(listOf(usdTxn, jpyTxn), out)
+        val lines = out.toString(StandardCharsets.UTF_8.name()).trim().split("\r\n")
+        assertEquals(3, lines.size)
+        assertTrue(lines[0].contains(",currency,amount,linked_refund,net_spend,"))
+        assertTrue("Expected USD decimal formatting", lines[1].contains(",USD,20.00,0.00,20.00,"))
+        assertTrue("Expected JPY zero-decimal formatting", lines[2].contains(",JPY,1500,0,1500,"))
+    }
 }

@@ -1,14 +1,21 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import java.util.Locale
 import kotlin.math.roundToLong
 
+internal data class CurrencyAmountMatch(
+    val currencyCode: String,
+    val amountMinorUnits: Long,
+)
+
 /**
- * Stateless, allocation-minimal ASCII text scanners and rupee-amount parsers used by
+ * Stateless, allocation-minimal ASCII text scanners and currency-amount parsers used by
  * [IndianFinancialSmsExtractor] to avoid unnecessary regex passes on the Passbook hot loop.
  */
 @Suppress("TooManyFunctions")
 internal object SmsFastTextScanners {
-    private const val MAX_SAFE_RUPEES = 90_000_000_000_000L
+    private const val MAX_SAFE_WHOLE_UNITS = 90_000_000_000_000L
 
     private val FOLLOWING_AMOUNT_VERBS =
         arrayOf(
@@ -22,6 +29,9 @@ internal object SmsFastTextScanners {
             "sent",
             "received",
             "credited",
+            "charged",
+            "deducted",
+            "withdrawn",
         )
 
     private val PRECEDING_AMOUNT_VERBS =
@@ -29,28 +39,78 @@ internal object SmsFastTextScanners {
             "debited",
             "spent",
             "paid",
+            "charged",
+            "deducted",
+            "withdrawn",
             "payment of",
             "auto-debit of",
             "amount of",
+            "transaction of",
+            "purchase of",
             "used for",
         )
 
-    private val OPTIONAL_AMOUNT_PREPOSITIONS = arrayOf("by", "for", "with")
+    private val OPTIONAL_AMOUNT_PREPOSITIONS = arrayOf("by", "for", "with", "of")
 
-    @Suppress("CyclomaticComplexMethod")
-    fun extractFastVerbAdjacentAmountPaise(lower: String): Long? {
-        val currIdx = findFirstCurrencyIndex(lower)
-        if (currIdx < 0) return null
-        val afterCurr = advancePastCurrencyToken(lower, currIdx)
-        val numStart = skipWhitespace(lower, afterCurr)
-        val numEnd = scanRupeeNumberEnd(lower, numStart)
-        if (numEnd <= numStart) return null
+    private data class CurrencyTokenSpan(
+        val startIndex: Int,
+        val endExclusive: Int,
+        val currencyCode: String,
+    )
 
-        val afterNum = skipWhitespace(lower, numEnd)
-        val hasFollowingVerb = startsWithAnyPrefix(lower, afterNum, FOLLOWING_AMOUNT_VERBS)
-        val hasPrecedingVerb = !hasFollowingVerb && hasPrecedingAmountVerb(lower, currIdx)
-        if (!hasFollowingVerb && !hasPrecedingVerb) return null
-        return parseRupeeStringToPaise(lower.substring(numStart, numEnd))
+    fun hasSupportedCurrencyToken(lower: String): Boolean = findNextCurrencyToken(lower, 0) != null
+
+    fun normalizeCurrencyToken(rawToken: String): String {
+        val cleaned = rawToken.trim().lowercase(Locale.ENGLISH)
+        return when (cleaned) {
+            "₹", "inr", "rs", "rs." -> InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+            "$", "us$" -> "USD"
+            "s$" -> "SGD"
+            "a$" -> "AUD"
+            "c$" -> "CAD"
+            "nz$" -> "NZD"
+            "hk$" -> "HKD"
+            "€" -> "EUR"
+            "£" -> "GBP"
+            "¥" -> "JPY"
+            else -> cleaned.trimEnd('.').uppercase(Locale.ENGLISH)
+        }
+    }
+
+    fun extractFastVerbAdjacentAmountPaise(lower: String): Long? = extractFastVerbAdjacentCurrencyAmount(lower)?.amountMinorUnits
+
+    fun extractFastVerbAdjacentCurrencyAmount(lower: String): CurrencyAmountMatch? {
+        var searchFrom = 0
+        while (searchFrom < lower.length) {
+            val token = findNextCurrencyToken(lower, searchFrom) ?: return null
+            val numStart = skipWhitespace(lower, token.endExclusive)
+            val numEnd = scanNumberEnd(lower, numStart)
+            searchFrom = token.endExclusive
+            if (numEnd <= numStart) continue
+            val afterNum = skipWhitespace(lower, numEnd)
+            val hasVerb =
+                startsWithAnyPrefix(lower, afterNum, FOLLOWING_AMOUNT_VERBS) ||
+                    hasPrecedingAmountVerb(lower, token.startIndex)
+            if (!hasVerb) continue
+            val amount = parseAmountToMinorUnits(lower.substring(numStart, numEnd), token.currencyCode)
+            if (amount != null && amount > 0L) {
+                return CurrencyAmountMatch(
+                    currencyCode = token.currencyCode,
+                    amountMinorUnits = amount,
+                )
+            }
+        }
+        return null
+    }
+
+    fun parseAmountToMinorUnits(
+        rawNumber: String,
+        currencyCode: String,
+    ): Long? {
+        if (InrCurrencyFormatter.isZeroDecimalCurrency(currencyCode)) {
+            return parseWholeUnits(rawNumber)
+        }
+        return parseRupeeStringToPaise(rawNumber)
     }
 
     @Suppress("CyclomaticComplexMethod")
@@ -72,7 +132,7 @@ internal object SmsFastTextScanners {
             seenDigit = true
             val digit = (c - '0').toLong()
             if (!seenDot) {
-                if (rupees > MAX_SAFE_RUPEES) return parseRupeeFallback(rawNumber)
+                if (rupees > MAX_SAFE_WHOLE_UNITS) return parseRupeeFallback(rawNumber)
                 rupees = rupees * 10L + digit
             } else if (decimalDigits < 2) {
                 paise = paise * 10L + digit
@@ -84,6 +144,16 @@ internal object SmsFastTextScanners {
         if (!seenDigit) return null
         if (decimalDigits == 1) paise *= 10L
         return rupees * 100L + paise
+    }
+
+    private fun parseWholeUnits(rawNumber: String): Long? {
+        val clean = rawNumber.replace(",", "").trim()
+        if (clean.isEmpty()) return null
+        if ('.' !in clean) {
+            return clean.toLongOrNull()
+        }
+        val doubleVal = clean.toDoubleOrNull() ?: return null
+        return doubleVal.roundToLong()
     }
 
     fun minPositiveIndex(
@@ -153,24 +223,253 @@ internal object SmsFastTextScanners {
         return false
     }
 
-    private fun findFirstCurrencyIndex(lower: String): Int =
-        minPositiveIndex(
-            minPositiveIndex(lower.indexOf("inr"), lower.indexOf("rs")),
-            lower.indexOf('₹'),
-        )
-
-    private fun advancePastCurrencyToken(
+    private fun findNextCurrencyToken(
         lower: String,
-        currIdx: Int,
-    ): Int =
-        when (lower[currIdx]) {
-            '₹' -> currIdx + 1
-            'i' -> currIdx + 3
-            else -> {
-                val afterRs = currIdx + 2
-                if (afterRs < lower.length && lower[afterRs] == '.') afterRs + 1 else afterRs
+        fromIndex: Int,
+    ): CurrencyTokenSpan? {
+        val len = lower.length
+        var i = fromIndex
+        while (i < len) {
+            matchCurrencyTokenAt(lower, i)?.let { return it }
+            i++
+        }
+        return null
+    }
+
+    private fun matchCurrencyTokenAt(
+        lower: String,
+        index: Int,
+    ): CurrencyTokenSpan? {
+        val c = lower[index]
+        val singleSymbolCode =
+            when (c) {
+                '₹' -> InrCurrencyFormatter.DEFAULT_CURRENCY_CODE
+                '€' -> "EUR"
+                '£' -> "GBP"
+                '¥' -> "JPY"
+                else -> null
+            }
+        if (singleSymbolCode != null) {
+            return if (isFollowedByOptionalSpaceAndDigit(lower, index + 1)) {
+                CurrencyTokenSpan(index, index + 1, singleSymbolCode)
+            } else {
+                null
             }
         }
+        if (c == '$') {
+            return if (isFollowedByOptionalSpaceAndDigit(lower, index + 1)) {
+                resolveDollarSymbolSpan(lower, index)
+            } else {
+                null
+            }
+        }
+        if (c in 'a'..'z' && (index == 0 || !isAsciiWordChar(lower[index - 1]))) {
+            return matchAlphaCurrencyAt(lower, index)
+        }
+        return null
+    }
+
+    private fun resolveDollarSymbolSpan(
+        lower: String,
+        dollarIdx: Int,
+    ): CurrencyTokenSpan? {
+        if (dollarIdx == 0) return CurrencyTokenSpan(0, 1, "USD")
+        val prev = lower[dollarIdx - 1]
+        if (prev == '$') return null
+        if (!isAsciiWordChar(prev)) return CurrencyTokenSpan(dollarIdx, dollarIdx + 1, "USD")
+        return resolveTwoCharDollarPrefix(lower, dollarIdx, prev)
+            ?: resolveOneCharDollarPrefix(lower, dollarIdx, prev)
+    }
+
+    private fun resolveTwoCharDollarPrefix(
+        lower: String,
+        dollarIdx: Int,
+        prev: Char,
+    ): CurrencyTokenSpan? {
+        if (dollarIdx < 2) return null
+        if (dollarIdx > 2 && isAsciiWordChar(lower[dollarIdx - 3])) return null
+        val p2 = lower[dollarIdx - 2]
+        val code =
+            when {
+                p2 == 'u' && prev == 's' -> "USD"
+                p2 == 'n' && prev == 'z' -> "NZD"
+                p2 == 'h' && prev == 'k' -> "HKD"
+                else -> null
+            } ?: return null
+        return CurrencyTokenSpan(dollarIdx - 2, dollarIdx + 1, code)
+    }
+
+    private fun resolveOneCharDollarPrefix(
+        lower: String,
+        dollarIdx: Int,
+        prev: Char,
+    ): CurrencyTokenSpan? {
+        if (dollarIdx > 1 && isAsciiWordChar(lower[dollarIdx - 2])) return null
+        val code =
+            when (prev) {
+                's' -> "SGD"
+                'a' -> "AUD"
+                'c' -> "CAD"
+                else -> null
+            } ?: return null
+        return CurrencyTokenSpan(dollarIdx - 1, dollarIdx + 1, code)
+    }
+
+    @Suppress("CyclomaticComplexMethod", "ReturnCount")
+    private fun matchAlphaCurrencyAt(
+        lower: String,
+        start: Int,
+    ): CurrencyTokenSpan? {
+        val len = lower.length
+        val c0 = lower[start]
+        // Check "rs" / "rs."
+        if (c0 == 'r' && start + 2 <= len && lower[start + 1] == 's') {
+            val end = if (start + 2 < len && lower[start + 2] == '.') start + 3 else start + 2
+            val afterOk = end == len || !isAsciiLetter(lower[end])
+            if (afterOk && isFollowedByOptionalSpaceAndDigit(lower, end)) {
+                return CurrencyTokenSpan(start, end, InrCurrencyFormatter.DEFAULT_CURRENCY_CODE)
+            }
+        }
+        // Zero-allocation 3-letter ISO-4217 lookup
+        if (start + 3 <= len) {
+            val end = start + 3
+            val afterOk = end == len || !isAsciiLetter(lower[end])
+            if (afterOk) {
+                val code = resolveThreeLetterIsoCode(c0, lower[start + 1], lower[start + 2])
+                if (code != null && isFollowedByOptionalSpaceAndDigit(lower, end)) {
+                    return CurrencyTokenSpan(start, end, code)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun resolveThreeLetterIsoCode(
+        c0: Char,
+        c1: Char,
+        c2: Char,
+    ): String? =
+        if (c0 <= 'm') {
+            resolveThreeLetterIsoCodeAtoM(c0, c1, c2)
+        } else {
+            resolveThreeLetterIsoCodeNtoZ(c0, c1, c2)
+        }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun resolveThreeLetterIsoCodeAtoM(
+        c0: Char,
+        c1: Char,
+        c2: Char,
+    ): String? =
+        when (c0) {
+            'a' ->
+                if (c1 == 'e' && c2 == 'd') {
+                    "AED"
+                } else if (c1 == 'u' && c2 == 'd') {
+                    "AUD"
+                } else {
+                    null
+                }
+            'b' ->
+                if (c1 == 'h' && c2 == 'd') {
+                    "BHD"
+                } else if (c1 == 'r' && c2 == 'l') {
+                    "BRL"
+                } else {
+                    null
+                }
+            'c' ->
+                when {
+                    c1 == 'a' && c2 == 'd' -> "CAD"
+                    c1 == 'h' && c2 == 'f' -> "CHF"
+                    c1 == 'n' && c2 == 'y' -> "CNY"
+                    else -> null
+                }
+            'd' -> if (c1 == 'k' && c2 == 'k') "DKK" else null
+            'e' -> if (c1 == 'u' && c2 == 'r') "EUR" else null
+            'g' -> if (c1 == 'b' && c2 == 'p') "GBP" else null
+            'h' -> if (c1 == 'k' && c2 == 'd') "HKD" else null
+            'i' ->
+                if (c1 == 'n' && c2 == 'r') {
+                    "INR"
+                } else if (c1 == 'd' && c2 == 'r') {
+                    "IDR"
+                } else {
+                    null
+                }
+            'j' -> if (c1 == 'p' && c2 == 'y') "JPY" else null
+            'k' ->
+                if (c1 == 'w' && c2 == 'd') {
+                    "KWD"
+                } else if (c1 == 'r' && c2 == 'w') {
+                    "KRW"
+                } else {
+                    null
+                }
+            'm' ->
+                if (c1 == 'y' && c2 == 'r') {
+                    "MYR"
+                } else if (c1 == 'x' && c2 == 'n') {
+                    "MXN"
+                } else {
+                    null
+                }
+            else -> null
+        }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun resolveThreeLetterIsoCodeNtoZ(
+        c0: Char,
+        c1: Char,
+        c2: Char,
+    ): String? =
+        when (c0) {
+            'n' ->
+                if (c1 == 'z' && c2 == 'd') {
+                    "NZD"
+                } else if (c1 == 'o' && c2 == 'k') {
+                    "NOK"
+                } else {
+                    null
+                }
+            'o' -> if (c1 == 'm' && c2 == 'r') "OMR" else null
+            'p' ->
+                if (c1 == 'h' && c2 == 'p') {
+                    "PHP"
+                } else if (c1 == 'l' && c2 == 'n') {
+                    "PLN"
+                } else {
+                    null
+                }
+            'q' -> if (c1 == 'a' && c2 == 'r') "QAR" else null
+            's' ->
+                when {
+                    c1 == 'g' && c2 == 'd' -> "SGD"
+                    c1 == 'e' && c2 == 'k' -> "SEK"
+                    c1 == 'a' && c2 == 'r' -> "SAR"
+                    else -> null
+                }
+            't' ->
+                if (c1 == 'h' && c2 == 'b') {
+                    "THB"
+                } else if (c1 == 'r' && c2 == 'y') {
+                    "TRY"
+                } else {
+                    null
+                }
+            'u' -> if (c1 == 's' && c2 == 'd') "USD" else null
+            'v' -> if (c1 == 'n' && c2 == 'd') "VND" else null
+            'z' -> if (c1 == 'a' && c2 == 'r') "ZAR" else null
+            else -> null
+        }
+
+    private fun isFollowedByOptionalSpaceAndDigit(
+        text: String,
+        offset: Int,
+    ): Boolean {
+        val numStart = skipWhitespace(text, offset)
+        return numStart < text.length && text[numStart] in '0'..'9'
+    }
 
     private fun skipWhitespace(
         text: String,
@@ -181,7 +480,7 @@ internal object SmsFastTextScanners {
         return i
     }
 
-    private fun scanRupeeNumberEnd(
+    private fun scanNumberEnd(
         text: String,
         start: Int,
     ): Int {
@@ -243,7 +542,9 @@ internal object SmsFastTextScanners {
         return (doubleVal * 100.0).roundToLong()
     }
 
-    private fun isAsciiWordChar(c: Char): Boolean = (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c == '_'
+    private fun isAsciiLetter(c: Char): Boolean = (c in 'a'..'z') || (c in 'A'..'Z')
+
+    private fun isAsciiWordChar(c: Char): Boolean = isAsciiLetter(c) || (c in '0'..'9') || c == '_'
 
     private fun matchesForWordAt(
         lower: String,
