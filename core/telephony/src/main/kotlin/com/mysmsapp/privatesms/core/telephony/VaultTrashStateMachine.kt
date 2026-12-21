@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
 import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
+import com.mysmsapp.privatesms.core.database.HiddenMessageInventoryProjection
 import com.mysmsapp.privatesms.core.database.HiddenMessageSummaryCounts
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
@@ -337,10 +338,10 @@ class VaultTrashStateMachine(
 
     fun observeInventory(biometricLockedFlow: Flow<Boolean>): Flow<VaultTrashInventory> =
         combine(
-            dao.observeAllHiddenMessages(),
+            dao.observeAllHiddenMessageInventoryProjections(),
             biometricLockedFlow,
-        ) { hiddenEntities, isBiometricLocked ->
-            buildInventoryFromEntities(hiddenEntities, isBiometricLocked)
+        ) { hiddenProjections, isBiometricLocked ->
+            buildInventoryFromProjections(hiddenProjections, isBiometricLocked)
         }.distinctUntilChanged().flowOnIoIfConfigured()
 
     /**
@@ -1113,26 +1114,26 @@ class VaultTrashStateMachine(
         dao.getMessageMetaById(id)
             ?: throw VaultTrashTransitionException("MessageMeta $id does not exist.")
 
-    private fun buildInventoryFromEntities(
-        hiddenEntities: List<MessageMetaEntity>,
+    private fun buildInventoryFromProjections(
+        hiddenProjections: List<HiddenMessageInventoryProjection>,
         isBiometricLocked: Boolean,
     ): VaultTrashInventory {
-        val vaultMessages = ArrayList<MessageMetaEntity>()
-        val trashMessages = ArrayList<MessageMetaEntity>()
-        for (entity in hiddenEntities) {
-            when (entity.storageState) {
-                MessageStorageState.VAULT_OWNED -> vaultMessages += entity
-                MessageStorageState.TRASH_OWNED -> trashMessages += entity
+        val vaultMessages = ArrayList<HiddenMessageInventoryProjection>()
+        val trashMessages = ArrayList<HiddenMessageInventoryProjection>()
+        for (projection in hiddenProjections) {
+            when (projection.storageState) {
+                MessageStorageState.VAULT_OWNED -> vaultMessages += projection
+                MessageStorageState.TRASH_OWNED -> trashMessages += projection
                 MessageStorageState.PROVIDER_BACKED -> Unit
             }
         }
-        return buildInventoryFromSplitEntities(vaultMessages, trashMessages, isBiometricLocked)
+        return buildInventoryFromSplitProjections(vaultMessages, trashMessages, isBiometricLocked)
     }
 
     @Suppress("LongMethod")
-    private fun buildInventoryFromSplitEntities(
-        vaultMessages: List<MessageMetaEntity>,
-        rawTrashMessages: List<MessageMetaEntity>,
+    private fun buildInventoryFromSplitProjections(
+        vaultMessages: List<HiddenMessageInventoryProjection>,
+        rawTrashMessages: List<HiddenMessageInventoryProjection>,
         isBiometricLocked: Boolean,
     ): VaultTrashInventory {
         val trashMessages = rawTrashMessages.sortedByDescending { it.trashedAtMillis ?: it.timestampMillis }

@@ -337,6 +337,71 @@ interface VaultTrashDao {
 
     @Query(
         """
+        SELECT
+            message_meta_id,
+            thread_id,
+            address,
+            protocol,
+            storage_state,
+            origin_before_trash,
+            timestamp_millis,
+            display_title,
+            attachment_count,
+            mms_photo_count,
+            trashed_at_millis
+        FROM (
+            SELECT
+                message_meta_id,
+                thread_id,
+                address,
+                protocol,
+                storage_state,
+                origin_before_trash,
+                timestamp_millis,
+                display_title,
+                attachment_count,
+                mms_photo_count,
+                trashed_at_millis
+            FROM message_meta
+            WHERE storage_state = 'VAULT_OWNED'
+            ORDER BY timestamp_millis DESC
+        )
+        UNION ALL
+        SELECT
+            message_meta_id,
+            thread_id,
+            address,
+            protocol,
+            storage_state,
+            origin_before_trash,
+            timestamp_millis,
+            display_title,
+            attachment_count,
+            mms_photo_count,
+            trashed_at_millis
+        FROM (
+            SELECT
+                message_meta_id,
+                thread_id,
+                address,
+                protocol,
+                storage_state,
+                origin_before_trash,
+                timestamp_millis,
+                display_title,
+                attachment_count,
+                mms_photo_count,
+                trashed_at_millis
+            FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+            ORDER BY timestamp_millis DESC
+        )
+        """,
+    )
+    fun observeAllHiddenMessageInventoryProjections(): Flow<List<HiddenMessageInventoryProjection>>
+
+    @Query(
+        """
         SELECT * FROM (
             SELECT * FROM (
                 SELECT * FROM message_meta
@@ -401,6 +466,18 @@ interface VaultTrashDao {
     suspend fun getArchivedSmsByIds(messageMetaIds: List<Long>): List<ArchivedSmsEnvelopeEntity> =
         chunkedIdQuery(messageMetaIds) { getArchivedSmsByIdsChunk(it) }
 
+    @Query(
+        """
+        SELECT message_meta_id, address, subject, body
+        FROM archived_sms_envelope
+        WHERE message_meta_id IN (:messageMetaIds)
+        """,
+    )
+    suspend fun getArchivedSmsSearchTextByIdsChunk(messageMetaIds: List<Long>): List<ArchivedSmsSearchTextProjection>
+
+    suspend fun getArchivedSmsSearchTextByIds(messageMetaIds: List<Long>): List<ArchivedSmsSearchTextProjection> =
+        chunkedIdQuery(messageMetaIds) { getArchivedSmsSearchTextByIdsChunk(it) }
+
     @Query("DELETE FROM archived_sms_envelope WHERE message_meta_id = :messageMetaId")
     suspend fun deleteArchivedSms(messageMetaId: Long)
 
@@ -422,6 +499,20 @@ interface VaultTrashDao {
 
     suspend fun getArchivedMmsPdusByIds(messageMetaIds: List<Long>): List<ArchivedMmsPduEntity> =
         chunkedIdQuery(messageMetaIds) { getArchivedMmsPdusByIdsChunk(it) }
+
+    @Query(
+        """
+        SELECT message_meta_id, sub
+        FROM archived_mms_pdu
+        WHERE message_meta_id IN (:messageMetaIds)
+          AND sub IS NOT NULL
+          AND sub != ''
+        """,
+    )
+    suspend fun getArchivedMmsSubjectsByIdsChunk(messageMetaIds: List<Long>): List<ArchivedMmsSubjectProjection>
+
+    suspend fun getArchivedMmsSubjectsByIds(messageMetaIds: List<Long>): List<ArchivedMmsSubjectProjection> =
+        chunkedIdQuery(messageMetaIds) { getArchivedMmsSubjectsByIdsChunk(it) }
 
     @Query(
         """
@@ -464,6 +555,22 @@ interface VaultTrashDao {
 
     suspend fun getArchivedMmsPartsByIds(messageMetaIds: List<Long>): List<ArchivedMmsPartEntity> =
         chunkedIdQuery(messageMetaIds) { getArchivedMmsPartsByIdsChunk(it) }
+
+    @Query(
+        """
+        SELECT message_meta_id, text_content
+        FROM archived_mms_part
+        WHERE message_meta_id IN (:messageMetaIds)
+          AND LOWER(ct) = 'text/plain'
+          AND text_content IS NOT NULL
+          AND text_content != ''
+        ORDER BY message_meta_id ASC, seq_order ASC
+        """,
+    )
+    suspend fun getArchivedMmsTextPartsByIdsChunk(messageMetaIds: List<Long>): List<ArchivedMmsTextPartProjection>
+
+    suspend fun getArchivedMmsTextPartsByIds(messageMetaIds: List<Long>): List<ArchivedMmsTextPartProjection> =
+        chunkedIdQuery(messageMetaIds) { getArchivedMmsTextPartsByIdsChunk(it) }
 
     @Query(
         """
@@ -999,6 +1106,56 @@ data class FtsSearchableBodyProjection(
     val messageMetaId: Long,
     @ColumnInfo(name = "searchable_body")
     val searchableBody: String,
+)
+
+data class ArchivedSmsSearchTextProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "address")
+    val address: String,
+    @ColumnInfo(name = "subject")
+    val subject: String?,
+    @ColumnInfo(name = "body")
+    val body: String,
+)
+
+data class ArchivedMmsSubjectProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "sub")
+    val subject: String,
+)
+
+data class ArchivedMmsTextPartProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "text_content")
+    val textContent: String,
+)
+
+data class HiddenMessageInventoryProjection(
+    @ColumnInfo(name = "message_meta_id")
+    val messageMetaId: Long,
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+    @ColumnInfo(name = "address")
+    val address: String,
+    @ColumnInfo(name = "protocol")
+    val protocol: MessageProtocol,
+    @ColumnInfo(name = "storage_state")
+    val storageState: MessageStorageState,
+    @ColumnInfo(name = "origin_before_trash")
+    val originBeforeTrash: MessageStorageState?,
+    @ColumnInfo(name = "timestamp_millis")
+    val timestampMillis: Long,
+    @ColumnInfo(name = "display_title")
+    val displayTitle: String,
+    @ColumnInfo(name = "attachment_count")
+    val attachmentCount: Int,
+    @ColumnInfo(name = "mms_photo_count")
+    val mmsPhotoCount: Int,
+    @ColumnInfo(name = "trashed_at_millis")
+    val trashedAtMillis: Long?,
 )
 
 data class RestoredVaultTrashSmsBatchItem(

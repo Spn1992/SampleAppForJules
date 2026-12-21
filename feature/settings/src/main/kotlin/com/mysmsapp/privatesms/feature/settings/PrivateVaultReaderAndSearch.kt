@@ -145,7 +145,7 @@ internal suspend fun loadArchivedVaultSearchableText(
     val result = HashMap<Long, String>(items.size)
 
     if (smsIds.isNotEmpty()) {
-        dao.getArchivedSmsByIds(smsIds).forEach { sms ->
+        dao.getArchivedSmsSearchTextByIds(smsIds).forEach { sms ->
             result[sms.messageMetaId] =
                 buildString {
                     append(sms.address)
@@ -159,16 +159,19 @@ internal suspend fun loadArchivedVaultSearchableText(
         }
     }
     if (mmsIds.isNotEmpty()) {
-        val pdusById = dao.getArchivedMmsPdusByIds(mmsIds).associateBy { it.messageMetaId }
-        val partsById = dao.getArchivedMmsPartsByIds(mmsIds).groupBy { it.messageMetaId }
+        val subjectsById =
+            dao.getArchivedMmsSubjectsByIds(mmsIds).associateBy(
+                keySelector = { it.messageMetaId },
+                valueTransform = { it.subject },
+            )
+        val textPartsById =
+            dao.getArchivedMmsTextPartsByIds(mmsIds).groupBy(
+                keySelector = { it.messageMetaId },
+                valueTransform = { it.textContent },
+            )
         mmsIds.forEach { id ->
-            val subject = pdusById[id]?.subject.orEmpty()
-            val textParts =
-                partsById[id]
-                    .orEmpty()
-                    .filter { it.contentType.equals("text/plain", ignoreCase = true) }
-                    .mapNotNull { it.textContent }
-                    .joinToString(" ")
+            val subject = subjectsById[id].orEmpty()
+            val textParts = textPartsById[id].orEmpty().joinToString(" ")
             val combined = "$subject $textParts".trim()
             if (combined.isNotEmpty()) {
                 result[id] = combined

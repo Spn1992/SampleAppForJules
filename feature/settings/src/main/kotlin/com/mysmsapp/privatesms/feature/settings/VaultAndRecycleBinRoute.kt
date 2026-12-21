@@ -528,15 +528,45 @@ private fun VaultDestinationContent(
     onSaveDiscreetVaultNotificationLabel: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    var vaultSearchQuery by remember { mutableStateOf("") }
     var vaultArchivedSearchText by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
-    LaunchedEffect(destination, authUi.isVaultUnlocked, observedData.vaultEntities) {
+    val vaultMessages =
+        remember(authUi.isVaultUnlocked, observedData.vaultEntities) {
+            if (authUi.isVaultUnlocked) {
+                observedData.vaultEntities.map { it.toDomainModel() }
+            } else {
+                emptyList()
+            }
+        }
+    val trashedMessages =
+        remember(observedData.trashEntities) {
+            observedData.trashEntities.map { it.toDomainModel() }
+        }
+    val isVaultSearchActive =
+        destination == VaultSettingsDestination.PRIVATE_VAULT &&
+            authUi.isVaultUnlocked &&
+            vaultSearchQuery.isNotBlank()
+
+    LaunchedEffect(destination, authUi.isVaultUnlocked) {
         if (destination != VaultSettingsDestination.PRIVATE_VAULT || !authUi.isVaultUnlocked) {
-            vaultArchivedSearchText = emptyMap()
+            if (vaultSearchQuery.isNotEmpty()) {
+                vaultSearchQuery = ""
+            }
+            if (vaultArchivedSearchText.isNotEmpty()) {
+                vaultArchivedSearchText = emptyMap()
+            }
+        }
+    }
+
+    LaunchedEffect(isVaultSearchActive, vaultMessages) {
+        if (!isVaultSearchActive) {
+            if (vaultArchivedSearchText.isNotEmpty()) {
+                vaultArchivedSearchText = emptyMap()
+            }
         } else {
-            val domainItems = observedData.vaultEntities.map { it.toDomainModel() }
             val loaded =
                 withContext(Dispatchers.IO) {
-                    loadArchivedVaultSearchableText(dao = dao, items = domainItems)
+                    loadArchivedVaultSearchableText(dao = dao, items = vaultMessages)
                 }
             withContext(Dispatchers.Main.immediate) {
                 vaultArchivedSearchText = loaded
@@ -585,12 +615,7 @@ private fun VaultDestinationContent(
         VaultSettingsDestination.PRIVATE_VAULT -> {
             PrivateVaultManagementScreen(
                 isUnlocked = authUi.isVaultUnlocked,
-                vaultMessages =
-                    if (authUi.isVaultUnlocked) {
-                        observedData.vaultEntities.map { it.toDomainModel() }
-                    } else {
-                        emptyList()
-                    },
+                vaultMessages = vaultMessages,
                 isLoading = observedData.isVaultEntitiesLoading,
                 onNavigateBack = { onNavigateTo(VaultSettingsDestination.HUB) },
                 onRequestBiometricUnlock = onLaunchBiometric,
@@ -644,7 +669,14 @@ private fun VaultDestinationContent(
                         }
                     }
                 },
-                archivedSearchableTextById = if (authUi.isVaultUnlocked) vaultArchivedSearchText else emptyMap(),
+                archivedSearchableTextById = if (isVaultSearchActive) vaultArchivedSearchText else emptyMap(),
+                searchQuery = vaultSearchQuery,
+                onSearchQueryChange = { updated ->
+                    vaultSearchQuery = updated
+                    if (updated.isBlank() && vaultArchivedSearchText.isNotEmpty()) {
+                        vaultArchivedSearchText = emptyMap()
+                    }
+                },
                 onLoadReaderContent = { item ->
                     if (!authSessionManager.isUnlocked.value) {
                         null
@@ -677,7 +709,7 @@ private fun VaultDestinationContent(
 
         VaultSettingsDestination.RECYCLE_BIN -> {
             RecycleBinReviewScreen(
-                trashedMessages = observedData.trashEntities.map { it.toDomainModel() },
+                trashedMessages = trashedMessages,
                 nowMillis = clockMillis(),
                 isLoading = observedData.isTrashEntitiesLoading,
                 onNavigateBack = { onNavigateTo(VaultSettingsDestination.HUB) },

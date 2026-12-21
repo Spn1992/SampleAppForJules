@@ -281,12 +281,21 @@ fun PrivateVaultManagementScreen(
     archivedSearchableTextById: Map<Long, String> = emptyMap(),
     onLoadReaderContent: (suspend (MessageMetaRecord) -> VaultArchivedMessageContent?)? = null,
     onUserInteraction: () -> Unit = {},
+    searchQuery: String? = null,
+    onSearchQueryChange: ((String) -> Unit)? = null,
 ) {
     // Enforce FLAG_SECURE while viewing or unlocking Private Conversations
     FlagSecureScreenEffect(enabled = true)
     val extended = LocalPrivateSmsExtendedColors.current
 
-    var searchQuery by remember { mutableStateOf("") }
+    var internalSearchQuery by remember { mutableStateOf("") }
+    val effectiveSearchQuery = searchQuery ?: internalSearchQuery
+    val updateSearchQuery: (String) -> Unit = { updated ->
+        if (searchQuery == null) {
+            internalSearchQuery = updated
+        }
+        onSearchQueryChange?.invoke(updated)
+    }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var readerTargetItem by remember { mutableStateOf<MessageMetaRecord?>(null) }
@@ -295,7 +304,11 @@ fun PrivateVaultManagementScreen(
 
     LaunchedEffect(isUnlocked) {
         if (!isUnlocked) {
-            searchQuery = ""
+            if (searchQuery == null) {
+                internalSearchQuery = ""
+            } else if (searchQuery.isNotEmpty()) {
+                onSearchQueryChange?.invoke("")
+            }
             isSelectionMode = false
             selectedIds = emptySet()
             readerTargetItem = null
@@ -333,11 +346,11 @@ fun PrivateVaultManagementScreen(
     }
 
     val filteredMessages =
-        remember(vaultMessages, archivedSearchableTextById, searchQuery) {
+        remember(vaultMessages, archivedSearchableTextById, effectiveSearchQuery) {
             filterPrivateVaultMessages(
                 messages = vaultMessages,
                 archivedSearchableTextById = archivedSearchableTextById,
-                query = searchQuery,
+                query = effectiveSearchQuery,
             )
         }
     val canShowSelectAction = isUnlocked && !showPinSheet && !isLoading && vaultMessages.isNotEmpty() && !isSelectionMode
@@ -470,13 +483,13 @@ fun PrivateVaultManagementScreen(
                         }
                     }
                 }
-                if (vaultMessages.isNotEmpty() || searchQuery.isNotEmpty()) {
+                if (vaultMessages.isNotEmpty() || effectiveSearchQuery.isNotEmpty()) {
                     item(key = "private_vault_search_bar") {
                         PrivateVaultSearchBar(
-                            searchQuery = searchQuery,
+                            searchQuery = effectiveSearchQuery,
                             onSearchQueryChange = { updated ->
                                 onUserInteraction()
-                                searchQuery = updated
+                                updateSearchQuery(updated)
                             },
                         )
                     }
@@ -549,7 +562,7 @@ fun PrivateVaultManagementScreen(
                         PrivateVaultNoResultsCard(
                             onClearSearch = {
                                 onUserInteraction()
-                                searchQuery = ""
+                                updateSearchQuery("")
                             },
                         )
                     }
