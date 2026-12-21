@@ -6,7 +6,13 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
@@ -43,6 +49,7 @@ internal object ThreadGalleryStorageHelpers {
     private const val BYTES_PER_KB = 1024.0
     private const val BYTES_PER_MB = BYTES_PER_KB * 1024.0
     private const val BYTES_PER_GB = BYTES_PER_MB * 1024.0
+    internal const val DEFAULT_SIZE_LOOKUP_CONCURRENCY = 6
     private val PROTECTED_NON_BINARY_MIME_TYPES = setOf("text/plain", "application/smil")
 
     suspend fun resolveMmsPartSizeBytes(
@@ -76,17 +83,30 @@ internal object ThreadGalleryStorageHelpers {
 
     suspend fun enrichGalleryContentWithStorageSizes(
         content: ThreadGalleryContent,
+        concurrencyLimit: Int = DEFAULT_SIZE_LOOKUP_CONCURRENCY,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         sizeResolver: suspend (ThreadMmsPart) -> Long?,
     ): ThreadGalleryContent {
-        val enrichedMedia =
-            content.media.map { item ->
-                val resolvedSize = item.sizeBytes ?: sizeResolver(item.part)
-                item.copy(sizeBytes = resolvedSize)
-            }
-        val enrichedFiles =
-            content.files.map { item ->
-                val resolvedSize = item.sizeBytes ?: sizeResolver(item.part)
-                item.copy(sizeBytes = resolvedSize)
+        val semaphore = Semaphore(concurrencyLimit.coerceAtLeast(1))
+        val (enrichedMedia, enrichedFiles) =
+            coroutineScope {
+                val mediaJobs =
+                    content.media.map { item ->
+                        async(ioDispatcher) {
+                            val resolvedSize =
+                                item.sizeBytes ?: semaphore.withPermit { sizeResolver(item.part) }
+                            item.copy(sizeBytes = resolvedSize)
+                        }
+                    }
+                val fileJobs =
+                    content.files.map { item ->
+                        async(ioDispatcher) {
+                            val resolvedSize =
+                                item.sizeBytes ?: semaphore.withPermit { sizeResolver(item.part) }
+                            item.copy(sizeBytes = resolvedSize)
+                        }
+                    }
+                mediaJobs.awaitAll() to fileJobs.awaitAll()
             }
         val summary = computeStorageSummary(media = enrichedMedia, files = enrichedFiles)
         return content.copy(
