@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -203,6 +204,13 @@ fun VaultAndRecycleBinStatefulRoute(
             authUi = authUi,
             canBootstrapInitialPin = canBootstrapInitialPin,
         )
+    }
+
+    BackHandler(enabled = destination != VaultSettingsDestination.HUB) {
+        authSessionManager.onVaultUserInteraction()
+        authCoordinator.setPinSheetVisible(false)
+        feedback.dismissAuthFeedback()
+        destination = VaultSettingsDestination.HUB
     }
 
     VaultDestinationContent(

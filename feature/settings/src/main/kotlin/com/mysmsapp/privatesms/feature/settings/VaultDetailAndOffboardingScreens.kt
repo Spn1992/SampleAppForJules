@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -340,6 +341,12 @@ fun PrivateVaultManagementScreen(
             )
         }
     val canShowSelectAction = isUnlocked && !showPinSheet && !isLoading && vaultMessages.isNotEmpty() && !isSelectionMode
+
+    BackHandler(enabled = isSelectionMode) {
+        onUserInteraction()
+        isSelectionMode = false
+        selectedIds = emptySet()
+    }
 
     Scaffold(
         modifier =
@@ -950,6 +957,12 @@ fun RecycleBinReviewScreen(
             )
         }
     val visibleById = remember(visibleMessages) { visibleMessages.associateBy { it.messageMetaId } }
+
+    BackHandler(enabled = isSelectionMode) {
+        onUserInteraction()
+        isSelectionMode = false
+        selectedIds = emptySet()
+    }
 
     Scaffold(
         modifier =

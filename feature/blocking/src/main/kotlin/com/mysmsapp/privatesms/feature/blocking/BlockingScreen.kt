@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -611,6 +612,11 @@ private fun QuarantinedMessagesTabContent(
     onDeleteMessage: (QuarantinedMessageItem) -> Unit,
     onRetryLoad: () -> Unit,
 ) {
+    BackHandler(
+        enabled = selectedQuarantinedIds.isNotEmpty(),
+        onBack = onClearSelection,
+    )
+
     when (quarantinedState) {
         QuarantinedContentState.Loading -> {
             AccessibleStatePlaceholder(

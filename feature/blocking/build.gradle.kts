@@ -10,6 +10,8 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:telephony"))
 
+    implementation(libs.androidx.activity.compose)
+
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(project(":core:security"))
