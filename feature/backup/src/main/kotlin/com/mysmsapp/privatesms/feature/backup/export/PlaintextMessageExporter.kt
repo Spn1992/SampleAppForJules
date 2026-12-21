@@ -1,13 +1,16 @@
 package com.mysmsapp.privatesms.feature.backup.export
 
+import android.util.Xml
 import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
+import com.mysmsapp.privatesms.feature.backup.MmsMessageBackupSource
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
+import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -17,11 +20,13 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.xmlpull.v1.XmlSerializer
 import java.io.BufferedOutputStream
 import java.io.BufferedWriter
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
+import java.io.Writer
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.ZoneOffset
@@ -38,6 +43,7 @@ enum class PlaintextExportFormat(
     CSV("CSV Spreadsheet (.csv)", "text/csv", "csv", R.string.backup_plaintext_format_csv),
     JSON("JSON (.json)", "application/json", "json", R.string.backup_plaintext_format_json),
     PDF("Paginated PDF (.pdf)", "application/pdf", "pdf", R.string.backup_plaintext_format_pdf),
+    XML("SMS Backup & Restore XML (.xml)", "application/xml", "xml", R.string.backup_plaintext_format_xml),
 }
 
 data class PlaintextExportProgress(
@@ -459,6 +465,14 @@ class PlaintextMessageExporter(
                 PlaintextExportFormat.CSV -> writeCsv(messageFlow, outputStream, onProgress)
                 PlaintextExportFormat.JSON -> writeJson(messageFlow, outputStream, onProgress)
                 PlaintextExportFormat.PDF -> writePdf(messageFlow, outputStream, onProgress)
+                PlaintextExportFormat.XML ->
+                    writeXml(
+                        dataSource = dataSource,
+                        filter = filter,
+                        includeVaultAndTrash = includeVaultAndTrash,
+                        outputStream = outputStream,
+                        onProgress = onProgress,
+                    )
             }
 
         return PlaintextExportResult(
@@ -507,6 +521,41 @@ class PlaintextMessageExporter(
             }
             if (targetNormalizedSender != null) {
                 return normalizer.normalize(hidden.address) == targetNormalizedSender
+            }
+            return true
+        }
+
+        fun matchesMms(mms: MmsMessageBackupSource): Boolean {
+            if (invalidThreadKey) return false
+            if (targetThreadId != null) {
+                if (mms.threadId != null) {
+                    return mms.threadId == targetThreadId
+                }
+                if (targetNormalizedSender == null) {
+                    return false
+                }
+            }
+            if (targetNormalizedSender != null) {
+                return mms.addresses.any { normalizer.normalize(it.address) == targetNormalizedSender }
+            }
+            return true
+        }
+
+        fun matchesVaultTrashMms(hidden: VaultTrashMmsBackupSource): Boolean {
+            if (invalidThreadKey) return false
+            if (targetThreadId != null) {
+                val hasThreadId = hidden.threadId > 0L || hidden.pdu.originalThreadId > 0L
+                if (hasThreadId) {
+                    return hidden.threadId == targetThreadId || hidden.pdu.originalThreadId == targetThreadId
+                }
+                if (targetNormalizedSender == null) {
+                    return false
+                }
+            }
+            if (targetNormalizedSender != null) {
+                val matchesPrimary = normalizer.normalize(hidden.address) == targetNormalizedSender
+                val matchesAddr = hidden.addresses.any { normalizer.normalize(it.address) == targetNormalizedSender }
+                return matchesPrimary || matchesAddr
             }
             return true
         }
@@ -686,8 +735,347 @@ class PlaintextMessageExporter(
         return count
     }
 
+    private suspend fun writeXml(
+        dataSource: StreamingBackupDataSource,
+        filter: ConversationExportFilter?,
+        includeVaultAndTrash: Boolean,
+        outputStream: OutputStream,
+        onProgress: ((PlaintextExportProgress) -> Unit)?,
+    ): Int {
+        var count = 0
+        val bufferedOut = BufferedOutputStream(outputStream, XML_STREAM_BUFFER_BYTES)
+        val serializer = createXmlSerializer()
+        serializer.setOutput(bufferedOut, StandardCharsets.UTF_8.name())
+        serializer.startDocument(StandardCharsets.UTF_8.name(), true)
+        serializer.text("\n")
+        serializer.startTag(null, "smses")
+        serializer.attribute(null, "backup_date", dataSource.createdAtEpochMs.toString())
+        serializer.attribute(null, "generator", "MySMSApp")
+        serializer.text("\n")
+
+        count =
+            writeXmlSmsRecords(
+                serializer = serializer,
+                dataSource = dataSource,
+                filter = filter,
+                includeVaultAndTrash = includeVaultAndTrash,
+                initialCount = count,
+                onProgress = onProgress,
+            )
+
+        count =
+            writeXmlMmsRecords(
+                serializer = serializer,
+                dataSource = dataSource,
+                filter = filter,
+                includeVaultAndTrash = includeVaultAndTrash,
+                initialCount = count,
+                onProgress = onProgress,
+            )
+
+        serializer.endTag(null, "smses")
+        serializer.text("\n")
+        serializer.endDocument()
+        serializer.flush()
+        bufferedOut.flush()
+        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
+        return count
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun writeXmlSmsRecords(
+        serializer: XmlSerializer,
+        dataSource: StreamingBackupDataSource,
+        filter: ConversationExportFilter?,
+        includeVaultAndTrash: Boolean,
+        initialCount: Int,
+        onProgress: ((PlaintextExportProgress) -> Unit)?,
+    ): Int {
+        var count = initialCount
+        dataSource.smsMessages().collect { sms ->
+            currentCoroutineContext().ensureActive()
+            if (filter == null || filter.matchesSms(sms, dataSource)) {
+                XmlElementWriter.writeSms(
+                    serializer = serializer,
+                    address = sms.address,
+                    timestampEpochMs = sms.timestampEpochMs,
+                    smsType = sms.smsType ?: if (sms.isIncoming) 1 else 2,
+                    isRead = true,
+                    simSlot = sms.simSlot,
+                    body = sms.body,
+                )
+                count++
+                if (count % PROGRESS_STEP == 0) {
+                    onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
+                }
+            }
+        }
+        if (includeVaultAndTrash) {
+            dataSource.vaultTrashSmsMessages().collect { hidden ->
+                currentCoroutineContext().ensureActive()
+                if (filter == null || filter.matchesVaultTrashSms(hidden)) {
+                    XmlElementWriter.writeSms(
+                        serializer = serializer,
+                        address = hidden.address,
+                        timestampEpochMs = hidden.timestampMillis,
+                        smsType = hidden.smsType,
+                        isRead = hidden.isRead,
+                        simSlot = hidden.simSlot ?: 1,
+                        body = hidden.body,
+                    )
+                    count++
+                    if (count % PROGRESS_STEP == 0) {
+                        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
+                    }
+                }
+            }
+        }
+        return count
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun writeXmlMmsRecords(
+        serializer: XmlSerializer,
+        dataSource: StreamingBackupDataSource,
+        filter: ConversationExportFilter?,
+        includeVaultAndTrash: Boolean,
+        initialCount: Int,
+        onProgress: ((PlaintextExportProgress) -> Unit)?,
+    ): Int {
+        var count = initialCount
+        dataSource.mmsMessages().collect { mms ->
+            currentCoroutineContext().ensureActive()
+            if ((filter == null || filter.matchesMms(mms)) && XmlElementWriter.writeMms(serializer, mms)) {
+                count++
+                if (count % PROGRESS_STEP == 0) {
+                    onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
+                }
+            }
+        }
+        if (includeVaultAndTrash) {
+            dataSource.vaultTrashMmsMessages().collect { hidden ->
+                currentCoroutineContext().ensureActive()
+                if ((filter == null || filter.matchesVaultTrashMms(hidden)) && XmlElementWriter.writeVaultTrashMms(serializer, hidden)) {
+                    count++
+                    if (count % PROGRESS_STEP == 0) {
+                        onProgress?.invoke(PlaintextExportProgress(count, PlaintextExportFormat.XML))
+                    }
+                }
+            }
+        }
+        return count
+    }
+
+    private object XmlElementWriter {
+        fun writeMms(
+            serializer: XmlSerializer,
+            mms: MmsMessageBackupSource,
+        ): Boolean =
+            writeMmsPayload(
+                serializer = serializer,
+                mms =
+                    XmlMmsPayload(
+                        timestampEpochMs = mms.timestampEpochMs,
+                        messageBox = mms.messageBox,
+                        isRead = true,
+                        simSlot = mms.simSlot,
+                        messageId = mms.messageId,
+                        subject = mms.subject,
+                        contentType = DEFAULT_MMS_CONTENT_TYPE,
+                        addresses = mms.addresses.map { XmlMmsAddr(it.address, it.type, DEFAULT_UTF8_CHARSET) },
+                        textParts =
+                            mms.parts.mapNotNull { part ->
+                                val inline = part.inlineText ?: return@mapNotNull null
+                                if (part.contentType.equals(SMIL_MIME_TYPE, ignoreCase = true)) {
+                                    return@mapNotNull null
+                                }
+                                XmlMmsTextPart(
+                                    seq = part.seq,
+                                    contentType = part.contentType,
+                                    name = part.fileName,
+                                    text = inline,
+                                )
+                            },
+                    ),
+            )
+
+        fun writeVaultTrashMms(
+            serializer: XmlSerializer,
+            hidden: VaultTrashMmsBackupSource,
+        ): Boolean =
+            writeMmsPayload(
+                serializer = serializer,
+                mms =
+                    XmlMmsPayload(
+                        timestampEpochMs = hidden.timestampMillis.takeIf { it > 0L } ?: (hidden.pdu.dateSeconds * MILLIS_PER_SECOND),
+                        messageBox = hidden.pdu.msgBox,
+                        isRead = hidden.isRead,
+                        simSlot = hidden.simSlot ?: 1,
+                        messageId = hidden.pdu.messageIdHeader,
+                        subject = hidden.pdu.subject,
+                        contentType = hidden.pdu.contentType.ifBlank { DEFAULT_MMS_CONTENT_TYPE },
+                        addresses = hidden.addresses.map { addr -> XmlMmsAddr(addr.address, addr.addrType, addr.charset) },
+                        textParts =
+                            hidden.parts.mapNotNull { part ->
+                                val text = part.textContent ?: return@mapNotNull null
+                                if (part.contentType.equals(SMIL_MIME_TYPE, ignoreCase = true)) {
+                                    return@mapNotNull null
+                                }
+                                XmlMmsTextPart(
+                                    seq = part.seq,
+                                    contentType = part.contentType,
+                                    name = part.name ?: part.fileName.orEmpty(),
+                                    text = text,
+                                )
+                            },
+                    ),
+            )
+
+        @Suppress("LongParameterList")
+        fun writeSms(
+            serializer: XmlSerializer,
+            address: String,
+            timestampEpochMs: Long,
+            smsType: Int,
+            isRead: Boolean,
+            simSlot: Int,
+            body: String,
+        ) {
+            val redactedBody = OtpRedactionFilter.redactOtps(body)
+            serializer.text("  ")
+            serializer.startTag(null, "sms")
+            serializer.attribute(null, "protocol", "0")
+            serializer.attribute(null, "address", sanitizeXmlText(address.trim()))
+            serializer.attribute(null, "date", timestampEpochMs.toString())
+            serializer.attribute(null, "type", smsType.toString())
+            serializer.attribute(null, "read", if (isRead) "1" else "0")
+            serializer.attribute(null, "status", "-1")
+            serializer.attribute(null, "locked", "0")
+            serializer.attribute(null, "sub_id", simSlot.coerceAtLeast(1).toString())
+            serializer.attribute(null, "body", sanitizeXmlText(redactedBody))
+            serializer.endTag(null, "sms")
+            serializer.text("\n")
+        }
+
+        private fun writeMmsPayload(
+            serializer: XmlSerializer,
+            mms: XmlMmsPayload,
+        ): Boolean {
+            val validAddrs =
+                mms.addresses.filter { addr ->
+                    val trimmed = addr.address.trim()
+                    trimmed.isNotEmpty() && !trimmed.equals(INSERT_ADDRESS_TOKEN, ignoreCase = true)
+                }
+            if (validAddrs.isEmpty() && mms.textParts.isEmpty()) return false
+
+            serializer.text("  ")
+            serializer.startTag(null, "mms")
+            serializer.attribute(null, "date", mms.timestampEpochMs.toString())
+            serializer.attribute(null, "msg_box", mms.messageBox.toString())
+            serializer.attribute(null, "read", if (mms.isRead) "1" else "0")
+            serializer.attribute(null, "sub_id", mms.simSlot.coerceAtLeast(1).toString())
+            serializer.attribute(null, "ct_t", sanitizeXmlText(mms.contentType))
+            mms.messageId?.trim()?.takeIf { it.isNotEmpty() }?.let { mid ->
+                serializer.attribute(null, "m_id", sanitizeXmlText(mid))
+            }
+            mms.subject?.trim()?.takeIf { it.isNotEmpty() }?.let { sub ->
+                serializer.attribute(null, "sub", sanitizeXmlText(OtpRedactionFilter.redactOtps(sub)))
+            }
+            serializer.text("\n")
+
+            writeParts(serializer, mms.textParts)
+            writeAddrs(serializer, validAddrs)
+
+            serializer.text("  ")
+            serializer.endTag(null, "mms")
+            serializer.text("\n")
+            return true
+        }
+
+        private fun writeParts(
+            serializer: XmlSerializer,
+            textParts: List<XmlMmsTextPart>,
+        ) {
+            serializer.text("    ")
+            serializer.startTag(null, "parts")
+            serializer.text("\n")
+            for (part in textParts) {
+                val redactedText = OtpRedactionFilter.redactOtps(part.text)
+                serializer.text("      ")
+                serializer.startTag(null, "part")
+                serializer.attribute(null, "seq", part.seq.toString())
+                serializer.attribute(null, "ct", sanitizeXmlText(part.contentType))
+                part.name.trim().takeIf { it.isNotEmpty() }?.let { name ->
+                    serializer.attribute(null, "name", sanitizeXmlText(name))
+                }
+                serializer.attribute(null, "text", sanitizeXmlText(redactedText))
+                serializer.endTag(null, "part")
+                serializer.text("\n")
+            }
+            serializer.text("    ")
+            serializer.endTag(null, "parts")
+            serializer.text("\n")
+        }
+
+        private fun writeAddrs(
+            serializer: XmlSerializer,
+            validAddrs: List<XmlMmsAddr>,
+        ) {
+            serializer.text("    ")
+            serializer.startTag(null, "addrs")
+            serializer.text("\n")
+            for (addr in validAddrs) {
+                serializer.text("      ")
+                serializer.startTag(null, "addr")
+                serializer.attribute(null, "address", sanitizeXmlText(addr.address.trim()))
+                serializer.attribute(null, "type", addr.type.toString())
+                serializer.attribute(null, "charset", addr.charset.toString())
+                serializer.endTag(null, "addr")
+                serializer.text("\n")
+            }
+            serializer.text("    ")
+            serializer.endTag(null, "addrs")
+            serializer.text("\n")
+        }
+
+        private data class XmlMmsAddr(
+            val address: String,
+            val type: Int,
+            val charset: Int,
+        )
+
+        private data class XmlMmsTextPart(
+            val seq: Int,
+            val contentType: String,
+            val name: String,
+            val text: String,
+        )
+
+        private data class XmlMmsPayload(
+            val timestampEpochMs: Long,
+            val messageBox: Int,
+            val isRead: Boolean,
+            val simSlot: Int,
+            val messageId: String?,
+            val subject: String?,
+            val contentType: String,
+            val addresses: List<XmlMmsAddr>,
+            val textParts: List<XmlMmsTextPart>,
+        )
+    }
+
     companion object {
         private const val PROGRESS_STEP = 50
+        private const val XML_STREAM_BUFFER_BYTES = 16 * 1024
+        private const val DEFAULT_UTF8_CHARSET = 106
+        private const val MILLIS_PER_SECOND = 1_000L
+        private const val DEFAULT_MMS_CONTENT_TYPE = "application/vnd.wap.multipart.related"
+        private const val SMIL_MIME_TYPE = "application/smil"
+        private const val INSERT_ADDRESS_TOKEN = "insert-address-token"
+        private const val XML_VALID_BMP_MIN = 0x20
+        private const val XML_VALID_BMP_MAX = 0xD7FF
+        private const val XML_VALID_PRIVATE_MIN = 0xE000
+        private const val XML_VALID_PRIVATE_MAX = 0xFFFD
         private const val PDF_PAGE_WIDTH = 595 // A4 points
         private const val PDF_PAGE_HEIGHT = 842
         private const val PDF_MARGIN_X = 36f
@@ -698,6 +1086,48 @@ class PlaintextMessageExporter(
         private const val PDF_MAX_CHARS_PER_LINE = 86
 
         private val ISO_FORMATTER: DateTimeFormatter = DateTimeFormatter.ISO_OFFSET_DATE_TIME
+
+        /**
+         * Strips characters illegal in XML 1.0 (control characters other than TAB/LF/CR, lone
+         * UTF-16 surrogates, and U+FFFE/U+FFFF) while preserving all valid Unicode including emoji.
+         */
+        internal fun sanitizeXmlText(input: String): String {
+            if (input.isEmpty()) return input
+            val sb = StringBuilder(input.length)
+            var index = 0
+            while (index < input.length) {
+                val ch = input[index]
+                if (Character.isHighSurrogate(ch)) {
+                    if (index + 1 < input.length && Character.isLowSurrogate(input[index + 1])) {
+                        sb.append(ch)
+                        sb.append(input[index + 1])
+                        index += 2
+                    } else {
+                        index += 1
+                    }
+                    continue
+                }
+                if (Character.isLowSurrogate(ch)) {
+                    index += 1
+                    continue
+                }
+                val code = ch.code
+                val valid =
+                    code == 0x09 ||
+                        code == 0x0A ||
+                        code == 0x0D ||
+                        code in XML_VALID_BMP_MIN..XML_VALID_BMP_MAX ||
+                        code in XML_VALID_PRIVATE_MIN..XML_VALID_PRIVATE_MAX
+                if (valid) {
+                    sb.append(ch)
+                }
+                index += 1
+            }
+            return sb.toString()
+        }
+
+        private fun createXmlSerializer(): XmlSerializer =
+            runCatching { Xml.newSerializer() }.getOrNull() ?: FallbackStreamingXmlSerializer()
 
         internal fun formatIsoTimestamp(epochMs: Long): String =
             Instant.ofEpochMilli(epochMs).atOffset(ZoneOffset.UTC).format(ISO_FORMATTER)
@@ -734,4 +1164,172 @@ class PlaintextMessageExporter(
             return lines
         }
     }
+}
+
+/**
+ * Minimal UTF-8 streaming [XmlSerializer] fallback used ONLY when running plain non-Robolectric
+ * JVM unit tests where `android.util.Xml.newSerializer()` is stubbed out. On Android devices and
+ * Robolectric tests, `Xml.newSerializer()` is always used directly.
+ */
+@Suppress("TooManyFunctions")
+private class FallbackStreamingXmlSerializer : XmlSerializer {
+    private var writer: BufferedWriter? = null
+    private var openTagPending = false
+
+    override fun setOutput(
+        os: OutputStream,
+        encoding: String?,
+    ) {
+        val charset =
+            encoding?.let {
+                java.nio.charset.Charset
+                    .forName(it)
+            } ?: StandardCharsets.UTF_8
+        writer = BufferedWriter(OutputStreamWriter(os, charset))
+    }
+
+    override fun setOutput(writer: Writer) {
+        this.writer = if (writer is BufferedWriter) writer else BufferedWriter(writer)
+    }
+
+    override fun startDocument(
+        encoding: String?,
+        standalone: Boolean?,
+    ) {
+        val enc = encoding ?: StandardCharsets.UTF_8.name()
+        val standaloneAttr = standalone?.let { if (it) " standalone='yes'" else " standalone='no'" }.orEmpty()
+        writer?.write("<?xml version='1.0' encoding='$enc'$standaloneAttr ?>")
+    }
+
+    override fun endDocument() {
+        closeOpenTagIfNeeded()
+        writer?.flush()
+    }
+
+    override fun startTag(
+        namespace: String?,
+        name: String,
+    ): XmlSerializer {
+        closeOpenTagIfNeeded()
+        writer?.write("<")
+        writer?.write(name)
+        openTagPending = true
+        return this
+    }
+
+    override fun attribute(
+        namespace: String?,
+        name: String,
+        value: String,
+    ): XmlSerializer {
+        writer?.write(" ")
+        writer?.write(name)
+        writer?.write("=\"")
+        writeEscapedAttribute(value)
+        writer?.write("\"")
+        return this
+    }
+
+    override fun endTag(
+        namespace: String?,
+        name: String,
+    ): XmlSerializer {
+        if (openTagPending) {
+            writer?.write(" />")
+            openTagPending = false
+        } else {
+            writer?.write("</")
+            writer?.write(name)
+            writer?.write(">")
+        }
+        return this
+    }
+
+    override fun text(text: String): XmlSerializer {
+        closeOpenTagIfNeeded()
+        for (ch in text) {
+            when (ch) {
+                '&' -> writer?.write("&amp;")
+                '<' -> writer?.write("&lt;")
+                '>' -> writer?.write("&gt;")
+                else -> writer?.write(ch.code)
+            }
+        }
+        return this
+    }
+
+    override fun flush() {
+        writer?.flush()
+    }
+
+    private fun closeOpenTagIfNeeded() {
+        if (openTagPending) {
+            writer?.write(">")
+            openTagPending = false
+        }
+    }
+
+    private fun writeEscapedAttribute(value: String) {
+        for (ch in value) {
+            when (ch) {
+                '&' -> writer?.write("&amp;")
+                '<' -> writer?.write("&lt;")
+                '>' -> writer?.write("&gt;")
+                '"' -> writer?.write("&quot;")
+                '\'' -> writer?.write("&apos;")
+                '\n' -> writer?.write("&#10;")
+                '\r' -> writer?.write("&#13;")
+                '\t' -> writer?.write("&#9;")
+                else -> writer?.write(ch.code)
+            }
+        }
+    }
+
+    override fun setFeature(
+        name: String,
+        state: Boolean,
+    ) = Unit
+
+    override fun getFeature(name: String): Boolean = false
+
+    override fun setProperty(
+        name: String,
+        value: Any?,
+    ) = Unit
+
+    override fun getProperty(name: String): Any? = null
+
+    override fun setPrefix(
+        prefix: String,
+        namespace: String,
+    ) = Unit
+
+    override fun getPrefix(
+        namespace: String,
+        generatePrefix: Boolean,
+    ): String? = null
+
+    override fun getDepth(): Int = 0
+
+    override fun getNamespace(): String? = null
+
+    override fun getName(): String? = null
+
+    override fun text(
+        buf: CharArray,
+        start: Int,
+        len: Int,
+    ): XmlSerializer = text(String(buf, start, len))
+
+    override fun cdsect(text: String) = Unit
+
+    override fun entityRef(text: String) = Unit
+
+    override fun processingInstruction(text: String) = Unit
+
+    override fun comment(text: String) = Unit
+
+    override fun docdecl(text: String) = Unit
+
+    override fun ignorableWhitespace(text: String) = Unit
 }

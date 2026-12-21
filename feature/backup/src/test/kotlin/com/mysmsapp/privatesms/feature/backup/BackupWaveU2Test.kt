@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
+import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
+import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
 import com.mysmsapp.privatesms.core.model.BackupPayload
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
@@ -227,6 +229,209 @@ class BackupWaveU2Test {
             assertEquals(0, secondReport.importedSms)
             assertEquals(0, secondReport.importedMms)
             assertEquals(3, secondReport.skippedDuplicates)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `xml export round-trips sms and mms through SmsBackupRestoreXmlImporter with otp redaction and vault exclusion`() =
+        runTest {
+            val smsList =
+                listOf(
+                    SmsMessageRecord(
+                        address = "+14155550101",
+                        timestampEpochMs = 1_710_000_000_000L,
+                        body = "Use OTP 739201 & <verify> \"now\" 'please'\u0000\u000B \uD83D\uDE00",
+                        isIncoming = true,
+                        simSlot = 2,
+                        smsType = 1,
+                    ),
+                    SmsMessageRecord(
+                        address = "+14155550102",
+                        timestampEpochMs = 1_710_000_050_000L,
+                        body = "Sent reply without OTP",
+                        isIncoming = false,
+                        simSlot = 1,
+                        smsType = 2,
+                    ),
+                )
+            val mmsList =
+                listOf(
+                    MmsMessageBackupSource(
+                        timestampEpochMs = 1_710_000_090_000L,
+                        messageBox = 1,
+                        messageId = "mms-rt-001",
+                        subject = "Receipt OTP 882211",
+                        simSlot = 2,
+                        addresses =
+                            listOf(
+                                MmsAddressRecord(type = 137, address = "+14155550102"),
+                                MmsAddressRecord(type = 151, address = "+14155550199"),
+                            ),
+                        parts =
+                            listOf(
+                                MmsPartBackupSource(
+                                    seq = 0,
+                                    contentType = "application/smil",
+                                    inlineText = "<smil />",
+                                ),
+                                MmsPartBackupSource(
+                                    seq = 1,
+                                    contentType = "text/plain",
+                                    fileName = "body.txt",
+                                    inlineText = "MMS code is 654321 & <attached>",
+                                ),
+                                MmsPartBackupSource(
+                                    seq = 2,
+                                    contentType = "image/jpeg",
+                                    fileName = "photo.jpg",
+                                    inlineText = null,
+                                ),
+                            ),
+                    ),
+                )
+            val vaultSms =
+                listOf(
+                    VaultTrashSmsRecord(
+                        originalMessageMetaId = 10L,
+                        threadId = 20L,
+                        address = "+919999000011",
+                        storageState = "VAULT",
+                        timestampMillis = 1_710_000_100_000L,
+                        createdAtMillis = 1_710_000_100_000L,
+                        updatedAtMillis = 1_710_000_100_000L,
+                        body = "Secret vault sms with OTP 554433",
+                        smsType = 1,
+                    ),
+                )
+            val vaultMms =
+                listOf(
+                    VaultTrashMmsBackupSource(
+                        originalMessageMetaId = 11L,
+                        threadId = 21L,
+                        address = "+919999000022",
+                        storageState = "VAULT",
+                        timestampMillis = 1_710_000_150_000L,
+                        createdAtMillis = 1_710_000_150_000L,
+                        updatedAtMillis = 1_710_000_150_000L,
+                        simSlot = 1,
+                        pdu =
+                            ArchivedMmsPduRecord(
+                                msgBox = 1,
+                                dateSeconds = 1_710_000_150L,
+                                messageIdHeader = "vault-mms-001",
+                                subject = "Private Vault MMS",
+                            ),
+                        addresses =
+                            listOf(
+                                ArchivedMmsAddrRecord(seqOrder = 0, address = "+919999000022", addrType = 137),
+                            ),
+                        parts =
+                            listOf(
+                                VaultTrashMmsPartBackupSource(
+                                    seqOrder = 0,
+                                    seq = 0,
+                                    contentType = "text/plain",
+                                    name = "vault.txt",
+                                    textContent = "Vault MMS secret OTP 991122",
+                                ),
+                            ),
+                    ),
+                )
+
+            val dataSource =
+                InMemoryStreamingBackupDataSource(
+                    sms = smsList,
+                    mms = mmsList,
+                    vaultTrashSms = vaultSms,
+                    vaultTrashMms = vaultMms,
+                )
+            val exporter = PlaintextMessageExporter()
+
+            // 1. Default export excludes Vault/Trash SMS and MMS
+            val defaultOut = ByteArrayOutputStream()
+            val defaultResult =
+                exporter.exportStream(
+                    dataSource = dataSource,
+                    format = PlaintextExportFormat.XML,
+                    outputStream = defaultOut,
+                    includeVaultAndTrash = false,
+                )
+            assertEquals(3, defaultResult.exportedCount)
+            assertEquals(PlaintextExportFormat.XML, defaultResult.format)
+            assertFalse(defaultResult.includedVaultAndTrash)
+
+            val xmlText = defaultOut.toString(StandardCharsets.UTF_8.name())
+            assertFalse("Raw SMS OTP leaked", xmlText.contains("739201"))
+            assertFalse("Raw MMS part OTP leaked", xmlText.contains("654321"))
+            assertFalse("Raw MMS subject OTP leaked", xmlText.contains("882211"))
+            assertFalse("Vault SMS must be excluded by default", xmlText.contains("Secret vault sms"))
+            assertFalse("Vault MMS must be excluded by default", xmlText.contains("Vault MMS secret"))
+            assertFalse("Control characters must be stripped", xmlText.contains('\u0000'))
+
+            // Round-trip import via SmsBackupRestoreXmlImporter
+            val restoreStore = InMemorySmsRestoreStore()
+            val report =
+                SmsBackupRestoreXmlImporter().importStream(
+                    inputStream = ByteArrayInputStream(defaultOut.toByteArray()),
+                    restoreStore = restoreStore,
+                )
+            assertEquals(2, report.importedSms)
+            assertEquals(1, report.importedMms)
+            assertEquals(0, report.skippedMalformed)
+
+            val importedSms = restoreStore.currentMessages()
+            assertEquals(2, importedSms.size)
+            assertEquals("+14155550101", importedSms[0].address)
+            assertEquals(2, importedSms[0].simSlot)
+            assertTrue(importedSms[0].body.contains("••••••"))
+            assertTrue(importedSms[0].body.contains("& <verify> \"now\" 'please'"))
+            assertTrue("Emoji must survive XML round-trip", importedSms[0].body.contains("\uD83D\uDE00"))
+            assertEquals("+14155550102", importedSms[1].address)
+            assertEquals(2, importedSms[1].smsType)
+
+            val importedMms = restoreStore.currentMmsMessages().single()
+            assertEquals("mms-rt-001", importedMms.messageId)
+            assertEquals(1_710_000_090_000L, importedMms.timestampEpochMs)
+            assertEquals(2, importedMms.addresses.size)
+            assertEquals(1, importedMms.parts.size)
+            assertTrue(
+                importedMms.parts
+                    .single()
+                    .inlineText!!
+                    .contains("••••••"),
+            )
+            assertTrue(
+                importedMms.parts
+                    .single()
+                    .inlineText!!
+                    .contains("& <attached>"),
+            )
+
+            // 2. Opt-in export includes Vault/Trash SMS and MMS (still OTP-redacted)
+            val optInOut = ByteArrayOutputStream()
+            val optInResult =
+                exporter.exportStream(
+                    dataSource = dataSource,
+                    format = PlaintextExportFormat.XML,
+                    outputStream = optInOut,
+                    includeVaultAndTrash = true,
+                )
+            assertEquals(5, optInResult.exportedCount)
+            val optInXml = optInOut.toString(StandardCharsets.UTF_8.name())
+            assertTrue(optInXml.contains("Secret vault sms"))
+            assertTrue(optInXml.contains("Vault MMS secret"))
+            assertFalse("Vault SMS OTP leaked", optInXml.contains("554433"))
+            assertFalse("Vault MMS OTP leaked", optInXml.contains("991122"))
+
+            val optInStore = InMemorySmsRestoreStore()
+            val optInReport =
+                SmsBackupRestoreXmlImporter().importStream(
+                    inputStream = ByteArrayInputStream(optInOut.toByteArray()),
+                    restoreStore = optInStore,
+                )
+            assertEquals(3, optInReport.importedSms)
+            assertEquals(2, optInReport.importedMms)
+            assertEquals(0, optInReport.skippedMalformed)
         }
 
     @Test
@@ -536,12 +741,14 @@ private class FakeWaveU2BackupConfigRepository(
 private class InMemoryStreamingBackupDataSource(
     private val sms: List<SmsMessageRecord>,
     private val vaultTrashSms: List<VaultTrashSmsRecord>,
+    private val mms: List<MmsMessageBackupSource> = emptyList(),
+    private val vaultTrashMms: List<VaultTrashMmsBackupSource> = emptyList(),
 ) : StreamingBackupDataSource {
     override val createdAtEpochMs: Long = 1_710_000_000_000L
 
     override fun smsMessages(): Flow<SmsMessageRecord> = sms.asFlow()
 
-    override fun mmsMessages(): Flow<MmsMessageBackupSource> = emptyFlow()
+    override fun mmsMessages(): Flow<MmsMessageBackupSource> = mms.asFlow()
 
     override fun senderRules(): Flow<SenderRuleRecord> = emptyFlow()
 
@@ -550,6 +757,8 @@ private class InMemoryStreamingBackupDataSource(
     override fun financeTransactions(): Flow<FinanceTransactionRecord> = emptyFlow()
 
     override fun vaultTrashSmsMessages(): Flow<VaultTrashSmsRecord> = vaultTrashSms.asFlow()
+
+    override fun vaultTrashMmsMessages(): Flow<VaultTrashMmsBackupSource> = vaultTrashMms.asFlow()
 
     override fun close() = Unit
 }

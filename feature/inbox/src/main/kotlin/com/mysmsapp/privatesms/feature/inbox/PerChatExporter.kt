@@ -1,10 +1,13 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import android.util.Xml
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -41,17 +44,22 @@ import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
+import com.mysmsapp.privatesms.core.telephony.mms.staging.WorkManagerMmsStagedFilePruneScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.xmlpull.v1.XmlSerializer
 import java.io.BufferedOutputStream
 import java.io.BufferedWriter
 import java.io.IOException
 import java.io.OutputStream
 import java.io.OutputStreamWriter
+import java.io.Writer
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDate
@@ -68,6 +76,22 @@ enum class ChatExportFormat(
     CSV("CSV", "csv", "text/csv"),
     JSON("JSON", "json", "application/json"),
     PDF("PDF", "pdf", "application/pdf"),
+    XML("XML", "xml", "application/xml"),
+}
+
+enum class ChatExportDelivery {
+    SAVE_TO_DEVICE,
+    SHARE,
+}
+
+sealed interface ChatShareResult {
+    data class Launched(
+        val exportResult: ChatExportResult,
+    ) : ChatShareResult
+
+    data object NoTargetApp : ChatShareResult
+
+    data object Failed : ChatShareResult
 }
 
 enum class ChatExportScope {
@@ -257,8 +281,78 @@ object PerChatExporter {
                 ChatExportFormat.CSV -> streamCsv(messages, outputStream, zoneId)
                 ChatExportFormat.JSON -> streamJson(conversationTitle, messages, outputStream, zoneId, exportedAtEpochMs)
                 ChatExportFormat.PDF -> streamPdf(conversationTitle, messages, outputStream, zoneId, exportedAtEpochMs)
+                ChatExportFormat.XML -> streamXml(conversationTitle, messages, outputStream, exportedAtEpochMs)
             }
         }
+
+    /**
+     * Stages an OTP-redacted transcript in app-private cache under an opaque `FileProvider` slot,
+     * schedules automatic orphan cleanup, and launches an `Intent.ACTION_SEND` chooser with
+     * `FLAG_GRANT_READ_URI_PERMISSION` and `ClipData`.
+     */
+    @Suppress("LongParameterList")
+    suspend fun shareTranscript(
+        context: Context,
+        conversationTitle: String,
+        messages: List<ExportableChatMessage>,
+        format: ChatExportFormat,
+        stagingStore: MmsPduStagingStore = MmsPduStagingStore(context),
+        pruneScheduler: MmsStagedFilePruneScheduler = WorkManagerMmsStagedFilePruneScheduler(context),
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        exportedAtEpochMs: Long = System.currentTimeMillis(),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        mainDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+        activityStarter: (Intent) -> Unit = { intent -> context.startActivity(intent) },
+    ): ChatShareResult {
+        var exportResult: ChatExportResult? = null
+        val stagedSlot =
+            try {
+                withContext(ioDispatcher) {
+                    currentCoroutineContext().ensureActive()
+                    val slot =
+                        stagingStore.stageTranscriptExport(mimeType = format.mimeType) { out ->
+                            exportResult =
+                                exportToStream(
+                                    conversationTitle = conversationTitle,
+                                    messages = messages,
+                                    format = format,
+                                    outputStream = out,
+                                    zoneId = zoneId,
+                                    exportedAtEpochMs = exportedAtEpochMs,
+                                    ioDispatcher = ioDispatcher,
+                                )
+                        }
+                    runCatching { pruneScheduler.scheduleOrphanPrune() }
+                    slot
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: IOException) {
+                return ChatShareResult.Failed
+            } catch (_: SecurityException) {
+                return ChatShareResult.Failed
+            } catch (_: IllegalArgumentException) {
+                return ChatShareResult.Failed
+            }
+
+        val resolvedResult = exportResult ?: return ChatShareResult.Failed
+        val shareIntent =
+            buildChatTranscriptShareIntent(
+                context = context,
+                contentUri = stagedSlot.contentUri,
+                format = format,
+            )
+        return withContext(mainDispatcher) {
+            try {
+                activityStarter(shareIntent)
+                ChatShareResult.Launched(resolvedResult)
+            } catch (_: ActivityNotFoundException) {
+                ChatShareResult.NoTargetApp
+            } catch (_: SecurityException) {
+                ChatShareResult.Failed
+            }
+        }
+    }
 
     private suspend fun streamTxt(
         conversationTitle: String,
@@ -427,6 +521,283 @@ object PerChatExporter {
         pdfWriter.finishAndFlush()
         return ChatExportResult(messages.size, redactedCount, ChatExportFormat.PDF)
     }
+
+    private suspend fun streamXml(
+        conversationTitle: String,
+        messages: List<ExportableChatMessage>,
+        outputStream: OutputStream,
+        exportedAtEpochMs: Long,
+    ): ChatExportResult {
+        val bufferedOut = BufferedOutputStream(outputStream, XML_STREAM_BUFFER_BYTES)
+        val serializer = createChatXmlSerializer()
+        serializer.setOutput(bufferedOut, StandardCharsets.UTF_8.name())
+        serializer.startDocument(StandardCharsets.UTF_8.name(), true)
+        serializer.text("\n")
+        serializer.startTag(null, "smses")
+        serializer.attribute(null, "count", messages.size.toString())
+        serializer.attribute(null, "backup_date", exportedAtEpochMs.toString())
+        serializer.attribute(null, "generator", "MySMSApp")
+        serializer.text("\n")
+
+        var redactedCount = 0
+        val fallbackAddress = conversationTitle.trim().ifEmpty { "Unknown" }
+        for (message in messages) {
+            currentCoroutineContext().ensureActive()
+            val (safeBody, didRedact) = redactOtpForExport(message.body, message.isOtpLabeled)
+            if (didRedact) redactedCount += 1
+            val isOutbound = message.direction.equals("OUTBOUND", ignoreCase = true)
+            val address =
+                if (isOutbound) {
+                    fallbackAddress
+                } else {
+                    message.sender.trim().ifEmpty { fallbackAddress }
+                }
+            val smsType = if (isOutbound) "2" else "1"
+            serializer.text("  ")
+            serializer.startTag(null, "sms")
+            serializer.attribute(null, "protocol", "0")
+            serializer.attribute(null, "address", sanitizeChatXmlText(address))
+            serializer.attribute(null, "date", message.timestampEpochMs.toString())
+            serializer.attribute(null, "type", smsType)
+            serializer.attribute(null, "read", "1")
+            serializer.attribute(null, "status", "-1")
+            serializer.attribute(null, "locked", "0")
+            serializer.attribute(null, "body", sanitizeChatXmlText(safeBody))
+            serializer.endTag(null, "sms")
+            serializer.text("\n")
+        }
+
+        serializer.endTag(null, "smses")
+        serializer.text("\n")
+        serializer.endDocument()
+        serializer.flush()
+        bufferedOut.flush()
+        return ChatExportResult(messages.size, redactedCount, ChatExportFormat.XML)
+    }
+}
+
+internal fun buildChatTranscriptShareIntent(
+    context: Context,
+    contentUri: Uri,
+    format: ChatExportFormat,
+): Intent {
+    val sendIntent =
+        Intent(Intent.ACTION_SEND).apply {
+            type = format.mimeType
+            putExtra(Intent.EXTRA_STREAM, contentUri)
+            clipData = ClipData.newRawUri("transcript.${format.extension}", contentUri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    val chooserTitle = context.getString(R.string.inbox_export_share_chooser_title)
+    return Intent.createChooser(sendIntent, chooserTitle).apply {
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (context !is Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+}
+
+private const val XML_STREAM_BUFFER_BYTES = 16 * 1024
+private const val XML_VALID_BMP_MIN = 0x20
+private const val XML_VALID_BMP_MAX = 0xD7FF
+private const val XML_VALID_PRIVATE_MIN = 0xE000
+private const val XML_VALID_PRIVATE_MAX = 0xFFFD
+
+internal fun sanitizeChatXmlText(input: String): String {
+    if (input.isEmpty()) return input
+    val sb = StringBuilder(input.length)
+    var index = 0
+    while (index < input.length) {
+        val ch = input[index]
+        if (Character.isHighSurrogate(ch)) {
+            if (index + 1 < input.length && Character.isLowSurrogate(input[index + 1])) {
+                sb.append(ch)
+                sb.append(input[index + 1])
+                index += 2
+            } else {
+                index += 1
+            }
+            continue
+        }
+        if (Character.isLowSurrogate(ch)) {
+            index += 1
+            continue
+        }
+        val code = ch.code
+        val valid =
+            code == 0x09 ||
+                code == 0x0A ||
+                code == 0x0D ||
+                code in XML_VALID_BMP_MIN..XML_VALID_BMP_MAX ||
+                code in XML_VALID_PRIVATE_MIN..XML_VALID_PRIVATE_MAX
+        if (valid) {
+            sb.append(ch)
+        }
+        index += 1
+    }
+    return sb.toString()
+}
+
+private fun createChatXmlSerializer(): XmlSerializer = runCatching { Xml.newSerializer() }.getOrNull() ?: ChatFallbackXmlSerializer()
+
+@Suppress("TooManyFunctions")
+private class ChatFallbackXmlSerializer : XmlSerializer {
+    private var writer: BufferedWriter? = null
+    private var openTagPending = false
+
+    override fun setOutput(
+        os: OutputStream,
+        encoding: String?,
+    ) {
+        val charset =
+            encoding?.let {
+                java.nio.charset.Charset
+                    .forName(it)
+            } ?: StandardCharsets.UTF_8
+        writer = BufferedWriter(OutputStreamWriter(os, charset))
+    }
+
+    override fun setOutput(writer: Writer) {
+        this.writer = if (writer is BufferedWriter) writer else BufferedWriter(writer)
+    }
+
+    override fun startDocument(
+        encoding: String?,
+        standalone: Boolean?,
+    ) {
+        val enc = encoding ?: StandardCharsets.UTF_8.name()
+        val standaloneAttr = standalone?.let { if (it) " standalone='yes'" else " standalone='no'" }.orEmpty()
+        writer?.write("<?xml version='1.0' encoding='$enc'$standaloneAttr ?>")
+    }
+
+    override fun endDocument() {
+        if (openTagPending) {
+            writer?.write(">")
+            openTagPending = false
+        }
+        writer?.flush()
+    }
+
+    override fun startTag(
+        namespace: String?,
+        name: String,
+    ): XmlSerializer {
+        if (openTagPending) {
+            writer?.write(">")
+        }
+        writer?.write("<")
+        writer?.write(name)
+        openTagPending = true
+        return this
+    }
+
+    override fun attribute(
+        namespace: String?,
+        name: String,
+        value: String,
+    ): XmlSerializer {
+        writer?.write(" ")
+        writer?.write(name)
+        writer?.write("=\"")
+        for (ch in value) {
+            when (ch) {
+                '&' -> writer?.write("&amp;")
+                '<' -> writer?.write("&lt;")
+                '>' -> writer?.write("&gt;")
+                '"' -> writer?.write("&quot;")
+                '\'' -> writer?.write("&apos;")
+                '\n' -> writer?.write("&#10;")
+                '\r' -> writer?.write("&#13;")
+                '\t' -> writer?.write("&#9;")
+                else -> writer?.write(ch.code)
+            }
+        }
+        writer?.write("\"")
+        return this
+    }
+
+    override fun endTag(
+        namespace: String?,
+        name: String,
+    ): XmlSerializer {
+        if (openTagPending) {
+            writer?.write(" />")
+            openTagPending = false
+        } else {
+            writer?.write("</")
+            writer?.write(name)
+            writer?.write(">")
+        }
+        return this
+    }
+
+    override fun text(text: String): XmlSerializer {
+        if (openTagPending) {
+            writer?.write(">")
+            openTagPending = false
+        }
+        for (ch in text) {
+            when (ch) {
+                '&' -> writer?.write("&amp;")
+                '<' -> writer?.write("&lt;")
+                '>' -> writer?.write("&gt;")
+                else -> writer?.write(ch.code)
+            }
+        }
+        return this
+    }
+
+    override fun flush() {
+        writer?.flush()
+    }
+
+    override fun setFeature(
+        name: String,
+        state: Boolean,
+    ) = Unit
+
+    override fun getFeature(name: String): Boolean = false
+
+    override fun setProperty(
+        name: String,
+        value: Any?,
+    ) = Unit
+
+    override fun getProperty(name: String): Any? = null
+
+    override fun setPrefix(
+        prefix: String,
+        namespace: String,
+    ) = Unit
+
+    override fun getPrefix(
+        namespace: String,
+        generatePrefix: Boolean,
+    ): String? = null
+
+    override fun getDepth(): Int = 0
+
+    override fun getNamespace(): String? = null
+
+    override fun getName(): String? = null
+
+    override fun text(
+        buf: CharArray,
+        start: Int,
+        len: Int,
+    ): XmlSerializer = text(String(buf, start, len))
+
+    override fun cdsect(text: String) = Unit
+
+    override fun entityRef(text: String) = Unit
+
+    override fun processingInstruction(text: String) = Unit
+
+    override fun comment(text: String) = Unit
+
+    override fun docdecl(text: String) = Unit
+
+    override fun ignorableWhitespace(text: String) = Unit
 }
 
 private const val PDF_LINES_PER_PAGE = 48
@@ -583,7 +954,7 @@ private object PerChatExportFormatters {
         }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 @Composable
 internal fun ChatExportFormatDialog(
     conversationTitle: String,
@@ -594,6 +965,9 @@ internal fun ChatExportFormatDialog(
     selectedScope: ChatExportScope =
         if (hasMoreOlderMessages) ChatExportScope.FULL_CONVERSATION else ChatExportScope.LOADED_ONLY,
     onSelectScope: (ChatExportScope) -> Unit = {},
+    allowShare: Boolean = true,
+    selectedDelivery: ChatExportDelivery = ChatExportDelivery.SAVE_TO_DEVICE,
+    onSelectDelivery: (ChatExportDelivery) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
@@ -618,6 +992,11 @@ internal fun ChatExportFormatDialog(
                 ChatExportFormat.PDF,
                 stringResource(R.string.inbox_export_format_pdf_title),
                 stringResource(R.string.inbox_export_format_pdf_subtitle),
+            ),
+            Triple(
+                ChatExportFormat.XML,
+                stringResource(R.string.inbox_export_format_xml_title),
+                stringResource(R.string.inbox_export_format_xml_subtitle),
             ),
         )
 
@@ -685,6 +1064,39 @@ internal fun ChatExportFormatDialog(
                         onClick = { onSelectScope(ChatExportScope.LOADED_ONLY) },
                     )
                 }
+            }
+
+            if (allowShare) {
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .selectableGroup()
+                            .testTag("export_delivery_group"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ChatExportScopeOptionRow(
+                        title = stringResource(R.string.inbox_export_delivery_save_title),
+                        subtitle = stringResource(R.string.inbox_export_delivery_save_subtitle),
+                        selected = selectedDelivery == ChatExportDelivery.SAVE_TO_DEVICE,
+                        testTag = "export_delivery_save",
+                        onClick = { onSelectDelivery(ChatExportDelivery.SAVE_TO_DEVICE) },
+                    )
+                    ChatExportScopeOptionRow(
+                        title = stringResource(R.string.inbox_export_delivery_share_title),
+                        subtitle = stringResource(R.string.inbox_export_delivery_share_subtitle),
+                        selected = selectedDelivery == ChatExportDelivery.SHARE,
+                        testTag = "export_delivery_share",
+                        onClick = { onSelectDelivery(ChatExportDelivery.SHARE) },
+                    )
+                }
+            } else {
+                Text(
+                    text = stringResource(R.string.inbox_export_vault_share_disabled_notice),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.testTag("export_vault_share_disabled_notice"),
+                )
             }
 
             options.forEach { (format, title, subtitle) ->

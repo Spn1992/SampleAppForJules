@@ -10,6 +10,7 @@ import androidx.work.WorkManager
 import androidx.work.testing.TestListenableWorkerBuilder
 import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduFileProvider
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneWorker
@@ -70,6 +71,7 @@ class MmsStagingAndLifecycleRobolectricTest {
     fun tearDown() {
         stagingStore.stagingDirectory().listFiles()?.forEach { it.delete() }
         stagingStore.mediaExportDirectory().listFiles()?.forEach { it.delete() }
+        stagingStore.transcriptExportDirectory().listFiles()?.forEach { it.delete() }
     }
 
     @Test
@@ -193,4 +195,67 @@ class MmsStagingAndLifecycleRobolectricTest {
         assertEquals(1, pruned)
         assertFalse("Expired media export must be swept by pruneOrphanedFiles", exportedDiskFile.exists())
     }
+
+    @Test
+    fun `stageTranscriptExport enforces passive MIME allowlist, opaque FileProvider path, orphan prune, and erasure cleanup`() =
+        runBlocking {
+            val allowedMimes =
+                listOf(
+                    "text/plain" to ".txt",
+                    "text/csv" to ".csv",
+                    "application/json" to ".json",
+                    "application/pdf" to ".pdf",
+                    "application/xml" to ".xml",
+                )
+            val stagedDiskFiles = mutableListOf<File>()
+            for ((mime, ext) in allowedMimes) {
+                val payload = "Sample transcript for $mime".toByteArray()
+                val slot =
+                    stagingStore.stageTranscriptExport(mimeType = "$mime; charset=utf-8") { out ->
+                        out.write(payload)
+                    }
+                assertEquals("content", slot.contentUri.scheme)
+                assertEquals(MmsPduFileProvider.authorityFor(context), slot.contentUri.authority)
+                assertTrue(slot.contentUri.path!!.startsWith("/chat_transcript_export/transcript_"))
+                assertTrue(slot.contentUri.path!!.endsWith(ext))
+                assertEquals(mime, slot.mimeType)
+                assertEquals(payload.size.toLong(), slot.byteLength)
+
+                val readViaProvider = context.contentResolver.openInputStream(slot.contentUri)!!.use { it.readBytes() }
+                assertArrayEquals(payload, readViaProvider)
+                stagedDiskFiles += File(stagingStore.transcriptExportDirectory(), "transcript_${slot.slotId}$ext")
+            }
+
+            // Active/executable MIME types must be rejected
+            for (forbiddenMime in listOf("text/html", "image/svg+xml", "application/xhtml+xml", "application/javascript")) {
+                val rejected =
+                    runCatching {
+                        stagingStore.stageTranscriptExport(mimeType = forbiddenMime) { out ->
+                            out.write("<script>alert(1)</script>".toByteArray())
+                        }
+                    }
+                assertTrue("Expected $forbiddenMime to be rejected", rejected.exceptionOrNull() is IllegalArgumentException)
+            }
+
+            // Oversized transcript must fail fast and clean up partial file
+            val oversized =
+                runCatching {
+                    stagingStore.stageTranscriptExport(mimeType = "text/plain", maxBytes = 16L) { out ->
+                        out.write(ByteArray(32) { 'A'.code.toByte() })
+                    }
+                }
+            assertTrue(oversized.exceptionOrNull() is IOException)
+            assertEquals(allowedMimes.size, stagingStore.transcriptExportDirectory().listFiles()?.size)
+
+            // Backdate first transcript and verify pruneOrphanedFiles sweeps only expired files
+            assertTrue(stagedDiskFiles.first().setLastModified(fakeClockMs - 60L * 60L * 1000L))
+            val pruned = stagingStore.pruneOrphanedFiles(nowEpochMs = fakeClockMs)
+            assertEquals(1, pruned)
+            assertFalse(stagedDiskFiles.first().exists())
+            assertTrue(stagedDiskFiles.last().exists())
+
+            // Full app data erasure via DatabaseDataErasureNotifier clears all remaining staged transcripts immediately
+            DatabaseDataErasureNotifier.notifyAllAppDataErased()
+            assertEquals(0, stagingStore.transcriptExportDirectory().listFiles()?.size ?: 0)
+        }
 }
