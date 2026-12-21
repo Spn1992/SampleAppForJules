@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -83,7 +82,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -886,35 +884,20 @@ class MainActivity : FragmentActivity() {
                             navController.navigateToInboxHub()
                         }
 
-                        fun showTrashUndoSnackbar(movedIds: List<Long>) {
-                            preLockScope.launch {
-                                inboxSnackbarHostState.currentSnackbarData?.dismiss()
-                                val result =
-                                    inboxSnackbarHostState.showSnackbar(
-                                        message = getString(R.string.inbox_feedback_moved_to_recycle_bin),
-                                        actionLabel = if (movedIds.isNotEmpty()) getString(R.string.action_undo) else null,
-                                        duration = SnackbarDuration.Long,
-                                    )
-                                if (result == SnackbarResult.ActionPerformed && movedIds.isNotEmpty()) {
-                                    val restored =
-                                        withContext(Dispatchers.IO) {
-                                            vaultTrashCoordinator.restoreTrashedMetaIds(movedIds)
-                                        }
-                                    if (!restored) {
-                                        val retryResult =
-                                            inboxSnackbarHostState.showSnackbar(
-                                                message = getString(R.string.inbox_feedback_restore_failed),
-                                                actionLabel = getString(R.string.action_retry),
-                                                duration = SnackbarDuration.Long,
-                                            )
-                                        if (retryResult == SnackbarResult.ActionPerformed) {
-                                            withContext(Dispatchers.IO) {
-                                                vaultTrashCoordinator.restoreTrashedMetaIds(movedIds)
-                                            }
-                                        }
-                                    }
-                                }
+                        val trashUndoMessages = remember { this@MainActivity.trashUndoMessages() }
+                        val trashUndoCoordinator =
+                            remember(inboxSnackbarHostState, preLockScope, trashUndoMessages, vaultTrashCoordinator) {
+                                TrashUndoCoordinator(
+                                    snackbarHostState = inboxSnackbarHostState,
+                                    scope = preLockScope,
+                                    messages = trashUndoMessages,
+                                    restoreTrashedMetaIds = vaultTrashCoordinator::restoreTrashedMetaIds,
+                                    dismissMode = TrashUndoDismissMode.DISMISS_IMMEDIATELY,
+                                )
                             }
+
+                        fun showTrashUndoSnackbar(movedIds: List<Long>) {
+                            trashUndoCoordinator.showTrashUndoSnackbar(movedIds = movedIds)
                         }
                         val startDestination =
                             remember {
@@ -2397,19 +2380,16 @@ class MainActivity : FragmentActivity() {
                                         highlightedMessageId = highlightSmsId,
                                     )
 
-                                    val showConversationLostRoleBanner =
-                                        !isRoleHeld || !conversationState.isSmsRoleHeld
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        if (showConversationLostRoleBanner) {
-                                            LostDefaultSmsBanner(
-                                                appName = bootstrapMetadata.appName,
-                                                onRestoreClick = ::requestDefaultSmsRoleInline,
-                                                modifier =
-                                                    Modifier
-                                                        .statusBarsPadding()
-                                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                            )
-                                        }
+                                    ConversationHostChrome(
+                                        appName = bootstrapMetadata.appName,
+                                        isConversationSmsRoleHeld = conversationState.isSmsRoleHeld,
+                                        smsRoleController = smsRoleController,
+                                        backgroundInboxSorter = backgroundInboxSorter,
+                                        onRefreshConversationRoleState = conversationViewModel::refreshSimAndRoleState,
+                                        onRequestDefaultSmsRole = ::requestDefaultSmsRoleInline,
+                                        hostIsSmsRoleHeld = isRoleHeld,
+                                        onRoleStateRefreshed = { currentlyHeld -> isRoleHeld = currentlyHeld },
+                                    ) {
                                         ConversationMoveRuleScreen(
                                             state = conversationState,
                                             onBackClick = { navController.popBackStack() },
@@ -2643,18 +2623,16 @@ class MainActivity : FragmentActivity() {
                                                 }
                                             },
                                             onMoveConversationToTrash = {
-                                                preLockScope.launch(Dispatchers.IO) {
-                                                    val movedIds =
+                                                trashUndoCoordinator.moveConversationToTrash(
+                                                    transitionToTrash = {
                                                         vaultTrashCoordinator.transitionSenderInVaultTrash(
                                                             senderAddress = senderAddress,
                                                             threadId = threadId,
                                                             moveToTrash = true,
                                                         )
-                                                    withContext(Dispatchers.Main) {
-                                                        navController.popBackStack()
-                                                        showTrashUndoSnackbar(movedIds)
-                                                    }
-                                                }
+                                                    },
+                                                    onDismissHost = { navController.popBackStack() },
+                                                )
                                             },
                                             onOpenScheduleSheet = conversationViewModel::onOpenScheduleSheet,
                                             onDismissScheduleSheet = conversationViewModel::onDismissScheduleSheet,
@@ -2786,7 +2764,7 @@ class MainActivity : FragmentActivity() {
                                                 hasLocalChatFontPinch = true
                                                 conversationViewModel.onChatFontScaleChanged(scale)
                                             },
-                                            modifier = Modifier.weight(1f),
+                                            modifier = Modifier.fillMaxSize(),
                                         )
                                     }
                                 }
