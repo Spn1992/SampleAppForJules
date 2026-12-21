@@ -6,7 +6,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -14,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -429,6 +433,73 @@ class OfferShareAndExpiryReminderTest {
 
         composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_BUTTON).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.SHEET_SHARE_BUTTON).assertIsDisplayed()
+    }
+
+    @Test
+    fun detailSheet_remindBeforeExpiry_showsProgressIndicatorAndBusyLabelWhileScheduling() {
+        val offer =
+            sampleOffer(
+                offerId = "offer-remind-busy",
+                merchantDisplayName = "Swiggy",
+                discountSummary = "Flat Rs.150 OFF",
+                couponCode = "SWIGGY150",
+                expiryEpochMillis = anchorNowMillis + 48L * 3_600_000L,
+                expiryLabel = "2 days left",
+            )
+        val schedulingGate = CompletableDeferred<Unit>()
+
+        composeRule.setContent {
+            MySmsTheme {
+                OffersScreen(
+                    state =
+                        OffersUiState(
+                            isLoading = false,
+                            visibleOffers = listOf(offer),
+                            activeCount = 1,
+                            selectedOffer = offer,
+                        ),
+                    onBackClick = {},
+                    onQueryChange = {},
+                    onSelectFilter = {},
+                    onSelectOffer = {},
+                    onCopyCode = {},
+                    onMarkAsUsed = {},
+                    onMarkAsActive = {},
+                    onDismissOffer = {},
+                    onOpenSourceSms = { _, _ -> },
+                    onScheduleExpiryReminder = { schedulingGate.await() },
+                    nowEpochMillisProvider = { anchorNowMillis },
+                )
+            }
+        }
+
+        val remindButton = composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_BUTTON)
+        remindButton.assertIsDisplayed().assertIsEnabled()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_PROGRESS, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Remind before expiry", useUnmergedTree = true).assertIsDisplayed()
+
+        // Tap Remind -> button disables and displays progress indicator + busy label while suspended
+        remindButton.performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            composeRule
+                .onAllNodes(hasTestTag(OffersTestTags.SHEET_REMIND_PROGRESS), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
+
+        remindButton.assertIsNotEnabled()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_PROGRESS, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Scheduling reminder…", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Remind before expiry", useUnmergedTree = true).assertDoesNotExist()
+
+        // Complete scheduling -> button re-enables with idle label and success banner
+        schedulingGate.complete(Unit)
+        composeRule.waitForIdle()
+
+        remindButton.assertIsEnabled()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMIND_PROGRESS, useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Remind before expiry", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.SHEET_REMINDER_SUCCESS).assertIsDisplayed()
     }
 
     @Suppress("LongParameterList")

@@ -30,10 +30,12 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -250,27 +252,11 @@ internal fun OfferDetailSheet(
             )
 
             if (canScheduleReminder) {
-                val remindCd = stringResource(R.string.offers_remind_before_expiry_cd, offer.merchantDisplayName)
-                OutlinedButton(
+                RemindBeforeExpiryButton(
+                    merchantDisplayName = offer.merchantDisplayName,
+                    isSchedulingReminder = isSchedulingReminder,
                     onClick = onRemindBeforeExpiry,
-                    enabled = !isSchedulingReminder,
-                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .semantics {
-                                contentDescription = remindCd
-                            }.testTag(OffersTestTags.SHEET_REMIND_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.NotificationsActive,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(text = stringResource(R.string.offers_detail_remind_before_expiry))
-                }
+                )
             }
 
             if (!reminderSuccessMessage.isNullOrBlank()) {
@@ -317,6 +303,54 @@ internal fun OfferDetailSheet(
 
             Spacer(modifier = Modifier.height(12.dp))
         }
+    }
+}
+
+@Composable
+private fun RemindBeforeExpiryButton(
+    merchantDisplayName: String,
+    isSchedulingReminder: Boolean,
+    onClick: () -> Unit,
+) {
+    val remindCd = stringResource(R.string.offers_remind_before_expiry_cd, merchantDisplayName)
+    val schedulingLabel = stringResource(R.string.offers_detail_scheduling_reminder)
+    OutlinedButton(
+        onClick = onClick,
+        enabled = !isSchedulingReminder,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics {
+                    contentDescription = if (isSchedulingReminder) schedulingLabel else remindCd
+                }.testTag(OffersTestTags.SHEET_REMIND_BUTTON),
+    ) {
+        if (isSchedulingReminder) {
+            CircularProgressIndicator(
+                modifier =
+                    Modifier
+                        .size(18.dp)
+                        .testTag(OffersTestTags.SHEET_REMIND_PROGRESS),
+                strokeWidth = 2.dp,
+                color = LocalContentColor.current,
+            )
+        } else {
+            Icon(
+                imageVector = Icons.Outlined.NotificationsActive,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text =
+                if (isSchedulingReminder) {
+                    schedulingLabel
+                } else {
+                    stringResource(R.string.offers_detail_remind_before_expiry)
+                },
+        )
     }
 }
 

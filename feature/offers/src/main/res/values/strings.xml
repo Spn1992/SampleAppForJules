@@ -11,6 +11,7 @@
     <string name="offers_dismissed_snackbar">Offer dismissed</string>
     <string name="offers_marked_used_snackbar">Offer marked as used</string>
     <string name="offers_restored_active_snackbar">Offer restored to Active</string>
+    <string name="offers_bookmark_removed_snackbar">Offer removed from Saved</string>
     <string name="offers_dismissed_undo">Undo</string>
     <string name="offers_filter_cd">Filter offers by %1$s</string>
     <string name="offers_filter_all_active">All Active</string>
@@ -54,6 +55,7 @@
     <string name="offers_share_cd">Share %1$s offer</string>
     <string name="offers_share_unavailable_snackbar">No app available to share this offer.</string>
     <string name="offers_detail_remind_before_expiry">Remind before expiry</string>
+    <string name="offers_detail_scheduling_reminder">Scheduling reminder…</string>
     <string name="offers_remind_before_expiry_cd">Remind before expiry for %1$s offer</string>
     <string name="offers_reminder_scheduled_snackbar">Reminder set for %1$s offer</string>
     <string name="offers_reminder_schedule_error">Could not set expiry reminder. Please try again.</string>
@@ -78,6 +80,7 @@
     <string name="offers_error_load_recovery_body">Your promotional SMS are safe on this device. Try loading your offers again.</string>
     <string name="offers_error_try_again">Try again</string>
     <string name="offers_error_mutation">Could not update offer status.</string>
+    <string name="offers_error_bookmark">Could not update saved offer.</string>
     <string name="offers_detail_open_deal_link">Open deal link</string>
     <string name="offers_detail_copy_and_open_deal">Copy code &amp; open deal</string>
     <string name="offers_detail_open_deal_cd">%1$s for %2$s after confirmation</string>
