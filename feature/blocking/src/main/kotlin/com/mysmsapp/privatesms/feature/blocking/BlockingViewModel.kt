@@ -893,7 +893,7 @@ class BlockingViewModel(
                     repository.deleteQuarantinedMessages(smsIds = targetIds, mode = mode)
                 }
             }.onSuccess { result ->
-                val (bannerText, bannerRes) = formatBulkDeleteBanner(mode, result.affectedCount)
+                val (bannerText, bannerRes) = formatBulkDeleteBanner(mode, result)
                 val removedSet = targetIds.toSet()
                 _uiState.update { state ->
                     state.copy(
@@ -919,23 +919,41 @@ class BlockingViewModel(
 
     private fun formatBulkDeleteBanner(
         mode: QuarantineBatchDeleteMode,
-        count: Int,
+        result: BatchDeleteResult,
     ): Pair<String, BlockingTextResource> =
         when (mode) {
-            QuarantineBatchDeleteMode.MOVE_TO_RECYCLE_BIN ->
-                (
-                    if (count == 1) {
-                        "Moved 1 quarantined message to Recycle Bin."
-                    } else {
-                        "Moved $count quarantined messages to Recycle Bin."
-                    }
-                ) to
-                    BlockingTextResource.Plural(
-                        resId = R.plurals.blocking_status_bulk_moved_to_bin,
-                        quantity = count,
-                    )
+            QuarantineBatchDeleteMode.MOVE_TO_RECYCLE_BIN -> {
+                val movedCount = result.movedToRecycleBinCount
+                if (movedCount > 0) {
+                    (
+                        if (movedCount == 1) {
+                            "Moved 1 quarantined message to Recycle Bin."
+                        } else {
+                            "Moved $movedCount quarantined messages to Recycle Bin."
+                        }
+                    ) to
+                        BlockingTextResource.Plural(
+                            resId = R.plurals.blocking_status_bulk_moved_to_bin,
+                            quantity = movedCount,
+                        )
+                } else {
+                    val removedCount = result.affectedCount
+                    (
+                        if (removedCount == 1) {
+                            "Removed 1 orphaned quarantined message."
+                        } else {
+                            "Removed $removedCount orphaned quarantined messages."
+                        }
+                    ) to
+                        BlockingTextResource.Plural(
+                            resId = R.plurals.blocking_status_bulk_removed_orphaned,
+                            quantity = removedCount,
+                        )
+                }
+            }
 
-            QuarantineBatchDeleteMode.DELETE_PERMANENTLY ->
+            QuarantineBatchDeleteMode.DELETE_PERMANENTLY -> {
+                val count = result.affectedCount
                 (
                     if (count == 1) {
                         "Permanently deleted 1 quarantined message."
@@ -947,6 +965,7 @@ class BlockingViewModel(
                         resId = R.plurals.blocking_status_bulk_deleted_permanently,
                         quantity = count,
                     )
+            }
         }
 
     private fun publishFilteredQuarantinedMessages() {
