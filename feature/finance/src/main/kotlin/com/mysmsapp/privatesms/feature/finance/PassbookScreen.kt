@@ -744,25 +744,6 @@ fun PassbookScreen(
             }
         }
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
-    val refundDisplayInfoByTxnId =
-        remember(
-            summary.allTransactions,
-            state.messages,
-            state.refundLinks,
-            state.transactionAnnotations,
-        ) {
-            val excludedIncomeSmsIds =
-                state.messages
-                    .asSequence()
-                    .filter { isRefundOrReversalSmsBody(it.body) }
-                    .mapTo(HashSet()) { it.smsId }
-            PassbookRefundMatchRanker.buildDisplayInfoMap(
-                transactions = summary.allTransactions,
-                refundLinks = state.refundLinks,
-                annotations = state.transactionAnnotations,
-                excludedIncomeSmsIds = excludedIncomeSmsIds,
-            )
-        }
 
     Box(
         modifier =
@@ -1135,7 +1116,7 @@ fun PassbookScreen(
                     categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
                     merchantCategoryRules = effectiveState.merchantCategoryRules,
                     transactionAnnotations = effectiveState.transactionAnnotations,
-                    refundDisplayInfoByTxnId = refundDisplayInfoByTxnId,
+                    refundDisplayInfoByTxnId = effectiveState.refundDisplayInfoByTxnId,
                     minAmountPaise = effectiveState.minAmountPaise,
                     maxAmountPaise = effectiveState.maxAmountPaise,
                     hasActiveFilters = effectiveState.hasActiveActivityFilters || localCustomCategoryFilter != null,
