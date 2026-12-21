@@ -709,7 +709,6 @@ private fun SenderTextFilterSection(
         OfflineSearchContactFilterField(
             contactFilter = contactFilter,
             onContactFilterChange = onContactFilterChange,
-            onClose = {},
         )
     }
 }

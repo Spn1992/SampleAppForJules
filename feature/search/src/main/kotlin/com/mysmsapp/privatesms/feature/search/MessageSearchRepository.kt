@@ -947,6 +947,54 @@ class MessageSearchRepository private constructor(
         recentDao.clearAll()
     }
 
+    suspend fun restoreRecentQueries(
+        queries: List<String>,
+        baseNowMillis: Long = System.currentTimeMillis(),
+    ) {
+        val cleaned =
+            buildList {
+                val seen = HashSet<String>()
+                for (raw in queries) {
+                    val trimmed = raw.trim()
+                    if (trimmed.length >= 2 && seen.add(trimmed.lowercase(Locale.ROOT))) {
+                        add(trimmed)
+                    }
+                }
+            }.take(MAX_RECENT_QUERIES)
+        if (cleaned.isEmpty()) return
+
+        val recentDao = recentSearchQueryDao
+        if (recentDao == null) {
+            inMemoryRecentQueries.update { current ->
+                val seen = HashSet<String>()
+                buildList {
+                    for (item in current) {
+                        val trimmed = item.trim()
+                        if (trimmed.length >= 2 && seen.add(trimmed.lowercase(Locale.ROOT))) {
+                            add(trimmed)
+                        }
+                    }
+                    for (item in cleaned) {
+                        if (seen.add(item.lowercase(Locale.ROOT))) {
+                            add(item)
+                        }
+                    }
+                }.take(MAX_RECENT_QUERIES)
+            }
+            return
+        }
+
+        cleaned.forEachIndexed { index, queryText ->
+            recentDao.upsertQuery(
+                RecentSearchQueryEntity(
+                    normalizedQuery = queryText.lowercase(Locale.ROOT),
+                    queryText = queryText,
+                    lastUsedEpochMillis = (baseNowMillis - index.toLong()).coerceAtLeast(0L),
+                ),
+            )
+        }
+    }
+
     private suspend fun loadCategoriesByMetaId(records: List<MessageMetaRecord>): Map<Long, SmsCategory> {
         val auditDao = classificationAuditDao ?: return emptyMap()
         val canonicalIdByMetaId = LinkedHashMap<Long, String>(records.size)

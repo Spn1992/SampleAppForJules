@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.search
 
 import android.content.res.Resources
@@ -272,17 +274,23 @@ class SearchPreferencesAndSavedSearchStore private constructor(
     }
 }
 
+internal fun findMatchingSavedSearch(
+    query: String,
+    filters: SearchFilterCriteria,
+    savedSearches: List<SavedSearchPreset>,
+): SavedSearchPreset? {
+    val normalizedQuery = query.trim().lowercase(Locale.ROOT)
+    if (normalizedQuery.isEmpty() && !filters.hasActiveFilters) return null
+    return savedSearches.firstOrNull { preset ->
+        preset.query.trim().lowercase(Locale.ROOT) == normalizedQuery && preset.filters == filters
+    }
+}
+
 internal fun isCurrentSearchSaved(
     query: String,
     filters: SearchFilterCriteria,
     savedSearches: List<SavedSearchPreset>,
-): Boolean {
-    val normalizedQuery = query.trim().lowercase(Locale.ROOT)
-    if (normalizedQuery.isEmpty() && !filters.hasActiveFilters) return false
-    return savedSearches.any { preset ->
-        preset.query.trim().lowercase(Locale.ROOT) == normalizedQuery && preset.filters == filters
-    }
-}
+): Boolean = findMatchingSavedSearch(query, filters, savedSearches) != null
 
 internal fun buildDefaultSavedSearchName(
     resources: Resources,
