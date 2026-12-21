@@ -110,11 +110,11 @@ class PrivateSmsApplication :
                         }
                         runCatching {
                             scheduleCoordinator.reconcileAll(ReconcileReason.USER_UNLOCKED)
-                        }
+                        }.onFailure { if (it is CancellationException) throw it }
                         if (::mmsColdStartRecoveryCoordinator.isInitialized) {
                             runCatching {
                                 mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
-                            }
+                            }.onFailure { if (it is CancellationException) throw it }
                         }
                         InboxUnreadWidgetProvider.requestRefresh(context)
                     }
@@ -158,7 +158,7 @@ class PrivateSmsApplication :
                 if (::mmsColdStartRecoveryCoordinator.isInitialized) {
                     runCatching {
                         mmsColdStartRecoveryCoordinator.get().recoverInterruptedTransfersIfNeeded()
-                    }
+                    }.onFailure { if (it is CancellationException) throw it }
                 }
             }
             startAppLockWidgetObserverIfNeeded()
@@ -170,7 +170,7 @@ class PrivateSmsApplication :
             applicationScope.launch {
                 runCatching {
                     scheduleCoordinator.reconcileAll(ReconcileReason.APP_STARTUP)
-                }
+                }.onFailure { if (it is CancellationException) throw it }
             }
         }
     }

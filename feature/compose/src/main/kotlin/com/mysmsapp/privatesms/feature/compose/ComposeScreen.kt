@@ -2341,14 +2341,15 @@ class ComposeViewModel(
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
             val result =
                 runCatching {
-                    outboundSmsCustodyHandler.sendAndPersistSms(
+                    outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
                         recipients = pending.recipients,
                         body = pending.body,
                         subId = pending.subId,
                     )
-                }.getOrNull()
+                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
             if (result is OutboundSmsResult.Sent) {
                 runCatching { clearPersistedDraft(pending.recipients) }
+                    .onFailure { if (it is CancellationException) throw it }
             }
         }
     }
@@ -2373,7 +2374,7 @@ class ComposeViewModel(
     private suspend fun executeOutboundSmsDispatch(payload: PendingSmsSendSnapshot) {
         val result =
             withContext(ioDispatcher) {
-                outboundSmsCustodyHandler.sendAndPersistSms(
+                outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
                     recipients = payload.recipients,
                     body = payload.body,
                     subId = payload.subId,
