@@ -856,6 +856,7 @@ class MainActivity : FragmentActivity() {
                             )
                         }
                         var highlightedSmsId by remember { mutableStateOf<String?>(null) }
+                        var focusedBillReminderId by remember { mutableStateOf<String?>(null) }
                         var pendingVaultLockAction by remember { mutableStateOf<PendingVaultLockAction?>(null) }
                         var preLockPinError by remember { mutableStateOf<String?>(null) }
                         var isConfiguringPreLockPin by remember { mutableStateOf(false) }
@@ -1637,6 +1638,8 @@ class MainActivity : FragmentActivity() {
                                         onUnlockFinanceClick = launchRemindersFinanceUnlock,
                                         highlightedSmsId = highlightedSmsId,
                                         onHighlightSms = { highlightedSmsId = it },
+                                        focusedReminderId = focusedBillReminderId,
+                                        onFocusedReminderConsumed = { focusedBillReminderId = null },
                                         capabilities = capabilities,
                                         financeContent = {
                                             FinancePassbookSection(
@@ -1652,6 +1655,10 @@ class MainActivity : FragmentActivity() {
                                                     navController.navigate(AppRoutes.OFFERS) {
                                                         launchSingleTop = true
                                                     }
+                                                },
+                                                onOpenBillReminder = { reminderId ->
+                                                    focusedBillReminderId = reminderId
+                                                    selectHubSection(PrimarySectionTab.REMINDERS)
                                                 },
                                             )
                                         },
@@ -3673,6 +3680,8 @@ internal fun MainWorkspaceShell(
     onSelectSection: (PrimarySectionTab) -> Unit,
     highlightedSmsId: String? = null,
     onHighlightSms: (String?) -> Unit = {},
+    focusedReminderId: String? = null,
+    onFocusedReminderConsumed: () -> Unit = {},
     visibleInboxMessagesFlow: Flow<List<MessageMetaRecord>>? = null,
     financeContent: @Composable () -> Unit = {},
     remindersContent: (@Composable () -> Unit)? = null,
@@ -3841,6 +3850,8 @@ internal fun MainWorkspaceShell(
                                     onSelectSection(PrimarySectionTab.MESSAGES)
                                 },
                                 onUnlockFinanceClick = onUnlockFinanceClick,
+                                focusedReminderId = focusedReminderId,
+                                onFocusedReminderConsumed = onFocusedReminderConsumed,
                             )
                         }
 
