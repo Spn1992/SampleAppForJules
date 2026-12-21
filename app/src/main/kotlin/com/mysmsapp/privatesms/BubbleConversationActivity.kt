@@ -7,12 +7,16 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -31,8 +35,11 @@ import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.domain.GetBootstrapMetadataUseCase
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
 import dagger.Lazy
@@ -93,6 +100,15 @@ class BubbleConversationActivity : FragmentActivity() {
     @Inject
     lateinit var foregroundActivityTracker: AppForegroundActivityTracker
 
+    @Inject
+    lateinit var getBootstrapMetadataUseCase: GetBootstrapMetadataUseCase
+
+    @Inject
+    lateinit var smsRoleController: SmsRoleController
+
+    @Inject
+    lateinit var defaultSmsRoleController: Lazy<DefaultSmsRoleController>
+
     private data class BubbleConversationTarget(
         val senderAddress: String,
         val threadId: Long,
@@ -129,8 +145,15 @@ class BubbleConversationActivity : FragmentActivity() {
             }
         addOnNewIntentListener(newIntentListener)
 
+        val appName =
+            if (::getBootstrapMetadataUseCase.isInitialized) {
+                getBootstrapMetadataUseCase().appName
+            } else {
+                AppBrandConfig.DEFAULT_APP_NAME
+            }
+
         setContent {
-            BubbleConversationRoot()
+            BubbleConversationRoot(appName = appName)
         }
     }
 
@@ -160,7 +183,7 @@ class BubbleConversationActivity : FragmentActivity() {
     }
 
     @Composable
-    private fun BubbleConversationRoot() {
+    private fun BubbleConversationRoot(appName: String) {
         val themeState by themePreferenceStore.themeState.collectAsStateWithLifecycle()
         val target by conversationTarget.collectAsStateWithLifecycle()
         val authSessionManager = remember { vaultAuthSessionManager.get() }
@@ -177,6 +200,7 @@ class BubbleConversationActivity : FragmentActivity() {
                 securityPreferencesStore = securityPreferencesStore,
                 biometricAuthenticator = vaultBiometricAuthenticator,
                 hasTarget = target != null,
+                appName = appName,
             ) { isLocked ->
                 val resolvedTarget = target ?: return@BubbleConversationRootHost
                 val actions =
@@ -192,6 +216,10 @@ class BubbleConversationActivity : FragmentActivity() {
                     threadId = resolvedTarget.threadId,
                     isAppLocked = isLocked,
                     actions = actions,
+                    appName = appName,
+                    smsRoleController = smsRoleController,
+                    defaultSmsRoleController = defaultSmsRoleController,
+                    backgroundInboxSorter = backgroundInboxSorter,
                 )
             }
         }
@@ -211,11 +239,7 @@ class BubbleConversationActivity : FragmentActivity() {
                 }
             },
             onCopyOtp = { otpCode ->
-                SensitiveClipboardCopier.copyOtp(
-                    context = this,
-                    otpCode = otpCode,
-                    autoClearDelaySeconds = otpClipboardAutoClearSeconds,
-                )
+                SensitiveClipboardCopier.copyOtp(this, otpCode, otpClipboardAutoClearSeconds)
                 getString(R.string.inbox_feedback_code_copied)
             },
             onCopyMessage = { messageBody, isOtp ->
@@ -223,35 +247,21 @@ class BubbleConversationActivity : FragmentActivity() {
             },
             onMoveMessagesToTrashBatch = vaultTrashCoordinator::moveMessagesToTrashBatch,
             onRestoreTrashedMessages = vaultTrashCoordinator::restoreTrashedMessages,
+            onRestoreTrashedMetaIds = vaultTrashCoordinator::restoreTrashedMetaIds,
             onTransitionSenderInVaultTrash = { moveToTrash ->
-                vaultTrashCoordinator.transitionSenderInVaultTrash(
-                    senderAddress = target.senderAddress,
-                    threadId = target.threadId,
-                    moveToTrash = moveToTrash,
-                )
+                vaultTrashCoordinator.transitionSenderInVaultTrash(target.senderAddress, target.threadId, moveToTrash)
             },
             isVaultPinConfigured = { authSessionManager.isPinConfigured.value },
             onHandoffVaultPinSetup = {
-                startBubbleMainActivityHandoff(
-                    this,
-                    BubbleMainActivityHandoff.createVaultPinSetupForConversationIntent(
-                        context = this,
-                        senderAddress = target.senderAddress,
-                        threadId = target.threadId,
-                    ),
-                )
+                val intent =
+                    BubbleMainActivityHandoff.createVaultPinSetupForConversationIntent(this, target.senderAddress, target.threadId)
+                startBubbleMainActivityHandoff(this, intent)
             },
             onHandoffForward = { body, attachmentUris ->
-                startBubbleMainActivityHandoff(
-                    this,
-                    BubbleMainActivityHandoff.createForwardIntent(this, body, attachmentUris),
-                )
+                startBubbleMainActivityHandoff(this, BubbleMainActivityHandoff.createForwardIntent(this, body, attachmentUris))
             },
             onHandoffBlocking = { sender, reportBody, openReport ->
-                startBubbleMainActivityHandoff(
-                    this,
-                    BubbleMainActivityHandoff.createBlockingIntent(this, sender, reportBody, openReport),
-                )
+                startBubbleMainActivityHandoff(this, BubbleMainActivityHandoff.createBlockingIntent(this, sender, reportBody, openReport))
             },
             onHandoffScheduler = {
                 startBubbleMainActivityHandoff(this, BubbleMainActivityHandoff.createSchedulerIntent(this))
@@ -260,7 +270,39 @@ class BubbleConversationActivity : FragmentActivity() {
                 handoffMessageParticipant(target.threadId, participantAddress)
             },
             onOpenSystemNotificationSettings = { openBubbleSystemNotificationSettings(this) },
+            onFallbackOpenDefaultSmsSettings = { openBubbleDefaultSmsSettingsFallback(target) },
         )
+
+    private fun openBubbleDefaultSmsSettingsFallback(target: BubbleConversationTarget) {
+        val openedDefaultAppsSettings =
+            if (::defaultSmsRoleController.isInitialized) {
+                runCatching {
+                    startActivity(defaultSmsRoleController.get().createSwitchDefaultSmsAppSettingsIntent())
+                }.isSuccess
+            } else {
+                false
+            }
+        if (openedDefaultAppsSettings) return
+
+        val openedAppInfo =
+            if (::smsRoleController.isInitialized) {
+                runCatching {
+                    startActivity(smsRoleController.createAppInfoSettingsIntent())
+                }.isSuccess
+            } else {
+                false
+            }
+        if (openedAppInfo) return
+
+        startBubbleMainActivityHandoff(
+            this,
+            BubbleMainActivityHandoff.createConversationIntent(
+                context = this,
+                senderAddress = target.senderAddress,
+                threadId = target.threadId,
+            ),
+        )
+    }
 
     private suspend fun handoffMessageParticipant(
         currentThreadId: Long,
@@ -353,6 +395,7 @@ internal data class BubbleConversationHostActions(
     val onCopyMessage: (messageBody: String, isOtp: Boolean) -> String,
     val onMoveMessagesToTrashBatch: suspend (List<String>) -> Map<String, List<Long>>,
     val onRestoreTrashedMessages: suspend (List<String>, MutableMap<String, Deferred<List<Long>>>) -> List<Long>,
+    val onRestoreTrashedMetaIds: suspend (List<Long>) -> Boolean = { true },
     val onTransitionSenderInVaultTrash: suspend (moveToTrash: Boolean) -> List<Long>,
     val isVaultPinConfigured: () -> Boolean,
     val onHandoffVaultPinSetup: () -> Unit,
@@ -361,6 +404,7 @@ internal data class BubbleConversationHostActions(
     val onHandoffScheduler: () -> Unit,
     val onHandoffMessageParticipant: suspend (participantAddress: String) -> Unit,
     val onOpenSystemNotificationSettings: () -> Unit,
+    val onFallbackOpenDefaultSmsSettings: () -> Unit = {},
 )
 
 @Composable
@@ -369,13 +413,14 @@ internal fun BubbleConversationRootHost(
     securityPreferencesStore: AppSecurityPreferencesStore,
     biometricAuthenticator: VaultBiometricAuthenticator,
     hasTarget: Boolean,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     conversationContent: @Composable (isLocked: Boolean) -> Unit,
 ) {
     AppLockSecurityGateHost(
         authSessionManager = authSessionManager,
         securityPreferencesStore = securityPreferencesStore,
         biometricAuthenticator = biometricAuthenticator,
-        appName = AppBrandConfig.DEFAULT_APP_NAME,
+        appName = appName,
         presentation = AppLockGatePresentation.REPLACE,
     ) { securityState ->
         if (hasTarget) {
@@ -385,15 +430,43 @@ internal fun BubbleConversationRootHost(
 }
 
 @Composable
+@Suppress("LongParameterList")
 internal fun BubbleConversationContent(
     senderAddress: String,
     threadId: Long,
     isAppLocked: Boolean,
     actions: BubbleConversationHostActions,
+    smsRoleController: SmsRoleController,
+    defaultSmsRoleController: Lazy<DefaultSmsRoleController>,
+    backgroundInboxSorter: BackgroundInboxSorter,
+    appName: String = AppBrandConfig.DEFAULT_APP_NAME,
     conversationViewModel: LiveConversationViewModel = hiltViewModel(),
 ) {
+    val context = LocalContext.current
     val conversationState by conversationViewModel.uiState.collectAsStateWithLifecycle()
     val coroutineScope = rememberCoroutineScope()
+    val trashSnackbarHostState = remember { SnackbarHostState() }
+    val trashUndoMessages = remember(context) { context.trashUndoMessages() }
+    val trashUndoCoordinator =
+        remember(trashSnackbarHostState, coroutineScope, trashUndoMessages, actions) {
+            TrashUndoCoordinator(
+                snackbarHostState = trashSnackbarHostState,
+                scope = coroutineScope,
+                messages = trashUndoMessages,
+                restoreTrashedMetaIds = actions.onRestoreTrashedMetaIds,
+                dismissMode = TrashUndoDismissMode.DISMISS_AFTER_SNACKBAR_WITHOUT_UNDO,
+            )
+        }
+    var roleRefreshTrigger by remember { mutableIntStateOf(0) }
+    val onRequestDefaultSmsRole =
+        rememberInlineDefaultSmsRoleRestoreAction(
+            smsRoleController = smsRoleController,
+            defaultSmsRoleController = defaultSmsRoleController,
+            backgroundInboxSorter = backgroundInboxSorter,
+            onRefreshInbox = actions.onRefreshInbox,
+            onRolePickerReturned = { roleRefreshTrigger += 1 },
+            onFallbackOpenSettings = actions.onFallbackOpenDefaultSmsSettings,
+        )
     val trashedMetaIdsByMessageId = remember(senderAddress, threadId) { ConcurrentHashMap<String, Deferred<List<Long>>>() }
 
     val phoneStatePermissionLauncher =
@@ -611,14 +684,13 @@ internal fun BubbleConversationContent(
             }
         }
     val onMoveConversationToTrash =
-        remember(actions, coroutineScope) {
+        remember(trashUndoCoordinator, actions, conversationViewModel) {
             {
-                coroutineScope.launch(Dispatchers.IO) {
-                    actions.onTransitionSenderInVaultTrash(true)
-                    withContext(Dispatchers.Main) {
-                        actions.onClose()
-                    }
-                }
+                trashUndoCoordinator.moveConversationToTrash(
+                    transitionToTrash = { actions.onTransitionSenderInVaultTrash(true) },
+                    onRestored = conversationViewModel::refreshThreadAfterMutation,
+                    onDismissHost = actions.onClose,
+                )
                 Unit
             }
         }
@@ -648,99 +720,110 @@ internal fun BubbleConversationContent(
             { conversationViewModel.emptySpamMessages(batchMoveToTrash) }
         }
 
-    ConversationMoveRuleScreen(
-        state = conversationState,
-        onBackClick = actions.onClose,
-        onSelectMessage = conversationViewModel::openMessageActions,
-        onLongPressMessage = conversationViewModel::openMessageActionBar,
-        onForwardMessage = onForwardMessage,
-        onForwardMessageWithAttachments = onForwardMessageWithAttachments,
-        onToggleStarMessage = conversationViewModel::toggleStarMessage,
-        onDeleteMessage = onDeleteMessage,
-        onUndoDeleteMessage = onUndoDeleteMessage,
-        onMoveSelectedMessage = conversationViewModel::openMoveRuleForSelectedMessage,
-        onSelectDestination = conversationViewModel::selectDestination,
-        onSelectScope = conversationViewModel::selectScope,
-        onApplyScopedMove = onApplyScopedMove,
-        onJustThisMessageClick = onJustThisMessageClick,
-        onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
-        onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
-        onDeleteActiveRule = onDeleteActiveRule,
-        onDismissSheet = conversationViewModel::dismissSheet,
-        onLoadOlderMessages = conversationViewModel::loadOlderMessages,
-        onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
-        onSendReply = conversationViewModel::onSendReply,
-        onAttachClick = launchVisualMediaPicker,
-        onAttachVisualMediaClick = launchVisualMediaPicker,
-        onAttachDocumentClick = onAttachDocumentClick,
-        onAddAttachments = conversationViewModel::onAddAttachments,
-        onRemoveAttachment = conversationViewModel::onRemoveAttachment,
-        onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
-        onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
-        onReportMmsStatus = conversationViewModel::onReportMmsStatus,
-        onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
-        onSelectSim = conversationViewModel::onSelectSim,
-        onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
-        onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
-        onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
-        onCopyOtp = onCopyOtp,
-        onCopyMessage = onCopyMessage,
-        onOpenMoveAndSetRuleFromActions = conversationViewModel::openMoveAndSetRuleFromActions,
-        onBlockSender = onBlockSender,
-        onReportSpam1909 = onReportSpam1909,
-        onBlockSenderAddress = onBlockSenderAddress,
-        onReportSpam1909Address = onReportSpam1909Address,
-        onMessageParticipant = onMessageParticipant,
-        onSelectCustomFolder = conversationViewModel::selectCustomFolder,
-        onDismissCustomFolderDialog = conversationViewModel::dismissCustomFolderDialog,
-        onDismissActionFeedback = conversationViewModel::dismissActionFeedback,
-        onLockConversationToVault = onLockConversationToVault,
-        onLockConversationToVaultResult = onLockConversationToVaultResult,
-        onMoveConversationToTrash = onMoveConversationToTrash,
-        onOpenScheduleSheet = conversationViewModel::onOpenScheduleSheet,
-        onDismissScheduleSheet = conversationViewModel::onDismissScheduleSheet,
-        onSelectSchedulePreset = conversationViewModel::onSelectSchedulePreset,
-        onAdjustCustomSchedule = conversationViewModel::onAdjustCustomSchedule,
-        onConfirmScheduleReply = conversationViewModel::onConfirmScheduleReply,
-        onDismissScheduleConfirmation = conversationViewModel::onDismissScheduleConfirmation,
-        onOpenSchedulerClick = actions.onHandoffScheduler,
-        onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled,
-        replyDraftStateFlow = conversationViewModel.replyDraftState,
-        onOpenGroupParticipants = conversationViewModel::openGroupParticipantsSheet,
-        onShowActionFeedback = conversationViewModel::showActionFeedback,
-        onOpenThreadSearch = conversationViewModel::openThreadSearch,
-        onCloseThreadSearch = conversationViewModel::closeThreadSearch,
-        onThreadSearchQueryChange = conversationViewModel::onThreadSearchQueryChange,
-        onNavigateToPreviousThreadMatch = conversationViewModel::navigateToPreviousThreadMatch,
-        onNavigateToNextThreadMatch = conversationViewModel::navigateToNextThreadMatch,
-        onEnterSelectionMode = conversationViewModel::enterSelectionMode,
-        onToggleMessageSelection = conversationViewModel::toggleMessageSelection,
-        onSelectAllMessages = conversationViewModel::selectAllMessages,
-        onClearMessageSelection = conversationViewModel::clearMessageSelection,
-        onBatchToggleStarSelected = conversationViewModel::batchToggleStarSelectedMessages,
-        onBatchDeleteSelected = onBatchDeleteSelected,
-        onUndoLastAction = onUndoLastAction,
-        onDismissPendingUndo = conversationViewModel::dismissPendingUndoAction,
-        onInsertQuickReplyTemplate = conversationViewModel::onInsertQuickReplyTemplate,
-        onVoiceTypingResult = conversationViewModel::onVoiceTypingTextRecognized,
-        onOpenMessageDetails = conversationViewModel::openMessageDetails,
-        onOpenThreadGallery = conversationViewModel::openThreadGallery,
-        onCloseThreadGallery = conversationViewModel::closeThreadGallery,
-        onJumpToMessageFromGallery = conversationViewModel::jumpToMessageFromGallery,
-        onToggleSimpleCharacters = conversationViewModel::setSimpleCharactersEnabled,
-        onChatFontScaleChanged = conversationViewModel::onChatFontScaleChanged,
-        onReportNotSpam = conversationViewModel::reportNotSpam,
-        onSnoozeChat = conversationViewModel::snoozeChat,
-        onClearChatSnooze = conversationViewModel::clearChatSnooze,
-        onScheduleRemindMe = conversationViewModel::scheduleRemindMe,
-        onEmptySpam = onEmptySpam,
-        onSetCustomScheduleEpochMillis = conversationViewModel::onSetCustomScheduleEpochMillis,
-        onEditScheduledMessage = conversationViewModel::onEditScheduledMessage,
-        onSendScheduledMessageNow = conversationViewModel::onSendScheduledMessageNow,
-        onCancelScheduledMessage = conversationViewModel::onCancelScheduledMessage,
-        onToggleMuteChat = conversationViewModel::setChatMuted,
-        onSelectNotificationMode = conversationViewModel::setChatNotificationMode,
-        onOpenSystemNotificationSettings = actions.onOpenSystemNotificationSettings,
-        onSelectChatThemeColor = conversationViewModel::setChatThemeColor,
-    )
+    ConversationHostChrome(
+        appName = appName,
+        isConversationSmsRoleHeld = conversationState.isSmsRoleHeld,
+        smsRoleController = smsRoleController,
+        backgroundInboxSorter = backgroundInboxSorter,
+        onRefreshConversationRoleState = conversationViewModel::refreshSimAndRoleState,
+        onRequestDefaultSmsRole = onRequestDefaultSmsRole,
+        roleRefreshTrigger = roleRefreshTrigger,
+        snackbarHostState = trashSnackbarHostState,
+    ) {
+        ConversationMoveRuleScreen(
+            state = conversationState,
+            onBackClick = actions.onClose,
+            onSelectMessage = conversationViewModel::openMessageActions,
+            onLongPressMessage = conversationViewModel::openMessageActionBar,
+            onForwardMessage = onForwardMessage,
+            onForwardMessageWithAttachments = onForwardMessageWithAttachments,
+            onToggleStarMessage = conversationViewModel::toggleStarMessage,
+            onDeleteMessage = onDeleteMessage,
+            onUndoDeleteMessage = onUndoDeleteMessage,
+            onMoveSelectedMessage = conversationViewModel::openMoveRuleForSelectedMessage,
+            onSelectDestination = conversationViewModel::selectDestination,
+            onSelectScope = conversationViewModel::selectScope,
+            onApplyScopedMove = onApplyScopedMove,
+            onJustThisMessageClick = onJustThisMessageClick,
+            onOpenWhyIsThisHere = conversationViewModel::openWhyIsThisHere,
+            onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
+            onDeleteActiveRule = onDeleteActiveRule,
+            onDismissSheet = conversationViewModel::dismissSheet,
+            onLoadOlderMessages = conversationViewModel::loadOlderMessages,
+            onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
+            onSendReply = conversationViewModel::onSendReply,
+            onAttachClick = launchVisualMediaPicker,
+            onAttachVisualMediaClick = launchVisualMediaPicker,
+            onAttachDocumentClick = onAttachDocumentClick,
+            onAddAttachments = conversationViewModel::onAddAttachments,
+            onRemoveAttachment = conversationViewModel::onRemoveAttachment,
+            onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
+            onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
+            onReportMmsStatus = conversationViewModel::onReportMmsStatus,
+            onRetryFailedMessage = conversationViewModel::onRetryFailedMessage,
+            onSelectSim = conversationViewModel::onSelectSim,
+            onRequestSimPermissionRationale = conversationViewModel::onRequestSimPermissionRationale,
+            onConfirmSimPermissionRequest = onConfirmSimPermissionRequest,
+            onDismissSimPermissionRationale = conversationViewModel::dismissSimPermissionRationale,
+            onCopyOtp = onCopyOtp,
+            onCopyMessage = onCopyMessage,
+            onOpenMoveAndSetRuleFromActions = conversationViewModel::openMoveAndSetRuleFromActions,
+            onBlockSender = onBlockSender,
+            onReportSpam1909 = onReportSpam1909,
+            onBlockSenderAddress = onBlockSenderAddress,
+            onReportSpam1909Address = onReportSpam1909Address,
+            onMessageParticipant = onMessageParticipant,
+            onSelectCustomFolder = conversationViewModel::selectCustomFolder,
+            onDismissCustomFolderDialog = conversationViewModel::dismissCustomFolderDialog,
+            onDismissActionFeedback = conversationViewModel::dismissActionFeedback,
+            onLockConversationToVault = onLockConversationToVault,
+            onLockConversationToVaultResult = onLockConversationToVaultResult,
+            onMoveConversationToTrash = onMoveConversationToTrash,
+            onOpenScheduleSheet = conversationViewModel::onOpenScheduleSheet,
+            onDismissScheduleSheet = conversationViewModel::onDismissScheduleSheet,
+            onSelectSchedulePreset = conversationViewModel::onSelectSchedulePreset,
+            onAdjustCustomSchedule = conversationViewModel::onAdjustCustomSchedule,
+            onConfirmScheduleReply = conversationViewModel::onConfirmScheduleReply,
+            onDismissScheduleConfirmation = conversationViewModel::onDismissScheduleConfirmation,
+            onOpenSchedulerClick = actions.onHandoffScheduler,
+            onToggleSignatureEnabled = conversationViewModel::setSignatureEnabled,
+            replyDraftStateFlow = conversationViewModel.replyDraftState,
+            onOpenGroupParticipants = conversationViewModel::openGroupParticipantsSheet,
+            onShowActionFeedback = conversationViewModel::showActionFeedback,
+            onOpenThreadSearch = conversationViewModel::openThreadSearch,
+            onCloseThreadSearch = conversationViewModel::closeThreadSearch,
+            onThreadSearchQueryChange = conversationViewModel::onThreadSearchQueryChange,
+            onNavigateToPreviousThreadMatch = conversationViewModel::navigateToPreviousThreadMatch,
+            onNavigateToNextThreadMatch = conversationViewModel::navigateToNextThreadMatch,
+            onEnterSelectionMode = conversationViewModel::enterSelectionMode,
+            onToggleMessageSelection = conversationViewModel::toggleMessageSelection,
+            onSelectAllMessages = conversationViewModel::selectAllMessages,
+            onClearMessageSelection = conversationViewModel::clearMessageSelection,
+            onBatchToggleStarSelected = conversationViewModel::batchToggleStarSelectedMessages,
+            onBatchDeleteSelected = onBatchDeleteSelected,
+            onUndoLastAction = onUndoLastAction,
+            onDismissPendingUndo = conversationViewModel::dismissPendingUndoAction,
+            onInsertQuickReplyTemplate = conversationViewModel::onInsertQuickReplyTemplate,
+            onVoiceTypingResult = conversationViewModel::onVoiceTypingTextRecognized,
+            onOpenMessageDetails = conversationViewModel::openMessageDetails,
+            onOpenThreadGallery = conversationViewModel::openThreadGallery,
+            onCloseThreadGallery = conversationViewModel::closeThreadGallery,
+            onJumpToMessageFromGallery = conversationViewModel::jumpToMessageFromGallery,
+            onToggleSimpleCharacters = conversationViewModel::setSimpleCharactersEnabled,
+            onChatFontScaleChanged = conversationViewModel::onChatFontScaleChanged,
+            onReportNotSpam = conversationViewModel::reportNotSpam,
+            onSnoozeChat = conversationViewModel::snoozeChat,
+            onClearChatSnooze = conversationViewModel::clearChatSnooze,
+            onScheduleRemindMe = conversationViewModel::scheduleRemindMe,
+            onEmptySpam = onEmptySpam,
+            onSetCustomScheduleEpochMillis = conversationViewModel::onSetCustomScheduleEpochMillis,
+            onEditScheduledMessage = conversationViewModel::onEditScheduledMessage,
+            onSendScheduledMessageNow = conversationViewModel::onSendScheduledMessageNow,
+            onCancelScheduledMessage = conversationViewModel::onCancelScheduledMessage,
+            onToggleMuteChat = conversationViewModel::setChatMuted,
+            onSelectNotificationMode = conversationViewModel::setChatNotificationMode,
+            onOpenSystemNotificationSettings = actions.onOpenSystemNotificationSettings,
+            onSelectChatThemeColor = conversationViewModel::setChatThemeColor,
+        )
+    }
 }
