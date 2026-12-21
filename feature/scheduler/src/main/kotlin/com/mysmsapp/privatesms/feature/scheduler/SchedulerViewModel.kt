@@ -482,12 +482,26 @@ private fun buildSchedulerUiState(
                 .getOrDefault(ScheduledMessageState.SCHEDULED)
         val orderedParts = bundle.orderedParts
         val totalParts = orderedParts.size.coerceAtLeast(1)
+        val resolvedRecipients = bundle.message.resolvedRecipients()
+        val groupRecipientCount = resolvedRecipients.size.coerceAtLeast(1)
+        val attachmentCount = bundle.orderedAttachments.size.coerceAtLeast(bundle.message.attachmentCount)
         val recipientTitle =
-            contactsResolver.resolveDisplayNameCached(
-                address = bundle.message.recipientAddress,
-                displayNameCache = contactDisplayNameCache,
-                emissionCache = emissionContactCache,
-            ) ?: bundle.message.recipientDisplayName.ifBlank { bundle.message.recipientAddress }
+            if (resolvedRecipients.size > 1) {
+                resolvedRecipients
+                    .joinToString(", ") { address ->
+                        contactsResolver.resolveDisplayNameCached(
+                            address = address,
+                            displayNameCache = contactDisplayNameCache,
+                            emissionCache = emissionContactCache,
+                        ) ?: address
+                    }.ifBlank { bundle.message.recipientDisplayName.ifBlank { bundle.message.recipientAddress } }
+            } else {
+                contactsResolver.resolveDisplayNameCached(
+                    address = bundle.message.recipientAddress,
+                    displayNameCache = contactDisplayNameCache,
+                    emissionCache = emissionContactCache,
+                ) ?: bundle.message.recipientDisplayName.ifBlank { bundle.message.recipientAddress }
+            }
         val sentPartCount =
             orderedParts.count {
                 it.state == ScheduledMessagePartState.SENT.name
@@ -553,6 +567,10 @@ private fun buildSchedulerUiState(
                         subId = bundle.message.subId,
                         simLabel = bundle.message.simLabel,
                         recurrenceRule = normalizedRecurrenceRule,
+                        isMms = bundle.message.isMms,
+                        mmsSubject = bundle.message.mmsSubject,
+                        attachmentCount = attachmentCount,
+                        groupRecipientCount = groupRecipientCount,
                     )
             }
 
@@ -595,6 +613,10 @@ private fun buildSchedulerUiState(
                         recurrenceBadgeLabel = recurrenceBadgeLabel,
                         isEditable = state == ScheduledMessageState.SCHEDULED,
                         timingDisplay = timingDisplay,
+                        isMms = bundle.message.isMms,
+                        mmsSubject = bundle.message.mmsSubject,
+                        attachmentCount = attachmentCount,
+                        groupRecipientCount = groupRecipientCount,
                     )
                 if (state == ScheduledMessageState.SCHEDULED) {
                     editableMeta[bundle.message.scheduleUuid] =
@@ -621,6 +643,10 @@ private fun buildSchedulerUiState(
                         subId = bundle.message.subId,
                         simLabel = bundle.message.simLabel,
                         recurrenceRule = normalizedRecurrenceRule,
+                        isMms = bundle.message.isMms,
+                        mmsSubject = bundle.message.mmsSubject,
+                        attachmentCount = attachmentCount,
+                        groupRecipientCount = groupRecipientCount,
                     )
             }
 
@@ -631,16 +657,24 @@ private fun buildSchedulerUiState(
                         scheduleUuid = bundle.message.scheduleUuid,
                         recipientTitle = recipientTitle,
                         timingSubtitle =
-                            resources.getQuantityString(
-                                R.plurals.scheduler_sent_sms_parts,
-                                totalParts,
-                                formattedSentTime,
-                                totalParts,
-                            ),
+                            if (bundle.message.isMms) {
+                                resources.getString(R.string.scheduler_sent_mms_format, formattedSentTime)
+                            } else {
+                                resources.getQuantityString(
+                                    R.plurals.scheduler_sent_sms_parts,
+                                    totalParts,
+                                    formattedSentTime,
+                                    totalParts,
+                                )
+                            },
                         bodyPreview = normalizeBodyPreview(bundle.message.bodyText),
                         simBadgeLabel = bundle.message.simLabel,
                         isEditable = false,
                         timingDisplay = ScheduledTimingDisplay.Sent(formattedSentTime, totalParts),
+                        isMms = bundle.message.isMms,
+                        mmsSubject = bundle.message.mmsSubject,
+                        attachmentCount = attachmentCount,
+                        groupRecipientCount = groupRecipientCount,
                     )
             }
         }

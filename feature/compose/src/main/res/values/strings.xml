@@ -6,8 +6,8 @@
     <string name="compose_choose_phone_number_title">Choose phone number</string>
     <string name="compose_cancel_action">Cancel</string>
     <string name="compose_scheduled_recipient_readonly_note">Recipients cannot be changed while editing an existing scheduled SMS.</string>
-    <string name="compose_schedule_unavailable_with_attachments">Schedule Send is unavailable while MMS attachments are attached.</string>
-    <string name="compose_schedule_unavailable_with_subject">Schedule Send is unavailable when an MMS subject is added.</string>
+    <string name="compose_schedule_unavailable_with_attachments">Scheduled MMS attachments are encrypted and stored privately until send time.</string>
+    <string name="compose_schedule_unavailable_with_subject">Scheduled messages with a subject will send as MMS.</string>
     <string name="compose_more_options_cd">More compose options</string>
     <string name="compose_menu_show_subject">Show subject field</string>
     <string name="compose_menu_hide_subject">Hide subject field</string>

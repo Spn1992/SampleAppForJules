@@ -241,14 +241,16 @@ class ConversationThreadSearchAndIsolationTest {
             assertEquals("", vm.uiState.value.threadSearchQuery)
             assertNull(vm.uiState.value.highlightedMessageId)
 
-            // Group MMS thread blocks scheduled send explicitly
+            // Group MMS thread now allows opening the schedule sheet (and reaches scheduler check on confirm)
             fakeRepo.groupParticipants = listOf("+919820111111", "+919820222222")
             vm.bindConversation(senderAddress = "+919820111111", threadId = 99L)
             assertTrue(vm.uiState.value.isGroupMmsThread)
             vm.onReplyDraftChanged("Scheduled group reply")
+            vm.onOpenScheduleSheet(nowEpochMillis = 1_700_000_000_000L)
+            assertTrue(vm.uiState.value.showScheduleSheet)
             vm.onConfirmScheduleReply(nowEpochMillis = 1_700_000_000_000L)
             assertEquals(
-                LiveConversationViewModel.GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE,
+                "Message scheduling isn't available right now.",
                 vm.uiState.value.mmsStatusMessage,
             )
             assertFalse(vm.uiState.value.showScheduleSheet)

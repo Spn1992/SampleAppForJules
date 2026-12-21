@@ -142,6 +142,10 @@ data class ScheduledQueueItemUiModel(
     val recurrenceBadgeLabel: String? = null,
     val isEditable: Boolean = true,
     val timingDisplay: ScheduledTimingDisplay? = null,
+    val isMms: Boolean = false,
+    val mmsSubject: String? = null,
+    val attachmentCount: Int = 0,
+    val groupRecipientCount: Int = 1,
 )
 
 data class EditableScheduledMessageMeta(
@@ -1053,6 +1057,20 @@ private fun ScheduledQueueCardContent(
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                    if (item.isMms) {
+                        Surface(
+                            modifier = Modifier.testTag("scheduled_mms_badge_${item.scheduleUuid}"),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.scheduler_mms_badge),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
                     if (trimmedSimBadge != null) {
                         SchedulerSimBadgePill(
                             label = trimmedSimBadge,
@@ -1090,6 +1108,46 @@ private fun ScheduledQueueCardContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (!item.mmsSubject.isNullOrBlank()) {
+                    Text(
+                        text = stringResource(R.string.scheduler_mms_subject_format, item.mmsSubject),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("scheduled_mms_subject_${item.scheduleUuid}"),
+                    )
+                }
+                val mmsMetaSummary =
+                    buildList {
+                        if (item.groupRecipientCount > 1) {
+                            add(
+                                stringResource(
+                                    R.string.scheduler_group_mms_badge_format,
+                                    item.groupRecipientCount,
+                                ),
+                            )
+                        }
+                        if (item.attachmentCount > 0) {
+                            add(
+                                pluralStringResource(
+                                    R.plurals.scheduler_mms_attachments_count,
+                                    item.attachmentCount,
+                                    item.attachmentCount,
+                                ),
+                            )
+                        }
+                    }
+                if (mmsMetaSummary.isNotEmpty()) {
+                    Text(
+                        text = mmsMetaSummary.joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("scheduled_mms_meta_${item.scheduleUuid}"),
+                    )
+                }
                 if (item.bodyPreview.isNotBlank()) {
                     Text(
                         text = item.bodyPreview,

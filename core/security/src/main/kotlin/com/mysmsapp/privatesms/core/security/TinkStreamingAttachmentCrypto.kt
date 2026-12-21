@@ -60,7 +60,6 @@ class TinkStreamingAttachmentCrypto(
     private val keyWrapper: MasterKeyWrapper,
     private val diskFlushHook: AttachmentDiskFlushHook = AttachmentDiskFlushHook.DEFAULT,
 ) {
-    private val vaultAttachmentsDir = File(appFilesDir, VAULT_ATTACHMENTS_DIR_NAME)
     private val keysetFile = File(appFilesDir, KEYSET_FILE_NAME)
     private val keysetAssociatedData = "privatesms:tink:streaming-aead:v1".encodeToByteArray()
 
@@ -117,83 +116,40 @@ class TinkStreamingAttachmentCrypto(
         plaintextSource: InputStream,
         associatedData: String,
         attachmentFileStem: String = UUID.randomUUID().toString(),
+        subdirectory: String = VAULT_ATTACHMENTS_DIR_NAME,
     ): EncryptedAttachmentMetadata {
-        if (!vaultAttachmentsDir.exists() && !vaultAttachmentsDir.mkdirs()) {
-            throw AttachmentCryptoException("Unable to create vault attachments directory.")
+        val safeSubdirectory = validateSubdirectoryName(subdirectory)
+        val targetDir = File(appFilesDir, safeSubdirectory)
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            throw AttachmentCryptoException("Unable to create attachments directory.")
         }
-        val relativePath = "$VAULT_ATTACHMENTS_DIR_NAME/$attachmentFileStem.tink"
+        val relativePath = "$safeSubdirectory/$attachmentFileStem.tink"
         val finalFile = File(appFilesDir, relativePath)
         val stagingFile = File(appFilesDir, "$relativePath.tmp")
         val aadBytes = associatedData.encodeToByteArray()
         val streamingAead = getOrCreateStreamingAead()
 
         try {
-            val plaintextDigest = MessageDigest.getInstance("SHA-256")
-            var totalPlaintextBytes = 0L
-
-            FileOutputStream(stagingFile).use { rawFos ->
-                val nonClosingOut =
-                    object : OutputStream() {
-                        override fun write(b: Int) = rawFos.write(b)
-
-                        override fun write(
-                            b: ByteArray,
-                            off: Int,
-                            len: Int,
-                        ) = rawFos.write(b, off, len)
-
-                        override fun flush() = rawFos.flush()
-
-                        override fun close() = rawFos.flush()
-                    }
-                streamingAead.newEncryptingStream(nonClosingOut, aadBytes).use { encryptingOut ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE_BYTES)
-                    while (true) {
-                        val read = plaintextSource.read(buffer)
-                        if (read < 0) break
-                        if (read > 0) {
-                            plaintextDigest.update(buffer, 0, read)
-                            encryptingOut.write(buffer, 0, read)
-                            totalPlaintextBytes += read
-                        }
-                    }
-                    encryptingOut.flush()
-                }
-                // Force underlying file descriptor sync to physical storage after Tink finalizes GCM tag
-                diskFlushHook.syncAndFlush(rawFos, rawFos.fd, totalPlaintextBytes)
-            }
-
-            if (!stagingFile.renameTo(finalFile)) {
-                stagingFile.copyTo(finalFile, overwrite = true)
-                stagingFile.delete()
-            }
-
-            val expectedPlaintextSha256 = plaintextDigest.digest().toHexLower()
-            val ciphertextSha256 = sha256OfFile(finalFile)
-
-            // Mandatory read-back verification through StreamingAead before permitting provider delete
-            val verifyDigest = MessageDigest.getInstance("SHA-256")
-            var verifiedBytes = 0L
-            FileInputStream(finalFile).use { fis ->
-                streamingAead.newDecryptingStream(fis, aadBytes).use { decryptingIn ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE_BYTES)
-                    while (true) {
-                        val read = decryptingIn.read(buffer)
-                        if (read < 0) break
-                        if (read > 0) {
-                            verifyDigest.update(buffer, 0, read)
-                            verifiedBytes += read
-                        }
-                    }
-                }
-            }
-
-            val actualPlaintextSha256 = verifyDigest.digest().toHexLower()
-            if (verifiedBytes != totalPlaintextBytes || actualPlaintextSha256 != expectedPlaintextSha256) {
-                throw AttachmentCryptoException(
-                    "Post-encryption checksum verification failed for attachment $attachmentFileStem.",
+            val (totalPlaintextBytes, expectedPlaintextSha256) =
+                writeEncryptedStagingFile(
+                    streamingAead = streamingAead,
+                    plaintextSource = plaintextSource,
+                    aadBytes = aadBytes,
+                    stagingFile = stagingFile,
+                    diskFlushHook = diskFlushHook,
                 )
-            }
+
+            moveStagingToFinal(stagingFile, finalFile)
+
+            val ciphertextSha256 = sha256OfFile(finalFile)
+            verifyDecryptedPlaintext(
+                streamingAead = streamingAead,
+                finalFile = finalFile,
+                aadBytes = aadBytes,
+                expectedBytes = totalPlaintextBytes,
+                expectedSha256 = expectedPlaintextSha256,
+                attachmentFileStem = attachmentFileStem,
+            )
 
             return EncryptedAttachmentMetadata(
                 relativeFilePath = relativePath,
@@ -303,12 +259,27 @@ class TinkStreamingAttachmentCrypto(
 
     fun ciphertextAttachmentExists(relativeFilePath: String): Boolean = resolveAttachmentFile(relativeFilePath).exists()
 
-    fun listStoredCiphertextFiles(): List<File> {
-        if (!vaultAttachmentsDir.exists()) return emptyList()
-        return vaultAttachmentsDir
+    fun listStoredCiphertextFiles(subdirectory: String = VAULT_ATTACHMENTS_DIR_NAME): List<File> {
+        val safeSubdirectory = validateSubdirectoryName(subdirectory)
+        val dir = File(appFilesDir, safeSubdirectory)
+        if (!dir.exists()) return emptyList()
+        return dir
             .listFiles { f -> f.isFile && f.name.endsWith(".tink") }
             ?.toList()
             .orEmpty()
+    }
+
+    fun clearSubdirectory(subdirectory: String): Boolean {
+        val safeSubdirectory = validateSubdirectoryName(subdirectory)
+        val dir = File(appFilesDir, safeSubdirectory)
+        if (!dir.exists()) return true
+        var allDeleted = true
+        dir.listFiles()?.forEach { child ->
+            if (!child.deleteRecursively()) {
+                allDeleted = false
+            }
+        }
+        return allDeleted
     }
 
     private fun resolveAttachmentFile(relativeFilePath: String): File {
@@ -335,8 +306,108 @@ class TinkStreamingAttachmentCrypto(
 
     companion object {
         const val VAULT_ATTACHMENTS_DIR_NAME = "vault_attachments"
+        const val SCHEDULED_MMS_ATTACHMENTS_DIR_NAME = "scheduled_mms_attachments"
         private const val KEYSET_FILE_NAME = "tink_streaming_keyset_v1.bin"
         private const val DEFAULT_BUFFER_SIZE_BYTES = 16 * 1024
+    }
+}
+
+private val INVALID_SUBDIR_TOKENS = listOf("/", "\\", "..")
+
+private fun validateSubdirectoryName(subdirectory: String): String {
+    val trimmed = subdirectory.trim()
+    if (trimmed.isEmpty() || INVALID_SUBDIR_TOKENS.any { trimmed.contains(it) }) {
+        throw AttachmentCryptoException("Rejected invalid attachment subdirectory.")
+    }
+    return trimmed
+}
+
+private fun writeEncryptedStagingFile(
+    streamingAead: StreamingAead,
+    plaintextSource: InputStream,
+    aadBytes: ByteArray,
+    stagingFile: File,
+    diskFlushHook: AttachmentDiskFlushHook,
+): Pair<Long, String> {
+    val plaintextDigest = MessageDigest.getInstance("SHA-256")
+    var totalPlaintextBytes = 0L
+    FileOutputStream(stagingFile).use { rawFos ->
+        val nonClosingOut = nonClosingOutputStream(rawFos)
+        streamingAead.newEncryptingStream(nonClosingOut, aadBytes).use { encryptingOut ->
+            totalPlaintextBytes = copyAndDigestStream(plaintextSource, encryptingOut, plaintextDigest)
+            encryptingOut.flush()
+        }
+        // Force underlying file descriptor sync to physical storage after Tink finalizes GCM tag
+        diskFlushHook.syncAndFlush(rawFos, rawFos.fd, totalPlaintextBytes)
+    }
+    return totalPlaintextBytes to plaintextDigest.digest().toHexLower()
+}
+
+private fun nonClosingOutputStream(target: OutputStream): OutputStream =
+    object : OutputStream() {
+        override fun write(b: Int) = target.write(b)
+
+        override fun write(
+            b: ByteArray,
+            off: Int,
+            len: Int,
+        ) = target.write(b, off, len)
+
+        override fun flush() = target.flush()
+
+        override fun close() = target.flush()
+    }
+
+private fun copyAndDigestStream(
+    source: InputStream,
+    destination: OutputStream?,
+    digest: MessageDigest,
+): Long {
+    var totalBytes = 0L
+    val buffer = ByteArray(16 * 1024)
+    while (true) {
+        val read = source.read(buffer)
+        if (read < 0) break
+        if (read > 0) {
+            digest.update(buffer, 0, read)
+            destination?.write(buffer, 0, read)
+            totalBytes += read
+        }
+    }
+    return totalBytes
+}
+
+private fun moveStagingToFinal(
+    stagingFile: File,
+    finalFile: File,
+) {
+    if (!stagingFile.renameTo(finalFile)) {
+        stagingFile.copyTo(finalFile, overwrite = true)
+        stagingFile.delete()
+    }
+}
+
+@Suppress("LongParameterList")
+private fun verifyDecryptedPlaintext(
+    streamingAead: StreamingAead,
+    finalFile: File,
+    aadBytes: ByteArray,
+    expectedBytes: Long,
+    expectedSha256: String,
+    attachmentFileStem: String,
+) {
+    val verifyDigest = MessageDigest.getInstance("SHA-256")
+    val verifiedBytes =
+        FileInputStream(finalFile).use { fis ->
+            streamingAead.newDecryptingStream(fis, aadBytes).use { decryptingIn ->
+                copyAndDigestStream(decryptingIn, destination = null, digest = verifyDigest)
+            }
+        }
+    val actualPlaintextSha256 = verifyDigest.digest().toHexLower()
+    if (verifiedBytes != expectedBytes || actualPlaintextSha256 != expectedSha256) {
+        throw AttachmentCryptoException(
+            "Post-encryption checksum verification failed for attachment $attachmentFileStem.",
+        )
     }
 }
 

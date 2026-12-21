@@ -7,6 +7,8 @@
     <string name="telephony_scheduled_sms_failed_summary">%1$d of %2$d message parts could not be sent. Tap to retry only the failed parts.</string>
     <string name="telephony_scheduled_sms_inactive_sim_summary">The selected SIM is no longer active. Edit the scheduled message to choose an active SIM.</string>
     <string name="telephony_scheduled_sms_interrupted_summary">%1$d of %2$d message parts were interrupted. Tap to retry only the failed parts.</string>
+    <string name="telephony_scheduled_mms_sent_summary">Your scheduled multimedia message was sent.</string>
+    <string name="telephony_scheduled_mms_failed_summary">Your scheduled multimedia message could not be sent. Tap to retry.</string>
 
     <!-- Plain-language MMS error titles -->
     <string name="mms_error_no_cellular_data_title">Mobile data required</string>

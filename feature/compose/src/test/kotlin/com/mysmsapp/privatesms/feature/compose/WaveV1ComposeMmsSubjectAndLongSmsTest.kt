@@ -230,7 +230,7 @@ class WaveV1ComposeMmsSubjectAndLongSmsTest {
 
         composeRule.onNodeWithTag(ComposeTestTags.SUBJECT_INPUT).assertIsDisplayed()
 
-        // Subject-only MMS: enables send, forces MMS mode, disables Mass SMS & scheduling
+        // Subject-only MMS: enables send & scheduling, forces MMS mode, disables Mass SMS
         viewModel.onSubjectChanged("  Weekend\nPlans  ")
         composeRule.waitForIdle()
 
@@ -239,7 +239,7 @@ class WaveV1ComposeMmsSubjectAndLongSmsTest {
         assertEquals("WeekendPlans", state.normalizedSubject)
         assertTrue(state.isMmsMode)
         assertTrue(state.canSend)
-        assertFalse(state.canSchedule)
+        assertTrue(state.canSchedule)
         assertEquals(MultiRecipientSendMode.GROUP_MMS, state.multiRecipientSendMode)
 
         composeRule.onNodeWithTag(ComposeTestTags.MASS_SMS_MODE_CHIP).assertIsNotEnabled()

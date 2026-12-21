@@ -269,9 +269,10 @@ class WaveV1InboxMmsSubjectLongSmsAndContrastTest {
                 vm.onReplySubjectChanged("  Dinner\nTonight  ")
                 assertEquals("  DinnerTonight  ", vm.replyDraftState.value.subject)
 
-                // Scheduling blocked while subject is non-empty
+                // Scheduling is now enabled for subject-only MMS drafts
                 vm.onOpenScheduleSheet()
-                assertFalse(vm.uiState.value.showScheduleSheet)
+                assertTrue(vm.uiState.value.showScheduleSheet)
+                vm.onDismissScheduleSheet()
 
                 // Restore on a fresh ViewModel instance auto-shows subject field
                 val restoredVm =

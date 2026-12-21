@@ -1,0 +1,584 @@
+package com.mysmsapp.privatesms.core.telephony.schedule
+
+import android.app.Application
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.inject.Provider
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+class WaveN75ScheduledMmsSupportTest {
+    private lateinit var context: Context
+    private lateinit var dbFile: File
+    private lateinit var filesRoot: File
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var directBootIndexStore: DirectBootTriggerIndexStore
+    private lateinit var attachmentCrypto: TinkStreamingAttachmentCrypto
+    private lateinit var attachmentStore: ScheduledMmsAttachmentStore
+    private lateinit var fakeMmsTransport: RecordingMmsTransportCoordinator
+    private lateinit var smsRoleHeld: AtomicBoolean
+    private lateinit var dispatcher: ScheduledSmsRadioDispatcher
+    private lateinit var coordinator: DirectBootScheduleCoordinator
+
+    @Before
+    @Suppress("LongMethod")
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext<Application>()
+        val dpDir = context.createDeviceProtectedStorageContext().noBackupFilesDir
+        dpDir.listFiles()?.forEach { it.deleteRecursively() }
+
+        filesRoot = File(context.filesDir, "wave_n75_test_${UUID.randomUUID()}").apply { mkdirs() }
+        dbFile = File(context.cacheDir, "wave_n75_scheduled_mms_test.db").apply { delete() }
+        database =
+            Room
+                .databaseBuilder(context, PrivateSmsDatabase::class.java, dbFile.absolutePath)
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .allowMainThreadQueries()
+                .build()
+
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        directBootIndexStore =
+            DirectBootTriggerIndexStore(
+                context = context,
+                wrappingKeyProvider =
+                    object : DirectBootWrappingKeyProvider {
+                        override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                    },
+            )
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+
+        attachmentCrypto =
+            TinkStreamingAttachmentCrypto(
+                appFilesDir = filesRoot,
+                keyWrapper = TestPassThroughMasterKeyWrapper(),
+            )
+        attachmentStore = ScheduledMmsAttachmentStore(attachmentCrypto)
+        fakeMmsTransport = RecordingMmsTransportCoordinator()
+        smsRoleHeld = AtomicBoolean(true)
+
+        val exactAlarmCapability =
+            object : ExactAlarmCapability {
+                override fun canScheduleExactAlarms(): Boolean = true
+
+                override fun createRequestExactAlarmIntent(): Intent = Intent()
+            }
+        val notificationHelper = ScheduleNotificationHelper(context)
+        val smsRoleController =
+            object : SmsRoleController {
+                override val packageName: String = context.packageName
+                override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = smsRoleHeld.get()
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                override fun createAppInfoSettingsIntent(): Intent = Intent()
+            }
+        val inboxSorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() = Unit
+
+                override fun startInitialSortIfAuthorized() = Unit
+
+                override fun refreshInboxIfAuthorized() = Unit
+            }
+        val providerStore = TelephonySmsProviderStore(context, inboxSorter)
+        val smsRadioTransport =
+            object : SmsRadioTransport {
+                override fun sendSinglePart(
+                    subId: Int?,
+                    recipientAddress: String,
+                    text: String,
+                    sentIntent: PendingIntent,
+                ) = Unit
+
+                override fun sendMultipart(
+                    subId: Int?,
+                    recipientAddress: String,
+                    parts: List<String>,
+                    sentIntents: List<PendingIntent>,
+                ) = Unit
+            }
+
+        dispatcher =
+            ScheduledSmsRadioDispatcher(
+                context = context,
+                ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+                directBootIndexStore = directBootIndexStore,
+                notificationHelper = notificationHelper,
+                exactAlarmCapability = exactAlarmCapability,
+                smsRadioTransport = smsRadioTransport,
+                providerStore = providerStore,
+                smsRoleController = smsRoleController,
+                coordinatorProvider = Provider { coordinator },
+                ioDispatcher = Dispatchers.Unconfined,
+                mmsTransportCoordinatorProvider = Provider { fakeMmsTransport },
+                scheduledMmsAttachmentStore = attachmentStore,
+            )
+        coordinator =
+            DirectBootScheduleCoordinator(
+                context = context,
+                directBootIndexStore = directBootIndexStore,
+                notificationHelper = notificationHelper,
+                exactAlarmCapability = exactAlarmCapability,
+                userUnlockedChecker =
+                    object : UserUnlockedChecker {
+                        override fun isUserUnlocked(): Boolean = true
+                    },
+                fallbackWorkScheduler =
+                    object : FallbackWorkScheduler {
+                        override fun scheduleInexactFallbackWork(
+                            uniqueKey: String,
+                            delayMillis: Long,
+                        ) = Unit
+
+                        override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+                    },
+                reminderDaoProvider = Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
+                ledgerDaoProvider =
+                    Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+                radioDispatcherProvider = Provider { dispatcher },
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        dbFile.delete()
+        filesRoot.deleteRecursively()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun scheduleMmsEncryptsAttachmentsInAppFilesDirAndDispatchesAfterSourceUriRevoked() =
+        runTest {
+            val plaintext = "PRIVATE-IMAGE-PAYLOAD-N75".encodeToByteArray()
+            val uriRevoked = AtomicBoolean(false)
+            val loader =
+                fakeLoader { uri ->
+                    if (uriRevoked.get() || uri.toString() != "content://picker/photo1") {
+                        null
+                    } else {
+                        MmsAttachmentInput(
+                            contentType = "image/jpeg",
+                            bytes = plaintext,
+                            filename = "secret_alice_photo.jpg",
+                        )
+                    }
+                }
+            val now = 1_750_000_000_000L
+            val due = now + 60_000L
+            val bundle =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 101L,
+                    recipientAddresses = listOf("+15550001111", "+15550002222"),
+                    recipientDisplayName = "Alice, Bob",
+                    bodyText = "Group photo",
+                    mmsSubject = "Weekend Trip",
+                    attachments =
+                        listOf(
+                            DraftMmsAttachment(
+                                uri = "content://picker/photo1",
+                                contentType = "image/jpeg",
+                                displayName = "secret_alice_photo.jpg",
+                                sizeBytes = plaintext.size.toLong(),
+                            ),
+                        ),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = due,
+                    nowEpochMillis = now,
+                )
+
+            assertTrue(bundle.message.isMms)
+            assertEquals("Weekend Trip", bundle.message.mmsSubject)
+            assertEquals(1, bundle.message.attachmentCount)
+            assertEquals(listOf("+15550001111", "+15550002222"), bundle.message.resolvedRecipients())
+            assertEquals(1, bundle.orderedAttachments.size)
+
+            val staged = bundle.orderedAttachments.single()
+            assertTrue(
+                staged.relativeFilePath.startsWith(
+                    "${TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME}/",
+                ),
+            )
+            // Filename must not contain PII or original display name.
+            assertFalse(staged.relativeFilePath.contains("secret_alice_photo"))
+            assertFalse(staged.relativeFilePath.contains("5550001111"))
+
+            val ciphertextFile = File(filesRoot, staged.relativeFilePath)
+            assertTrue(ciphertextFile.exists())
+            val rawDiskBytes = ciphertextFile.readBytes()
+            assertFalse(
+                "Ciphertext on disk must not contain plaintext bytes",
+                rawDiskBytes.decodeToString().contains("PRIVATE-IMAGE-PAYLOAD-N75"),
+            )
+
+            // Revoke original picker URI before due time.
+            uriRevoked.set(true)
+
+            val dispatched = dispatcher.dispatchDueMessage(bundle.message.scheduleUuid, nowEpochMillis = due)
+            assertTrue(dispatched)
+            assertEquals(1, fakeMmsTransport.requests.size)
+
+            val request = fakeMmsTransport.requests.single()
+            assertEquals(listOf("+15550001111", "+15550002222"), request.recipients)
+            assertEquals("Weekend Trip", request.subject)
+            assertEquals("Group photo", request.textBody)
+            assertEquals(1, request.attachments.size)
+            assertArrayEquals(plaintext, request.attachments.single().bytes)
+
+            // Row should be SENDING with providerMmsId correlated; duplicate dispatch is a no-op.
+            val inFlight = database.scheduledMessageLedgerDao().getWithParts(bundle.message.scheduleUuid)!!
+            assertEquals(ScheduledMessageState.SENDING.name, inFlight.message.state)
+            assertNotNull(inFlight.message.providerMmsId)
+            val duplicate = dispatcher.dispatchDueMessage(bundle.message.scheduleUuid, nowEpochMillis = due + 1_000L)
+            assertFalse(duplicate)
+            assertEquals(1, fakeMmsTransport.requests.size)
+
+            // Async lifecycle success transitions to SENT and deletes staged ciphertext file.
+            val outcomeState =
+                dispatcher.onMmsTransferOutcome(
+                    mmsId = inFlight.message.providerMmsId!!,
+                    succeeded = true,
+                    nowEpochMillis = due + 2_000L,
+                )
+            assertEquals(ScheduledMessageState.SENT, outcomeState)
+            val completed = database.scheduledMessageLedgerDao().getWithParts(bundle.message.scheduleUuid)!!
+            assertEquals(ScheduledMessageState.SENT.name, completed.message.state)
+            assertFalse("Staged ciphertext should be deleted after send completion", ciphertextFile.exists())
+        }
+
+    @Test
+    fun scheduleMmsFailsStrictlyAndRollsBackPartialFilesWhenAttachmentUnreadable() =
+        runTest {
+            val loader =
+                fakeLoader { uri ->
+                    when (uri.toString()) {
+                        "content://picker/good" ->
+                            MmsAttachmentInput(
+                                contentType = "image/png",
+                                bytes = "ok".encodeToByteArray(),
+                                filename = "good.png",
+                            )
+                        else -> null
+                    }
+                }
+            val now = 1_750_000_000_000L
+            try {
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 102L,
+                    recipientAddresses = listOf("+15550003333"),
+                    recipientDisplayName = "Charlie",
+                    bodyText = "",
+                    attachments =
+                        listOf(
+                            DraftMmsAttachment("content://picker/good", "image/png", "good.png", 2L),
+                            DraftMmsAttachment("content://picker/missing", "image/png", "missing.png", 10L),
+                        ),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = now + 60_000L,
+                    nowEpochMillis = now,
+                )
+                fail("Expected ScheduledMmsAttachmentStagingException for unreadable attachment")
+            } catch (_: ScheduledMmsAttachmentStagingException) {
+                // Expected
+            }
+
+            val stagedFiles =
+                attachmentCrypto.listStoredCiphertextFiles(
+                    TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME,
+                )
+            assertTrue("No partial staged files should remain after strict failure", stagedFiles.isEmpty())
+        }
+
+    @Test
+    fun failedMmsTransferMarksNeedsAttentionPreservesFilesAndRetriesWithoutRepicking() =
+        runTest {
+            val payload = "RETRY-MEDIA-BYTES".encodeToByteArray()
+            val uriAvailable = AtomicBoolean(true)
+            val loader =
+                fakeLoader {
+                    if (uriAvailable.get()) {
+                        MmsAttachmentInput(contentType = "image/jpeg", bytes = payload, filename = "retry.jpg")
+                    } else {
+                        null
+                    }
+                }
+            val now = 1_750_000_000_000L
+            val due = now + 60_000L
+
+            val bundle =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 103L,
+                    recipientAddresses = listOf("+15550004444"),
+                    recipientDisplayName = "Dana",
+                    bodyText = "Retry test",
+                    attachments =
+                        listOf(
+                            DraftMmsAttachment("content://picker/retry", "image/jpeg", "retry.jpg", 17L),
+                        ),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = due,
+                    nowEpochMillis = now,
+                )
+            val stagedFile = File(filesRoot, bundle.orderedAttachments.single().relativeFilePath)
+            uriAvailable.set(false)
+
+            // First dispatch succeeds in submission, then async carrier callback fails.
+            assertTrue(dispatcher.dispatchDueMessage(bundle.message.scheduleUuid, nowEpochMillis = due))
+            val mmsId1 =
+                database
+                    .scheduledMessageLedgerDao()
+                    .getWithParts(bundle.message.scheduleUuid)!!
+                    .message.providerMmsId!!
+            dispatcher.onMmsTransferOutcome(mmsId = mmsId1, succeeded = false, nowEpochMillis = due + 1_000L)
+
+            val failed = database.scheduledMessageLedgerDao().getWithParts(bundle.message.scheduleUuid)!!
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, failed.message.state)
+            assertTrue("Staged file must remain for retry after failure", stagedFile.exists())
+
+            // Retry dispatches again without re-picking.
+            val retryDispatched = dispatcher.retryFailedParts(bundle.message.scheduleUuid, nowEpochMillis = due + 2_000L)
+            assertEquals(1, retryDispatched)
+            assertEquals(2, fakeMmsTransport.requests.size)
+            assertArrayEquals(
+                payload,
+                fakeMmsTransport.requests[1]
+                    .attachments
+                    .single()
+                    .bytes,
+            )
+
+            val mmsId2 =
+                database
+                    .scheduledMessageLedgerDao()
+                    .getWithParts(bundle.message.scheduleUuid)!!
+                    .message.providerMmsId!!
+            assertNotEquals(mmsId1, mmsId2)
+            dispatcher.onMmsTransferOutcome(mmsId = mmsId2, succeeded = true, nowEpochMillis = due + 3_000L)
+            assertFalse("Staged file should be cleaned up once retry succeeds", stagedFile.exists())
+        }
+
+    @Test
+    fun editPreservesStagedFilesCancelDeletesThemAndErasureWipesDirectory() =
+        runTest {
+            val payload = "LIFECYCLE-BYTES".encodeToByteArray()
+            val loader = fakeLoader { MmsAttachmentInput(contentType = "image/png", bytes = payload, filename = "e1.png") }
+            val now = 1_750_000_000_000L
+
+            val first =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 104L,
+                    recipientAddresses = listOf("+15550005555"),
+                    recipientDisplayName = "Eve",
+                    bodyText = "Initial",
+                    attachments = listOf(DraftMmsAttachment("content://picker/e1", "image/png", "e1.png", 15L)),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = now + 60_000L,
+                    nowEpochMillis = now,
+                )
+            val firstFile = File(filesRoot, first.orderedAttachments.single().relativeFilePath)
+            assertTrue(firstFile.exists())
+
+            // Reschedule / edit keeps staged file intact.
+            val updated =
+                dispatcher.updateScheduledMessage(
+                    scheduleUuid = first.message.scheduleUuid,
+                    scheduledForEpochMillis = now + 120_000L,
+                    bodyText = "Edited caption",
+                    nowEpochMillis = now + 1_000L,
+                )
+            assertNotNull(updated)
+            assertTrue(updated!!.message.isMms)
+            assertEquals(1, updated.orderedAttachments.size)
+            assertTrue("Edit/reschedule must preserve staged file", firstFile.exists())
+
+            // Cancel deletes staged file.
+            dispatcher.cancelScheduledMessage(first.message.scheduleUuid, nowEpochMillis = now + 2_000L)
+            assertFalse("Cancel must delete staged file", firstFile.exists())
+
+            // Schedule a second MMS and trigger full erasure notifier.
+            val second =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 105L,
+                    recipientAddresses = listOf("+15550006666"),
+                    recipientDisplayName = "Frank",
+                    bodyText = "Erase me",
+                    attachments = listOf(DraftMmsAttachment("content://picker/e2", "image/png", "e2.png", 15L)),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = now + 180_000L,
+                    nowEpochMillis = now + 3_000L,
+                )
+            val secondFile = File(filesRoot, second.orderedAttachments.single().relativeFilePath)
+            assertTrue(secondFile.exists())
+
+            DatabaseDataErasureNotifier.notifyAllAppDataErased()
+            assertFalse("Data erasure must delete all staged scheduled MMS files", secondFile.exists())
+        }
+
+    @Test
+    fun missingSmsRoleMarksNeedsAttentionAndPreservesStagedFiles() =
+        runTest {
+            val loader =
+                fakeLoader {
+                    MmsAttachmentInput(contentType = "image/png", bytes = "ROLE-TEST".encodeToByteArray(), filename = "g1.png")
+                }
+            val now = 1_750_000_000_000L
+            val due = now + 60_000L
+            val bundle =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 106L,
+                    recipientAddresses = listOf("+15550007777"),
+                    recipientDisplayName = "Grace",
+                    bodyText = "Role check",
+                    attachments = listOf(DraftMmsAttachment("content://picker/g1", "image/png", "g1.png", 9L)),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = due,
+                    nowEpochMillis = now,
+                )
+            val stagedFile = File(filesRoot, bundle.orderedAttachments.single().relativeFilePath)
+
+            smsRoleHeld.set(false)
+            val dispatched = dispatcher.dispatchDueMessage(bundle.message.scheduleUuid, nowEpochMillis = due)
+            assertFalse(dispatched)
+            val updated = database.scheduledMessageLedgerDao().getWithParts(bundle.message.scheduleUuid)!!
+            assertEquals(ScheduledMessageState.NEEDS_ATTENTION.name, updated.message.state)
+            assertEquals(0, fakeMmsTransport.requests.size)
+            assertTrue("Staged file must remain intact when role check fails", stagedFile.exists())
+        }
+
+    private fun fakeLoader(read: (Uri) -> MmsAttachmentInput?): MmsAttachmentUriLoader =
+        object : MmsAttachmentUriLoader {
+            override fun inspectUri(uri: Uri): DraftMmsAttachment? = null
+
+            override fun readAttachmentInput(uri: Uri): MmsAttachmentInput? = read(uri)
+        }
+
+    private class TestPassThroughMasterKeyWrapper : MasterKeyWrapper {
+        override fun wrap(
+            plaintext: ByteArray,
+            associatedData: ByteArray,
+        ): ByteArray = plaintext.copyOf()
+
+        override fun unwrap(
+            ciphertext: ByteArray,
+            associatedData: ByteArray,
+        ): ByteArray = ciphertext.copyOf()
+    }
+
+    private class RecordingMmsTransportCoordinator : MmsTransportCoordinator {
+        private val nextMmsId = AtomicLong(500L)
+        val requests = mutableListOf<OutboundMmsRequest>()
+        override val transferStates: StateFlow<Map<String, MmsTransferState>> = MutableStateFlow(emptyMap())
+
+        override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+            requests += request
+            val id = nextMmsId.incrementAndGet()
+            return MmsSubmissionResult.InFlight(
+                transferId = "tx-$id",
+                mmsId = id,
+                stagedContentUri = Uri.parse("content://mms/staged/$id"),
+                slotId = "slot-0",
+            )
+        }
+
+        override fun handleInboundWapPush(
+            rawPduBytes: ByteArray,
+            subscriptionId: Int,
+            autoDownload: Boolean,
+        ): InboundWapPushOutcome = InboundWapPushOutcome.Rejected(unusedError())
+
+        override fun retryDownloadNotification(
+            notificationMmsId: Long,
+            contentLocation: String,
+            transactionId: String,
+            subscriptionId: Int,
+        ): MmsSubmissionResult = MmsSubmissionResult.Rejected(unusedError())
+
+        override fun retryFailedOutboundMms(
+            mmsId: Long,
+            subscriptionIdOverride: Int?,
+        ): MmsSubmissionResult = MmsSubmissionResult.Rejected(unusedError())
+
+        override fun onPendingIntentResult(
+            transferId: String,
+            resultCode: Int,
+            responseData: ByteArray?,
+            httpStatusCode: Int,
+        ) = Unit
+
+        private fun unusedError(): MmsUiErrorState =
+            MmsUiErrorState(
+                code = MmsErrorCode.UNSPECIFIED_FAILURE,
+                title = "Unused",
+                userMessage = "unused",
+                canRetry = false,
+                recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
+            )
+    }
+}

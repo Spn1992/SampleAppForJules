@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -71,6 +72,10 @@ data class InlineScheduledMessageUiModel(
     val simLabel: String? = null,
     val exactAlarmGranted: Boolean = true,
     val recurrenceRule: String? = null,
+    val isMms: Boolean = false,
+    val mmsSubject: String? = null,
+    val attachmentCount: Int = 0,
+    val groupRecipientCount: Int = 1,
 )
 
 internal val InboxScheduleSendTestTags =
@@ -134,10 +139,35 @@ internal fun InlineScheduledMessageCard(
             ScheduleSendTimeCalculator.formatDateTime(scheduled.scheduledForEpochMillis)
         }
     val subtitleText =
-        if (!scheduled.simLabel.isNullOrBlank()) {
-            stringResource(R.string.inbox_inline_scheduled_meta_with_sim, formattedTime, scheduled.simLabel)
-        } else {
-            stringResource(R.string.inbox_inline_scheduled_meta, formattedTime)
+        when {
+            scheduled.isMms && !scheduled.simLabel.isNullOrBlank() ->
+                stringResource(R.string.inbox_inline_scheduled_mms_meta_with_sim, formattedTime, scheduled.simLabel)
+            scheduled.isMms ->
+                stringResource(R.string.inbox_inline_scheduled_mms_meta, formattedTime)
+            !scheduled.simLabel.isNullOrBlank() ->
+                stringResource(R.string.inbox_inline_scheduled_meta_with_sim, formattedTime, scheduled.simLabel)
+            else ->
+                stringResource(R.string.inbox_inline_scheduled_meta, formattedTime)
+        }
+    val mmsMetadataParts =
+        buildList {
+            if (scheduled.groupRecipientCount > 1) {
+                add(
+                    stringResource(
+                        R.string.inbox_inline_scheduled_group_recipients_format,
+                        scheduled.groupRecipientCount,
+                    ),
+                )
+            }
+            if (scheduled.attachmentCount > 0) {
+                add(
+                    pluralStringResource(
+                        R.plurals.inbox_inline_scheduled_attachments_count,
+                        scheduled.attachmentCount,
+                        scheduled.attachmentCount,
+                    ),
+                )
+            }
         }
 
     Surface(
@@ -174,14 +204,36 @@ internal fun InlineScheduledMessageCard(
                     modifier = Modifier.weight(1f),
                 )
             }
-            Text(
-                text = scheduled.bodyText,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurface,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag("inline_scheduled_body_${scheduled.scheduleUuid}"),
-            )
+            if (!scheduled.mmsSubject.isNullOrBlank()) {
+                Text(
+                    text = stringResource(R.string.inbox_inline_scheduled_subject_format, scheduled.mmsSubject),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("inline_scheduled_subject_${scheduled.scheduleUuid}"),
+                )
+            }
+            if (mmsMetadataParts.isNotEmpty()) {
+                Text(
+                    text = mmsMetadataParts.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSecondaryContainer,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("inline_scheduled_mms_meta_${scheduled.scheduleUuid}"),
+                )
+            }
+            if (scheduled.bodyText.isNotBlank()) {
+                Text(
+                    text = scheduled.bodyText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface,
+                    maxLines = 4,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("inline_scheduled_body_${scheduled.scheduleUuid}"),
+                )
+            }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -438,8 +490,10 @@ internal fun EditScheduledMessageDialog(
             }
             val onSaveClick = {
                 val trimmed = bodyText.trim()
+                val hasMmsNonBodyPayload =
+                    scheduled.attachmentCount > 0 || !scheduled.mmsSubject.isNullOrBlank()
                 when {
-                    trimmed.isEmpty() -> validationError = emptyBodyError
+                    trimmed.isEmpty() && !hasMmsNonBodyPayload -> validationError = emptyBodyError
                     !ScheduleSendTimeCalculator.isFutureTimestamp(targetEpochMillis, System.currentTimeMillis()) ->
                         validationError = pastTimeError
                     else -> onConfirmEdit(trimmed, targetEpochMillis)
