@@ -47,6 +47,7 @@ data class RetentionCleanupReport(
     val scannedCount: Int = 0,
     val movedToTrashCount: Int = 0,
     val skippedStarredCount: Int = 0,
+    val skippedUnreadCount: Int = 0,
     val skippedNoRole: Boolean = false,
     val skippedAllDisabled: Boolean = false,
 )
@@ -101,6 +102,7 @@ class RetentionCleanupCoordinator(
         var afterMetaId = 0L
         var scannedCount = 0
         var skippedStarredCount = 0
+        var skippedUnreadCount = 0
         val expiredMetaIds = ArrayList<Long>()
 
         while (true) {
@@ -170,9 +172,13 @@ class RetentionCleanupCoordinator(
                         now = now,
                         retentionWindowMillis = retentionWindowMillis,
                         isStarred = false,
+                        isRead = entity.isRead,
+                        keepUnread = preferences.keepUnread,
                     )
                 if (eligible) {
                     expiredMetaIds += entity.messageMetaId
+                } else if (preferences.keepUnread && !entity.isRead) {
+                    skippedUnreadCount++
                 }
             }
 
@@ -191,6 +197,7 @@ class RetentionCleanupCoordinator(
             scannedCount = scannedCount,
             movedToTrashCount = movedToTrashCount,
             skippedStarredCount = skippedStarredCount,
+            skippedUnreadCount = skippedUnreadCount,
         )
     }
 

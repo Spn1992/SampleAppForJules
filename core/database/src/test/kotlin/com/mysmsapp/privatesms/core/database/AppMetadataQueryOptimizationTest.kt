@@ -280,6 +280,7 @@ class AppMetadataQueryOptimizationTest {
 
             store.setOtpRetention(OtpRetentionWindow.DAYS_3, nowMillis = 1_000L)
             store.setSpamRetention(FolderRetentionWindow.DAYS_30, nowMillis = 2_000L)
+            store.setKeepUnread(false, nowMillis = 3_000L)
             countingDao.resetReadCounts()
 
             val prefs = store.getPreferences()
@@ -292,6 +293,7 @@ class AppMetadataQueryOptimizationTest {
                     promotions = FolderRetentionWindow.OFF,
                     blocked = FolderRetentionWindow.OFF,
                     spam = FolderRetentionWindow.DAYS_30,
+                    keepUnread = false,
                 ),
                 prefs,
             )
