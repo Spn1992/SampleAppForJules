@@ -394,26 +394,6 @@ object StreamingPdfDocumentWriter : PlaintextPdfWriter {
     }
 }
 
-/**
- * Legacy alias preserved for binary/source compatibility; delegates directly to
- * [StreamingPdfDocumentWriter] so all callers get bounded-memory streaming PDF export.
- */
-object AndroidPdfDocumentWriter : PlaintextPdfWriter {
-    override fun writePaginatedLines(
-        title: String,
-        entries: Sequence<Pair<String, List<String>>>,
-        outputStream: OutputStream,
-        onEntryWritten: (Int) -> Unit,
-    ): Int = StreamingPdfDocumentWriter.writePaginatedLines(title, entries, outputStream, onEntryWritten)
-
-    override suspend fun writePaginatedLinesSuspend(
-        title: String,
-        entries: Flow<Pair<String, List<String>>>,
-        outputStream: OutputStream,
-        onEntryWritten: (Int) -> Unit,
-    ): Int = StreamingPdfDocumentWriter.writePaginatedLinesSuspend(title, entries, outputStream, onEntryWritten)
-}
-
 class PlaintextMessageExporter(
     private val pdfWriter: PlaintextPdfWriter = StreamingPdfDocumentWriter,
 ) {

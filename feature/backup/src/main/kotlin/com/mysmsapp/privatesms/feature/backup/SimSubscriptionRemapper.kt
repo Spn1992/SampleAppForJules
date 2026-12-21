@@ -194,8 +194,6 @@ class SimSubscriptionRemapper(
 
     fun resolveTargetSim(sourceSubId: Int): SimSubscriptionBackupRecord? = resolvedBySourceSubId[sourceSubId]
 
-    fun remapSubscriptionId(sourceSubId: Int): Int = resolvedBySourceSubId[sourceSubId]?.subscriptionId ?: sourceSubId
-
     fun remapSmsRecord(record: SmsMessageRecord): SmsMessageRecord {
         val target = resolveTargetSim(record.simSlot) ?: return record
         return if (target.subscriptionId == record.simSlot) {

@@ -90,9 +90,9 @@ class WaveV14SimRemappingTest {
 
         val remapper = SimSubscriptionRemapper(sourceSims, targetSims)
 
-        assertEquals(41, remapper.remapSubscriptionId(11))
-        assertEquals(52, remapper.remapSubscriptionId(22))
-        assertEquals(99, remapper.remapSubscriptionId(99))
+        assertEquals(41, remapper.resolveTargetSim(11)?.subscriptionId)
+        assertEquals(52, remapper.resolveTargetSim(22)?.subscriptionId)
+        assertNull(remapper.resolveTargetSim(99))
     }
 
     @Test
@@ -110,8 +110,8 @@ class WaveV14SimRemappingTest {
 
         val remapper = SimSubscriptionRemapper(sourceSims, targetSims)
 
-        assertEquals(200, remapper.remapSubscriptionId(10))
-        assertEquals(100, remapper.remapSubscriptionId(20))
+        assertEquals(200, remapper.resolveTargetSim(10)?.subscriptionId)
+        assertEquals(100, remapper.resolveTargetSim(20)?.subscriptionId)
     }
 
     @Test
@@ -128,8 +128,8 @@ class WaveV14SimRemappingTest {
 
         val remapper = SimSubscriptionRemapper(sourceSims, targetSims)
 
-        assertEquals(77, remapper.remapSubscriptionId(3))
-        assertEquals(4, remapper.remapSubscriptionId(4))
+        assertEquals(77, remapper.resolveTargetSim(3)?.subscriptionId)
+        assertNull(remapper.resolveTargetSim(4))
     }
 
     @Test
@@ -140,7 +140,7 @@ class WaveV14SimRemappingTest {
             )
         val remapper = SimSubscriptionRemapper(sourceSims = emptyList(), targetSims = targetSims)
 
-        assertEquals(11, remapper.remapSubscriptionId(11))
+        assertNull(remapper.resolveTargetSim(11))
         val settings = mapOf("sms_signature_sim_11" to "Sent from SIM 1", "theme" to "dark")
         assertEquals(settings, remapper.remapSettings(settings))
     }
