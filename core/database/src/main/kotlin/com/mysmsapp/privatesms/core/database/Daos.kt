@@ -136,6 +136,21 @@ interface SingleMessageOverrideDao {
     @Query("DELETE FROM single_message_overrides WHERE messageId = :messageId")
     suspend fun deleteByMessageId(messageId: String)
 
+    @Query("DELETE FROM single_message_overrides WHERE messageId IN (:messageIds)")
+    suspend fun deleteByMessageIds(messageIds: List<String>)
+
+    suspend fun deleteByMessageIdsChunked(messageIds: List<String>) {
+        if (messageIds.isEmpty()) return
+        val distinctIds = messageIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CHUNK_SIZE) {
+            deleteByMessageIds(distinctIds)
+            return
+        }
+        for (chunk in distinctIds.chunked(SQLITE_IN_CHUNK_SIZE)) {
+            deleteByMessageIds(chunk)
+        }
+    }
+
     @Query("DELETE FROM single_message_overrides WHERE customFolderName = :folderName COLLATE NOCASE")
     suspend fun deleteByCustomFolderName(folderName: String): Int
 

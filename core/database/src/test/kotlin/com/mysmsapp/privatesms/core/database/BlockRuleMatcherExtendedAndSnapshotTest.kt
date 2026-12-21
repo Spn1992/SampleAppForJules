@@ -183,4 +183,27 @@ class BlockRuleMatcherExtendedAndSnapshotTest {
             assertFalse(matcher.isBlocked(snapshot, "9820144120", "Get instant loan now"))
             assertNull(matcher.findMatchingRule(snapshot, "+91 98201 44120", "Get instant loan now"))
         }
+
+    @Test
+    fun `loadCompiledSnapshot loads trusted senders even when block_rules table is empty`() =
+        runTest {
+            val matcher = BlockRuleMatcher(blockRuleDao = db.blockRuleDao(), trustedSenderDao = db.trustedSenderDao())
+            val now = 1_765_000_000_000L
+            db.trustedSenderDao().upsert(
+                TrustedSenderEntity(
+                    trustedId = "ts-rescued",
+                    displayAddress = "+91 98201 44120",
+                    normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress("+91 98201 44120"),
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+
+            val snapshot = matcher.loadCompiledSnapshot()
+            assertEquals(0, snapshot.ruleCount)
+            assertTrue(snapshot.hasTrustedSenders)
+            assertTrue(matcher.isTrustedSender(snapshot, "+919820144120"))
+            assertTrue(matcher.isTrustedSender(snapshot, "9820144120"))
+            assertFalse(matcher.isTrustedSender(snapshot, "+919800000000"))
+        }
 }

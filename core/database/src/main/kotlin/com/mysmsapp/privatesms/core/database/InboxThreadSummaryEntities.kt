@@ -86,6 +86,21 @@ interface InboxThreadSummaryDao {
         updatedAtEpochMs: Long,
     )
 
+    @Transaction
+    suspend fun updateUnreadCounts(
+        updates: List<Pair<String, Int>>,
+        updatedAtEpochMs: Long,
+    ) {
+        if (updates.isEmpty()) return
+        for ((threadKey, unreadCount) in updates) {
+            updateUnreadCount(
+                threadKey = threadKey,
+                unreadCount = unreadCount,
+                updatedAtEpochMs = updatedAtEpochMs,
+            )
+        }
+    }
+
     @Query("DELETE FROM inbox_thread_summaries")
     suspend fun clearAll()
 

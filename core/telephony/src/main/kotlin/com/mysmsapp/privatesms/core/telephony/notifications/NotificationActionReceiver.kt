@@ -162,6 +162,7 @@ private object NotificationActionDependencyResolver {
                     notificationDispatcher = fallback.notificationDispatcher,
                     backgroundInboxSorter = fallback.backgroundInboxSorter,
                     contactsResolver = contactsResolver,
+                    activeSimProvider = fallback.activeSimProvider,
                 ),
             threadRepository =
                 AndroidTelephonyThreadRepository(
@@ -329,7 +330,7 @@ class NotificationActionReceiver(
                                 sender = sender,
                                 replyText = replyText,
                                 threadId = threadId.takeIf { it > 0L },
-                                subId = subId,
+                                subId = result.resolvedSubId,
                                 senderDisplayName = senderDisplayName,
                             )
                         } else {

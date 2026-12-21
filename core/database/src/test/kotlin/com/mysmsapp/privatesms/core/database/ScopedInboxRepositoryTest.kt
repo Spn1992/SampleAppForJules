@@ -20,6 +20,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
+@Suppress("LargeClass")
 class ScopedInboxRepositoryTest {
     private lateinit var db: PrivateSmsDatabase
     private lateinit var repository: ScopedInboxRepository
@@ -98,7 +99,11 @@ class ScopedInboxRepositoryTest {
                     ),
                 )
 
-            val evaluated = repository.evaluateAndPersistBatch(subsequentStream)
+            val evaluated =
+                repository.evaluateAndPersistBatch(
+                    messages = subsequentStream,
+                    persistDerivedLedger = true,
+                )
             val byId = evaluated.associateBy { it.sms.messageId }
 
             assertEquals(SmsCategory.PROMOTIONS, byId.getValue("msg-loan-seed").decision.category)
@@ -155,7 +160,10 @@ class ScopedInboxRepositoryTest {
                 )
 
             // First persist both transactions
-            repository.evaluateAndPersistBatch(listOf(debitMsg, staleTxnMsg))
+            repository.evaluateAndPersistBatch(
+                messages = listOf(debitMsg, staleTxnMsg),
+                persistDerivedLedger = true,
+            )
             assertEquals(2, db.getAllPassbookTransactions().size)
 
             // Now build a large batch (> 200 non-transaction messages so chunking executes multiple chunks)
@@ -176,7 +184,11 @@ class ScopedInboxRepositoryTest {
                     }
                 }
 
-            val evaluated = repository.evaluateAndPersistBatch(largeBatch)
+            val evaluated =
+                repository.evaluateAndPersistBatch(
+                    messages = largeBatch,
+                    persistDerivedLedger = true,
+                )
             assertEquals(452, evaluated.size)
 
             val remainingTxns = db.getAllPassbookTransactions()
@@ -208,7 +220,10 @@ class ScopedInboxRepositoryTest {
                 )
 
             // Both messages in one batch: PassbookLedgerEngine merges them with sourceSmsId=dup-debit-1, pairedSourceSmsId=dup-debit-2
-            repository.evaluateAndPersistBatch(listOf(primaryDebitSms, duplicateDebitSms))
+            repository.evaluateAndPersistBatch(
+                messages = listOf(primaryDebitSms, duplicateDebitSms),
+                persistDerivedLedger = true,
+            )
 
             val persistedAfterMerge = db.getAllPassbookTransactions()
             assertEquals(1, persistedAfterMerge.size)
@@ -415,6 +430,7 @@ class ScopedInboxRepositoryTest {
                 repository.evaluateAndPersistBatch(
                     messages = listOf(benignDebit, benignOffer, outboundStylePersonal),
                     nowEpochMs = nowMs,
+                    extractInMemoryTransactions = true,
                 )
             val byId = evaluated.associateBy { it.sms.messageId }
 
@@ -544,6 +560,7 @@ class ScopedInboxRepositoryTest {
         }
 
     @Test
+    @Suppress("LongMethod")
     fun `evaluateAndPersistBatch does not overwrite existing reconciled account timestamps or balances`() =
         runTest {
             val baseTime = 1_764_935_000_000L
@@ -557,7 +574,11 @@ class ScopedInboxRepositoryTest {
                             "UPI Ref 634011229901. Avl Bal: INR 48,500.00.",
                     timestampEpochMs = baseTime + 2 * hourMs,
                 )
-            repository.evaluateAndPersistBatch(listOf(newerDebit), nowEpochMs = baseTime + 2 * hourMs)
+            repository.evaluateAndPersistBatch(
+                messages = listOf(newerDebit),
+                nowEpochMs = baseTime + 2 * hourMs,
+                persistDerivedLedger = true,
+            )
             val initialAccount = db.passbookDao().getAccountsSnapshot().single()
             assertEquals(4_850_000L, initialAccount.reportedBalancePaise)
             assertEquals(baseTime + 2 * hourMs, initialAccount.lastSmsTimestampMillis)
@@ -572,7 +593,11 @@ class ScopedInboxRepositoryTest {
                             "UPI Ref 634011229902.",
                     timestampEpochMs = baseTime,
                 )
-            repository.evaluateAndPersistBatch(listOf(olderDebitNoBalance), nowEpochMs = baseTime + 3 * hourMs)
+            repository.evaluateAndPersistBatch(
+                messages = listOf(olderDebitNoBalance),
+                nowEpochMs = baseTime + 3 * hourMs,
+                persistDerivedLedger = true,
+            )
 
             val persistedAccount = db.passbookDao().getAccountsSnapshot().single()
             assertEquals(4_850_000L, persistedAccount.reportedBalancePaise)
@@ -595,16 +620,21 @@ class ScopedInboxRepositoryTest {
                     nowEpochMs = baseTime + 4 * hourMs,
                     persistDerivedLedger = false,
                 )
-            assertNotNull(evalMetaOnly.single().financialTransaction)
+            assertNull(evalMetaOnly.single().financialTransaction)
             assertNotNull(db.passbookDao().getSmsById("sms:acct-meta-only"))
             assertNotNull(db.classificationAuditDao().getByMessageId("sms:acct-meta-only"))
             assertTrue(
                 "persistDerivedLedger=false must not write unreconciled accounts",
                 db.passbookDao().getAccountsSnapshot().none { it.last4 == "7788" },
             )
+            assertTrue(
+                "persistDerivedLedger=false must not write derived transactions",
+                db.passbookDao().getTransactionsSnapshot().none { it.sourceSmsId == "sms:acct-meta-only" },
+            )
         }
 
     @Test
+    @Suppress("LongMethod")
     fun `non-transaction demotions prune smart_reminders and delete orphaned or recompute surviving accounts`() =
         runTest {
             val baseTime = 1_764_936_000_000L
@@ -618,7 +648,11 @@ class ScopedInboxRepositoryTest {
                             "for Netflix AutoPay mandate. UMN: nf9101@hdfcbank.",
                     timestampEpochMs = baseTime,
                 )
-            repository.evaluateAndPersistBatch(listOf(mandateSms), nowEpochMs = baseTime)
+            repository.evaluateAndPersistBatch(
+                messages = listOf(mandateSms),
+                nowEpochMs = baseTime,
+                persistDerivedLedger = true,
+            )
             assertEquals(1, db.passbookDao().getTransactionsSnapshot().size)
             assertEquals(1, db.passbookDao().getAccountsSnapshot().size)
             assertEquals(1, db.passbookDao().getRemindersSnapshot().size)
@@ -627,6 +661,7 @@ class ScopedInboxRepositoryTest {
             repository.evaluateAndPersistBatch(
                 listOf(mandateSms.copy(body = "Thank you for contacting HDFC Bank support.")),
                 nowEpochMs = baseTime + hourMs,
+                persistDerivedLedger = true,
             )
             assertTrue(db.passbookDao().getTransactionsSnapshot().isEmpty())
             assertTrue(db.passbookDao().getRemindersSnapshot().isEmpty())
@@ -651,7 +686,11 @@ class ScopedInboxRepositoryTest {
                             "UPI Ref 634011229912. Avl Bal: INR 48,000.00.",
                     timestampEpochMs = baseTime + hourMs,
                 )
-            repository.evaluateAndPersistBatch(listOf(olderDebit, newerDebit), nowEpochMs = baseTime + hourMs)
+            repository.evaluateAndPersistBatch(
+                messages = listOf(olderDebit, newerDebit),
+                nowEpochMs = baseTime + hourMs,
+                persistDerivedLedger = true,
+            )
             val accountBeforeDemotion = db.passbookDao().getAccountsSnapshot().single()
             assertEquals(4_800_000L, accountBeforeDemotion.reportedBalancePaise)
             assertEquals("sms:survive-2", accountBeforeDemotion.lastSmsId)
@@ -660,6 +699,7 @@ class ScopedInboxRepositoryTest {
             repository.evaluateAndPersistBatch(
                 listOf(newerDebit.copy(body = "Regular informational message without transaction.")),
                 nowEpochMs = baseTime + 2 * hourMs,
+                persistDerivedLedger = true,
             )
             val accountAfterDemotion = db.passbookDao().getAccountsSnapshot().single()
             assertEquals(5_000_000L, accountAfterDemotion.reportedBalancePaise)

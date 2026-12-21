@@ -11,7 +11,11 @@ import androidx.core.app.PendingIntentCompat
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.logging.LogAttributeValue
 import com.mysmsapp.privatesms.core.logging.LogEvent
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
+import com.mysmsapp.privatesms.core.telephony.OutboundSimResolution
+import com.mysmsapp.privatesms.core.telephony.OutboundSimResolver
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsAttachmentPreparer
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsCarrierConfigResolver
@@ -235,6 +239,7 @@ class DefaultMmsTransportCoordinator(
     private val decoderLimits: MmsDecoderLimits = MmsDecoderLimits(),
     private val transferJournal: MmsTransferJournal = SharedPreferencesMmsTransferJournal(context),
     private val lifecycleHooks: MmsTransferLifecycleHooks = NoOpMmsTransferLifecycleHooks,
+    private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
 ) : MmsTransportCoordinator {
     @Inject
     constructor(
@@ -249,6 +254,7 @@ class DefaultMmsTransportCoordinator(
         logger: AppLogger,
         transferJournal: MmsTransferJournal,
         lifecycleHooks: MmsTransferLifecycleHooks,
+        activeSimProvider: ActiveSimProvider,
     ) : this(
         context = context,
         accessGuard = accessGuard,
@@ -263,6 +269,7 @@ class DefaultMmsTransportCoordinator(
         decoderLimits = MmsDecoderLimits(),
         transferJournal = transferJournal,
         lifecycleHooks = lifecycleHooks,
+        activeSimProvider = activeSimProvider,
     )
 
     private val activeTransfers = ConcurrentHashMap<String, ActiveTransfer>()
@@ -277,7 +284,15 @@ class DefaultMmsTransportCoordinator(
             return MmsSubmissionResult.Rejected(error)
         }
 
-        val carrierConfig = carrierConfigResolver.resolveForSubscription(request.subscriptionId)
+        val subIdResolution = OutboundSimResolver.resolve(request.subscriptionId, activeSimProvider)
+        if (subIdResolution !is OutboundSimResolution.Active) {
+            val error = MmsErrorMapper.simSubscriptionInactive()
+            recordFailureState(transferKey = newTransferId(), mmsId = null, subId = request.subscriptionId, error = error)
+            return MmsSubmissionResult.Rejected(error)
+        }
+        val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+
+        val carrierConfig = carrierConfigResolver.resolveForSubscription(effectiveSubId)
         val now = EpochMillis(clockEpochMs())
         val txId = "tx-${UUID.randomUUID().toString().replace("-", "").take(16)}"
         val sendReq =
@@ -289,7 +304,7 @@ class DefaultMmsTransportCoordinator(
                 now = now,
             )
         validateRetryRecipients(sendReq, carrierConfig)?.let { error ->
-            recordFailureState(transferKey = newTransferId(), mmsId = null, subId = request.subscriptionId, error = error)
+            recordFailureState(transferKey = newTransferId(), mmsId = null, subId = effectiveSubId, error = error)
             return MmsSubmissionResult.Rejected(error)
         }
 
@@ -304,7 +319,7 @@ class DefaultMmsTransportCoordinator(
                     "cap" to LogAttributeValue.of(carrierConfig.maxMessageSizeBytes),
                 ),
             )
-            recordFailureState(transferKey = newTransferId(), mmsId = null, subId = request.subscriptionId, error = error)
+            recordFailureState(transferKey = newTransferId(), mmsId = null, subId = effectiveSubId, error = error)
             return MmsSubmissionResult.Rejected(error)
         }
 
@@ -312,12 +327,12 @@ class DefaultMmsTransportCoordinator(
             persistenceAdapter.persistOutboundSendReq(
                 pdu = sendReq,
                 encodedSizeBytes = encodedBytes.size,
-                subscriptionId = request.subscriptionId,
+                subscriptionId = effectiveSubId,
                 now = now,
             )
         return stageAndDispatchOutboundSend(
             mmsId = mmsId,
-            subscriptionId = request.subscriptionId,
+            subscriptionId = effectiveSubId,
             transactionId = txId,
             encodedBytes = encodedBytes,
             partCount = sendReq.parts.size,
@@ -338,6 +353,7 @@ class DefaultMmsTransportCoordinator(
                     subscriptionIdOverride = subscriptionIdOverride,
                     persistenceAdapter = persistenceAdapter,
                     carrierConfigResolver = carrierConfigResolver,
+                    activeSimProvider = activeSimProvider,
                     now = EpochMillis(clockEpochMs()),
                     logger = logger,
                 )
@@ -1288,6 +1304,7 @@ private fun prepareOutboundRetry(
     subscriptionIdOverride: Int?,
     persistenceAdapter: MmsProviderPersistenceAdapter,
     carrierConfigResolver: MmsCarrierConfigResolver,
+    activeSimProvider: ActiveSimProvider,
     now: EpochMillis,
     logger: AppLogger,
 ): OutboundRetryPreparation {
@@ -1297,7 +1314,15 @@ private fun prepareOutboundRetry(
                 subscriptionId = subscriptionIdOverride ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID,
                 error = MmsErrorMapper.retrySourceUnavailable("Failed MMS message could not be found to retry."),
             )
-    val effectiveSubId = resolveRetrySubscriptionId(subscriptionIdOverride, persisted.subscriptionId)
+    val requestedSubId = resolveRetrySubscriptionId(subscriptionIdOverride, persisted.subscriptionId)
+    val subIdResolution = OutboundSimResolver.resolve(requestedSubId, activeSimProvider)
+    if (subIdResolution !is OutboundSimResolution.Active) {
+        return OutboundRetryPreparation.Rejected(
+            subscriptionId = requestedSubId,
+            error = MmsErrorMapper.simSubscriptionInactive(),
+        )
+    }
+    val effectiveSubId = subIdResolution.subscriptionId ?: SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
     val carrierConfig = carrierConfigResolver.resolveForSubscription(effectiveSubId)
     val txId = "tx-${UUID.randomUUID().toString().replace("-", "").take(16)}"
 

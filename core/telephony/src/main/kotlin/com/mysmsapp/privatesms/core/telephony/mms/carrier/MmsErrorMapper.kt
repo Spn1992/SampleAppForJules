@@ -154,17 +154,7 @@ object MmsErrorMapper {
                 )
             MMS_ERROR_INVALID_SUBSCRIPTION_ID,
             MMS_ERROR_INACTIVE_SUBSCRIPTION,
-            ->
-                MmsUiErrorState(
-                    code = MmsErrorCode.SIM_SUBSCRIPTION_INACTIVE,
-                    title = "Selected SIM is unavailable",
-                    userMessage = "The selected SIM card is inactive or removed. Switch to an active SIM and try again.",
-                    canRetry = true,
-                    recommendedAction = MmsRecoveryAction.SELECT_ACTIVE_SIM,
-                    platformErrorCode = resultCode,
-                    titleResId = R.string.mms_error_sim_inactive_title,
-                    messageResId = R.string.mms_error_sim_inactive_message,
-                )
+            -> simSubscriptionInactive(platformErrorCode = resultCode)
             MMS_ERROR_MMS_DISABLED_BY_CARRIER ->
                 MmsUiErrorState(
                     code = MmsErrorCode.MMS_DISABLED_BY_CARRIER,
@@ -535,4 +525,16 @@ object MmsErrorMapper {
             userMessage = message,
         )
     }
+
+    fun simSubscriptionInactive(platformErrorCode: Int? = MMS_ERROR_INACTIVE_SUBSCRIPTION): MmsUiErrorState =
+        MmsUiErrorState(
+            code = MmsErrorCode.SIM_SUBSCRIPTION_INACTIVE,
+            title = "Selected SIM is unavailable",
+            userMessage = "The selected SIM card is inactive or removed. Switch to an active SIM and try again.",
+            canRetry = true,
+            recommendedAction = MmsRecoveryAction.SELECT_ACTIVE_SIM,
+            platformErrorCode = platformErrorCode,
+            titleResId = R.string.mms_error_sim_inactive_title,
+            messageResId = R.string.mms_error_sim_inactive_message,
+        )
 }

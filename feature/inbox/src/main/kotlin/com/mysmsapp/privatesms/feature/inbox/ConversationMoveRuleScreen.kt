@@ -80,7 +80,6 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
@@ -88,15 +87,14 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.OpenInFull
-import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.DropdownMenu
@@ -357,6 +355,9 @@ class ConversationActionBridge(
     val onForceSmsForLongDraft: (() -> Unit)? = null,
     val onRetryFailedMessageWithSim: ((String, Int) -> Unit)? = null,
     val onCancelDelayedSend: (() -> Unit)? = null,
+    val onSendDelayedNow: (() -> Unit)? = null,
+    val onFlushDelayedSendOnExit: (() -> Unit)? = null,
+    val onDeleteGalleryParts: (suspend (List<ThreadMmsPart>) -> GalleryPartDeleteResult)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -418,6 +419,7 @@ data class ConversationMoveUiState(
     val threadSearchQuery: String = "",
     val threadSearchMatchIds: List<String> = emptyList(),
     val activeThreadSearchMatchIndex: Int = -1,
+    val isSearchingThreadHistory: Boolean = false,
     val selectedMessageIds: Set<String> = emptySet(),
     val pendingUndoAction: ConversationUndoAction? = null,
     val globalSignature: String = "",
@@ -1291,6 +1293,10 @@ fun ConversationMoveRuleScreen(
                     ThreadGalleryExtractor.extractFromUiState(state)
                 }
             }
+        val hasTextCaptionByMessageId =
+            remember(state.messages) {
+                state.messages.associate { it.sms.messageId to it.sms.body.isNotBlank() }
+            }
         ConversationThreadGalleryDialog(
             threadTitle = state.headerDisplayTitle,
             content = galleryContent,
@@ -1304,6 +1310,9 @@ fun ConversationMoveRuleScreen(
             onOpenLink = { linkItem -> handleBubbleUrlClick(linkItem.normalizedUrl, linkItem.isOtpMessage) },
             onShowInChat = handleJumpToMessageFromGallery,
             onUnstarMessage = onToggleStarMessage,
+            isSmsRoleHeld = state.isSmsRoleHeld,
+            hasTextCaptionByMessageId = hasTextCaptionByMessageId,
+            onDeleteSelectedParts = state.actionBridge?.onDeleteGalleryParts,
         )
     }
 
@@ -1762,8 +1771,8 @@ fun ConversationMoveRuleScreen(
                                         null
                                     },
                                 onReportNotSpam = {
-                                    handleClearSelection()
                                     handleReportNotSpam()
+                                    handleClearSelection()
                                 },
                             ),
                     )
@@ -1780,6 +1789,8 @@ fun ConversationMoveRuleScreen(
                         onPreviousMatchClick = handlePreviousThreadMatch,
                         onNextMatchClick = handleNextThreadMatch,
                         onLoadOlderClick = onLoadOlderMessages,
+                        isSearchingFullHistory = state.isSearchingThreadHistory,
+                        isFullHistorySearchSupported = onThreadSearchQueryChange != null,
                     )
                 }
                 else -> {
@@ -1809,7 +1820,10 @@ fun ConversationMoveRuleScreen(
                         onOpenThreadGallery = handleOpenThreadGallery,
                         onOpenGroupParticipants = handleOpenGroupParticipants,
                         onRenameGroup = { showGroupRenameDialog = true },
-                        onBackClick = onBackClick,
+                        onBackClick = {
+                            state.actionBridge?.onFlushDelayedSendOnExit?.invoke()
+                            onBackClick()
+                        },
                         canSelectMessages = state.messages.isNotEmpty(),
                         onSelectMessages = handleEnterSelectionMode,
                         onLockConversationToVault = { showLockToVaultDialog = true },
@@ -2013,20 +2027,11 @@ fun ConversationMoveRuleScreen(
             }
             val isDualSimThread = state.availableSims.size > 1
             val isDarkBubbleTheme = colors.surface.luminance() < 0.5f
-            val bubbleSubscriptionTints =
-                remember(context, state.availableSims, state.hasReadPhoneStatePermission) {
-                    if (state.availableSims.size > 1 && state.hasReadPhoneStatePermission) {
-                        InboxSimColorResolver.readSubscriptionTintMap(context)
-                    } else {
-                        emptyMap()
-                    }
-                }
             val incomingBubbleSurface = chatBubblePalette?.incomingContainer ?: colors.surfaceContainerHigh
             val resolvedBubbleSimColorsBySubId =
-                remember(state.availableSims, bubbleSubscriptionTints, incomingBubbleSurface, isDarkBubbleTheme) {
+                remember(state.availableSims, incomingBubbleSurface, isDarkBubbleTheme) {
                     InboxSimColorResolver.resolveColorsForSims(
                         availableSims = state.availableSims,
-                        subscriptionTints = bubbleSubscriptionTints,
                         surfaceColor = incomingBubbleSurface,
                         isDarkTheme = isDarkBubbleTheme,
                     )
@@ -2390,6 +2395,7 @@ fun ConversationMoveRuleScreen(
                 ConversationDelayedSendBanner(
                     pendingSend = delayedSend,
                     onCancelClick = { state.actionBridge?.onCancelDelayedSend?.invoke() },
+                    onSendNowClick = state.actionBridge?.onSendDelayedNow,
                 )
             }
 
@@ -3595,7 +3601,7 @@ private fun resolveTopBarTitleClick(
         else -> null to null
     }
 
-private data class ConversationTopBarTriageActions(
+internal data class ConversationTopBarTriageActions(
     val starredCount: Int = 0,
     val isSnoozed: Boolean = false,
     val isMuted: Boolean = false,
@@ -3642,6 +3648,7 @@ private fun ConversationTopBar(
     val context = LocalContext.current
     val currentLocale = LocalLocale.current.platformLocale
     var overflowExpanded by remember { mutableStateOf(false) }
+    var showOptionsSheet by remember { mutableStateOf(false) }
     val avatarInitials = remember(displayTitle, currentLocale) { extractSenderInitials(displayTitle, currentLocale) }
     val groupParticipantsActionLabel = stringResource(R.string.inbox_view_group_participants_action)
     val contactActionLabel =
@@ -3791,27 +3798,11 @@ private fun ConversationTopBar(
                             expanded = overflowExpanded,
                             onDismissRequest = { overflowExpanded = false },
                         ) {
-                            ConversationTopBarThreadMenuSection(
-                                isGroupMmsThread = isGroupMmsThread,
-                                canOpenOrAddContact = canOpenOrAddContact,
-                                isSavedContact = isSavedContact,
-                                contactActionLabel = contactActionLabel,
-                                canSelectMessages = canSelectMessages,
+                            ConversationTopBarPrimaryMenuSection(
                                 triageActions = triageActions,
                                 onDismissMenu = { overflowExpanded = false },
-                                onRenameGroup = onRenameGroup,
-                                onOpenOrAddContact = onOpenOrAddContact,
-                                onSelectMessages = onSelectMessages,
                                 onOpenThreadGallery = onOpenThreadGallery,
-                            )
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = LocalPrivateSmsExtendedColors.current.cardBorder,
-                                modifier = Modifier.padding(vertical = 4.dp),
-                            )
-                            ConversationTopBarTriageMenuItems(
-                                triageActions = triageActions,
-                                onDismissMenu = { overflowExpanded = false },
+                                onOpenOptionsSheet = { showOptionsSheet = true },
                             )
                             HorizontalDivider(
                                 thickness = 1.dp,
@@ -3826,6 +3817,20 @@ private fun ConversationTopBar(
                                 onBlockSender = onBlockSender,
                                 onReportSpam1909 = onReportSpam1909,
                                 onMoveConversationToTrash = onMoveConversationToTrash,
+                            )
+                        }
+                        if (showOptionsSheet) {
+                            ConversationOptionsSheet(
+                                isGroupMmsThread = isGroupMmsThread,
+                                canOpenOrAddContact = canOpenOrAddContact,
+                                isSavedContact = isSavedContact,
+                                contactActionLabel = contactActionLabel,
+                                canSelectMessages = canSelectMessages,
+                                triageActions = triageActions,
+                                onDismiss = { showOptionsSheet = false },
+                                onRenameGroup = onRenameGroup,
+                                onOpenOrAddContact = onOpenOrAddContact,
+                                onSelectMessages = onSelectMessages,
                             )
                         }
                     }
@@ -6080,22 +6085,13 @@ private fun ConversationReplySimChip(
     onSelectSim: (Int) -> Unit,
     onRequestSimPermissionRationale: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val subscriptionTints =
-        remember(context, availableSims, hasReadPhoneStatePermission) {
-            if (availableSims.size > 1 && hasReadPhoneStatePermission) {
-                InboxSimColorResolver.readSubscriptionTintMap(context)
-            } else {
-                emptyMap()
-            }
-        }
     val selectedSimSlot =
         remember(availableSims, selectedSimLabel) {
             availableSims.firstOrNull { it.chipLabel == selectedSimLabel }
         }
     val options =
-        remember(availableSims, subscriptionTints) {
-            InboxSimColorResolver.toSelectorOptions(availableSims, subscriptionTints)
+        remember(availableSims) {
+            InboxSimColorResolver.toSelectorOptions(availableSims)
         }
     DualSimSelectorChip(
         selectedSimLabel = selectedSimLabel,
@@ -6437,142 +6433,13 @@ private fun ConversationScheduleMetadataChip(onClick: () -> Unit) {
     }
 }
 
-@Suppress("LongParameterList")
 @Composable
-private fun ConversationTopBarThreadMenuSection(
-    isGroupMmsThread: Boolean,
-    canOpenOrAddContact: Boolean,
-    isSavedContact: Boolean,
-    contactActionLabel: String,
-    canSelectMessages: Boolean,
+private fun ConversationTopBarPrimaryMenuSection(
     triageActions: ConversationTopBarTriageActions,
     onDismissMenu: () -> Unit,
-    onRenameGroup: () -> Unit,
-    onOpenOrAddContact: () -> Unit,
-    onSelectMessages: () -> Unit,
     onOpenThreadGallery: () -> Unit,
+    onOpenOptionsSheet: () -> Unit,
 ) {
-    if (isGroupMmsThread) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.inbox_menu_rename_group)) },
-            leadingIcon = { Icon(imageVector = Icons.Outlined.Edit, contentDescription = null) },
-            onClick = {
-                onDismissMenu()
-                onRenameGroup()
-            },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_rename_group"),
-        )
-    }
-    if (canOpenOrAddContact) {
-        DropdownMenuItem(
-            text = { Text(contactActionLabel) },
-            leadingIcon = {
-                Icon(
-                    imageVector = if (isSavedContact) Icons.Outlined.Person else Icons.Outlined.PersonAdd,
-                    contentDescription = null,
-                )
-            },
-            onClick = {
-                onDismissMenu()
-                onOpenOrAddContact()
-            },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_contact_action"),
-        )
-    }
-    if (triageActions.onToggleSubjectField != null) {
-        DropdownMenuItem(
-            text = {
-                Text(
-                    stringResource(
-                        if (triageActions.isSubjectFieldVisible) {
-                            R.string.inbox_menu_hide_subject
-                        } else {
-                            R.string.inbox_menu_show_subject
-                        },
-                    ),
-                )
-            },
-            leadingIcon = { Icon(imageVector = Icons.Outlined.Edit, contentDescription = null) },
-            onClick = {
-                onDismissMenu()
-                triageActions.onToggleSubjectField.invoke()
-            },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_toggle_subject"),
-        )
-    }
-    if (canSelectMessages) {
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.inbox_menu_select_messages)) },
-            leadingIcon = { Icon(imageVector = Icons.Outlined.SelectAll, contentDescription = null) },
-            onClick = {
-                onDismissMenu()
-                onSelectMessages()
-            },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_select_messages"),
-        )
-    }
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.inbox_menu_media_links_files)) },
-        leadingIcon = { Icon(imageVector = Icons.Outlined.Folder, contentDescription = null) },
-        onClick = {
-            onDismissMenu()
-            onOpenThreadGallery()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_media_links_files"),
-    )
-    DropdownMenuItem(
-        text = {
-            Text(
-                if (triageActions.starredCount > 0) {
-                    stringResource(R.string.inbox_menu_starred_messages_count, triageActions.starredCount)
-                } else {
-                    stringResource(R.string.inbox_menu_starred_messages)
-                },
-            )
-        },
-        leadingIcon = { Icon(imageVector = Icons.Outlined.StarOutline, contentDescription = null) },
-        onClick = {
-            onDismissMenu()
-            triageActions.onOpenStarredMessages()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_starred_messages"),
-    )
-    triageActions.onExportChat?.let { onExportChat ->
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.inbox_menu_export_conversation)) },
-            leadingIcon = { Icon(imageVector = Icons.Outlined.Download, contentDescription = null) },
-            onClick = {
-                onDismissMenu()
-                onExportChat()
-            },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_export_chat"),
-        )
-    }
-}
-
-@Composable
-private fun ConversationTopBarTriageMenuItems(
-    triageActions: ConversationTopBarTriageActions,
-    onDismissMenu: () -> Unit,
-) {
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.inbox_menu_text_size)) },
-        leadingIcon = { Icon(imageVector = Icons.Outlined.FormatSize, contentDescription = null) },
-        onClick = {
-            onDismissMenu()
-            triageActions.onOpenTextSizeControls()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_text_size"),
-    )
-    DropdownMenuItem(
-        text = { Text(stringResource(R.string.inbox_menu_chat_theme)) },
-        leadingIcon = { Icon(imageVector = Icons.Outlined.Palette, contentDescription = null) },
-        onClick = {
-            onDismissMenu()
-            triageActions.onOpenChatThemePicker()
-        },
-        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_chat_theme"),
-    )
     DropdownMenuItem(
         text = {
             Text(
@@ -6608,6 +6475,24 @@ private fun ConversationTopBarTriageMenuItems(
             triageActions.onOpenRemindMeSheet()
         },
         modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_remind_me"),
+    )
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.inbox_menu_media_links_starred)) },
+        leadingIcon = { Icon(imageVector = Icons.Outlined.Folder, contentDescription = null) },
+        onClick = {
+            onDismissMenu()
+            onOpenThreadGallery()
+        },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_media_links_files"),
+    )
+    DropdownMenuItem(
+        text = { Text(stringResource(R.string.inbox_menu_conversation_options)) },
+        leadingIcon = { Icon(imageVector = Icons.Outlined.Tune, contentDescription = null) },
+        onClick = {
+            onDismissMenu()
+            onOpenOptionsSheet()
+        },
+        modifier = Modifier.heightIn(min = 48.dp).testTag("conversation_menu_more_options"),
     )
 }
 

@@ -43,6 +43,26 @@ interface VaultTrashDao {
 
     @Query(
         """
+        SELECT * FROM message_meta
+        WHERE protocol = :protocol
+          AND provider_message_id IN (:providerMessageIds)
+        """,
+    )
+    suspend fun findByProviderMessagesChunk(
+        protocol: MessageProtocol,
+        providerMessageIds: List<Long>,
+    ): List<MessageMetaEntity>
+
+    suspend fun findByProviderMessages(
+        protocol: MessageProtocol,
+        providerMessageIds: List<Long>,
+    ): List<MessageMetaEntity> =
+        chunkedIdQuery(providerMessageIds) { chunk ->
+            findByProviderMessagesChunk(protocol, chunk)
+        }
+
+    @Query(
+        """
         SELECT DISTINCT provider_message_id FROM message_meta
         WHERE protocol = :protocol
           AND provider_message_id IN (:providerMessageIds)
@@ -443,6 +463,26 @@ interface VaultTrashDao {
         protocol: MessageProtocol,
         providerId: Long,
     ): SuppressionTombstoneEntity?
+
+    @Query(
+        """
+        SELECT * FROM suppression_tombstone
+        WHERE protocol = :protocol
+          AND suppressed_provider_id IN (:providerIds)
+        """,
+    )
+    suspend fun findTombstonesByProviderIdsChunk(
+        protocol: MessageProtocol,
+        providerIds: List<Long>,
+    ): List<SuppressionTombstoneEntity>
+
+    suspend fun findTombstonesByProviderIds(
+        protocol: MessageProtocol,
+        providerIds: List<Long>,
+    ): List<SuppressionTombstoneEntity> =
+        chunkedIdQuery(providerIds) { chunk ->
+            findTombstonesByProviderIdsChunk(protocol, chunk)
+        }
 
     @Query(
         """

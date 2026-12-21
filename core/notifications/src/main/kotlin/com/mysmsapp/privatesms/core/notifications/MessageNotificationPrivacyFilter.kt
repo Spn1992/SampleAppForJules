@@ -182,6 +182,72 @@ class MessageNotificationPrivacyFilter private constructor(
         return true
     }
 
+    /**
+     * Evaluates whether an opt-in discreet Vault alert is permitted for a vaulted conversation.
+     *
+     * Returns `true` ONLY when the thread/sender/message belongs to the Vault AND is NOT muted,
+     * snoozed, blocked, trashed, or tombstone-suppressed. Normal inbox notifications must
+     * continue using [shouldPostIncomingNotification], which always returns `false` for vaulted
+     * threads.
+     */
+    @Suppress("CyclomaticComplexMethod", "ReturnCount")
+    suspend fun shouldPostDiscreetVaultNotification(
+        threadId: Long? = null,
+        senderAddress: String? = null,
+        providerMessageUri: String? = null,
+        messageBody: String? = null,
+    ): Boolean {
+        if (isThreadOrSenderMuted(threadId, senderAddress)) {
+            return false
+        }
+        if (blockRuleMatcher?.isBlocked(senderAddress, messageBody) == true) {
+            return false
+        }
+        var isVaultOwnedMeta = false
+        if (!providerMessageUri.isNullOrBlank()) {
+            if (dao.findTombstoneByUri(providerMessageUri) != null) {
+                return false
+            }
+            val storageState = resolveMessageMetaStorageState(providerMessageUri)
+            if (storageState == MessageStorageState.TRASH_OWNED) {
+                return false
+            }
+            isVaultOwnedMeta = storageState == MessageStorageState.VAULT_OWNED
+        }
+        return isVaultOwnedMeta || isThreadOrSenderVaulted(threadId = threadId, senderAddress = senderAddress)
+    }
+
+    private suspend fun resolveMessageMetaStorageState(providerMessageUri: String): MessageStorageState? {
+        val parsedId =
+            runCatching { ContentUris.parseId(Uri.parse(providerMessageUri)) }
+                .getOrNull()
+                ?.takeIf { it > 0L }
+                ?: return null
+        val protocol =
+            if (providerMessageUri.contains("/mms", ignoreCase = true)) {
+                MessageProtocol.MMS
+            } else {
+                MessageProtocol.SMS
+            }
+        return dao.findByProviderMessage(protocol, parsedId)?.storageState
+    }
+
+    private suspend fun isThreadOrSenderVaulted(
+        threadId: Long?,
+        senderAddress: String?,
+    ): Boolean {
+        if (threadId != null && threadId > 0L && dao.getVaultedThread(threadId) != null) {
+            return true
+        }
+        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
+        if (normalizedSender.isEmpty()) return false
+        val vaultedThreads = dao.getAllVaultedThreads()
+        return vaultedThreads.any {
+            val normalizedVaulted = SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey)
+            normalizedVaulted.isNotEmpty() && normalizedVaulted == normalizedSender
+        }
+    }
+
     @Suppress("ReturnCount")
     private suspend fun isThreadOrSenderMuted(
         threadId: Long?,

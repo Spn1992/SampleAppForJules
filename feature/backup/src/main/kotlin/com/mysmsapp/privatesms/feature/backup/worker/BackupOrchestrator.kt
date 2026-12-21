@@ -192,12 +192,7 @@ class BackupOrchestrator
                                 newArchiveReferencedBlobShasProvider = { referencedBlobTable.keys.toSet() },
                             ) { plaintextOut ->
                                 val ndjsonWriter = BackupArchiveNdjsonCodec.openWriter(plaintextOut)
-                                val allowedSettings =
-                                    if (contentSelection.includeSettings) {
-                                        BackupSettingsAllowlist.filterAllowed(dataSource.loadSettings())
-                                    } else {
-                                        emptyMap()
-                                    }
+                                val allowedSettings = filterSettingsForBackup(dataSource, contentSelection)
                                 val simSubscriptions = dataSource.loadSimSubscriptions()
                                 ndjsonWriter.writeRecord(
                                     NdjsonArchiveRecord.Header(
@@ -816,4 +811,20 @@ internal fun enrichFinanceRecord(
         sourceMessageFingerprint = envelopeFingerprint,
         protocol = enriched.protocol,
     )
+}
+
+private suspend fun filterSettingsForBackup(
+    dataSource: StreamingBackupDataSource,
+    contentSelection: BackupContentSelection,
+): Map<String, String> {
+    if (!contentSelection.includeSettings && !contentSelection.includeFinance) return emptyMap()
+    return BackupSettingsAllowlist
+        .filterAllowed(dataSource.loadSettings())
+        .filterKeys { key ->
+            if (key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS) {
+                contentSelection.includeFinance
+            } else {
+                contentSelection.includeSettings
+            }
+        }
 }

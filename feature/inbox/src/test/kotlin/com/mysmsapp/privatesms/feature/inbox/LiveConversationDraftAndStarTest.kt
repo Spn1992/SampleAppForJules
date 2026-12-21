@@ -8,11 +8,15 @@ import android.provider.Telephony
 import android.telephony.SubscriptionManager
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleEntity
+import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
+import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -243,6 +247,178 @@ class LiveConversationDraftAndStarTest {
 
             vm2.toggleStarMessage("sms:101")
             assertFalse(db.starredMessageDao().isStarred("sms:101"))
+        }
+
+    @Test
+    fun `batch unstar and undo-star call StarredMessageDao unstarAll instead of per-message unstar`() =
+        runBlocking {
+            val records =
+                listOf(
+                    ThreadSmsRecord(101L, 42L, "+919820144120", "Message 1", 1_765_000_001_000L, Telephony.Sms.MESSAGE_TYPE_INBOX, 1, true),
+                    ThreadSmsRecord(102L, 42L, "+919820144120", "Message 2", 1_765_000_002_000L, Telephony.Sms.MESSAGE_TYPE_INBOX, 1, true),
+                    ThreadSmsRecord(103L, 42L, "+919820144120", "Message 3", 1_765_000_003_000L, Telephony.Sms.MESSAGE_TYPE_INBOX, 1, true),
+                )
+            val repo = MultiThreadTelephonyRepository(mapOf(42L to records))
+            val countingStarDao = CountingStarredMessageDao(db.starredMessageDao())
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = repo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = countingStarDao,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 42L)
+
+            // Batch star 3 messages
+            vm.toggleMessageSelection("sms:101")
+            vm.toggleMessageSelection("sms:102")
+            vm.toggleMessageSelection("sms:103")
+            vm.batchToggleStarSelectedMessages()
+            assertEquals(setOf("sms:101", "sms:102", "sms:103"), db.starredMessageDao().getStarredMessageIds().toSet())
+
+            // Undo batch star -> must call unstarAll once and never per-message unstar
+            vm.undoLastAction()
+            assertEquals(0, countingStarDao.singleUnstarCalls)
+            assertEquals(1, countingStarDao.batchUnstarAllCalls)
+            assertTrue(db.starredMessageDao().getStarredMessageIds().isEmpty())
+
+            // Batch star again, then batch unstar -> must call unstarAll once and never per-message unstar
+            vm.toggleMessageSelection("sms:101")
+            vm.toggleMessageSelection("sms:102")
+            vm.toggleMessageSelection("sms:103")
+            vm.batchToggleStarSelectedMessages()
+            countingStarDao.resetCounts()
+
+            vm.toggleMessageSelection("sms:101")
+            vm.toggleMessageSelection("sms:102")
+            vm.toggleMessageSelection("sms:103")
+            vm.batchToggleStarSelectedMessages()
+            assertEquals(0, countingStarDao.singleUnstarCalls)
+            assertEquals(1, countingStarDao.batchUnstarAllCalls)
+            assertTrue(db.starredMessageDao().getStarredMessageIds().isEmpty())
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `reportNotSpam persists trusted sender, deletes block rules, writes non-spam overrides, refreshes audit, and survives reload`() =
+        runBlocking {
+            val now = 1_765_500_000_000L
+            val sender = "+919820144120"
+            val spamRecords =
+                listOf(
+                    ThreadSmsRecord(
+                        providerId = 201L,
+                        threadId = 77L,
+                        address = sender,
+                        body = "URGENT: Your bank account KYC will be suspended today! Click http://bit.ly/fake-kyc immediately.",
+                        timestampEpochMs = now - 2_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    ),
+                    ThreadSmsRecord(
+                        providerId = 202L,
+                        threadId = 77L,
+                        address = sender,
+                        body = "Win free Rs 50,000 prize now! Verify PAN at http://bit.ly/claim-prize",
+                        timestampEpochMs = now - 1_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    ),
+                )
+            db.blockRuleDao().upsertRules(
+                listOf(
+                    BlockRuleEntity("blk-sender", BlockRuleType.SENDER.name, sender, sender, now, now),
+                    BlockRuleEntity("blk-number", "NUMBER", sender, "9820144120", now, now),
+                ),
+            )
+            val repo = MultiThreadTelephonyRepository(mapOf(77L to spamRecords))
+
+            val vm1 =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = repo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = db.starredMessageDao(),
+                    blockRuleDao = db.blockRuleDao(),
+                    trustedSenderDao = db.trustedSenderDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+            vm1.bindConversation(senderAddress = sender, threadId = 77L)
+            vm1.reportNotSpam()
+
+            assertFalse(vm1.uiState.value.isSpamThread)
+            assertTrue(vm1.uiState.value.isMarkedNotSpam)
+            assertTrue(db.trustedSenderDao().getAll().isNotEmpty())
+            assertTrue(db.blockRuleDao().getAllRules().isEmpty())
+            val nonSpamIds = db.singleMessageOverrideDao().getNonSpamMessageIds().toSet()
+            assertTrue("sms:201" in nonSpamIds)
+            assertTrue("sms:202" in nonSpamIds)
+            assertTrue(db.classificationAuditDao().getByMessageId("sms:201")?.category != SmsCategory.SPAM.name)
+            assertTrue(db.classificationAuditDao().getByMessageId("sms:202")?.category != SmsCategory.SPAM.name)
+
+            // Reopen thread in a fresh ViewModel -> rescued state must persist across reload
+            val vm2 =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = repo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = db.starredMessageDao(),
+                    blockRuleDao = db.blockRuleDao(),
+                    trustedSenderDao = db.trustedSenderDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+            vm2.bindConversation(senderAddress = sender, threadId = 77L)
+            assertFalse(vm2.uiState.value.isSpamThread)
+            assertTrue(vm2.uiState.value.isMarkedNotSpam)
+        }
+
+    @Test
+    fun `reportNotSpam in multi-select mode persists non-spam overrides for selected messages`() =
+        runBlocking {
+            val now = 1_765_500_000_000L
+            val sender = "+919811100022"
+            val records =
+                listOf(
+                    ThreadSmsRecord(301L, 88L, sender, "Regular chat message", now - 2_000L, Telephony.Sms.MESSAGE_TYPE_INBOX, 1, true),
+                    ThreadSmsRecord(302L, 88L, sender, "Another message", now - 1_000L, Telephony.Sms.MESSAGE_TYPE_INBOX, 1, true),
+                )
+            val repo = MultiThreadTelephonyRepository(mapOf(88L to records))
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = repo,
+                    outboundSmsCustodyHandler = outboundSmsCustodyHandler,
+                    smsRoleController = fakeRoleController(held = true),
+                    appMetadataDao = db.appMetadataDao(),
+                    starredMessageDao = db.starredMessageDao(),
+                    blockRuleDao = db.blockRuleDao(),
+                    trustedSenderDao = db.trustedSenderDao(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                )
+            vm.bindConversation(senderAddress = sender, threadId = 88L)
+            vm.toggleMessageSelection("sms:302")
+            vm.reportNotSpam()
+
+            val nonSpamIds = db.singleMessageOverrideDao().getNonSpamMessageIds().toSet()
+            assertTrue("sms:302" in nonSpamIds)
+            assertFalse("sms:301" in nonSpamIds)
         }
 
     @Test
@@ -707,5 +883,27 @@ class LiveConversationDraftAndStarTest {
             threadId: Long,
             fallbackAddress: String?,
         ): Int = 0
+    }
+
+    private class CountingStarredMessageDao(
+        private val delegate: StarredMessageDao,
+    ) : StarredMessageDao by delegate {
+        var singleUnstarCalls: Int = 0
+        var batchUnstarAllCalls: Int = 0
+
+        fun resetCounts() {
+            singleUnstarCalls = 0
+            batchUnstarAllCalls = 0
+        }
+
+        override suspend fun unstar(messageId: String) {
+            singleUnstarCalls++
+            delegate.unstar(messageId)
+        }
+
+        override suspend fun unstarAll(messageIds: List<String>) {
+            batchUnstarAllCalls++
+            delegate.unstarAll(messageIds)
+        }
     }
 }

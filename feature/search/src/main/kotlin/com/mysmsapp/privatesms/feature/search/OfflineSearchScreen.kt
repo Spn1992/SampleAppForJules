@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
@@ -60,6 +61,15 @@ import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermi
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.flow.collectLatest
+
+private const val UNDO_SNACKBAR_BASE_TIMEOUT_MS: Long = 10_000L
+
+internal fun resolveUndoSnackbarDuration(recommendedTimeoutMillis: Long?): SnackbarDuration =
+    if (recommendedTimeoutMillis != null && recommendedTimeoutMillis > UNDO_SNACKBAR_BASE_TIMEOUT_MS) {
+        SnackbarDuration.Indefinite
+    } else {
+        SnackbarDuration.Long
+    }
 
 internal sealed interface OfflineSearchResultsState {
     data object Idle : OfflineSearchResultsState
@@ -96,6 +106,7 @@ fun OfflineSearchRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val resources = LocalResources.current
+    val accessibilityManager = LocalAccessibilityManager.current
     val launchContactsPermissionOrSettings =
         rememberContactsPermissionState(
             isPermanentlyDenied = state.isContactsPermissionPermanentlyDenied,
@@ -113,6 +124,14 @@ fun OfflineSearchRoute(
                     )
                 }
                 is OfflineSearchUiEvent.PresetDeleted -> {
+                    val recommendedTimeoutMillis =
+                        accessibilityManager?.calculateRecommendedTimeoutMillis(
+                            originalTimeoutMillis = UNDO_SNACKBAR_BASE_TIMEOUT_MS,
+                            containsIcons = false,
+                            containsText = true,
+                            containsControls = true,
+                        )
+                    val undoDuration = resolveUndoSnackbarDuration(recommendedTimeoutMillis)
                     val result =
                         snackbarHostState.showSnackbar(
                             message =
@@ -121,7 +140,8 @@ fun OfflineSearchRoute(
                                     event.preset.name,
                                 ),
                             actionLabel = resources.getString(R.string.offline_search_undo_cta),
-                            duration = SnackbarDuration.Short,
+                            withDismissAction = undoDuration == SnackbarDuration.Indefinite,
+                            duration = undoDuration,
                         )
                     if (result == SnackbarResult.ActionPerformed) {
                         viewModel.restoreSavedSearch(event.preset)

@@ -14,6 +14,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import dagger.Lazy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -92,18 +93,44 @@ class TrashPurgeWorkerFactory
     constructor(
         private val database: Lazy<PrivateSmsDatabase>,
         private val attachmentCrypto: Lazy<TinkStreamingAttachmentCrypto>,
+        private val scheduleCoordinator: Lazy<DirectBootScheduleCoordinator>,
     ) : WorkerFactory() {
         private var clockMillis: () -> Long = { System.currentTimeMillis() }
+        private var testScheduleCoordinatorOverride: DirectBootScheduleCoordinator? = null
+        private var useScheduleCoordinator: Boolean = true
+
+        internal constructor(
+            database: Lazy<PrivateSmsDatabase>,
+            attachmentCrypto: Lazy<TinkStreamingAttachmentCrypto>,
+        ) : this(
+            database = database,
+            attachmentCrypto = attachmentCrypto,
+            scheduleCoordinator =
+                Lazy {
+                    error("DirectBootScheduleCoordinator was not supplied to test TrashPurgeWorkerFactory")
+                },
+        ) {
+            this.useScheduleCoordinator = false
+        }
 
         internal constructor(
             database: PrivateSmsDatabase,
             attachmentCrypto: TinkStreamingAttachmentCrypto,
             clockMillis: () -> Long = { System.currentTimeMillis() },
+            scheduleCoordinator: DirectBootScheduleCoordinator? = null,
         ) : this(
             database = Lazy { database },
             attachmentCrypto = Lazy { attachmentCrypto },
+            scheduleCoordinator =
+                Lazy {
+                    checkNotNull(scheduleCoordinator) {
+                        "DirectBootScheduleCoordinator was not supplied to test TrashPurgeWorkerFactory"
+                    }
+                },
         ) {
             this.clockMillis = clockMillis
+            this.testScheduleCoordinatorOverride = scheduleCoordinator
+            this.useScheduleCoordinator = scheduleCoordinator != null
         }
 
         override fun createWorker(
@@ -128,15 +155,25 @@ class TrashPurgeWorkerFactory
                     reminderCleanupHook =
                         ReminderCleanupHook { smsRowIds ->
                             if (smsRowIds.isNotEmpty()) {
-                                val reminderDao = db.reminderScheduleDao()
-                                val affected = reminderDao.getRemindersWithSchedulesBySourceMessageIds(smsRowIds)
-                                val scheduleIds = affected.flatMap { it.schedules }.map { it.scheduleId }
-                                if (scheduleIds.isNotEmpty()) {
-                                    com.mysmsapp.privatesms.core.notifications
-                                        .ScheduleNotificationHelper(appContext)
-                                        .cancelReminderNotifications(scheduleIds)
+                                val coordinator =
+                                    if (useScheduleCoordinator) {
+                                        testScheduleCoordinatorOverride ?: scheduleCoordinator.get()
+                                    } else {
+                                        null
+                                    }
+                                if (coordinator != null) {
+                                    coordinator.purgeRemindersForSourceMessageIds(smsRowIds)
+                                } else {
+                                    val reminderDao = db.reminderScheduleDao()
+                                    val affected = reminderDao.getRemindersWithSchedulesBySourceMessageIds(smsRowIds)
+                                    val scheduleIds = affected.flatMap { it.schedules }.map { it.scheduleId }
+                                    if (scheduleIds.isNotEmpty()) {
+                                        com.mysmsapp.privatesms.core.notifications
+                                            .ScheduleNotificationHelper(appContext)
+                                            .cancelReminderNotifications(scheduleIds)
+                                    }
+                                    reminderDao.deleteRemindersBySourceMessageIds(smsRowIds)
                                 }
-                                reminderDao.deleteRemindersBySourceMessageIds(smsRowIds)
                             }
                         },
                 )

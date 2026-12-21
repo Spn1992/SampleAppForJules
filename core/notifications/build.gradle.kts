@@ -15,7 +15,9 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":intelligence:rules"))
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.work.testing)
     testImplementation(libs.robolectric)
 }

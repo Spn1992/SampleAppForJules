@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.feature.backup.AndroidBackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
+import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
@@ -84,7 +85,11 @@ class DeviceBackupPayloadProvider
                 val dbData = loadDbBackupSnapshot(databaseProvider.get())
                 val messages =
                     BackupDeviceDataReader.readTelephonySmsMessages(context.contentResolver).map { record ->
-                        val audit = record.providerMessageId?.let { dbData.auditByMessageId[it.toString()] }
+                        val audit =
+                            record.providerMessageId?.let { providerId ->
+                                dbData.auditByMessageId[CanonicalMessageIdCodec.smsMessageId(providerId)]
+                                    ?: dbData.auditByMessageId[providerId.toString()]
+                            }
                         if (audit != null) {
                             val parsedLabels =
                                 audit.labelsCsv

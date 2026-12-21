@@ -13,6 +13,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +77,8 @@ internal fun ConversationThreadSearchTopBar(
     onNextMatchClick: () -> Unit,
     onLoadOlderClick: () -> Unit,
     modifier: Modifier = Modifier,
+    isSearchingFullHistory: Boolean = false,
+    isFullHistorySearchSupported: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val counterLabel = formatThreadSearchCounter(query, matchCount, activeMatchIndex)
@@ -181,7 +184,39 @@ internal fun ConversationThreadSearchTopBar(
                 }
             }
 
-            if (hasMoreOlderMessages) {
+            if (isFullHistorySearchSupported) {
+                if (isSearchingFullHistory || isLoadingOlderMessages) {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                }.testTag("conversation_thread_search_scanning"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.primary,
+                        )
+                        Text(
+                            text =
+                                stringResource(
+                                    if (isLoadingOlderMessages && !isSearchingFullHistory) {
+                                        R.string.inbox_thread_search_jumping_to_match
+                                    } else {
+                                        R.string.inbox_thread_search_scanning_history
+                                    },
+                                ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else if (hasMoreOlderMessages) {
                 FlowRow(
                     modifier =
                         Modifier

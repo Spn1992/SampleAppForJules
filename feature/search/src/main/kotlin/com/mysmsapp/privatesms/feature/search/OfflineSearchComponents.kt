@@ -121,7 +121,7 @@ internal fun OfflineSearchCompactFilterBar(
         }
     val triggerDescription =
         if (activeCount > 0) {
-            stringResource(R.string.offline_search_filters_button_cd_count, activeCount)
+            stringResource(R.string.offline_search_filters_button_cd_count, triggerLabel)
         } else {
             stringResource(R.string.offline_search_filters_button_cd_none)
         }
@@ -281,6 +281,7 @@ private fun FiltersTriggerChip(
     PrivateSmsFilterChip(
         selected = activeCount > 0,
         onClick = onOpenFiltersSheet,
+        role = Role.Button,
         leadingIcon = triggerIcon,
         selectedLeadingIcon = triggerIcon,
         label = { Text(triggerLabel) },
