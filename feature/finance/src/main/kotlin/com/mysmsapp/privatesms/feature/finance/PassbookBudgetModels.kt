@@ -299,3 +299,37 @@ object PassbookBudgetCalculator {
         )
     }
 }
+
+/**
+ * SQLCipher `app_metadata` keys and deterministic deduplication/escalation rules for proactive
+ * Passbook monthly budget threshold notifications (`WARNING_80` -> `EXCEEDED_100`).
+ */
+object PassbookBudgetAlertKeys {
+    const val NOTIFICATIONS_ENABLED: String = "passbook_budget_alert_notifications_enabled"
+    const val NOTIFIED_LEVEL_PREFIX: String = "passbook_budget_alert_notified:"
+
+    fun isNotificationsEnabled(persistedRaw: String?): Boolean = !persistedRaw?.trim().equals("false", ignoreCase = true)
+
+    fun notifiedLevelKey(
+        yearMonth: String,
+        scopeKey: String,
+    ): String = "$NOTIFIED_LEVEL_PREFIX${yearMonth.trim()}:${scopeKey.trim()}"
+
+    /**
+     * Returns `true` iff [currentLevel] represents a new threshold crossing that has not yet been
+     * notified for the same scope and calendar month:
+     * - `NORMAL` -> never notify
+     * - `WARNING_80` -> notify only if never notified (or `NORMAL`)
+     * - `EXCEEDED_100` -> notify unless `EXCEEDED_100` was already notified (clean escalation from `WARNING_80`)
+     */
+    fun shouldNotify(
+        currentLevel: BudgetAlertLevel,
+        lastNotifiedLevel: BudgetAlertLevel?,
+    ): Boolean =
+        when (currentLevel) {
+            BudgetAlertLevel.NORMAL -> false
+            BudgetAlertLevel.WARNING_80 ->
+                lastNotifiedLevel == null || lastNotifiedLevel == BudgetAlertLevel.NORMAL
+            BudgetAlertLevel.EXCEEDED_100 -> lastNotifiedLevel != BudgetAlertLevel.EXCEEDED_100
+        }
+}

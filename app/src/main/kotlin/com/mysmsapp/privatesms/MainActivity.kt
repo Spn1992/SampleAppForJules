@@ -975,6 +975,9 @@ class MainActivity : FragmentActivity() {
                                         launchSingleTop = true
                                     }
                                 }
+                                NotificationActionContract.DESTINATION_PASSBOOK -> {
+                                    navigateToHub(PrimarySectionTab.FINANCE)
+                                }
                             }
                         }
 

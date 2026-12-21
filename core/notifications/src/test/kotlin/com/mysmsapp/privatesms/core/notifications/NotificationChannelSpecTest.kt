@@ -7,9 +7,15 @@ import org.junit.jupiter.api.Test
 class NotificationChannelSpecTest {
     @Test
     fun `promotions channel is silent by default and all channels redact lock-screen previews`() {
-        assertEquals(10, NotificationChannelsContract.allChannels.size)
+        assertEquals(11, NotificationChannelsContract.allChannels.size)
         val promotions = NotificationChannelsContract.allChannels.first { it.channelId == "messages_promotions" }
         assertTrue(promotions.silentByDefault)
+        val budgetAlerts =
+            NotificationChannelsContract.allChannels.first {
+                it.channelId == NotificationChannelRouter.CHANNEL_BUDGET_ALERTS
+            }
+        assertTrue(!budgetAlerts.silentByDefault)
+        assertTrue(budgetAlerts.redactSensitiveLockScreenPreview)
         val vaultDiscreet =
             NotificationChannelsContract.allChannels.first {
                 it.channelId == NotificationChannelRouter.CHANNEL_VAULT_DISCREET
@@ -21,7 +27,7 @@ class NotificationChannelSpecTest {
     }
 
     @Test
-    fun `all ten contract channels expose canonical display names and preserve 3-arg default`() {
+    fun `all eleven contract channels expose canonical display names and preserve 3-arg default`() {
         val expectedDisplayNames =
             mapOf(
                 "messages_personal" to "Personal Messages",
@@ -33,6 +39,7 @@ class NotificationChannelSpecTest {
                 "scheduled_messages" to "Scheduled Messages",
                 "failed_messages" to "Failed Messages",
                 "backup_status" to "Backup Status",
+                NotificationChannelRouter.CHANNEL_BUDGET_ALERTS to "Budget Alerts",
                 NotificationChannelRouter.CHANNEL_VAULT_DISCREET to "App Updates",
             )
         val actualDisplayNames = NotificationChannelsContract.allChannels.associate { it.channelId to it.displayName }

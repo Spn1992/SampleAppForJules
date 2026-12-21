@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetDao
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
@@ -26,6 +27,7 @@ import javax.inject.Singleton
  */
 interface PassbookBudgetStore {
     val budgets: StateFlow<List<PassbookBudgetConfig>>
+    val budgetAlertNotificationsEnabled: StateFlow<Boolean>
 
     fun setBudget(
         scopeKey: String,
@@ -45,13 +47,19 @@ interface PassbookBudgetStore {
         yearMonth: String,
         level: BudgetAlertLevel,
     )
+
+    fun setBudgetAlertNotificationsEnabled(enabled: Boolean)
 }
 
 class InMemoryPassbookBudgetStore(
     initialBudgets: List<PassbookBudgetConfig> = emptyList(),
+    initialBudgetAlertNotificationsEnabled: Boolean = true,
 ) : PassbookBudgetStore {
     private val _budgets = MutableStateFlow(initialBudgets)
     override val budgets: StateFlow<List<PassbookBudgetConfig>> = _budgets.asStateFlow()
+
+    private val _budgetAlertNotificationsEnabled = MutableStateFlow(initialBudgetAlertNotificationsEnabled)
+    override val budgetAlertNotificationsEnabled: StateFlow<Boolean> = _budgetAlertNotificationsEnabled.asStateFlow()
 
     override fun setBudget(
         scopeKey: String,
@@ -103,8 +111,13 @@ class InMemoryPassbookBudgetStore(
         }
     }
 
+    override fun setBudgetAlertNotificationsEnabled(enabled: Boolean) {
+        _budgetAlertNotificationsEnabled.value = enabled
+    }
+
     fun clearAllInMemory() {
         _budgets.value = emptyList()
+        _budgetAlertNotificationsEnabled.value = true
     }
 }
 
@@ -112,13 +125,17 @@ class RoomPassbookBudgetStore(
     private val dao: PassbookMonthlyBudgetDao,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val appMetadataDao: AppMetadataDao? = null,
 ) : PassbookBudgetStore {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val _budgets = MutableStateFlow<List<PassbookBudgetConfig>>(emptyList())
     override val budgets: StateFlow<List<PassbookBudgetConfig>> = _budgets.asStateFlow()
+    private val _budgetAlertNotificationsEnabled = MutableStateFlow(true)
+    override val budgetAlertNotificationsEnabled: StateFlow<Boolean> = _budgetAlertNotificationsEnabled.asStateFlow()
 
     private val erasureListener: () -> Unit = {
         _budgets.value = emptyList()
+        _budgetAlertNotificationsEnabled.value = true
     }
 
     init {
@@ -134,6 +151,14 @@ class RoomPassbookBudgetStore(
                             dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
                         )
                     }
+            }
+        }
+        if (appMetadataDao != null) {
+            scope.launch {
+                appMetadataDao.observeByKey(PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED).collect { entity ->
+                    _budgetAlertNotificationsEnabled.value =
+                        PassbookBudgetAlertKeys.isNotificationsEnabled(entity?.metadataValue)
+                }
             }
         }
     }
@@ -221,6 +246,18 @@ class RoomPassbookBudgetStore(
             )
         }
     }
+
+    override fun setBudgetAlertNotificationsEnabled(enabled: Boolean) {
+        _budgetAlertNotificationsEnabled.value = enabled
+        val metadataDao = appMetadataDao ?: return
+        scope.launch {
+            metadataDao.upsertValue(
+                key = PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED,
+                value = enabled.toString(),
+                nowMillis = clockMillis(),
+            )
+        }
+    }
 }
 
 internal object PassbookBudgetStoreRegistry :
@@ -237,8 +274,12 @@ object PassbookBudgetModule {
     fun providePassbookBudgetStore(
         @ApplicationContext context: Context,
         dao: PassbookMonthlyBudgetDao,
+        appMetadataDao: AppMetadataDao,
     ): PassbookBudgetStore =
-        RoomPassbookBudgetStore(dao = dao).also { store ->
+        RoomPassbookBudgetStore(
+            dao = dao,
+            appMetadataDao = appMetadataDao,
+        ).also { store ->
             PassbookBudgetStoreRegistry.register(context, store)
         }
 }

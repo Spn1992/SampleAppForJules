@@ -51,6 +51,7 @@ object NotificationActionContract {
 
     const val DESTINATION_REMINDERS = "reminders"
     const val DESTINATION_SCHEDULER = "scheduler"
+    const val DESTINATION_PASSBOOK = "passbook"
     const val DESTINATION_VAULT_DISCREET = "vault_discreet"
 
     const val DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS = 0

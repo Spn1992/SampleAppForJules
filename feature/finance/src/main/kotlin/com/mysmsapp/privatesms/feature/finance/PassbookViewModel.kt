@@ -991,6 +991,7 @@ data class PassbookUiState(
     val customCategories: List<PassbookCustomCategory> = emptyList(),
     val merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
+    val budgetAlertNotificationsEnabled: Boolean = true,
     val manualCashExpenses: List<ManualCashExpense> = emptyList(),
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     val refundLinks: List<RefundLink> = emptyList(),
@@ -1385,6 +1386,7 @@ class PassbookViewModel(
                     customCategories = customCategoryStore.customCategories.value,
                     merchantCategoryRules = customCategoryStore.merchantRules.value,
                     budgetConfigs = budgetStore.budgets.value,
+                    budgetAlertNotificationsEnabled = budgetStore.budgetAlertNotificationsEnabled.value,
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
                     refundLinks = localMetadataStore.refundLinks.value,
@@ -1510,6 +1512,17 @@ class PassbookViewModel(
             budgetStore.budgets.collect { budgets ->
                 _uiState.update { current ->
                     if (current.budgetConfigs == budgets) current else current.copy(budgetConfigs = budgets)
+                }
+            }
+        }
+        viewModelScope.launch {
+            budgetStore.budgetAlertNotificationsEnabled.collect { enabled ->
+                _uiState.update { current ->
+                    if (current.budgetAlertNotificationsEnabled == enabled) {
+                        current
+                    } else {
+                        current.copy(budgetAlertNotificationsEnabled = enabled)
+                    }
                 }
             }
         }
@@ -2085,6 +2098,17 @@ class PassbookViewModel(
         val latestBudgets = budgetStore.budgets.value
         _uiState.update { current ->
             if (current.budgetConfigs == latestBudgets) current else current.copy(budgetConfigs = latestBudgets)
+        }
+    }
+
+    fun setBudgetAlertNotificationsEnabled(enabled: Boolean) {
+        budgetStore.setBudgetAlertNotificationsEnabled(enabled)
+        _uiState.update { current ->
+            if (current.budgetAlertNotificationsEnabled == enabled) {
+                current
+            } else {
+                current.copy(budgetAlertNotificationsEnabled = enabled)
+            }
         }
     }
 

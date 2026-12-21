@@ -90,6 +90,14 @@ object NotificationChannelsContract {
                 descriptionResId = R.string.notification_channel_backup_status_description,
             ),
             NotificationChannelSpec(
+                channelId = NotificationChannelRouter.CHANNEL_BUDGET_ALERTS,
+                silentByDefault = false,
+                redactSensitiveLockScreenPreview = true,
+                displayName = "Budget Alerts",
+                displayNameResId = R.string.notification_channel_budget_alerts_name,
+                descriptionResId = R.string.notification_channel_budget_alerts_description,
+            ),
+            NotificationChannelSpec(
                 channelId = NotificationChannelRouter.CHANNEL_VAULT_DISCREET,
                 silentByDefault = true,
                 redactSensitiveLockScreenPreview = true,

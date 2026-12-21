@@ -384,6 +384,7 @@ object NotificationChannelRouter {
     const val CHANNEL_OTP = "messages_otp"
     const val CHANNEL_PROMOTIONS = "messages_promotions"
     const val CHANNEL_FAILED = "failed_messages"
+    const val CHANNEL_BUDGET_ALERTS = "budget_alerts"
     const val CHANNEL_VAULT_DISCREET = "vault_updates"
     const val CHANNEL_SIM_SLOT_PREFIX = "messages_sim_slot_"
     const val MAX_PER_SIM_SLOTS = 4

@@ -9,6 +9,7 @@
     <string name="notification_channel_scheduled_messages_name">Scheduled Messages</string>
     <string name="notification_channel_failed_messages_name">Failed Messages</string>
     <string name="notification_channel_backup_status_name">Backup Status</string>
+    <string name="notification_channel_budget_alerts_name">Budget Alerts</string>
     <string name="notification_channel_vault_discreet_name">App Updates</string>
     <string name="notification_channel_thread_custom_name">Custom Conversation Alert</string>
     <string name="notification_channel_thread_high_priority_name">Priority Conversation Alert</string>
@@ -26,6 +27,7 @@
     <string name="notification_channel_scheduled_messages_description">Updates when scheduled texts are ready or sent</string>
     <string name="notification_channel_failed_messages_description">Alerts when a message could not be sent</string>
     <string name="notification_channel_backup_status_description">Encrypted backup progress and status updates</string>
+    <string name="notification_channel_budget_alerts_description">Monthly spending limit and category budget alerts</string>
     <string name="notification_channel_vault_discreet_description">Silent general app status notifications</string>
     <string name="notification_channel_thread_custom_description">Custom notification settings for a specific conversation</string>
     <string name="notification_channel_sim_slot_description">Alerts for personal and transactional messages received on SIM %1$d</string>
@@ -72,4 +74,13 @@
     <string name="notification_scheduled_sent_title">Scheduled message sent</string>
     <string name="notification_scheduled_attention_title">Scheduled message needs attention</string>
     <string name="notification_redacted_scheduled_body">Unlock to inspect scheduled message status.</string>
+
+    <!-- Proactive Passbook budget alert notification labels -->
+    <string name="notification_budget_alert_overall_label">Monthly budget</string>
+    <string name="notification_budget_alert_warning_title">%1$s at %2$d%% of budget</string>
+    <string name="notification_budget_alert_warning_body">Spent %1$s of %2$s monthly limit.</string>
+    <string name="notification_budget_alert_exceeded_title">%1$s budget exceeded (%2$d%%)</string>
+    <string name="notification_budget_alert_exceeded_body">Over budget by %1$s (%2$s spent of %3$s).</string>
+    <string name="notification_budget_alert_redacted_title">Budget alert</string>
+    <string name="notification_budget_alert_redacted_body">Unlock to view monthly budget alert.</string>
 </resources>

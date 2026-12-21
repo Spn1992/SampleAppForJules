@@ -96,7 +96,7 @@ class SmsNotificationDispatcherRobolectricTest {
         )
 
         val manager = context.getSystemService(NotificationManager::class.java)!!
-        assertEquals(10, manager.notificationChannels.size)
+        assertEquals(NotificationChannelsContract.allChannels.size, manager.notificationChannels.size)
 
         val shadowManager = shadowOf(manager)
         val posted = shadowManager.allNotifications

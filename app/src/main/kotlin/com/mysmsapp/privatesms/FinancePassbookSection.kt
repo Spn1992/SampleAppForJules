@@ -370,6 +370,7 @@ internal fun FinancePassbookSection(
             onRetryLoad = passbookViewModel::retryLoad,
             onDismissCsvExportFeedback = passbookViewModel::dismissCsvExportFeedback,
             onSetCategoryOverride = passbookViewModel::setCategoryOverride,
+            onSetBudgetAlertNotificationsEnabled = passbookViewModel::setBudgetAlertNotificationsEnabled,
         )
 
         val activeMode = passbookAuthMode
