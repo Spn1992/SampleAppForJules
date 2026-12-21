@@ -75,7 +75,6 @@ class WaveW1OtpExpiryAndGreyedChipsTest {
 
         firstStore.setExpiryMinutes(15)
         assertEquals(15, firstStore.currentExpiryMinutes())
-        assertEquals(15L * 60_000L, firstStore.currentExpiryMillis())
 
         val reloadedStore = SharedPreferencesOtpExpiryPreferencesStore(context, Dispatchers.Unconfined)
         assertEquals(15, reloadedStore.currentExpiryMinutes())

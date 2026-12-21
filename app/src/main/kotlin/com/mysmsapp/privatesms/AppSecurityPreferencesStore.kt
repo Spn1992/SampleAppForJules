@@ -35,8 +35,6 @@ interface AppSecurityPreferencesStore {
 
     fun setWholeAppFlagSecureEnabled(enabled: Boolean)
 
-    fun currentOtpClipboardAutoClearSeconds(): Int = otpClipboardAutoClearSeconds.value
-
     fun setOtpClipboardAutoClearSeconds(seconds: Int) = Unit
 
     fun clearAll() = Unit

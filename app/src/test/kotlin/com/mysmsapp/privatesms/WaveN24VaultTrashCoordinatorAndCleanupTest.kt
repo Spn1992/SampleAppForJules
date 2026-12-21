@@ -1,0 +1,385 @@
+package com.mysmsapp.privatesms
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ShortcutManager
+import android.net.Uri
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.InboxThreadSummary
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.MmsEnvelope
+import com.mysmsapp.privatesms.core.model.MmsPartEntry
+import com.mysmsapp.privatesms.core.model.SmsEnvelope
+import com.mysmsapp.privatesms.core.notifications.ConversationBubbleSupport
+import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.InsertedProviderMessage
+import com.mysmsapp.privatesms.core.telephony.ProviderMmsRecord
+import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import dagger.Lazy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.InputStream
+import java.io.OutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class WaveN24VaultTrashCoordinatorAndCleanupTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var context: Context
+    private lateinit var db: PrivateSmsDatabase
+    private lateinit var provider: CoordinatorFakeSmsProvider
+    private lateinit var stateMachine: VaultTrashStateMachine
+    private lateinit var reconciler: TelephonySyncReconciler
+    private lateinit var sorter: RecordingBackgroundInboxSorter
+    private lateinit var dispatcher: RecordingNotificationDispatcher
+    private lateinit var coordinator: ConversationVaultTrashCoordinator
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        db =
+            Room
+                .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+        provider = CoordinatorFakeSmsProvider()
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("vault_crypto"), EphemeralAesGcmKeyWrapper())
+        stateMachine = VaultTrashStateMachine(db.vaultTrashDao(), provider, crypto)
+        reconciler = TelephonySyncReconciler(db.vaultTrashDao(), provider, stateMachine)
+        sorter = RecordingBackgroundInboxSorter()
+        dispatcher = RecordingNotificationDispatcher()
+        coordinator =
+            ConversationVaultTrashCoordinator(
+                context = context,
+                privateSmsDatabase = Lazy { db },
+                vaultTrashStateMachine = Lazy { stateMachine },
+                telephonySyncReconciler = Lazy { reconciler },
+                backgroundInboxSorter = sorter,
+                smsNotificationDispatcher = Lazy { dispatcher },
+            )
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `transitionThreadsInVaultTrash cancels notifications and revokes shortcuts on lockToVault`() =
+        runTest {
+            provider.addSms(threadId = 41L, address = "+919800000041", body = "Vault candidate")
+            reconciler.reconcileWithProvider()
+            val pinnedChat = publishShortcuts(threadId = 41L, sender = "+919800000041")
+
+            val transitioned =
+                coordinator.transitionThreadsInVaultTrash(
+                    threads = listOf(sampleThreadSummary(threadId = 41L, sender = "+919800000041", snippet = "Vault candidate")),
+                    moveToTrash = false,
+                )
+
+            assertEquals(1, transitioned.size)
+            assertEquals(listOf(41L to "+919800000041"), dispatcher.canceledConversations)
+            assertEquals(1, sorter.refreshCalls)
+            val shortcutManager = context.getSystemService(ShortcutManager::class.java)!!
+            val remainingLongLived =
+                ShortcutManagerCompat
+                    .getShortcuts(
+                        context,
+                        ShortcutManagerCompat.FLAG_MATCH_CACHED or ShortcutManagerCompat.FLAG_MATCH_DYNAMIC,
+                    ).map { it.id }
+            assertFalse(
+                remainingLongLived.contains(
+                    ConversationBubbleSupport.shortcutIdForConversation(41L, "+919800000041"),
+                ),
+            )
+            assertTrue(
+                "Locked pinned chat_* shortcut must be disabled",
+                runCatching {
+                    shortcutManager.requestPinShortcut(pinnedChat.toShortcutInfo(), null)
+                }.exceptionOrNull() is IllegalArgumentException,
+            )
+        }
+
+    @Test
+    fun `transitionSenderInVaultTrash cancels notifications and revokes shortcuts on moveToTrash`() =
+        runTest {
+            provider.addSms(threadId = 52L, address = "+919800000052", body = "Trash candidate")
+            reconciler.reconcileWithProvider()
+            val pinnedChat = publishShortcuts(threadId = 52L, sender = "+919800000052")
+
+            val transitioned =
+                coordinator.transitionSenderInVaultTrash(
+                    senderAddress = "+919800000052",
+                    threadId = 52L,
+                    moveToTrash = true,
+                )
+
+            assertEquals(1, transitioned.size)
+            assertEquals(listOf(52L to "+919800000052"), dispatcher.canceledConversations)
+            assertEquals(1, sorter.refreshCalls)
+            val shortcutManager = context.getSystemService(ShortcutManager::class.java)!!
+            assertTrue(
+                "Trashed pinned chat_* shortcut must be disabled",
+                runCatching {
+                    shortcutManager.requestPinShortcut(pinnedChat.toShortcutInfo(), null)
+                }.exceptionOrNull() is IllegalArgumentException,
+            )
+        }
+
+    @Test
+    fun `coordinator propagates CancellationException from VaultTrashStateMachine`() =
+        runTest {
+            provider.addSms(threadId = 63L, address = "+919800000063", body = "Cancel test")
+            reconciler.reconcileWithProvider()
+            val metaId =
+                db
+                    .vaultTrashDao()
+                    .getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+                    .single()
+                    .messageMetaId
+
+            val cancellingCoordinator =
+                ConversationVaultTrashCoordinator(
+                    context = context,
+                    privateSmsDatabase = Lazy { db },
+                    vaultTrashStateMachine = Lazy { throw CancellationException("cancelled") },
+                    telephonySyncReconciler = Lazy { reconciler },
+                    backgroundInboxSorter = sorter,
+                    smsNotificationDispatcher = Lazy { dispatcher },
+                )
+
+            var caughtThread = false
+            try {
+                cancellingCoordinator.transitionThreadsInVaultTrash(
+                    threads = listOf(sampleThreadSummary(threadId = 63L, sender = "+919800000063", snippet = "Cancel test")),
+                    moveToTrash = false,
+                )
+            } catch (_: CancellationException) {
+                caughtThread = true
+            }
+            assertTrue("transitionThreadsInVaultTrash must propagate CancellationException", caughtThread)
+
+            var caughtRestore = false
+            try {
+                cancellingCoordinator.restoreTrashedMetaIds(listOf(metaId))
+            } catch (_: CancellationException) {
+                caughtRestore = true
+            }
+            assertTrue("restoreTrashedMetaIds must propagate CancellationException", caughtRestore)
+        }
+
+    @Test
+    fun `handleActivityStopSessionLock only locks when last visible activity stops`() {
+        val tracker = AppForegroundActivityTracker()
+        val vaultAuth =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                unlockVaultWithBiometricSuccess()
+            }
+        val financeAuth =
+            FinanceAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                unlockWithBiometricSuccess()
+            }
+
+        val first = Robolectric.buildActivity(Activity::class.java).create().get()
+        val second = Robolectric.buildActivity(Activity::class.java).create().get()
+        tracker.onActivityStarted(first)
+        tracker.onActivityStarted(second)
+
+        handleActivityStopSessionLock(
+            activity = second,
+            foregroundActivityTracker = tracker,
+            vaultAuthSessionManager = vaultAuth,
+            financeAuthSessionManager = financeAuth,
+            smsNotificationDispatcher = dispatcher,
+        )
+        assertTrue(vaultAuth.isUnlocked.value)
+        assertTrue(financeAuth.isFinanceUnlocked.value)
+
+        handleActivityStopSessionLock(
+            activity = first,
+            foregroundActivityTracker = tracker,
+            vaultAuthSessionManager = vaultAuth,
+            financeAuthSessionManager = financeAuth,
+            smsNotificationDispatcher = dispatcher,
+        )
+        assertFalse(vaultAuth.isUnlocked.value)
+        assertFalse(financeAuth.isFinanceUnlocked.value)
+    }
+
+    private fun sampleThreadSummary(
+        threadId: Long,
+        sender: String,
+        snippet: String,
+    ): InboxThreadSummary =
+        InboxThreadSummary(
+            threadKey = "thread:$threadId",
+            threadId = threadId,
+            senderAddress = sender,
+            displayTitle = sender,
+            avatarInitials = "TC",
+            snippet = snippet,
+            isMms = false,
+            timestampEpochMs = 1_730_000_000_000L,
+            formattedTimestamp = "12:00",
+            unreadCount = 1,
+        )
+
+    private fun publishShortcuts(
+        threadId: Long,
+        sender: String,
+    ): ShortcutInfoCompat {
+        val convId = requireNotNull(ConversationBubbleSupport.shortcutIdForConversation(threadId, sender))
+        val convShortcut =
+            ShortcutInfoCompat
+                .Builder(context, convId)
+                .setShortLabel(sender)
+                .setLongLived(true)
+                .setIntent(Intent(Intent.ACTION_VIEW))
+                .build()
+        ShortcutManagerCompat.pushDynamicShortcut(context, convShortcut)
+        val chatId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(threadId, sender))
+        val pinned =
+            ShortcutInfoCompat
+                .Builder(context, chatId)
+                .setShortLabel(sender)
+                .setIntent(Intent(Intent.ACTION_VIEW))
+                .build()
+        ShortcutManagerCompat.requestPinShortcut(context, pinned, null)
+        return pinned
+    }
+}
+
+private class RecordingNotificationDispatcher : SmsNotificationDispatcher {
+    val canceledConversations = mutableListOf<Pair<Long?, String?>>()
+
+    override fun ensureChannelsRegistered() = Unit
+
+    override fun notifyIncomingSms(
+        messageUri: Uri?,
+        sender: String,
+        body: String,
+        subId: Int,
+        threadId: Long?,
+    ) = Unit
+
+    override fun notifyIncomingMms(
+        mmsUri: Uri?,
+        sender: String?,
+        subject: String?,
+        retryableDownloadPending: Boolean,
+        subId: Int,
+        threadId: Long?,
+    ) = Unit
+
+    override fun notifyFailedMessage(
+        messageUri: Uri?,
+        recipient: String,
+    ) = Unit
+
+    override fun cancelConversationNotification(
+        threadId: Long?,
+        sender: String?,
+    ) {
+        canceledConversations.add(threadId to sender)
+    }
+}
+
+private class RecordingBackgroundInboxSorter : BackgroundInboxSorter {
+    var refreshCalls = 0
+    override val sortingState: StateFlow<InboxSortingState> =
+        MutableStateFlow(InboxSortingState.UpToDate(0))
+
+    override fun syncAuthorizationState() = Unit
+
+    override fun startInitialSortIfAuthorized() = Unit
+
+    override fun refreshInboxIfAuthorized() {
+        refreshCalls++
+    }
+}
+
+private class CoordinatorFakeSmsProvider : TelephonyProviderGateway {
+    private var seq = 1L
+    private val map = linkedMapOf<Long, SmsEnvelope>()
+
+    fun addSms(
+        threadId: Long,
+        address: String,
+        body: String,
+    ): Long {
+        val id = seq++
+        map[id] =
+            SmsEnvelope(
+                originalProviderId = id,
+                originalThreadId = threadId,
+                address = address,
+                body = body,
+                dateMillis = 1_730_000_000_000L + id,
+                dateSentMillis = 1_730_000_000_000L + id,
+                smsType = 1,
+                read = true,
+                seen = true,
+            )
+        return id
+    }
+
+    override fun readSmsEnvelope(providerSmsId: Long): SmsEnvelope? = map[providerSmsId]
+
+    override fun readMmsRecord(providerPduId: Long): ProviderMmsRecord? = null
+
+    override fun openMmsPartInputStream(partId: Long): InputStream = error("Unused")
+
+    override fun listAllSmsEnvelopes(): List<SmsEnvelope> = map.values.toList()
+
+    override fun listAllMmsRecords(): List<ProviderMmsRecord> = emptyList()
+
+    override fun deleteSms(providerSmsId: Long): Boolean = map.remove(providerSmsId) != null
+
+    override fun deleteMms(providerPduId: Long): Boolean = false
+
+    override fun insertSms(envelope: SmsEnvelope): InsertedProviderMessage {
+        val id = seq++
+        map[id] = envelope.copy(originalProviderId = id)
+        return InsertedProviderMessage(id, envelope.originalThreadId, "content://sms/$id")
+    }
+
+    override fun insertMms(
+        envelope: MmsEnvelope,
+        writeBinaryPart: (MmsPartEntry, OutputStream) -> Unit,
+    ): InsertedProviderMessage = error("Unused")
+
+    override fun canonicalUri(
+        protocol: MessageProtocol,
+        providerId: Long,
+    ): String = "content://sms/$providerId"
+}

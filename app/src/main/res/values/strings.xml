@@ -44,16 +44,11 @@
         <item quantity="other">%1$d unread messages</item>
     </plurals>
 
-    <!-- Inbox quick shortcuts & promotions banner -->
-    <string name="inbox_shortcut_reminders">Reminders</string>
-    <string name="inbox_shortcut_reminders_cd">Open Smart Reminders</string>
+    <!-- Inbox quick shortcuts -->
     <string name="inbox_shortcut_scheduled">Scheduled</string>
     <string name="inbox_shortcut_scheduled_cd">Open Scheduled Messages queue</string>
     <string name="inbox_shortcut_blocked">Blocked</string>
     <string name="inbox_shortcut_blocked_cd">Open Blocked &amp; Spam</string>
-    <string name="inbox_promotions_offers_title">Offers &amp; Coupon Codes</string>
-    <string name="inbox_promotions_offers_subtitle">Copy coupon codes from your promotional messages</string>
-    <string name="inbox_promotions_offers_cd">Open Offers hub</string>
 
     <!-- Inbox sorting status -->
     <string name="inbox_sorting_progress_cd">Sorting messages in the background</string>
@@ -80,8 +75,6 @@
     <string name="inbox_badge_downloading">Downloading…</string>
     <string name="inbox_badge_retry_mms">Retry MMS</string>
     <string name="inbox_retry_mms_cd">Retry MMS download for %1$s</string>
-    <string name="inbox_archived_entry_title">Archived (%1$d)</string>
-    <string name="inbox_archived_entry_cd">Open Archived conversations, %1$d archived</string>
 
     <!-- Inbox empty state -->
     <string name="inbox_empty_unread_title">No unread conversations in %1$s</string>
@@ -127,7 +120,6 @@
     <string name="inbox_feedback_mms_retry_started">Retrying MMS download…</string>
     <string name="inbox_feedback_mms_retry_unavailable">No pending MMS download found for this conversation.</string>
     <string name="inbox_feedback_mms_retry_failed">Could not retry MMS download. Try again.</string>
-    <string name="inbox_feedback_default_sms_picker_unavailable">Open Android Settings &gt; Apps &gt; Default apps to change your SMS app.</string>
     <plurals name="inbox_feedback_locked_messages">
         <item quantity="one">Locked 1 message into Private Vault.</item>
         <item quantity="other">Locked %1$d messages into Private Vault.</item>

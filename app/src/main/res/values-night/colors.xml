@@ -2,7 +2,6 @@
 <resources>
     <color name="widget_surface_bg">#121413</color>
     <color name="widget_surface_border">#889392</color>
-    <color name="widget_row_divider">#3F4948</color>
     <color name="widget_primary_text">#E2E3E0</color>
     <color name="widget_secondary_text">#BEC9C8</color>
     <color name="widget_accent_bg">#84D4D3</color>

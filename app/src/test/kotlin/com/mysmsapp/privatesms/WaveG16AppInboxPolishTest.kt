@@ -207,17 +207,24 @@ class WaveG16AppInboxPolishTest {
             val nowMillis = 10L * 24L * 60L * 60L * 1000L
             val twoDaysAgo = nowMillis - (2L * 24L * 60L * 60L * 1000L)
             val personalThread =
-                sampleThread("thread:42", 42L, "Ravi", SmsCategory.PERSONAL).copy(timestampEpochMs = twoDaysAgo)
+                sampleThread("thread:42", 42L, "Ravi", SmsCategory.PERSONAL).copy(
+                    timestampEpochMs = twoDaysAgo,
+                    latestMessageId = "sms:501",
+                    isLatestMessageOutbound = false,
+                )
             val promoThread =
-                sampleThread("thread:99", 99L, "Store Deals", SmsCategory.PROMOTIONS).copy(timestampEpochMs = twoDaysAgo)
+                sampleThread("thread:99", 99L, "Store Deals", SmsCategory.PROMOTIONS).copy(
+                    timestampEpochMs = twoDaysAgo,
+                    latestMessageId = "sms:502",
+                    isLatestMessageOutbound = false,
+                )
             try {
                 assertTrue(observeUnansweredNudgesEnabled(db, Dispatchers.Unconfined).first())
                 val enabledResult =
-                    evaluateInboxUnansweredNudges(
+                    evaluateInboxUnansweredNudgesFromSummaries(
                         threads = listOf(personalThread, promoThread),
                         nudgesEnabled = true,
                         nowMillis = nowMillis,
-                        loadLatestMessage = { LatestThreadMessageMeta("sms:501", isOutbound = false) },
                     )
                 assertEquals(UnansweredNudgeType.REPLY, enabledResult["thread:42"]?.type)
                 assertNull("Promotions must not trigger unanswered nudges", enabledResult["thread:99"])
@@ -225,22 +232,22 @@ class WaveG16AppInboxPolishTest {
                 db.appMetadataDao().upsertValue(PREF_UNANSWERED_NUDGES_ENABLED, "false", nowMillis)
                 assertFalse(observeUnansweredNudgesEnabled(db, Dispatchers.Unconfined).first())
                 val disabledResult =
-                    evaluateInboxUnansweredNudges(
+                    evaluateInboxUnansweredNudgesFromSummaries(
                         threads = listOf(personalThread),
                         nudgesEnabled = false,
                         nowMillis = nowMillis,
-                        loadLatestMessage = { error("Must not query provider when nudges disabled") },
                     )
                 assertTrue(disabledResult.isEmpty())
 
                 persistUnansweredNudgeDismissal(db.appMetadataDao(), "thread:42", "sms:501", nowMillis)
+                val suppressions =
+                    observeUnansweredNudgeSuppressionsByThreadKey(db, Dispatchers.Unconfined).first()
                 val suppressedResult =
-                    evaluateInboxUnansweredNudges(
+                    evaluateInboxUnansweredNudgesFromSummaries(
                         threads = listOf(personalThread),
                         nudgesEnabled = true,
                         nowMillis = nowMillis,
-                        suppressionsByThreadKey = loadUnansweredNudgeSuppressionsByThreadKey(db),
-                        loadLatestMessage = { LatestThreadMessageMeta("sms:501", isOutbound = false) },
+                        suppressionsByThreadKey = suppressions,
                     )
                 assertTrue(suppressedResult.isEmpty())
             } finally {
@@ -324,31 +331,12 @@ class WaveG16AppInboxPolishTest {
                     )
                 }
 
-            val baselineProviderQueries = AtomicInteger(0)
-            val baselineStartNs = System.nanoTime()
-            val baselineResults =
-                evaluateInboxUnansweredNudges(
-                    threads = eligibleThreads,
-                    nudgesEnabled = true,
-                    nowMillis = nowMillis,
-                    loadLatestMessage = { thread ->
-                        // Baseline loadMessagesPageForThread executed 2-4 provider queries per candidate thread.
-                        baselineProviderQueries.addAndGet(2)
-                        LatestThreadMessageMeta(
-                            latestMessageId = requireNotNull(thread.latestMessageId),
-                            isOutbound = requireNotNull(thread.isLatestMessageOutbound),
-                        )
-                    },
-                )
-            val baselineElapsedMs = (System.nanoTime() - baselineStartNs) / 1_000_000.0
-
-            // Warmup + measure post-fix zero-IPC evaluation.
+            // Warmup + measure zero-IPC evaluation.
             evaluateInboxUnansweredNudgesFromSummaries(
                 threads = eligibleThreads,
                 nudgesEnabled = true,
                 nowMillis = nowMillis,
             )
-            val postFixProviderQueries = AtomicInteger(0)
             val postFixStartNs = System.nanoTime()
             val postFixResults =
                 evaluateInboxUnansweredNudgesFromSummaries(
@@ -358,13 +346,11 @@ class WaveG16AppInboxPolishTest {
                 )
             val postFixElapsedMs = (System.nanoTime() - postFixStartNs) / 1_000_000.0
 
-            assertEquals(50, baselineResults.size)
-            assertEquals(baselineResults, postFixResults)
-            assertEquals(100, baselineProviderQueries.get())
-            assertEquals(0, postFixProviderQueries.get())
+            assertEquals(50, postFixResults.size)
+            assertEquals(UnansweredNudgeType.REPLY, postFixResults["thread:1"]?.type)
+            assertEquals(UnansweredNudgeType.FOLLOW_UP, postFixResults["thread:2"]?.type)
             assertTrue(
-                "Zero-IPC nudge evaluation for 50 threads should finish quickly " +
-                    "(baseline=${baselineElapsedMs}ms, postFix=${postFixElapsedMs}ms)",
+                "Zero-IPC nudge evaluation for 50 threads should finish quickly (elapsedMs=$postFixElapsedMs)",
                 postFixElapsedMs < 50.0,
             )
         }
@@ -406,13 +392,16 @@ class WaveG16AppInboxPolishTest {
             val nowMillis = 10L * 24L * 60L * 60L * 1000L
             val twoDaysAgo = nowMillis - (2L * 24L * 60L * 60L * 1000L)
             val personalThread =
-                sampleThread("thread:42", 42L, "Ravi", SmsCategory.PERSONAL).copy(timestampEpochMs = twoDaysAgo)
+                sampleThread("thread:42", 42L, "Ravi", SmsCategory.PERSONAL).copy(
+                    timestampEpochMs = twoDaysAgo,
+                    latestMessageId = "sms:501",
+                    isLatestMessageOutbound = false,
+                )
             val activeNudge =
-                evaluateInboxUnansweredNudges(
+                evaluateInboxUnansweredNudgesFromSummaries(
                     threads = listOf(personalThread),
                     nudgesEnabled = true,
                     nowMillis = nowMillis,
-                    loadLatestMessage = { LatestThreadMessageMeta("sms:501", isOutbound = false) },
                 )["thread:42"]
             assertNotNull(activeNudge)
 

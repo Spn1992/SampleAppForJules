@@ -31,8 +31,6 @@ interface OtpExpiryPreferencesStore {
 
     fun currentExpiryMinutes(): Int = expiryMinutes.value
 
-    fun currentExpiryMillis(): Long = currentExpiryMinutes().toLong() * 60_000L
-
     fun setExpiryMinutes(minutes: Int)
 
     fun clearAll() = Unit

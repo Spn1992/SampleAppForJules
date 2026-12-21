@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
+import java.security.SecureRandom
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 internal data class PendingBlockingHandoff(
     val sender: String,
@@ -15,6 +18,79 @@ internal data class PendingVaultLockPinSetupHandoff(
     val senderAddress: String,
     val threadId: Long = -1L,
 )
+
+private enum class HandoffTokenKind {
+    BLOCKING,
+    VAULT_LOCK_PIN_SETUP,
+}
+
+private data class IssuedHandoffToken(
+    val kind: HandoffTokenKind,
+    val expiresAtMs: Long,
+)
+
+private class SingleUseHandoffTokenStore(
+    private val ttlMillis: Long = DEFAULT_TOKEN_TTL_MS,
+    private val maxEntries: Int = MAX_PENDING_TOKENS,
+) {
+    private val secureRandom = SecureRandom()
+    private val tokens = ConcurrentHashMap<String, IssuedHandoffToken>()
+
+    @Volatile
+    var nowMillisProvider: () -> Long = System::currentTimeMillis
+
+    fun issue(kind: HandoffTokenKind): String {
+        val now = nowMillisProvider()
+        evictExpired(now)
+        trimToCapacity()
+        val token = generateRandomHexToken()
+        tokens[token] = IssuedHandoffToken(kind = kind, expiresAtMs = now + ttlMillis)
+        return token
+    }
+
+    fun consume(
+        rawToken: String?,
+        expectedKind: HandoffTokenKind,
+    ): Boolean {
+        val token = rawToken?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        val now = nowMillisProvider()
+        evictExpired(now)
+        val issued = tokens.remove(token) ?: return false
+        return issued.kind == expectedKind && issued.expiresAtMs > now
+    }
+
+    private fun evictExpired(nowMillis: Long) {
+        val iterator = tokens.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value.expiresAtMs <= nowMillis) {
+                iterator.remove()
+            }
+        }
+    }
+
+    private fun trimToCapacity() {
+        while (tokens.size >= maxEntries) {
+            val oldestKey = tokens.entries.minByOrNull { it.value.expiresAtMs }?.key ?: break
+            tokens.remove(oldestKey)
+        }
+    }
+
+    private fun generateRandomHexToken(): String {
+        val bytes = ByteArray(TOKEN_BYTE_LENGTH)
+        secureRandom.nextBytes(bytes)
+        return buildString(TOKEN_BYTE_LENGTH * 2) {
+            for (byte in bytes) {
+                append(String.format(Locale.ROOT, "%02x", byte.toInt() and 0xFF))
+            }
+        }
+    }
+
+    companion object {
+        private const val TOKEN_BYTE_LENGTH = 16
+        private const val DEFAULT_TOKEN_TTL_MS = 60_000L
+        private const val MAX_PENDING_TOKENS = 64
+    }
+}
 
 /**
  * Explicit [MainActivity] intent handoff builders and extractors used by
@@ -31,8 +107,18 @@ internal object BubbleMainActivityHandoff {
     const val EXTRA_VAULT_LOCK_SENDER = "com.mysmsapp.privatesms.extra.VAULT_LOCK_SENDER"
     const val EXTRA_VAULT_LOCK_THREAD_ID = "com.mysmsapp.privatesms.extra.VAULT_LOCK_THREAD_ID"
 
+    private const val EXTRA_HANDOFF_TOKEN = "com.mysmsapp.privatesms.extra.HANDOFF_TOKEN"
+
     private const val HANDOFF_FLAGS =
         Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+
+    private val tokenStore = SingleUseHandoffTokenStore()
+
+    internal var nowMillisProvider: () -> Long
+        get() = tokenStore.nowMillisProvider
+        set(value) {
+            tokenStore.nowMillisProvider = value
+        }
 
     fun createForwardIntent(
         context: Context,
@@ -93,6 +179,7 @@ internal object BubbleMainActivityHandoff {
                 putExtra(EXTRA_BLOCKING_REPORT_BODY, reportBody)
             }
             putExtra(EXTRA_BLOCKING_OPEN_REPORT, openReport)
+            putExtra(EXTRA_HANDOFF_TOKEN, tokenStore.issue(HandoffTokenKind.BLOCKING))
         }
 
     fun createVaultPinSetupForConversationIntent(
@@ -105,12 +192,15 @@ internal object BubbleMainActivityHandoff {
             putExtra(EXTRA_OPEN_VAULT_LOCK_PIN_SETUP, true)
             putExtra(EXTRA_VAULT_LOCK_SENDER, senderAddress.trim())
             putExtra(EXTRA_VAULT_LOCK_THREAD_ID, threadId)
+            putExtra(EXTRA_HANDOFF_TOKEN, tokenStore.issue(HandoffTokenKind.VAULT_LOCK_PIN_SETUP))
         }
 
     fun extractBlockingHandoff(source: Intent?): PendingBlockingHandoff? {
         if (source == null || !source.getBooleanExtra(EXTRA_OPEN_BLOCKING, false)) {
             return null
         }
+        val tokenValid = tokenStore.consume(source.getStringExtra(EXTRA_HANDOFF_TOKEN), HandoffTokenKind.BLOCKING)
+        if (!tokenValid) return null
         val sender = source.getStringExtra(EXTRA_BLOCKING_SENDER)?.trim().orEmpty()
         val reportBody = source.getStringExtra(EXTRA_BLOCKING_REPORT_BODY)?.takeIf { it.isNotBlank() }
         val openReport = source.getBooleanExtra(EXTRA_BLOCKING_OPEN_REPORT, false)
@@ -126,12 +216,16 @@ internal object BubbleMainActivityHandoff {
         target?.removeExtra(EXTRA_BLOCKING_SENDER)
         target?.removeExtra(EXTRA_BLOCKING_REPORT_BODY)
         target?.removeExtra(EXTRA_BLOCKING_OPEN_REPORT)
+        target?.removeExtra(EXTRA_HANDOFF_TOKEN)
     }
 
     fun extractVaultLockPinSetupHandoff(source: Intent?): PendingVaultLockPinSetupHandoff? {
         if (source == null || !source.getBooleanExtra(EXTRA_OPEN_VAULT_LOCK_PIN_SETUP, false)) {
             return null
         }
+        val tokenValid =
+            tokenStore.consume(source.getStringExtra(EXTRA_HANDOFF_TOKEN), HandoffTokenKind.VAULT_LOCK_PIN_SETUP)
+        if (!tokenValid) return null
         val sender = source.getStringExtra(EXTRA_VAULT_LOCK_SENDER)?.trim().orEmpty()
         val threadId = source.getLongExtra(EXTRA_VAULT_LOCK_THREAD_ID, -1L)
         if (sender.isEmpty() && threadId <= 0L) return null
@@ -145,5 +239,6 @@ internal object BubbleMainActivityHandoff {
         target?.removeExtra(EXTRA_OPEN_VAULT_LOCK_PIN_SETUP)
         target?.removeExtra(EXTRA_VAULT_LOCK_SENDER)
         target?.removeExtra(EXTRA_VAULT_LOCK_THREAD_ID)
+        target?.removeExtra(EXTRA_HANDOFF_TOKEN)
     }
 }

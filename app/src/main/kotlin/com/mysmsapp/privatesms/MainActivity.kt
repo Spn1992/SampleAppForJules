@@ -13,7 +13,6 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -184,6 +183,7 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.ReminderType
@@ -543,6 +543,17 @@ class MainActivity : FragmentActivity() {
 
     private val lastScheduleReconcileEpochMs = AtomicLong(0L)
     private val resumeSyncCoordinator = ResumeSyncCoordinator(RESUME_RECONCILE_MIN_INTERVAL_MS)
+    private val vaultTrashCoordinator: ConversationVaultTrashCoordinator by lazy {
+        ConversationVaultTrashCoordinator(
+            context = this,
+            privateSmsDatabase = privateSmsDatabase,
+            vaultTrashStateMachine = vaultTrashStateMachine,
+            telephonySyncReconciler = telephonySyncReconciler,
+            backgroundInboxSorter = backgroundInboxSorter,
+            smsNotificationDispatcher =
+                if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher else null,
+        )
+    }
 
     private data class ConversationDeepLinkPayload(
         val senderAddress: String,
@@ -614,9 +625,11 @@ class MainActivity : FragmentActivity() {
             pendingNotificationDestination.value = destination
         }
         BubbleMainActivityHandoff.extractBlockingHandoff(intent)?.let { handoff ->
+            BubbleMainActivityHandoff.clearBlockingHandoffExtras(intent)
             pendingBlockingHandoff.value = handoff
         }
         BubbleMainActivityHandoff.extractVaultLockPinSetupHandoff(intent)?.let { handoff ->
+            BubbleMainActivityHandoff.clearVaultLockPinSetupHandoffExtras(intent)
             pendingVaultLockPinSetupHandoff.value = handoff
         }
         if (pendingNotificationDestination.value == null) {
@@ -887,12 +900,7 @@ class MainActivity : FragmentActivity() {
                                 if (result == SnackbarResult.ActionPerformed && movedIds.isNotEmpty()) {
                                     val restored =
                                         withContext(Dispatchers.IO) {
-                                            val restoreResult =
-                                                runCatching {
-                                                    vaultTrashStateMachine.get().restoreFromTrash(movedIds)
-                                                }
-                                            backgroundInboxSorter.refreshInboxIfAuthorized()
-                                            restoreResult.isSuccess
+                                            vaultTrashCoordinator.restoreTrashedMetaIds(movedIds)
                                         }
                                     if (!restored) {
                                         val retryResult =
@@ -903,10 +911,7 @@ class MainActivity : FragmentActivity() {
                                             )
                                         if (retryResult == SnackbarResult.ActionPerformed) {
                                             withContext(Dispatchers.IO) {
-                                                runCatching {
-                                                    vaultTrashStateMachine.get().restoreFromTrash(movedIds)
-                                                }
-                                                backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                vaultTrashCoordinator.restoreTrashedMetaIds(movedIds)
                                             }
                                         }
                                     }
@@ -1036,7 +1041,7 @@ class MainActivity : FragmentActivity() {
                                     )
                             } else {
                                 preLockScope.launch(Dispatchers.IO) {
-                                    transitionSenderInVaultTrash(
+                                    vaultTrashCoordinator.transitionSenderInVaultTrash(
                                         senderAddress = handoff.senderAddress,
                                         threadId = handoff.threadId,
                                         moveToTrash = false,
@@ -1666,7 +1671,8 @@ class MainActivity : FragmentActivity() {
                                                     preLockScope.launch(Dispatchers.IO) {
                                                         val movedMetaIds =
                                                             runCatchingNonCancellation {
-                                                                moveMessagesToTrashBatch(messageIds)
+                                                                vaultTrashCoordinator
+                                                                    .moveMessagesToTrashBatch(messageIds)
                                                                     .values
                                                                     .flatten()
                                                                     .distinct()
@@ -1785,7 +1791,7 @@ class MainActivity : FragmentActivity() {
                                                 preLockScope.launch(Dispatchers.IO) {
                                                     val result =
                                                         runCatchingNonCancellation {
-                                                            moveSingleMessageToTrash(targetMessageId)
+                                                            vaultTrashCoordinator.moveSingleMessageToTrash(targetMessageId)
                                                         }
                                                     withContext(Dispatchers.Main) {
                                                         val movedIds = result.getOrNull()
@@ -1888,8 +1894,8 @@ class MainActivity : FragmentActivity() {
                                             } else {
                                                 resumeScope.launch(Dispatchers.IO) {
                                                     val result =
-                                                        runCatching {
-                                                            transitionThreadsInVaultTrash(
+                                                        runCatchingNonCancellation {
+                                                            vaultTrashCoordinator.transitionThreadsInVaultTrash(
                                                                 threads = selectedThreads,
                                                                 moveToTrash = false,
                                                             )
@@ -1925,8 +1931,8 @@ class MainActivity : FragmentActivity() {
                                         onMoveThreadsToTrash = { selectedThreads ->
                                             preLockScope.launch(Dispatchers.IO) {
                                                 val result =
-                                                    runCatching {
-                                                        transitionThreadsInVaultTrash(
+                                                    runCatchingNonCancellation {
+                                                        vaultTrashCoordinator.transitionThreadsInVaultTrash(
                                                             threads = selectedThreads,
                                                             moveToTrash = true,
                                                         )
@@ -2382,22 +2388,10 @@ class MainActivity : FragmentActivity() {
                                         ) { granted ->
                                             conversationViewModel.onSimPermissionResult(granted)
                                         }
-                                    val mmsVisualMediaLauncher =
-                                        androidx.activity.compose.rememberLauncherForActivityResult(
-                                            contract = ActivityResultContracts.PickVisualMedia(),
-                                        ) { uri ->
-                                            if (uri != null) {
-                                                conversationViewModel.onAddAttachment(uri)
-                                            }
-                                        }
-                                    val mmsDocumentLauncher =
-                                        androidx.activity.compose.rememberLauncherForActivityResult(
-                                            contract = ActivityResultContracts.OpenDocument(),
-                                        ) { uri ->
-                                            if (uri != null) {
-                                                conversationViewModel.onAddAttachment(uri)
-                                            }
-                                        }
+                                    val attachmentLaunchers =
+                                        rememberConversationAttachmentLaunchers(
+                                            onAddAttachment = conversationViewModel::onAddAttachment,
+                                        )
 
                                     ConversationSecurityBindingEffect(
                                         senderAddress = senderAddress,
@@ -2447,7 +2441,7 @@ class MainActivity : FragmentActivity() {
                                                 conversationViewModel.dismissSheet()
                                                 val trashJob =
                                                     preLockScope.async(Dispatchers.IO) {
-                                                        val movedIds = moveSingleMessageToTrash(msg.sms.messageId)
+                                                        val movedIds = vaultTrashCoordinator.moveSingleMessageToTrash(msg.sms.messageId)
                                                         conversationViewModel.refreshThreadAfterMutation()
                                                         movedIds
                                                     }
@@ -2455,18 +2449,12 @@ class MainActivity : FragmentActivity() {
                                             },
                                             onUndoDeleteMessage = { msg ->
                                                 preLockScope.launch(Dispatchers.IO) {
-                                                    val inFlightTrash = trashedMetaIdsByMessageId.remove(msg.sms.messageId)
-                                                    val idsToRestore =
-                                                        resolveTrashedMetaIdsForUndo(
-                                                            messageId = msg.sms.messageId,
-                                                            inFlightTrashDeferred = inFlightTrash,
-                                                            vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
+                                                    val restored =
+                                                        vaultTrashCoordinator.restoreTrashedMessages(
+                                                            messageIds = listOf(msg.sms.messageId),
+                                                            trashedMetaIdsByMessageId = trashedMetaIdsByMessageId,
                                                         )
-                                                    if (idsToRestore.isNotEmpty()) {
-                                                        runCatching {
-                                                            vaultTrashStateMachine.get().restoreFromTrash(idsToRestore)
-                                                        }
-                                                        backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                    if (restored.isNotEmpty()) {
                                                         conversationViewModel.refreshThreadAfterMutation()
                                                     }
                                                 }
@@ -2513,16 +2501,8 @@ class MainActivity : FragmentActivity() {
                                             onLoadOlderMessages = conversationViewModel::loadOlderMessages,
                                             onReplyDraftChanged = conversationViewModel::onReplyDraftChanged,
                                             onSendReply = conversationViewModel::onSendReply,
-                                            onAttachVisualMediaClick = {
-                                                mmsVisualMediaLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                                                )
-                                            },
-                                            onAttachDocumentClick = {
-                                                mmsDocumentLauncher.launch(
-                                                    arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
-                                                )
-                                            },
+                                            onAttachVisualMediaClick = attachmentLaunchers.launchVisualMediaPicker,
+                                            onAttachDocumentClick = attachmentLaunchers.launchDocumentPicker,
                                             onRemoveAttachment = conversationViewModel::onRemoveAttachment,
                                             onRetryMmsDownload = conversationViewModel::onRetryMmsDownload,
                                             onDismissMmsStatus = conversationViewModel::onDismissMmsStatus,
@@ -2657,7 +2637,7 @@ class MainActivity : FragmentActivity() {
                                                         )
                                                 } else {
                                                     conversationScope.launch(Dispatchers.IO) {
-                                                        transitionSenderInVaultTrash(
+                                                        vaultTrashCoordinator.transitionSenderInVaultTrash(
                                                             senderAddress = senderAddress,
                                                             threadId = threadId,
                                                             moveToTrash = false,
@@ -2671,7 +2651,7 @@ class MainActivity : FragmentActivity() {
                                             onMoveConversationToTrash = {
                                                 preLockScope.launch(Dispatchers.IO) {
                                                     val movedIds =
-                                                        transitionSenderInVaultTrash(
+                                                        vaultTrashCoordinator.transitionSenderInVaultTrash(
                                                             senderAddress = senderAddress,
                                                             threadId = threadId,
                                                             moveToTrash = true,
@@ -2713,7 +2693,7 @@ class MainActivity : FragmentActivity() {
                                                     val messageIds = deletedMessages.map { it.sms.messageId }
                                                     val batchTrashJob =
                                                         preLockScope.async(Dispatchers.IO) {
-                                                            moveMessagesToTrashBatch(messageIds)
+                                                            vaultTrashCoordinator.moveMessagesToTrashBatch(messageIds)
                                                         }
                                                     deletedMessages.forEach { msg ->
                                                         trashedMetaIdsByMessageId[msg.sms.messageId] =
@@ -2727,28 +2707,12 @@ class MainActivity : FragmentActivity() {
                                                 conversationViewModel.undoLastAction { restoredMessages ->
                                                     preLockScope.launch(Dispatchers.IO) {
                                                         val restoredIds = restoredMessages.map { it.sms.messageId }
-                                                        val inFlightDeferreds =
-                                                            buildMap {
-                                                                for (messageId in restoredIds) {
-                                                                    trashedMetaIdsByMessageId
-                                                                        .remove(messageId)
-                                                                        ?.let { put(messageId, it) }
-                                                                }
-                                                            }
-                                                        val allIdsToRestore =
-                                                            resolveBatchTrashedMetaIdsForUndo(
+                                                        val restored =
+                                                            vaultTrashCoordinator.restoreTrashedMessages(
                                                                 messageIds = restoredIds,
-                                                                inFlightTrashDeferreds = inFlightDeferreds,
-                                                                vaultTrashDao =
-                                                                    privateSmsDatabase.get().vaultTrashDao(),
+                                                                trashedMetaIdsByMessageId = trashedMetaIdsByMessageId,
                                                             )
-                                                        if (allIdsToRestore.isNotEmpty()) {
-                                                            runCatching {
-                                                                vaultTrashStateMachine
-                                                                    .get()
-                                                                    .restoreFromTrash(allIdsToRestore)
-                                                            }
-                                                            backgroundInboxSorter.refreshInboxIfAuthorized()
+                                                        if (restored.isNotEmpty()) {
                                                             conversationViewModel.refreshThreadAfterMutation()
                                                         }
                                                     }
@@ -2768,10 +2732,10 @@ class MainActivity : FragmentActivity() {
                                                         )
                                                     Result.success(Unit)
                                                 } else {
-                                                    runCatching {
+                                                    runCatchingNonCancellation {
                                                         val lockedIds =
                                                             withContext(Dispatchers.IO) {
-                                                                transitionSenderInVaultTrash(
+                                                                vaultTrashCoordinator.transitionSenderInVaultTrash(
                                                                     senderAddress = senderAddress,
                                                                     threadId = threadId,
                                                                     moveToTrash = false,
@@ -2797,7 +2761,7 @@ class MainActivity : FragmentActivity() {
                                                     val messageIds = spamMessages.map { it.sms.messageId }
                                                     val batchTrashJob =
                                                         preLockScope.async(Dispatchers.IO) {
-                                                            moveMessagesToTrashBatch(messageIds)
+                                                            vaultTrashCoordinator.moveMessagesToTrashBatch(messageIds)
                                                         }
                                                     spamMessages.forEach { msg ->
                                                         trashedMetaIdsByMessageId[msg.sms.messageId] =
@@ -3160,7 +3124,7 @@ class MainActivity : FragmentActivity() {
                                                             is PendingVaultLockAction.Threads -> {
                                                                 val movedIds =
                                                                     withContext(Dispatchers.IO) {
-                                                                        transitionThreadsInVaultTrash(
+                                                                        vaultTrashCoordinator.transitionThreadsInVaultTrash(
                                                                             threads = activePendingLock.threads,
                                                                             moveToTrash = false,
                                                                         )
@@ -3170,7 +3134,7 @@ class MainActivity : FragmentActivity() {
 
                                                             is PendingVaultLockAction.Conversation -> {
                                                                 withContext(Dispatchers.IO) {
-                                                                    transitionSenderInVaultTrash(
+                                                                    vaultTrashCoordinator.transitionSenderInVaultTrash(
                                                                         senderAddress = activePendingLock.senderAddress,
                                                                         threadId = activePendingLock.threadId,
                                                                         moveToTrash = false,
@@ -3201,35 +3165,27 @@ class MainActivity : FragmentActivity() {
 
     override fun onUserInteraction() {
         super.onUserInteraction()
-        if (::vaultAuthSessionManager.isInitialized) {
-            val authManager = vaultAuthSessionManager.get()
-            authManager.onAppUserInteraction()
-            if (isVaultRouteActive) {
-                authManager.onVaultUserInteraction()
-            }
-        }
-        if (::financeAuthSessionManager.isInitialized) {
-            financeAuthSessionManager.get().onUserInteraction()
-        }
+        handleActivityUserInteraction(
+            vaultAuthSessionManager =
+                if (::vaultAuthSessionManager.isInitialized) vaultAuthSessionManager.get() else null,
+            financeAuthSessionManager =
+                if (::financeAuthSessionManager.isInitialized) financeAuthSessionManager.get() else null,
+            isVaultRouteActive = isVaultRouteActive,
+        )
     }
 
     override fun onStop() {
-        val shouldLock =
-            if (::foregroundActivityTracker.isInitialized) {
-                foregroundActivityTracker.shouldLockOnActivityStop(this)
-            } else {
-                !isChangingConfigurations
-            }
-        if (shouldLock) {
-            lockAppSessionsOnBackground(
-                vaultAuthSessionManager =
-                    if (::vaultAuthSessionManager.isInitialized) vaultAuthSessionManager.get() else null,
-                financeAuthSessionManager =
-                    if (::financeAuthSessionManager.isInitialized) financeAuthSessionManager.get() else null,
-                smsNotificationDispatcher =
-                    if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher.get() else null,
-            )
-        }
+        handleActivityStopSessionLock(
+            activity = this,
+            foregroundActivityTracker =
+                if (::foregroundActivityTracker.isInitialized) foregroundActivityTracker else null,
+            vaultAuthSessionManager =
+                if (::vaultAuthSessionManager.isInitialized) vaultAuthSessionManager.get() else null,
+            financeAuthSessionManager =
+                if (::financeAuthSessionManager.isInitialized) financeAuthSessionManager.get() else null,
+            smsNotificationDispatcher =
+                if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher.get() else null,
+        )
         super.onStop()
     }
 
@@ -3243,93 +3199,6 @@ class MainActivity : FragmentActivity() {
     override fun onDestroy() {
         removeOnNewIntentListener(newIntentListener)
         super.onDestroy()
-    }
-
-    private suspend fun transitionThreadsInVaultTrash(
-        threads: List<InboxThreadSummary>,
-        moveToTrash: Boolean,
-    ): List<Long> {
-        if (threads.isEmpty()) return emptyList()
-        val matchingIds =
-            resolveThreadsMetaIdsBounded(
-                boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
-                threads = threads,
-                reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
-            )
-        val transitioned =
-            if (matchingIds.isNotEmpty()) {
-                runCatching {
-                    if (moveToTrash) {
-                        vaultTrashStateMachine.get().moveToTrash(matchingIds)
-                    } else {
-                        vaultTrashStateMachine.get().lockToVault(matchingIds)
-                    }
-                    matchingIds
-                }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
-        return transitioned
-    }
-
-    private suspend fun transitionSenderInVaultTrash(
-        senderAddress: String,
-        threadId: Long = -1L,
-        moveToTrash: Boolean,
-    ): List<Long> {
-        val normalized = senderAddress.trim()
-        if (threadId <= 0L && normalized.isEmpty()) return emptyList()
-        val matchingIds =
-            resolveConversationMetaIdsBounded(
-                boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
-                senderAddress = normalized,
-                threadId = threadId,
-                reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
-            )
-        val transitioned =
-            if (matchingIds.isNotEmpty()) {
-                runCatching {
-                    if (moveToTrash) {
-                        vaultTrashStateMachine.get().moveToTrash(matchingIds)
-                    } else {
-                        vaultTrashStateMachine.get().lockToVault(matchingIds)
-                    }
-                    matchingIds
-                }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
-        return transitioned
-    }
-
-    private suspend fun moveSingleMessageToTrash(messageId: String): List<Long> =
-        moveMessagesToTrashBatch(listOf(messageId))[messageId].orEmpty()
-
-    private suspend fun moveMessagesToTrashBatch(messageIds: List<String>): Map<String, List<Long>> {
-        if (messageIds.isEmpty()) return emptyMap()
-        val resolvedByMessageId =
-            resolveBatchMessageMetaIdsForTrash(
-                messageIds = messageIds,
-                vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
-                reconcileSingleUri = { uri ->
-                    telephonySyncReconciler.get().reconcileWithProvider(triggeredUri = uri)
-                },
-            )
-        val allMetaIds = resolvedByMessageId.values.distinct()
-        if (allMetaIds.isEmpty()) return emptyMap()
-        val moved =
-            runCatching {
-                vaultTrashStateMachine.get().moveToTrash(allMetaIds)
-                true
-            }.getOrDefault(false)
-        backgroundInboxSorter.refreshInboxIfAuthorized()
-        return if (moved) {
-            resolvedByMessageId.mapValues { (_, metaId) -> listOf(metaId) }
-        } else {
-            emptyMap()
-        }
     }
 
     private fun hydrateThreadDraftPreviews(
@@ -3521,22 +3390,27 @@ class MainActivity : FragmentActivity() {
                 }.getOrNull()
                 ?: return failClosed()
         val vaultedThreads =
-            runCatching { db.vaultTrashDao().getAllVaultedThreads() }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                }.getOrNull()
+            runCatchingNonCancellation { db.vaultTrashDao().getAllVaultedThreads() }
+                .getOrNull()
+                ?: return failClosed()
+        val trashedMessages =
+            runCatchingNonCancellation { db.vaultTrashDao().getMessagesByState(MessageStorageState.TRASH_OWNED) }
+                .getOrNull()
                 ?: return failClosed()
         val matcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao())
         val blockSnapshot =
-            runCatching { matcher.loadCompiledSnapshot() }
-                .onFailure { throwable ->
-                    if (throwable is CancellationException) throw throwable
-                }.getOrNull()
+            runCatchingNonCancellation { matcher.loadCompiledSnapshot() }
+                .getOrNull()
                 ?: return failClosed()
-        val vaultedIds = vaultedThreads.mapTo(HashSet()) { it.threadId }
+        val vaultedIds = vaultedThreads.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
         val vaultedAddresses =
             vaultedThreads
                 .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey).ifEmpty { null } }
+                .toHashSet()
+        val trashedIds = trashedMessages.mapNotNullTo(HashSet()) { it.threadId.takeIf { id -> id > 0L } }
+        val trashedAddresses =
+            trashedMessages
+                .mapNotNull { SenderAddressNormalizer.DEFAULT.normalize(it.address).ifEmpty { null } }
                 .toHashSet()
         val candidates =
             ConversationShortcutManager.selectCandidates(
@@ -3545,6 +3419,7 @@ class MainActivity : FragmentActivity() {
                 isAuthStateHydrated = true,
                 vaultedThreadIds = vaultedIds,
                 vaultedNormalizedAddresses = vaultedAddresses,
+                trashedThreadIds = trashedIds,
                 isBlocked = { thread ->
                     matcher.isBlocked(blockSnapshot, thread.senderAddress, thread.snippet)
                 },
@@ -3554,6 +3429,8 @@ class MainActivity : FragmentActivity() {
             candidates = candidates,
             isAppLockEnabled = false,
             isAuthStateHydrated = true,
+            revokedThreadIds = vaultedIds + trashedIds,
+            revokedSenderAddresses = vaultedAddresses + trashedAddresses,
         )
         InboxUnreadWidgetProvider.requestRefresh(this)
     }

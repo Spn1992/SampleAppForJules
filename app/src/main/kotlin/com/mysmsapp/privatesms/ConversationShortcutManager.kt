@@ -7,6 +7,7 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import com.mysmsapp.privatesms.core.notifications.ConversationBubbleSupport
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -128,12 +129,15 @@ internal object ConversationShortcutManager {
             putExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER, senderAddress)
         }
 
+    @Suppress("LongParameterList")
     fun syncDynamicShortcuts(
         context: Context,
         candidates: List<ConversationShortcutCandidate>,
         isAppLockEnabled: Boolean,
         isAuthStateHydrated: Boolean,
         hasPinStorageReadError: Boolean = false,
+        revokedThreadIds: Collection<Long> = emptyList(),
+        revokedSenderAddresses: Collection<String> = emptyList(),
     ): Boolean {
         val suppressed = areShortcutsSuppressed(isAppLockEnabled, isAuthStateHydrated, hasPinStorageReadError)
         if (suppressed || candidates.isEmpty()) {
@@ -150,27 +154,80 @@ internal object ConversationShortcutManager {
                 .mapIndexed { rank, candidate ->
                     buildShortcutInfo(context, candidate, rank)
                 }
-        return runCatching {
-            ShortcutManagerCompat.setDynamicShortcuts(context, shortcuts)
-        }.getOrDefault(false)
+        val synced =
+            runCatching {
+                ShortcutManagerCompat.setDynamicShortcuts(context, shortcuts)
+            }.getOrDefault(false)
+        if (revokedThreadIds.isNotEmpty() || revokedSenderAddresses.isNotEmpty()) {
+            revokeConversationShortcuts(
+                context = context,
+                threadIds = revokedThreadIds,
+                senderAddresses = revokedSenderAddresses,
+            )
+        }
+        return synced
     }
 
-    fun requestPinConversationShortcut(
+    /**
+     * Revokes long-lived `conv_*` Bubble shortcuts and disables pinned `chat_*` / `conv_*`
+     * launcher shortcuts for hidden (vaulted or trashed) conversations using a neutral locked
+     * label with zero PII.
+     */
+    fun revokeConversationShortcuts(
         context: Context,
-        candidate: ConversationShortcutCandidate,
-        isAppLockEnabled: Boolean,
-        isAuthStateHydrated: Boolean,
-        hasPinStorageReadError: Boolean = false,
-    ): Boolean {
-        if (!isAuthStateHydrated || isAppLockEnabled || hasPinStorageReadError) {
-            return false
+        threadIds: Collection<Long> = emptyList(),
+        senderAddresses: Collection<String> = emptyList(),
+    ) {
+        val targetIds = collectConversationShortcutIds(threadIds, senderAddresses)
+        if (targetIds.isEmpty()) return
+        val idList = targetIds.toList()
+        runCatching {
+            ShortcutManagerCompat.removeLongLivedShortcuts(context, idList)
         }
-        val supported = runCatching { ShortcutManagerCompat.isRequestPinShortcutSupported(context) }.getOrDefault(false)
-        if (!supported) return false
-        val shortcut = buildShortcutInfo(context, candidate, rank = 0)
-        return runCatching {
-            ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
-        }.getOrDefault(false)
+        runCatching {
+            ShortcutManagerCompat.removeDynamicShortcuts(context, idList)
+        }
+        runCatching {
+            val matchingPinnedIds =
+                ShortcutManagerCompat
+                    .getShortcuts(
+                        context,
+                        ShortcutManagerCompat.FLAG_MATCH_PINNED,
+                    ).map { it.id }
+                    .filter { it in targetIds }
+            if (matchingPinnedIds.isNotEmpty()) {
+                ShortcutManagerCompat.disableShortcuts(
+                    context,
+                    matchingPinnedIds,
+                    context.getString(R.string.widget_locked_title),
+                )
+            }
+        }
+    }
+
+    private fun collectConversationShortcutIds(
+        threadIds: Collection<Long>,
+        senderAddresses: Collection<String>,
+    ): Set<String> {
+        val targetIds = LinkedHashSet<String>()
+        for (threadId in threadIds) {
+            if (threadId <= 0L) continue
+            ConversationBubbleSupport
+                .shortcutIdForConversation(threadId = threadId, sender = null)
+                ?.let(targetIds::add)
+            shortcutIdForConversation(threadId = threadId, senderAddress = "")
+                ?.let(targetIds::add)
+        }
+        for (sender in senderAddresses) {
+            val trimmed = sender.trim()
+            if (trimmed.isEmpty()) continue
+            ConversationBubbleSupport
+                .shortcutIdForConversation(threadId = null, sender = trimmed)
+                ?.let(targetIds::add)
+            shortcutIdForConversation(threadId = -1L, senderAddress = trimmed)
+                ?.let(targetIds::add)
+        }
+        return targetIds
     }
 
     fun clearAllShortcuts(context: Context) {

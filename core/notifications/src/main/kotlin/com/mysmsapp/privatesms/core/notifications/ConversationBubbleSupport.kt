@@ -18,9 +18,9 @@ import java.util.Locale
  * Manages PII-free long-lived conversation shortcuts and Android Bubbles metadata for
  * incoming personal messaging notifications.
  */
-internal object ConversationBubbleSupport {
+object ConversationBubbleSupport {
     const val SHORTCUT_PREFIX: String = "conv_"
-    const val DEFAULT_BUBBLE_DESIRED_HEIGHT_DP: Int = 600
+    internal const val DEFAULT_BUBBLE_DESIRED_HEIGHT_DP: Int = 600
     private const val SHORTCUT_HASH_HEX_LENGTH: Int = 16
     private const val ACTION_SALT_BUBBLE: Int = 7
     private const val CONVERSATION_SHORTCUT_CATEGORY: String = "android.shortcut.conversation"
@@ -48,7 +48,7 @@ internal object ConversationBubbleSupport {
     }
 
     @Suppress("LongParameterList")
-    fun publishConversationShortcut(
+    internal fun publishConversationShortcut(
         context: Context,
         shortcutId: String,
         sender: String,
@@ -75,7 +75,7 @@ internal object ConversationBubbleSupport {
         }.getOrDefault(false)
     }
 
-    fun buildBubbleMetadata(
+    internal fun buildBubbleMetadata(
         context: Context,
         notificationId: Int,
         sender: String,
@@ -114,7 +114,7 @@ internal object ConversationBubbleSupport {
             .build()
     }
 
-    fun clearConversationShortcuts(context: Context) {
+    internal fun clearConversationShortcuts(context: Context) {
         runCatching {
             val existingIds =
                 ShortcutManagerCompat

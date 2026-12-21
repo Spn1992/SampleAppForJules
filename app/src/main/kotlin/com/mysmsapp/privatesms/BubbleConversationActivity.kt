@@ -6,7 +6,6 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -101,6 +100,18 @@ class BubbleConversationActivity : FragmentActivity() {
 
     private val conversationTarget = MutableStateFlow<BubbleConversationTarget?>(null)
 
+    private val vaultTrashCoordinator: ConversationVaultTrashCoordinator by lazy {
+        ConversationVaultTrashCoordinator(
+            context = this,
+            privateSmsDatabase = privateSmsDatabase,
+            vaultTrashStateMachine = vaultTrashStateMachine,
+            telephonySyncReconciler = telephonySyncReconciler,
+            backgroundInboxSorter = backgroundInboxSorter,
+            smsNotificationDispatcher =
+                if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher else null,
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val initialTarget = extractBubbleTarget(intent)
@@ -125,28 +136,26 @@ class BubbleConversationActivity : FragmentActivity() {
 
     override fun onUserInteraction() {
         super.onUserInteraction()
-        if (::vaultAuthSessionManager.isInitialized) {
-            vaultAuthSessionManager.get().onAppUserInteraction()
-        }
+        handleActivityUserInteraction(
+            vaultAuthSessionManager =
+                if (::vaultAuthSessionManager.isInitialized) vaultAuthSessionManager.get() else null,
+            financeAuthSessionManager =
+                if (::financeAuthSessionManager.isInitialized) financeAuthSessionManager.get() else null,
+        )
     }
 
     override fun onStop() {
-        val shouldLock =
-            if (::foregroundActivityTracker.isInitialized) {
-                foregroundActivityTracker.shouldLockOnActivityStop(this)
-            } else {
-                !isChangingConfigurations
-            }
-        if (shouldLock) {
-            lockAppSessionsOnBackground(
-                vaultAuthSessionManager =
-                    if (::vaultAuthSessionManager.isInitialized) vaultAuthSessionManager.get() else null,
-                financeAuthSessionManager =
-                    if (::financeAuthSessionManager.isInitialized) financeAuthSessionManager.get() else null,
-                smsNotificationDispatcher =
-                    if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher.get() else null,
-            )
-        }
+        handleActivityStopSessionLock(
+            activity = this,
+            foregroundActivityTracker =
+                if (::foregroundActivityTracker.isInitialized) foregroundActivityTracker else null,
+            vaultAuthSessionManager =
+                if (::vaultAuthSessionManager.isInitialized) vaultAuthSessionManager.get() else null,
+            financeAuthSessionManager =
+                if (::financeAuthSessionManager.isInitialized) financeAuthSessionManager.get() else null,
+            smsNotificationDispatcher =
+                if (::smsNotificationDispatcher.isInitialized) smsNotificationDispatcher.get() else null,
+        )
         super.onStop()
     }
 
@@ -212,10 +221,14 @@ class BubbleConversationActivity : FragmentActivity() {
             onCopyMessage = { messageBody, isOtp ->
                 copyBubbleMessageWithFeedback(this, messageBody, isOtp, otpClipboardAutoClearSeconds)
             },
-            onMoveMessagesToTrashBatch = ::moveMessagesToTrashBatch,
-            onRestoreTrashedMessages = ::restoreTrashedMessages,
+            onMoveMessagesToTrashBatch = vaultTrashCoordinator::moveMessagesToTrashBatch,
+            onRestoreTrashedMessages = vaultTrashCoordinator::restoreTrashedMessages,
             onTransitionSenderInVaultTrash = { moveToTrash ->
-                transitionSenderInVaultTrash(target.senderAddress, target.threadId, moveToTrash)
+                vaultTrashCoordinator.transitionSenderInVaultTrash(
+                    senderAddress = target.senderAddress,
+                    threadId = target.threadId,
+                    moveToTrash = moveToTrash,
+                )
             },
             isVaultPinConfigured = { authSessionManager.isPinConfigured.value },
             onHandoffVaultPinSetup = {
@@ -269,88 +282,6 @@ class BubbleConversationActivity : FragmentActivity() {
                 BubbleMainActivityHandoff.createComposeToRecipientIntent(this, participantAddress)
             }
         startBubbleMainActivityHandoff(this, handoffIntent)
-    }
-
-    private suspend fun moveMessagesToTrashBatch(messageIds: List<String>): Map<String, List<Long>> {
-        if (messageIds.isEmpty()) return emptyMap()
-        val resolvedByMessageId =
-            resolveBatchMessageMetaIdsForTrash(
-                messageIds = messageIds,
-                vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
-                reconcileSingleUri = { uri ->
-                    telephonySyncReconciler.get().reconcileWithProvider(triggeredUri = uri)
-                },
-            )
-        val allMetaIds = resolvedByMessageId.values.distinct()
-        if (allMetaIds.isEmpty()) return emptyMap()
-        val moved =
-            runCatchingNonCancellation {
-                vaultTrashStateMachine.get().moveToTrash(allMetaIds)
-                true
-            }.getOrDefault(false)
-        backgroundInboxSorter.refreshInboxIfAuthorized()
-        return if (moved) {
-            resolvedByMessageId.mapValues { (_, metaId) -> listOf(metaId) }
-        } else {
-            emptyMap()
-        }
-    }
-
-    private suspend fun restoreTrashedMessages(
-        messageIds: List<String>,
-        trashedMetaIdsByMessageId: MutableMap<String, Deferred<List<Long>>>,
-    ): List<Long> {
-        val vaultTrashDao = privateSmsDatabase.get().vaultTrashDao()
-        val inFlightDeferreds =
-            buildMap {
-                for (messageId in messageIds) {
-                    trashedMetaIdsByMessageId.remove(messageId)?.let { put(messageId, it) }
-                }
-            }
-        val allIdsToRestore =
-            resolveBatchTrashedMetaIdsForUndo(
-                messageIds = messageIds,
-                inFlightTrashDeferreds = inFlightDeferreds,
-                vaultTrashDao = vaultTrashDao,
-            )
-        if (allIdsToRestore.isNotEmpty()) {
-            runCatchingNonCancellation {
-                vaultTrashStateMachine.get().restoreFromTrash(allIdsToRestore)
-            }
-            backgroundInboxSorter.refreshInboxIfAuthorized()
-        }
-        return allIdsToRestore
-    }
-
-    private suspend fun transitionSenderInVaultTrash(
-        senderAddress: String,
-        threadId: Long,
-        moveToTrash: Boolean,
-    ): List<Long> {
-        val normalized = senderAddress.trim()
-        if (threadId <= 0L && normalized.isEmpty()) return emptyList()
-        val matchingIds =
-            resolveConversationMetaIdsBounded(
-                boundedMessageQueryDao = privateSmsDatabase.get().boundedMessageQueryDao(),
-                senderAddress = normalized,
-                threadId = threadId,
-                reconcileFull = { telephonySyncReconciler.get().reconcileWithProvider() },
-            )
-        val transitioned =
-            if (matchingIds.isNotEmpty()) {
-                runCatchingNonCancellation {
-                    if (moveToTrash) {
-                        vaultTrashStateMachine.get().moveToTrash(matchingIds)
-                    } else {
-                        vaultTrashStateMachine.get().lockToVault(matchingIds)
-                    }
-                    matchingIds
-                }.getOrDefault(emptyList())
-            } else {
-                emptyList()
-            }
-        backgroundInboxSorter.refreshInboxIfAuthorized()
-        return transitioned
     }
 
     internal companion object {
@@ -471,22 +402,10 @@ internal fun BubbleConversationContent(
         ) { granted ->
             conversationViewModel.onSimPermissionResult(granted)
         }
-    val mmsVisualMediaLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.PickVisualMedia(),
-        ) { uri ->
-            if (uri != null) {
-                conversationViewModel.onAddAttachment(uri)
-            }
-        }
-    val mmsDocumentLauncher =
-        rememberLauncherForActivityResult(
-            contract = ActivityResultContracts.OpenDocument(),
-        ) { uri ->
-            if (uri != null) {
-                conversationViewModel.onAddAttachment(uri)
-            }
-        }
+    val attachmentLaunchers =
+        rememberConversationAttachmentLaunchers(
+            onAddAttachment = conversationViewModel::onAddAttachment,
+        )
 
     ConversationSecurityBindingEffect(
         senderAddress = senderAddress,
@@ -499,14 +418,7 @@ internal fun BubbleConversationContent(
 
     val latestSelectedItem by rememberUpdatedState(conversationState.selectedItem)
 
-    val launchVisualMediaPicker: () -> Unit =
-        remember(mmsVisualMediaLauncher) {
-            {
-                mmsVisualMediaLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                )
-            }
-        }
+    val launchVisualMediaPicker: () -> Unit = attachmentLaunchers.launchVisualMediaPicker
 
     val batchMoveToTrash: (List<EvaluatedSmsMessage>) -> Unit =
         remember(coroutineScope, actions, trashedMetaIdsByMessageId) {
@@ -600,14 +512,7 @@ internal fun BubbleConversationContent(
                 }
             }
         }
-    val onAttachDocumentClick =
-        remember(mmsDocumentLauncher) {
-            {
-                mmsDocumentLauncher.launch(
-                    arrayOf("audio/*", "text/x-vcard", "text/vcard", "application/pdf"),
-                )
-            }
-        }
+    val onAttachDocumentClick = attachmentLaunchers.launchDocumentPicker
     val onConfirmSimPermissionRequest =
         remember(conversationViewModel, phoneStatePermissionLauncher) {
             {
