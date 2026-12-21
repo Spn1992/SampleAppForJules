@@ -1,0 +1,515 @@
+package com.mysmsapp.privatesms.core.telephony.schedule
+
+import android.Manifest
+import android.app.Application
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
+import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
+import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
+import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
+import com.mysmsapp.privatesms.core.model.DirectBootItemType
+import com.mysmsapp.privatesms.core.model.InboxSortingState
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
+import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
+import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
+import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
+import com.mysmsapp.privatesms.core.security.MasterKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.AospSimulatingTelephonyProvider
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.ScheduledMessageCleanupHook
+import com.mysmsapp.privatesms.core.telephony.SmsRoleController
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
+import com.mysmsapp.privatesms.core.telephony.mms.DraftMmsAttachment
+import com.mysmsapp.privatesms.core.telephony.mms.MmsAttachmentUriLoader
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorCode
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsRecoveryAction
+import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsUiErrorState
+import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAttachmentInput
+import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
+import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
+import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.inject.Provider
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LongMethod", "LongParameterList")
+class ScheduledMessageVaultIsolationTelephonyTest {
+    private lateinit var context: Context
+    private lateinit var dbFile: File
+    private lateinit var filesRoot: File
+    private lateinit var database: PrivateSmsDatabase
+    private lateinit var directBootIndexStore: DirectBootTriggerIndexStore
+    private lateinit var attachmentCrypto: TinkStreamingAttachmentCrypto
+    private lateinit var attachmentStore: ScheduledMmsAttachmentStore
+    private lateinit var notificationManager: NotificationManager
+    private lateinit var dispatcher: ScheduledSmsRadioDispatcher
+    private lateinit var coordinator: DirectBootScheduleCoordinator
+    private val smsSentCount = AtomicInteger(0)
+    private val mmsSentCount = AtomicInteger(0)
+
+    @Before
+    fun setUp() {
+        smsSentCount.set(0)
+        mmsSentCount.set(0)
+        context = ApplicationProvider.getApplicationContext<Application>()
+        shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        context
+            .createDeviceProtectedStorageContext()
+            .noBackupFilesDir
+            .listFiles()
+            ?.forEach { it.deleteRecursively() }
+
+        filesRoot = File(context.filesDir, "vault_sched_telephony_${UUID.randomUUID()}").apply { mkdirs() }
+        dbFile = File(context.cacheDir, "vault_sched_telephony_${System.nanoTime()}.db").apply { delete() }
+        database =
+            Room
+                .databaseBuilder(context, PrivateSmsDatabase::class.java, dbFile.absolutePath)
+                .setQueryExecutor(Runnable::run)
+                .setTransactionExecutor(Runnable::run)
+                .allowMainThreadQueries()
+                .build()
+
+        notificationManager = context.getSystemService(NotificationManager::class.java)
+        shadowOf(notificationManager).setNotificationsEnabled(true)
+
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        directBootIndexStore =
+            DirectBootTriggerIndexStore(
+                context = context,
+                wrappingKeyProvider =
+                    object : DirectBootWrappingKeyProvider {
+                        override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                    },
+            )
+        attachmentCrypto = TinkStreamingAttachmentCrypto(filesRoot, PassthroughKeyWrapper())
+        attachmentStore = ScheduledMmsAttachmentStore(attachmentCrypto)
+
+        val exactAlarmCapability =
+            object : ExactAlarmCapability {
+                override fun canScheduleExactAlarms(): Boolean = true
+
+                override fun createRequestExactAlarmIntent(): Intent = Intent("android.settings.TEST")
+            }
+
+        val notificationHelper = ScheduleNotificationHelper(context)
+
+        dispatcher =
+            ScheduledSmsRadioDispatcher(
+                context = context,
+                ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+                directBootIndexStore = directBootIndexStore,
+                notificationHelper = notificationHelper,
+                exactAlarmCapability = exactAlarmCapability,
+                smsRadioTransport = createCountingSmsTransport(),
+                providerStore = TelephonySmsProviderStore(context, createNoOpInboxSorter()),
+                smsRoleController = createGrantedRoleController(),
+                coordinatorProvider = Provider { coordinator },
+                ioDispatcher = Dispatchers.Unconfined,
+                mmsTransportCoordinatorProvider = Provider { createCountingMmsTransport() },
+                scheduledMmsAttachmentStore = attachmentStore,
+                vaultTrashDaoProvider = Provider { database.vaultTrashDao() },
+            )
+        coordinator =
+            DirectBootScheduleCoordinator(
+                context = context,
+                directBootIndexStore = directBootIndexStore,
+                notificationHelper = notificationHelper,
+                exactAlarmCapability = exactAlarmCapability,
+                userUnlockedChecker =
+                    object : UserUnlockedChecker {
+                        override fun isUserUnlocked(): Boolean = true
+                    },
+                fallbackWorkScheduler = createNoOpFallbackScheduler(),
+                reminderDaoProvider = Provider { database.reminderScheduleDao() },
+                ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+                radioDispatcherProvider = Provider { dispatcher },
+                ioDispatcher = Dispatchers.Unconfined,
+            )
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        dbFile.delete()
+        filesRoot.deleteRecursively()
+    }
+
+    @Test
+    fun lockToVault_cancelsVaultedPendingScheduledSmsAndMmsRemovesTriggersAndDeletesStagedAttachments() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val providerDir = File(filesRoot, "provider_mms").apply { mkdirs() }
+            val provider = AospSimulatingTelephonyProvider(providerDir)
+            provider.seedSms(address = "+15550100123", body = "Secret conversation message")
+
+            val stateMachine =
+                VaultTrashStateMachine(
+                    dao = database.vaultTrashDao(),
+                    providerGateway = provider,
+                    attachmentCrypto = attachmentCrypto,
+                    scheduledMessageCleanupHook =
+                        ScheduledMessageCleanupHook { threadIds, normalizedAddresses ->
+                            dispatcher.cancelScheduledMessagesForVaultedConversations(
+                                threadIds = threadIds,
+                                normalizedAddresses = normalizedAddresses,
+                            )
+                        },
+                )
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = database.vaultTrashDao(),
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                )
+            reconciler.reconcileWithProvider()
+            val activeMetas = database.vaultTrashDao().getMessagesByState(MessageStorageState.PROVIDER_BACKED)
+            assertEquals(1, activeMetas.size)
+            val threadId = activeMetas.single().threadId
+
+            // 1. Pending scheduled SMS for vaulted thread
+            val vaultedSmsBundle =
+                dispatcher.scheduleMessage(
+                    conversationId = threadId,
+                    recipientAddress = "+15550100123",
+                    recipientDisplayName = "Secret Contact",
+                    bodyText = "Vaulted pending SMS",
+                    scheduledForEpochMillis = now + 3_600_000L,
+                    nowEpochMillis = now,
+                )
+            val vaultedSmsUuid = vaultedSmsBundle.message.scheduleUuid
+
+            // 2. Pending scheduled MMS (formatted phone variant) with real staged encrypted attachment
+            val loader =
+                object : MmsAttachmentUriLoader {
+                    override fun inspectUri(uri: Uri): DraftMmsAttachment? = null
+
+                    override fun readAttachmentInput(uri: Uri): MmsAttachmentInput =
+                        MmsAttachmentInput(
+                            contentType = "image/png",
+                            bytes = "SECRET-MMS-BYTES".encodeToByteArray(),
+                            filename = "secret.png",
+                        )
+                }
+            val vaultedMmsBundle =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 0L,
+                    recipientAddresses = listOf("+1 (555) 010-0123"),
+                    recipientDisplayName = "Secret Contact",
+                    bodyText = "Vaulted pending MMS",
+                    attachments = listOf(DraftMmsAttachment("content://picker/secret", "image/png", "secret.png", 16L)),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = now + 3_600_000L,
+                    nowEpochMillis = now,
+                )
+            val vaultedMmsUuid = vaultedMmsBundle.message.scheduleUuid
+            val stagedFile = File(filesRoot, vaultedMmsBundle.orderedAttachments.single().relativeFilePath)
+            assertTrue("Staged MMS file must exist before vault lock", stagedFile.exists())
+
+            // 3. Public control scheduled SMS
+            val publicBundle =
+                dispatcher.scheduleMessage(
+                    conversationId = 99L,
+                    recipientAddress = "+15550199999",
+                    recipientDisplayName = "Public Control",
+                    bodyText = "Public pending SMS",
+                    scheduledForEpochMillis = now + 3_600_000L,
+                    nowEpochMillis = now,
+                )
+            val publicUuid = publicBundle.message.scheduleUuid
+
+            // Transition thread to VAULT_OWNED
+            stateMachine.lockToVault(listOf(activeMetas.single().messageMetaId))
+
+            assertNull(
+                "Vaulted scheduled SMS must be removed from ledger on vault lock",
+                database.scheduledMessageLedgerDao().getWithParts(vaultedSmsUuid),
+            )
+            assertNull(
+                "Vaulted scheduled MMS must be removed from ledger on vault lock",
+                database.scheduledMessageLedgerDao().getWithParts(vaultedMmsUuid),
+            )
+            val remainingTriggers =
+                directBootIndexStore
+                    .readEntries()
+                    .filter { it.itemType == DirectBootItemType.SCHEDULED_SMS }
+                    .map { it.scheduleUuid }
+                    .toSet()
+            assertFalse("Vaulted SMS Direct Boot trigger must be removed", vaultedSmsUuid in remainingTriggers)
+            assertFalse("Vaulted MMS Direct Boot trigger must be removed", vaultedMmsUuid in remainingTriggers)
+            assertFalse("Staged MMS attachment file must be deleted on vault lock", stagedFile.exists())
+
+            // Public control must remain untouched
+            assertEquals(
+                ScheduledMessageState.SCHEDULED.name,
+                database
+                    .scheduledMessageLedgerDao()
+                    .getWithParts(publicUuid)!!
+                    .message.state,
+            )
+            assertTrue("Public control Direct Boot trigger must remain intact", publicUuid in remainingTriggers)
+        }
+
+    @Test
+    fun dispatchDueMessage_blocksVaultedSmsAndGroupMmsWithoutSendingOrPostingNotifications() =
+        runTest {
+            val now = System.currentTimeMillis()
+            database.vaultTrashDao().upsertVaultedThread(
+                VaultedThreadEntity(
+                    threadId = 42L,
+                    normalizedAddressKey = "+15550100123",
+                    lockedAtMillis = now,
+                ),
+            )
+
+            val vaultedSmsUuid = "44444444-4444-4444-8444-444444444444"
+            seedScheduledMessage(
+                scheduleUuid = vaultedSmsUuid,
+                conversationId = 42L,
+                recipientAddress = "+15550100123",
+                groupRecipientsJson = null,
+                scheduledForEpochMillis = now - 5_000L,
+                now = now - 10_000L,
+            )
+            val vaultedFormattedSmsUuid = "55555555-5555-4555-8555-555555555555"
+            seedScheduledMessage(
+                scheduleUuid = vaultedFormattedSmsUuid,
+                conversationId = 0L,
+                recipientAddress = "+1 (555) 010-0123",
+                groupRecipientsJson = null,
+                scheduledForEpochMillis = now - 5_000L,
+                now = now - 10_000L,
+            )
+            val vaultedGroupMmsUuid = "66666666-6666-4666-8666-666666666666"
+            seedScheduledMessage(
+                scheduleUuid = vaultedGroupMmsUuid,
+                conversationId = 77L,
+                recipientAddress = "+15550199999",
+                groupRecipientsJson = ScheduledMessageRecipientsCodec.encode(listOf("+15550199999", "+1 (555) 010-0123")),
+                isMms = true,
+                scheduledForEpochMillis = now - 5_000L,
+                now = now - 10_000L,
+            )
+
+            assertFalse(dispatcher.dispatchDueMessage(vaultedSmsUuid))
+            assertFalse(dispatcher.dispatchDueMessage(vaultedFormattedSmsUuid))
+            assertFalse(dispatcher.dispatchDueMessage(vaultedGroupMmsUuid))
+
+            assertEquals("Vaulted SMS must never invoke SMS radio", 0, smsSentCount.get())
+            assertEquals("Vaulted Group MMS must never invoke MMS transport", 0, mmsSentCount.get())
+            assertTrue(
+                "Vaulted scheduled dispatch must post zero outcome alerts",
+                shadowOf(notificationManager).allNotifications.isEmpty(),
+            )
+            for (uuid in listOf(vaultedSmsUuid, vaultedFormattedSmsUuid, vaultedGroupMmsUuid)) {
+                val bundle = database.scheduledMessageLedgerDao().getWithParts(uuid)!!
+                assertEquals("Vaulted message must never be claimed for dispatch", 0, bundle.message.attemptCount)
+                assertNull("Vaulted message must never be written to TelephonyProvider", bundle.message.providerMessageUri)
+                assertNull("Vaulted MMS must never have providerMmsId", bundle.message.providerMmsId)
+            }
+        }
+
+    private suspend fun seedScheduledMessage(
+        scheduleUuid: String,
+        conversationId: Long,
+        recipientAddress: String,
+        groupRecipientsJson: String?,
+        isMms: Boolean = false,
+        scheduledForEpochMillis: Long,
+        now: Long,
+    ) {
+        val body = "Scheduled body $scheduleUuid"
+        database.scheduledMessageLedgerDao().insertScheduledMessageWithParts(
+            message =
+                ScheduledMessageEntity(
+                    scheduleUuid = scheduleUuid,
+                    conversationId = conversationId,
+                    recipientAddress = recipientAddress,
+                    recipientDisplayName = recipientAddress,
+                    groupRecipientsJson = groupRecipientsJson,
+                    isMms = isMms,
+                    bodyText = body,
+                    scheduledForEpochMillis = scheduledForEpochMillis,
+                    exactAlarmGranted = true,
+                    state = ScheduledMessageState.SCHEDULED.name,
+                    attemptCount = 0,
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            parts =
+                listOf(
+                    ScheduledMessagePartEntity(
+                        scheduleUuid = scheduleUuid,
+                        partIndex = 0,
+                        totalParts = 1,
+                        charStartOffset = 0,
+                        charEndOffset = body.length,
+                        state = ScheduledMessagePartState.QUEUED.name,
+                        requestCode = scheduleUuid.hashCode(),
+                        attemptCount = 0,
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                ),
+        )
+    }
+
+    private fun createCountingSmsTransport(): SmsRadioTransport =
+        object : SmsRadioTransport {
+            override fun sendSinglePart(
+                subId: Int?,
+                recipientAddress: String,
+                text: String,
+                sentIntent: PendingIntent,
+            ) {
+                smsSentCount.incrementAndGet()
+            }
+
+            override fun sendMultipart(
+                subId: Int?,
+                recipientAddress: String,
+                parts: List<String>,
+                sentIntents: List<PendingIntent>,
+            ) {
+                smsSentCount.incrementAndGet()
+            }
+        }
+
+    private fun createCountingMmsTransport(): MmsTransportCoordinator =
+        object : MmsTransportCoordinator {
+            private val nextMmsId = AtomicLong(500L)
+            override val transferStates: StateFlow<Map<String, MmsTransferState>> = MutableStateFlow(emptyMap())
+
+            override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+                mmsSentCount.incrementAndGet()
+                val id = nextMmsId.incrementAndGet()
+                return MmsSubmissionResult.InFlight(
+                    transferId = "tx-$id",
+                    mmsId = id,
+                    stagedContentUri = Uri.parse("content://mms/staged/$id"),
+                    slotId = "slot-0",
+                )
+            }
+
+            override fun handleInboundWapPush(
+                rawPduBytes: ByteArray,
+                subscriptionId: Int,
+                autoDownload: Boolean,
+            ): InboundWapPushOutcome = InboundWapPushOutcome.Rejected(unusedError())
+
+            override fun retryDownloadNotification(
+                notificationMmsId: Long,
+                contentLocation: String,
+                transactionId: String,
+                subscriptionId: Int,
+            ): MmsSubmissionResult = MmsSubmissionResult.Rejected(unusedError())
+
+            override fun retryFailedOutboundMms(
+                mmsId: Long,
+                subscriptionIdOverride: Int?,
+            ): MmsSubmissionResult = MmsSubmissionResult.Rejected(unusedError())
+
+            override fun onPendingIntentResult(
+                transferId: String,
+                resultCode: Int,
+                responseData: ByteArray?,
+                httpStatusCode: Int,
+            ) = Unit
+
+            private fun unusedError(): MmsUiErrorState =
+                MmsUiErrorState(
+                    code = MmsErrorCode.UNSPECIFIED_FAILURE,
+                    title = "Unused",
+                    userMessage = "unused",
+                    canRetry = false,
+                    recommendedAction = MmsRecoveryAction.RETRY_TRANSFER,
+                )
+        }
+
+    private fun createNoOpInboxSorter(): BackgroundInboxSorter =
+        object : BackgroundInboxSorter {
+            override val sortingState: StateFlow<InboxSortingState> =
+                MutableStateFlow(InboxSortingState.UpToDate(0))
+
+            override fun syncAuthorizationState() = Unit
+
+            override fun startInitialSortIfAuthorized() = Unit
+
+            override fun refreshInboxIfAuthorized() = Unit
+        }
+
+    private fun createGrantedRoleController(): SmsRoleController =
+        object : SmsRoleController {
+            override val packageName: String = context.packageName
+            override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+            override fun isSmsRoleAvailable(): Boolean = true
+
+            override fun isSmsRoleHeld(): Boolean = true
+
+            override fun isNotificationsPermissionGranted(): Boolean = true
+
+            override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+            override fun createAppInfoSettingsIntent(): Intent = Intent()
+        }
+
+    private fun createNoOpFallbackScheduler(): FallbackWorkScheduler =
+        object : FallbackWorkScheduler {
+            override fun scheduleInexactFallbackWork(
+                uniqueKey: String,
+                delayMillis: Long,
+            ) = Unit
+
+            override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+        }
+
+    private class PassthroughKeyWrapper : MasterKeyWrapper {
+        override fun wrap(
+            plaintextKey: ByteArray,
+            associatedData: ByteArray,
+        ): ByteArray = plaintextKey.copyOf()
+
+        override fun unwrap(
+            wrappedBlob: ByteArray,
+            associatedData: ByteArray,
+        ): ByteArray = wrappedBlob.copyOf()
+    }
+}

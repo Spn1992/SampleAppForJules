@@ -15,12 +15,15 @@ import com.mysmsapp.privatesms.core.database.ScheduledMessageEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessagePartEntity
 import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
+import com.mysmsapp.privatesms.core.database.ScheduledMessageVaultMatcher
 import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.DirectBootItemType
 import com.mysmsapp.privatesms.core.model.DirectBootTriggerEntry
 import com.mysmsapp.privatesms.core.model.PendingIntentRequestCodes
 import com.mysmsapp.privatesms.core.model.ScheduledMessagePartState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -371,6 +374,7 @@ class ScheduledSmsRadioDispatcher(
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val mmsTransportCoordinatorProvider: Provider<MmsTransportCoordinator>? = null,
     private val scheduledMmsAttachmentStore: ScheduledMmsAttachmentStore? = null,
+    private val vaultTrashDaoProvider: Provider<VaultTrashDao>? = null,
 ) {
     @Inject
     constructor(
@@ -387,6 +391,7 @@ class ScheduledSmsRadioDispatcher(
         activeSimProvider: ActiveSimProvider,
         mmsTransportCoordinatorProvider: Provider<MmsTransportCoordinator>,
         scheduledMmsAttachmentStore: ScheduledMmsAttachmentStore,
+        vaultTrashDaoProvider: Provider<VaultTrashDao>,
     ) : this(
         context = context,
         ledgerDaoProvider = ledgerDaoProvider,
@@ -402,6 +407,7 @@ class ScheduledSmsRadioDispatcher(
         activeSimProvider = activeSimProvider,
         mmsTransportCoordinatorProvider = mmsTransportCoordinatorProvider,
         scheduledMmsAttachmentStore = scheduledMmsAttachmentStore,
+        vaultTrashDaoProvider = vaultTrashDaoProvider,
     )
 
     private class RefCountedMutex {
@@ -920,6 +926,10 @@ class ScheduledSmsRadioDispatcher(
         if (queuedParts.isEmpty()) {
             return false
         }
+        if (isMessageVaulted(dao, current.message)) {
+            suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+            return false
+        }
         if (current.message.isMms) {
             return dispatchDueMmsLocked(
                 dao = dao,
@@ -1094,6 +1104,9 @@ class ScheduledSmsRadioDispatcher(
                 it.state == ScheduledMessagePartState.FAILED.name
             }
         if (failedParts.isEmpty()) {
+            return 0
+        }
+        if (isMessageVaulted(dao, current.message)) {
             return 0
         }
         if (current.message.isMms) {
@@ -1273,6 +1286,43 @@ class ScheduledSmsRadioDispatcher(
     }
 
     /**
+     * Cancels and removes all non-sent scheduled SMS/MMS rows (along with their Direct Boot
+     * trigger entries, armed alarms, and staged encrypted MMS attachments) that match any of
+     * the given vaulted [threadIds] or [normalizedAddresses].
+     */
+    suspend fun cancelScheduledMessagesForVaultedConversations(
+        threadIds: Collection<Long>,
+        normalizedAddresses: Collection<String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int =
+        withContext(ioDispatcher) {
+            val vaultedThreadIds = threadIds.filter { it > 0L }.toSet()
+            val vaultedAddresses =
+                normalizedAddresses
+                    .map { SenderAddressNormalizer.DEFAULT.normalize(it) }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+            if (vaultedThreadIds.isEmpty() && vaultedAddresses.isEmpty()) return@withContext 0
+            val dao = ledgerDaoProvider.get()
+            val targets =
+                dao.getAllWithParts().filter { bundle ->
+                    bundle.message.state != ScheduledMessageState.SENT.name &&
+                        ScheduledMessageVaultMatcher.matchesVaultedTargets(
+                            message = bundle.message,
+                            vaultedThreadIds = vaultedThreadIds,
+                            vaultedNormalizedAddresses = vaultedAddresses,
+                        )
+                }
+            for (bundle in targets) {
+                cancelScheduledMessage(
+                    scheduleUuid = bundle.message.scheduleUuid,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
+            targets.size
+        }
+
+    /**
      * Correlates an asynchronous outbound MMS transport outcome back to the scheduled message
      * record (`SENT` on success, `NEEDS_ATTENTION` on failure). Deletes staged encrypted attachment
      * files upon successful completion while preserving them on failure for user retry.
@@ -1326,12 +1376,15 @@ class ScheduledSmsRadioDispatcher(
                     state = targetState.name,
                     updatedAtEpochMillis = nowEpochMillis,
                 )
+                val isVaulted = isMessageVaulted(dao, current.message)
                 if (succeeded) {
-                    enqueueNextRecurringMmsOccurrenceLocked(
-                        dao = dao,
-                        completedBundle = current,
-                        nowEpochMillis = nowEpochMillis,
-                    )
+                    if (!isVaulted) {
+                        enqueueNextRecurringMmsOccurrenceLocked(
+                            dao = dao,
+                            completedBundle = current,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    }
                     scheduledMmsAttachmentStore?.deleteStagedAttachments(current.orderedAttachments)
                 }
                 notificationHelper.postScheduledSmsOutcomeAlert(
@@ -1343,6 +1396,7 @@ class ScheduledSmsRadioDispatcher(
                         } else {
                             context.getString(R.string.telephony_scheduled_mms_failed_summary)
                         },
+                    isVaultedConversation = isVaulted,
                 )
                 targetState
             }
@@ -1459,6 +1513,10 @@ class ScheduledSmsRadioDispatcher(
         effectiveSubId: Int,
         nowEpochMillis: Long,
     ): Boolean {
+        if (isMessageVaulted(dao, current.message)) {
+            suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+            return false
+        }
         val coordinator = mmsTransportCoordinatorProvider?.get()
         if (coordinator == null) {
             failDueMmsToNeedsAttention(
@@ -1588,10 +1646,12 @@ class ScheduledSmsRadioDispatcher(
             state = ScheduledMessageState.NEEDS_ATTENTION.name,
             updatedAtEpochMillis = nowEpochMillis,
         )
+        val isVaulted = dao.getWithParts(canonicalUuid)?.let { isMessageVaulted(dao, it.message) } == true
         notificationHelper.postScheduledSmsOutcomeAlert(
             scheduleUuid = canonicalUuid,
             succeeded = false,
             summaryText = context.getString(R.string.telephony_scheduled_mms_failed_summary),
+            isVaultedConversation = isVaulted,
         )
     }
 
@@ -1689,7 +1749,8 @@ class ScheduledSmsRadioDispatcher(
                 state = aggregate.name,
                 updatedAtEpochMillis = nowEpochMillis,
             )
-            if (aggregate == ScheduledMessageState.SENT) {
+            val isVaulted = isMessageVaulted(dao, current.message)
+            if (aggregate == ScheduledMessageState.SENT && !isVaulted) {
                 enqueueNextRecurringOccurrenceLocked(
                     dao = dao,
                     completedMessage = current.message,
@@ -1702,6 +1763,7 @@ class ScheduledSmsRadioDispatcher(
                 parts = parts,
                 aggregate = aggregate,
                 nowEpochMillis = nowEpochMillis,
+                isVaultedConversation = isVaulted,
             )
         }
         return aggregate
@@ -1759,17 +1821,19 @@ class ScheduledSmsRadioDispatcher(
         )
     }
 
+    @Suppress("LongParameterList")
     private fun notifyAggregateStateOutcome(
         canonicalUuid: String,
         message: ScheduledMessageEntity,
         parts: List<ScheduledMessagePartEntity>,
         aggregate: ScheduledMessageState,
         nowEpochMillis: Long,
+        isVaultedConversation: Boolean = false,
     ) {
         val providerUri = message.providerMessageUri?.let { Uri.parse(it) }
         when (aggregate) {
             ScheduledMessageState.SENT -> {
-                if (providerUri != null && smsRoleController.isSmsRoleHeld()) {
+                if (!isVaultedConversation && providerUri != null && smsRoleController.isSmsRoleHeld()) {
                     providerStore.markRowSent(
                         smsUri = providerUri,
                         dateSentEpochMs = nowEpochMillis,
@@ -1785,6 +1849,7 @@ class ScheduledSmsRadioDispatcher(
                             parts.size,
                             parts.size,
                         ),
+                    isVaultedConversation = isVaultedConversation,
                 )
             }
             ScheduledMessageState.NEEDS_ATTENTION,
@@ -1793,7 +1858,7 @@ class ScheduledSmsRadioDispatcher(
                 val failedParts = parts.filter { it.state == ScheduledMessagePartState.FAILED.name }
                 val failedCount = failedParts.size
                 val failedErrorCode = failedParts.firstNotNullOfOrNull { it.radioResultCode } ?: 0
-                if (providerUri != null && smsRoleController.isSmsRoleHeld()) {
+                if (!isVaultedConversation && providerUri != null && smsRoleController.isSmsRoleHeld()) {
                     providerStore.markRowFailed(providerUri, errorCode = failedErrorCode)
                     providerStore.refreshInboxIfAuthorized()
                 }
@@ -1806,6 +1871,7 @@ class ScheduledSmsRadioDispatcher(
                             failedCount,
                             parts.size,
                         ),
+                    isVaultedConversation = isVaultedConversation,
                 )
             }
             else -> Unit
@@ -1959,12 +2025,40 @@ class ScheduledSmsRadioDispatcher(
         val previousState = current.message.state
         val aggregate = recomputeAggregateMessageStateLocked(canonicalUuid, nowEpochMillis)
         if (aggregate != null && previousState == aggregate.name) {
+            val isVaulted = isMessageVaulted(dao, current.message)
             notificationHelper.postScheduledSmsOutcomeAlert(
                 scheduleUuid = canonicalUuid,
                 succeeded = false,
                 summaryText = context.getString(R.string.telephony_scheduled_sms_inactive_sim_summary),
+                isVaultedConversation = isVaulted,
             )
         }
+    }
+
+    private suspend fun isMessageVaulted(
+        dao: ScheduledMessageLedgerDao,
+        message: ScheduledMessageEntity,
+    ): Boolean {
+        val vaultedThreads =
+            vaultTrashDaoProvider?.get()?.getAllVaultedThreads()
+                ?: dao.getAllVaultedThreadsForDispatch()
+        return ScheduledMessageVaultMatcher.isVaulted(message, vaultedThreads)
+    }
+
+    private suspend fun suppressVaultedDispatchTriggerLocked(
+        canonicalUuid: String,
+        nowEpochMillis: Long,
+    ) {
+        val remainingCount =
+            directBootIndexStore.removeEntry(
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+                scheduleUuid = canonicalUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
+        coordinatorProvider.get().cancelScheduledSmsTrigger(
+            scheduleUuid = canonicalUuid,
+            armedDirectBootCount = remainingCount,
+        )
     }
 
     companion object {
