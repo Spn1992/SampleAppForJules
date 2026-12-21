@@ -2,6 +2,9 @@ package com.mysmsapp.privatesms.feature.search
 
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -40,8 +43,33 @@ class WaveJm1SearchAccessibilityFixesTest {
         assertEquals(SnackbarDuration.Indefinite, resolveUndoSnackbarDuration(Long.MAX_VALUE))
     }
 
+    private fun assertFiltersTriggerSemantics(expectedVisibleLabel: String) {
+        val node =
+            composeRule
+                .onNodeWithTag("search_filters_trigger")
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+                .fetchSemanticsNode()
+        val visibleLabel =
+            node.config
+                .getOrNull(SemanticsProperties.Text)
+                ?.joinToString(separator = " ") { it.text }
+                .orEmpty()
+        val description =
+            node.config
+                .getOrNull(SemanticsProperties.ContentDescription)
+                ?.firstOrNull()
+                .orEmpty()
+        assertEquals(expectedVisibleLabel, visibleLabel)
+        assertTrue(
+            "Filters trigger accessible name must start with visible label '$visibleLabel', was: $description",
+            description.startsWith(visibleLabel),
+        )
+    }
+
     @Test
     fun filtersTriggerChip_exposesButtonRoleAndLabelInName() {
+        var activeFilters by mutableStateOf(SearchFilterCriteria())
         composeRule.setContent {
             MySmsTheme {
                 OfflineSearchTab(
@@ -49,33 +77,22 @@ class WaveJm1SearchAccessibilityFixesTest {
                     query = "",
                     onQueryChange = {},
                     onOpenConversation = {},
-                    filters =
-                        SearchFilterCriteria(
-                            starredOnly = true,
-                            category = SmsCategory.TRANSACTIONS,
-                        ),
+                    filters = activeFilters,
                     onToggleStarredOnly = {},
                     onToggleCategoryFilter = {},
                 )
             }
         }
         composeRule.waitForIdle()
+        assertFiltersTriggerSemantics(expectedVisibleLabel = "Filters")
 
-        val node =
-            composeRule
-                .onNodeWithTag("search_filters_trigger")
-                .assertIsDisplayed()
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-                .fetchSemanticsNode()
-        val description =
-            node.config
-                .getOrNull(SemanticsProperties.ContentDescription)
-                ?.firstOrNull()
-                .orEmpty()
-        assertTrue(
-            "Filters trigger accessible name must contain visible label 'Filters (2)', was: $description",
-            description.contains("Filters (2)"),
-        )
+        activeFilters =
+            SearchFilterCriteria(
+                starredOnly = true,
+                category = SmsCategory.TRANSACTIONS,
+            )
+        composeRule.waitForIdle()
+        assertFiltersTriggerSemantics(expectedVisibleLabel = "Filters (2)")
     }
 
     @Test
