@@ -342,7 +342,6 @@
     <string name="settings_erase_all_auth_failed">Authentication failed. App-managed data was not erased.</string>
     <string name="settings_erase_all_auth_unavailable">Biometrics unavailable. Enter your Vault PIN to confirm data erasure.</string>
     <string name="settings_whole_app_flag_secure_switch_cd">Block screenshots app-wide</string>
-    <string name="settings_sms_signature_switch_cd">Enable outgoing SMS signatures</string>
     <string name="settings_export_diagnostics_file_cta">Export redacted diagnostics (.txt)</string>
 
     <string name="offboarding_inventory_summary_format">Hidden inventory: %1$s (%2$s) · %3$s</string>

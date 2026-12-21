@@ -6,7 +6,9 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
@@ -28,6 +31,7 @@ import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -130,13 +134,25 @@ class PassbookPrivacySheetsTest {
                 },
             )
 
-        // Privacy toggle visible with >= 48dp height and Hidden stateDescription
+        // Privacy toggle visible with >= 48dp height, visible "Show" label, Hidden stateDescription, and onClick action
         val toggleNode = composeRule.onNodeWithTag("detail_privacy_toggle_button")
         toggleNode.assertIsDisplayed()
+        toggleNode.assertTextContains("Show")
         toggleNode.assert(
             SemanticsMatcher("stateDescription is Hidden") { node ->
                 node.config.getOrElse(SemanticsProperties.StateDescription) { "" } == "Hidden"
             },
+        )
+        val hiddenToggleSemantics = toggleNode.fetchSemanticsNode()
+        hiddenToggleSemantics.assertVoiceLabelAndToggleSemantics()
+        assertNull(
+            "detail_privacy_toggle_button must not override visible Show text with contentDescription",
+            hiddenToggleSemantics.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        val showOnClickLabel = hiddenToggleSemantics.config.getOrNull(SemanticsActions.OnClick)?.label
+        assertTrue(
+            "Expected non-empty OnClick action label for Show toggle, got '$showOnClickLabel'",
+            !showOnClickLabel.isNullOrBlank(),
         )
         val toggleBounds = toggleNode.getUnclippedBoundsInRoot()
         assertTrue(
@@ -160,10 +176,23 @@ class PassbookPrivacySheetsTest {
             .assertTextContains("845", substring = true)
         composeRule.onNodeWithTag("detail_sms_body_text").assertIsDisplayed()
         composeRule.onNodeWithTag("detail_sms_privacy_placeholder").assertDoesNotExist()
-        composeRule.onNodeWithTag("detail_privacy_toggle_button").assert(
+        val revealedToggleNode = composeRule.onNodeWithTag("detail_privacy_toggle_button")
+        revealedToggleNode.assertTextContains("Hide")
+        revealedToggleNode.assert(
             SemanticsMatcher("stateDescription is Revealed in this sheet") { node ->
                 node.config.getOrElse(SemanticsProperties.StateDescription) { "" } == "Revealed in this sheet"
             },
+        )
+        val revealedToggleSemantics = revealedToggleNode.fetchSemanticsNode()
+        revealedToggleSemantics.assertVoiceLabelAndToggleSemantics()
+        assertNull(
+            "detail_privacy_toggle_button must not override visible Hide text with contentDescription",
+            revealedToggleSemantics.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        val hideOnClickLabel = revealedToggleSemantics.config.getOrNull(SemanticsActions.OnClick)?.label
+        assertTrue(
+            "Expected non-empty OnClick action label for Hide toggle, got '$hideOnClickLabel'",
+            !hideOnClickLabel.isNullOrBlank(),
         )
         assertTrue("Global hideBalances must remain true after local reveal", vm.uiState.value.hideBalances)
 

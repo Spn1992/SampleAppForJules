@@ -89,6 +89,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -2804,7 +2805,7 @@ private fun TransactionDetailOverlay(
                     )
                 }
                 if (hideBalances) {
-                    val toggleCd =
+                    val toggleActionLabel =
                         stringResource(
                             if (isSheetRevealed) {
                                 R.string.passbook_detail_privacy_hide_cd
@@ -2829,8 +2830,8 @@ private fun TransactionDetailOverlay(
                             Modifier
                                 .heightIn(min = 48.dp)
                                 .semantics {
-                                    contentDescription = toggleCd
                                     stateDescription = toggleStateDesc
+                                    onClick(label = toggleActionLabel, action = null)
                                 }.testTag("detail_privacy_toggle_button"),
                     ) {
                         Icon(
