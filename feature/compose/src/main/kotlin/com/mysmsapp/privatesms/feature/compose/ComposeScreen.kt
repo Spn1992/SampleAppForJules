@@ -247,6 +247,11 @@ object ComposeTestTags {
 
     fun quickReplyChip(index: Int): String = "compose_quick_reply_chip_$index"
 
+    const val SEND_SIM_PICKER_SHEET = "compose_send_sim_picker_sheet"
+    const val SEND_SIM_PICKER_CANCEL_BUTTON = "compose_send_sim_picker_cancel_button"
+
+    fun sendSimPickerOption(subscriptionId: Int): String = "compose_send_sim_picker_option_$subscriptionId"
+
     fun recipientChip(index: Int): String = "compose_recipient_chip_$index"
 
     fun recipientChipRemove(index: Int): String = "compose_recipient_chip_remove_$index"
@@ -341,6 +346,9 @@ data class ComposeUiState(
     val selectedSubscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     val hasReadPhoneStatePermission: Boolean = false,
     val showSimPermissionRationale: Boolean = false,
+    val askSimEveryTime: Boolean = false,
+    val hasManualSimSelection: Boolean = false,
+    val showSendSimPickerSheet: Boolean = false,
     val hasReadContactsPermission: Boolean = false,
     val showContactsPermissionRationale: Boolean = false,
     val contactsPermissionDeniedOnce: Boolean = false,
@@ -540,13 +548,17 @@ data class ComposeUiState(
                 selectedSubscriptionId = selectedSubscriptionId,
                 hasReadPhoneStatePermission = hasReadPhoneStatePermission,
                 showSimPermissionRationale = showSimPermissionRationale,
+                askEveryTime = askSimEveryTime && !isEditingScheduledSms,
             )
 
+    val shouldPromptForSimBeforeSend: Boolean
+        get() = !isEditingScheduledSms && dualSimState.requiresSimPromptBeforeSend
+
     val selectedSim: ActiveSimSlot?
-        get() = DualSimSelectionState.resolveSelectedSim(availableSims, selectedSubscriptionId)
+        get() = dualSimState.selectedSim
 
     val selectedSimChipLabel: String
-        get() = DualSimSelectionState.resolveSelectedSimChipLabel(availableSims, selectedSubscriptionId)
+        get() = dualSimState.selectedSimChipLabel
 
     internal fun withDualSimState(simState: DualSimSelectionState): ComposeUiState =
         copy(
@@ -679,6 +691,35 @@ class ComposeViewModel(
         loadSimpleCharactersPreference()
         observeCustomQuickReplies()
         observeSmsSendDelay()
+        observeAskSimEveryTime()
+    }
+
+    private fun observeAskSimEveryTime() {
+        val dao = appMetadataDao ?: return
+        viewModelScope.launch {
+            dao
+                .observeByKey(DualSimSelectionState.METADATA_KEY_ASK_SIM_EVERY_TIME)
+                .flowOn(ioDispatcher)
+                .catch { emit(null) }
+                .collect { entity ->
+                    val enabled =
+                        entity?.metadataValue?.trim()?.equals("true", ignoreCase = true) == true
+                    _uiState.update { current ->
+                        val nextSimState =
+                            current.dualSimState.withAskEveryTime(
+                                enabled = enabled && !current.isEditingScheduledSms,
+                                preserveExplicitSelection = current.hasManualSimSelection || current.isEditingScheduledSms,
+                            )
+                        current
+                            .withDualSimState(nextSimState)
+                            .copy(
+                                askSimEveryTime = enabled,
+                                showSendSimPickerSheet =
+                                    if (enabled) current.showSendSimPickerSheet else false,
+                            )
+                    }
+                }
+        }
     }
 
     private fun observeSmsSendDelay() {
@@ -1080,6 +1121,7 @@ class ComposeViewModel(
                     recipientQuery = "",
                     body = loaded.message.bodyText,
                     selectedSubscriptionId = loaded.message.subId ?: current.selectedSubscriptionId,
+                    hasManualSimSelection = loaded.message.subId != null || current.hasManualSimSelection,
                     editingScheduleUuid = loaded.message.scheduleUuid,
                     selectedPreset = SchedulePresetOption.CUSTOM,
                     customScheduledEpochMillis = loaded.message.scheduledForEpochMillis,
@@ -1227,9 +1269,47 @@ class ComposeViewModel(
 
     fun onSelectSim(subscriptionId: Int) {
         if (_uiState.value.isSendCountdownActive) return
-        _uiState.update { it.withDualSimState(it.dualSimState.selectSim(subscriptionId)) }
+        _uiState.update {
+            it
+                .withDualSimState(it.dualSimState.selectSim(subscriptionId))
+                .copy(
+                    hasManualSimSelection = true,
+                    showSendSimPickerSheet = false,
+                )
+        }
         refreshCarrierGroupMmsCapability(subscriptionId)
         recalculateMmsBudget()
+    }
+
+    fun onDismissSendSimPickerSheet() {
+        _uiState.update { it.copy(showSendSimPickerSheet = false) }
+    }
+
+    fun onSendSimSelected(subscriptionId: Int) {
+        val current = _uiState.value
+        if (current.isSendCountdownActive || current.isSending) return
+        if (current.availableSims.none { it.subscriptionId == subscriptionId }) {
+            _uiState.update { it.copy(showSendSimPickerSheet = false) }
+            return
+        }
+        val updatedSnapshot =
+            _uiState.updateAndGet { state ->
+                state
+                    .withDualSimState(state.dualSimState.selectSim(subscriptionId))
+                    .copy(
+                        hasManualSimSelection = true,
+                        showSendSimPickerSheet = false,
+                    )
+            }
+        refreshCarrierGroupMmsCapability(subscriptionId)
+        recalculateMmsBudget()
+        val recipientList = updatedSnapshot.parsedRecipients
+        if (isSendDispatchBlocked(updatedSnapshot, recipientList)) return
+        if (updatedSnapshot.isMmsMode) {
+            dispatchMmsOrFallbackSms(updatedSnapshot, recipientList)
+            return
+        }
+        sendSms(updatedSnapshot, recipientList)
     }
 
     fun onRequestSimPermissionRationale() {
@@ -2012,6 +2092,11 @@ class ComposeViewModel(
                     statusText = null,
                 )
             }
+            return
+        }
+
+        if (snapshot.shouldPromptForSimBeforeSend) {
+            _uiState.update { it.copy(showSendSimPickerSheet = true) }
             return
         }
 
@@ -2834,6 +2919,8 @@ fun ComposeRoute(
         },
         onRemoveAttachment = viewModel::onRemoveAttachment,
         onSelectSim = viewModel::onSelectSim,
+        onSendSimSelected = viewModel::onSendSimSelected,
+        onDismissSendSimPickerSheet = viewModel::onDismissSendSimPickerSheet,
         onRequestSimPermissionRationale = viewModel::onRequestSimPermissionRationale,
         onConfirmSimPermissionRequest = {
             viewModel.dismissSimPermissionRationale()
@@ -3009,6 +3096,8 @@ fun ComposeScreen(
     onRemoveRecipientChip: ((String) -> Unit)? = null,
     onRemoveAttachment: (String) -> Unit = {},
     onSelectSim: (Int) -> Unit = {},
+    onSendSimSelected: (Int) -> Unit = onSelectSim,
+    onDismissSendSimPickerSheet: () -> Unit = {},
     onRequestSimPermissionRationale: () -> Unit = {},
     onConfirmSimPermissionRequest: () -> Unit = {},
     onDismissSimPermissionRationale: () -> Unit = {},
@@ -3586,6 +3675,15 @@ fun ComposeScreen(
                 validationError = effectiveScheduleError,
                 testTags = ComposeScheduleSendSheetTestTags,
                 onSetCustomScheduleEpochMillis = onSetCustomScheduleEpochMillis,
+            )
+        }
+
+        if (uiState.showSendSimPickerSheet && uiState.availableSims.isNotEmpty()) {
+            ComposeSendSimPickerSheet(
+                availableSims = uiState.availableSims,
+                simHighlightColors = uiState.simHighlightColors,
+                onSelectSim = onSendSimSelected,
+                onDismiss = onDismissSendSimPickerSheet,
             )
         }
     }

@@ -1,17 +1,22 @@
 package com.mysmsapp.privatesms.core.notifications
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.telephony.SubscriptionManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
@@ -380,6 +385,22 @@ object NotificationChannelRouter {
     const val CHANNEL_PROMOTIONS = "messages_promotions"
     const val CHANNEL_FAILED = "failed_messages"
     const val CHANNEL_VAULT_DISCREET = "vault_updates"
+    const val CHANNEL_SIM_SLOT_PREFIX = "messages_sim_slot_"
+    const val MAX_PER_SIM_SLOTS = 4
+
+    fun simSlotChannelId(slotNumber: Int): String? =
+        if (slotNumber in 1..MAX_PER_SIM_SLOTS) {
+            "$CHANNEL_SIM_SLOT_PREFIX$slotNumber"
+        } else {
+            null
+        }
+
+    fun isSimSlotChannelId(channelId: String): Boolean =
+        channelId.startsWith(CHANNEL_SIM_SLOT_PREFIX) &&
+            channelId.removePrefix(CHANNEL_SIM_SLOT_PREFIX).toIntOrNull()?.let { it in 1..MAX_PER_SIM_SLOTS } == true
+
+    fun isEligibleForPerSimChannelRouting(baseChannelId: String): Boolean =
+        baseChannelId == CHANNEL_PERSONAL || baseChannelId == CHANNEL_TRANSACTIONS
 
     fun isOtpMessage(body: String): Boolean = OtpCodeExtractor.isOtpMessage(body)
 
@@ -449,6 +470,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     private val discreetVaultPreferencesStoreProvider: (() -> DiscreetVaultNotificationPreferencesStore?)? = null,
     private val repeatAlertSchedulerProvider: (() -> RepeatingUnreadAlertScheduler?)? = null,
     private val unreadThreadChecker: (suspend (Long?, String?) -> Boolean?)? = null,
+    private val simSlotResolver: ((Int) -> SimSlotChannelDescriptor?)? = null,
 ) : SmsNotificationDispatcher {
     private data class ThreadMessageEntry(
         val text: String,
@@ -561,6 +583,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         discreetVaultPreferencesStore: DiscreetVaultNotificationPreferencesStore? = null,
         repeatAlertScheduler: RepeatingUnreadAlertScheduler? = null,
         unreadThreadChecker: (suspend (Long?, String?) -> Boolean?)? = null,
+        simSlotResolver: ((Int) -> SimSlotChannelDescriptor?)? = null,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter },
@@ -573,6 +596,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         discreetVaultPreferencesStoreProvider = discreetVaultPreferencesStore?.let { store -> { store } },
         repeatAlertSchedulerProvider = repeatAlertScheduler?.let { scheduler -> { scheduler } },
         unreadThreadChecker = unreadThreadChecker,
+        simSlotResolver = simSlotResolver,
     )
 
     override fun ensureChannelsRegistered() {
@@ -765,12 +789,15 @@ class AndroidSmsNotificationDispatcher private constructor(
                 categoryOverride = routingOptions.categoryOverride,
                 isMutedSender = routingOptions.isMutedSender,
             )
+        val perSimChannelsEnabled = resolvePerSimChannelsEnabledSuspend(stores)
         val channelId =
             resolveTargetChannelId(
                 baseChannelId = baseChannelId,
                 conversationPreference = conversationPreference,
                 threadId = threadId,
                 sender = sender,
+                subId = subId,
+                perSimChannelsEnabled = perSimChannelsEnabled,
             )
         val silentOverride = resolvedAlertLevel == ConversationAlertLevel.SILENT
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
@@ -1078,12 +1105,15 @@ class AndroidSmsNotificationDispatcher private constructor(
                 categoryOverride = routingOptions.categoryOverride,
                 isMutedSender = routingOptions.isMutedSender,
             )
+        val perSimChannelsEnabled = resolvePerSimChannelsEnabledSuspend(stores)
         val channelId =
             resolveTargetChannelId(
                 baseChannelId = baseChannelId,
                 conversationPreference = conversationPreference,
                 threadId = threadId,
                 sender = normalizedSender,
+                subId = subId,
+                perSimChannelsEnabled = perSimChannelsEnabled,
             )
         val silentOverride = resolvedAlertLevel == ConversationAlertLevel.SILENT
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
@@ -1846,11 +1876,28 @@ class AndroidSmsNotificationDispatcher private constructor(
         return status == ChatSnoozeStatus.ACTIVE
     }
 
+    private suspend fun resolvePerSimChannelsEnabledSuspend(stores: NotificationRoutingStores?): Boolean {
+        val dao = stores?.appMetadataDaoOrNull() ?: return false
+        return runCatching {
+            dao
+                .getByKey(NotificationActionContract.METADATA_KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED)
+                ?.metadataValue
+                ?.trim()
+                ?.equals("true", ignoreCase = true) == true
+        }.getOrElse { throwable ->
+            if (throwable is CancellationException) throw throwable
+            false
+        }
+    }
+
+    @Suppress("LongParameterList")
     private fun resolveTargetChannelId(
         baseChannelId: String,
         conversationPreference: com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity?,
         threadId: Long?,
         sender: String?,
+        subId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        perSimChannelsEnabled: Boolean = false,
     ): String {
         if (
             conversationPreference != null &&
@@ -1861,11 +1908,62 @@ class AndroidSmsNotificationDispatcher private constructor(
                 preference = conversationPreference,
             )
         }
-        return PerThreadNotificationChannelManager.findExistingPerThreadChannelId(
-            context = context,
-            threadId = threadId,
-            sender = sender,
-        ) ?: baseChannelId
+        val existingPerThreadId =
+            PerThreadNotificationChannelManager.findExistingPerThreadChannelId(
+                context = context,
+                threadId = threadId,
+                sender = sender,
+            )
+        if (existingPerThreadId != null) {
+            return existingPerThreadId
+        }
+        if (perSimChannelsEnabled && NotificationChannelRouter.isEligibleForPerSimChannelRouting(baseChannelId)) {
+            val slotDescriptor = resolveActiveSimSlotForSubId(subId)
+            val simChannelId = slotDescriptor?.let { NotificationChannelRouter.simSlotChannelId(it.slotNumber) }
+            if (slotDescriptor != null && simChannelId != null) {
+                NotificationChannelSupport.ensureSimSlotChannelsRegistered(context, listOf(slotDescriptor))
+                return simChannelId
+            }
+        }
+        return baseChannelId
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun resolveActiveSimSlotForSubId(subId: Int): SimSlotChannelDescriptor? {
+        if (subId < 0 || subId == SubscriptionManager.INVALID_SUBSCRIPTION_ID) return null
+        if (simSlotResolver != null) {
+            return simSlotResolver.invoke(subId)
+        }
+        val hasPermission =
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_PHONE_STATE,
+            ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPermission) return null
+        val subscriptionManager =
+            context.getSystemService(SubscriptionManager::class.java) ?: return null
+        val matchingInfo =
+            runCatching {
+                subscriptionManager.activeSubscriptionInfoList
+                    .orEmpty()
+                    .firstOrNull { it.subscriptionId == subId }
+            }.getOrNull() ?: return null
+        val slotNumber =
+            (matchingInfo.simSlotIndex + 1).takeIf { it in 1..NotificationChannelRouter.MAX_PER_SIM_SLOTS }
+                ?: return null
+        val carrierLabel =
+            matchingInfo.carrierName
+                ?.toString()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: matchingInfo.displayName
+                    ?.toString()
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() }
+        return SimSlotChannelDescriptor(
+            slotNumber = slotNumber,
+            carrierLabel = carrierLabel,
+        )
     }
 
     private fun buildRedactedLockedNotification(

@@ -370,6 +370,18 @@
     <!-- Wave AR6: Settings & blocking fixes -->
     <string name="settings_notifications_hide_previews_title">Hide message previews on lock screen</string>
     <string name="settings_notifications_hide_previews_subtitle">Show only sender or generic alert on the lock screen until unlocked.</string>
+    <string name="settings_notifications_per_sim_title">Separate notifications per SIM</string>
+    <string name="settings_notifications_per_sim_subtitle">Create separate alert channels for each SIM slot so you can set distinct tones in Android settings. Per-chat overrides, OTPs, and Promotions stay unchanged.</string>
+    <string name="settings_notifications_per_sim_section_label">Per-SIM alert channels</string>
+    <string name="settings_notifications_per_sim_empty_note">No active SIM slots detected. Grant phone permission or insert a SIM to customize per-SIM tones.</string>
+    <string name="settings_status_per_sim_channels_enabled">Separate per-SIM notification channels enabled.</string>
+    <string name="settings_status_per_sim_channels_disabled">Separate per-SIM notification channels disabled.</string>
+    <string name="settings_ask_sim_every_time_title">Ask which SIM before sending</string>
+    <string name="settings_ask_sim_every_time_subtitle">Prompt to choose a SIM when sending new messages on dual-SIM devices.</string>
+    <string name="settings_ask_sim_every_time_toggle_title">Ask every time</string>
+    <string name="settings_ask_sim_every_time_toggle_subtitle">Applies when 2 or more SIMs are active. Single-SIM devices send immediately.</string>
+    <string name="settings_status_ask_sim_every_time_enabled">Ask every time enabled for new dual-SIM messages.</string>
+    <string name="settings_status_ask_sim_every_time_disabled">Ask every time disabled; default SIM will be pre-selected.</string>
     <string name="settings_chat_font_size_title">Chat text size</string>
     <string name="settings_chat_font_size_subtitle">Choose how large conversation messages appear.</string>
     <string name="settings_chat_font_size_group_cd">Chat text size options</string>

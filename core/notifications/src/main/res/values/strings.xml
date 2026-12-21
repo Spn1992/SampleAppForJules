@@ -13,6 +13,8 @@
     <string name="notification_channel_thread_custom_name">Custom Conversation Alert</string>
     <string name="notification_channel_thread_high_priority_name">Priority Conversation Alert</string>
     <string name="notification_channel_thread_silent_name">Silent Conversation Alert</string>
+    <string name="notification_channel_sim_slot_name">SIM %1$d</string>
+    <string name="notification_channel_sim_slot_name_with_carrier">SIM %1$d · %2$s</string>
 
     <!-- Notification channel descriptions -->
     <string name="notification_channel_personal_description">Direct texts and group conversations</string>
@@ -26,6 +28,7 @@
     <string name="notification_channel_backup_status_description">Encrypted backup progress and status updates</string>
     <string name="notification_channel_vault_discreet_description">Silent general app status notifications</string>
     <string name="notification_channel_thread_custom_description">Custom notification settings for a specific conversation</string>
+    <string name="notification_channel_sim_slot_description">Alerts for personal and transactional messages received on SIM %1$d</string>
 
     <!-- Incoming SMS / MMS & failed message notification labels -->
     <string name="notification_redacted_new_message">New message</string>

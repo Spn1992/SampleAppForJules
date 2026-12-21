@@ -107,4 +107,83 @@ class DualSimSelectionStateTest {
         assertTrue(revoked.availableSims.isEmpty())
         assertEquals(SubscriptionManager.INVALID_SUBSCRIPTION_ID, revoked.selectedSubscriptionId)
     }
+
+    @Test
+    fun `loadInitial with askEveryTime and two SIMs leaves SIM unselected and shows Ask every time`() {
+        val provider =
+            object : ActiveSimProvider {
+                override fun hasReadPhoneStatePermission(): Boolean = true
+
+                override fun getDefaultSmsSubscriptionId(): Int = 1
+
+                override fun getActiveSims(): List<ActiveSimSlot> = listOf(sim1, sim2)
+            }
+
+        val state = DualSimSelectionState.loadInitial(provider, askEveryTime = true)
+
+        assertTrue(state.isAskEveryTimeActive)
+        assertTrue(state.requiresSimPromptBeforeSend)
+        assertEquals(SubscriptionManager.INVALID_SUBSCRIPTION_ID, state.selectedSubscriptionId)
+        assertNull(state.selectedSim)
+        assertEquals(DualSimSelectionState.ASK_EVERY_TIME_LABEL, state.selectedSimChipLabel)
+
+        val manuallySelected = state.selectSim(sim2.subscriptionId)
+        assertFalse(manuallySelected.requiresSimPromptBeforeSend)
+        assertEquals(sim2, manuallySelected.selectedSim)
+        assertEquals(sim2.chipLabel, manuallySelected.selectedSimChipLabel)
+
+        val refreshed = manuallySelected.refresh(hasReadPhoneStatePermission = true, availableSims = listOf(sim1, sim2))
+        assertEquals(sim2.subscriptionId, refreshed.selectedSubscriptionId)
+        assertFalse(refreshed.requiresSimPromptBeforeSend)
+    }
+
+    @Test
+    fun `askEveryTime bypasses prompt on single-SIM devices and when permission is denied`() {
+        val singleSimProvider =
+            object : ActiveSimProvider {
+                override fun hasReadPhoneStatePermission(): Boolean = true
+
+                override fun getDefaultSmsSubscriptionId(): Int = 1
+
+                override fun getActiveSims(): List<ActiveSimSlot> = listOf(sim1)
+            }
+
+        val singleSimState = DualSimSelectionState.loadInitial(singleSimProvider, askEveryTime = true)
+        assertFalse(singleSimState.isAskEveryTimeActive)
+        assertFalse(singleSimState.requiresSimPromptBeforeSend)
+        assertEquals(sim1.subscriptionId, singleSimState.selectedSubscriptionId)
+        assertEquals(sim1.chipLabel, singleSimState.selectedSimChipLabel)
+
+        val deniedProvider =
+            object : ActiveSimProvider {
+                override fun hasReadPhoneStatePermission(): Boolean = false
+
+                override fun getDefaultSmsSubscriptionId(): Int = 1
+
+                override fun getActiveSims(): List<ActiveSimSlot> = listOf(sim1, sim2)
+            }
+
+        val deniedState = DualSimSelectionState.loadInitial(deniedProvider, askEveryTime = true)
+        assertFalse(deniedState.isAskEveryTimeActive)
+        assertFalse(deniedState.requiresSimPromptBeforeSend)
+        assertEquals(DualSimSelectionState.DEFAULT_SIM_LABEL, deniedState.selectedSimChipLabel)
+    }
+
+    @Test
+    fun `withAskEveryTime toggles between unselected prompt state and default SIM fallback`() {
+        val initial =
+            DualSimSelectionState(
+                availableSims = listOf(sim1, sim2),
+                selectedSubscriptionId = sim1.subscriptionId,
+                hasReadPhoneStatePermission = true,
+            )
+
+        val askState = initial.withAskEveryTime(enabled = true, preserveExplicitSelection = false)
+        assertTrue(askState.requiresSimPromptBeforeSend)
+        assertEquals(SubscriptionManager.INVALID_SUBSCRIPTION_ID, askState.selectedSubscriptionId)
+
+        val disabledAgain = askState.withAskEveryTime(enabled = false)
+        assertFalse(disabledAgain.requiresSimPromptBeforeSend)
+        assertEquals(sim1.subscriptionId, disabledAgain.selectedSubscriptionId)
+    }
 }

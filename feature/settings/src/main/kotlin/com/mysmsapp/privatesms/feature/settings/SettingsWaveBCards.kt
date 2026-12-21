@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -16,12 +15,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -40,12 +35,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -354,6 +347,9 @@ internal fun SettingsNotificationsCard(
     repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
     onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
+    perSimNotificationChannelsEnabled: Boolean = false,
+    simNotificationChannels: List<NotificationChannelStatus> = emptyList(),
+    onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
 ) {
     SettingsCardSurface(
         modifier =
@@ -443,68 +439,21 @@ internal fun SettingsNotificationsCard(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
+            SettingsPerSimNotificationChannelsSection(
+                enabled = perSimNotificationChannelsEnabled,
+                simChannels = simNotificationChannels,
+                onToggleEnabled = onTogglePerSimNotificationChannels,
+                onOpenChannelSettings = onOpenChannelSettings,
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 channels.forEach { channel ->
-                    val openCd = stringResource(R.string.settings_notifications_channel_open_cd, channel.title)
-                    val channelIcon =
-                        when (channel.channelId) {
-                            NotificationChannelStatusReader.CHANNEL_PERSONAL -> Icons.Filled.Person
-                            NotificationChannelStatusReader.CHANNEL_TRANSACTIONS -> Icons.Filled.AccountBalance
-                            NotificationChannelStatusReader.CHANNEL_OTP -> Icons.Filled.Lock
-                            else -> Icons.Filled.LocalOffer
-                        }
-                    val channelRowCd =
-                        stringResource(
-                            R.string.settings_notifications_channel_row_cd,
-                            openCd,
-                            channel.statusLabel,
-                        )
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .clip(MaterialTheme.shapes.small)
-                                .clickable(role = Role.Button, onClick = { onOpenChannelSettings(channel.channelId) })
-                                .padding(horizontal = 4.dp, vertical = 6.dp)
-                                .testTag(SettingsTestTags.notificationChannelRow(channel.channelId))
-                                .semantics { contentDescription = channelRowCd },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Icon(
-                                imageVector = channelIcon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = channel.title,
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = channel.statusLabel,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                    SettingsNotificationChannelRow(
+                        channel = channel,
+                        onOpenChannelSettings = onOpenChannelSettings,
+                    )
                 }
             }
 

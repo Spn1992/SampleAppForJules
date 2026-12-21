@@ -33,6 +33,9 @@ import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
+import com.mysmsapp.privatesms.core.notifications.NotificationChannelSupport
+import com.mysmsapp.privatesms.core.notifications.SimSlotChannelDescriptor
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -97,6 +100,9 @@ data class SettingsUiState(
     val distributionFlavor: DistributionFlavor = DistributionFlavor.OFFLINE,
     val defaultInboxTab: InboxFilterTab = InboxFilterTab.ALL_MESSAGES,
     val notificationChannels: List<NotificationChannelStatus> = NotificationChannelStatusReader.defaultChannels(),
+    val perSimNotificationChannelsEnabled: Boolean = false,
+    val simNotificationChannels: List<NotificationChannelStatus> = emptyList(),
+    val askSimEveryTimeEnabled: Boolean = false,
     val retentionPreferences: RetentionPreferences = RetentionPreferences(),
     val savedMoveRules: List<SavedMoveRuleSummary> = emptyList(),
     val customFolders: List<CustomFolderSummary> = emptyList(),
@@ -683,10 +689,21 @@ class SettingsViewModel private constructor(
             viewModelScope.launch {
                 settingsExperiencePreferencesStore.observePreferences().collect { prefs ->
                     _uiState.update { current ->
+                        val nextSimChannels =
+                            if (!prefs.perSimNotificationChannelsEnabled) {
+                                emptyList()
+                            } else if (current.simNotificationChannels.isNotEmpty() || current.activeSims.isEmpty()) {
+                                current.simNotificationChannels
+                            } else {
+                                ensureAndReadSimSlotChannels(current.activeSims)
+                            }
                         current.copy(
                             hideNotificationPreviews = prefs.hideNotificationPreviews,
                             repeatUnreadIntervalMinutes = prefs.repeatUnreadIntervalMinutes,
                             repeatUnreadMaxCount = prefs.repeatUnreadMaxCount,
+                            perSimNotificationChannelsEnabled = prefs.perSimNotificationChannelsEnabled,
+                            simNotificationChannels = nextSimChannels,
+                            askSimEveryTimeEnabled = prefs.askSimEveryTimeEnabled,
                             chatFontSize = prefs.chatFontSize,
                             simpleCharactersEnabled = prefs.simpleCharactersEnabled,
                             longSmsToMmsMode = prefs.longSmsToMmsMode,
@@ -1515,9 +1532,17 @@ class SettingsViewModel private constructor(
                 smsSignaturePreferencesStore?.loadSettings(
                     subscriptionIds = sims.map { it.subscriptionId },
                 )
+            val perSimEnabled = _uiState.value.perSimNotificationChannelsEnabled
+            val simChannels =
+                if (perSimEnabled) {
+                    ensureAndReadSimSlotChannels(sims)
+                } else {
+                    emptyList()
+                }
             _uiState.update { current ->
                 current.copy(
                     activeSims = sims,
+                    simNotificationChannels = if (current.perSimNotificationChannelsEnabled) simChannels else emptyList(),
                     isSmsSignatureEnabled = loaded?.isEnabled ?: current.isSmsSignatureEnabled,
                     globalSmsSignature = loaded?.globalSignature ?: current.globalSmsSignature,
                     perSimSignatures = loaded?.perSimSignatures ?: current.perSimSignatures,
@@ -1659,6 +1684,78 @@ class SettingsViewModel private constructor(
         viewModelScope.launch {
             settingsExperiencePreferencesStore?.setHideNotificationPreviews(enabled)
         }
+    }
+
+    fun onTogglePerSimNotificationChannels(enabled: Boolean) {
+        _uiState.update { current ->
+            current.copy(
+                perSimNotificationChannelsEnabled = enabled,
+                simNotificationChannels = if (enabled) current.simNotificationChannels else emptyList(),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        if (enabled) {
+                            context.getString(R.string.settings_status_per_sim_channels_enabled)
+                        } else {
+                            context.getString(R.string.settings_status_per_sim_channels_disabled)
+                        },
+                    ),
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            settingsExperiencePreferencesStore?.setPerSimNotificationChannelsEnabled(enabled)
+            if (enabled) {
+                val sims = loadCurrentActiveSims()
+                val simChannels = ensureAndReadSimSlotChannels(sims)
+                _uiState.update { current ->
+                    current.copy(
+                        activeSims = sims,
+                        simNotificationChannels =
+                            if (current.perSimNotificationChannelsEnabled) simChannels else emptyList(),
+                    )
+                }
+            }
+        }
+    }
+
+    fun onToggleAskSimEveryTime(enabled: Boolean) {
+        _uiState.update {
+            it.copy(
+                askSimEveryTimeEnabled = enabled,
+                snackbarEvent =
+                    newSnackbarEvent(
+                        if (enabled) {
+                            context.getString(R.string.settings_status_ask_sim_every_time_enabled)
+                        } else {
+                            context.getString(R.string.settings_status_ask_sim_every_time_disabled)
+                        },
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setAskSimEveryTimeEnabled(enabled)
+        }
+    }
+
+    private fun loadCurrentActiveSims(): List<ActiveSimSlot> {
+        val provider = activeSimProvider ?: return _uiState.value.activeSims
+        return runCatching {
+            provider.getActiveSims()
+        }.onFailure { throwable ->
+            if (throwable is kotlinx.coroutines.CancellationException) throw throwable
+        }.getOrDefault(emptyList())
+    }
+
+    private fun ensureAndReadSimSlotChannels(sims: List<ActiveSimSlot>): List<NotificationChannelStatus> {
+        if (sims.isEmpty()) return emptyList()
+        val descriptors =
+            sims.map { sim ->
+                SimSlotChannelDescriptor(
+                    slotNumber = sim.slotNumber,
+                    carrierLabel = sim.carrierName.ifBlank { sim.displayName },
+                )
+            }
+        NotificationChannelSupport.ensureSimSlotChannelsRegistered(context, descriptors)
+        return NotificationChannelStatusReader.readSimSlotChannels(context, sims)
     }
 
     fun onSelectRepeatUnreadIntervalMinutes(intervalMinutes: Int) {
@@ -1944,6 +2041,19 @@ class SettingsViewModel private constructor(
 
     fun onRefreshNotificationChannels(channels: List<NotificationChannelStatus>) {
         _uiState.update { it.copy(notificationChannels = channels) }
+        if (_uiState.value.perSimNotificationChannelsEnabled) {
+            viewModelScope.launch(ioDispatcher) {
+                val sims = loadCurrentActiveSims()
+                val simChannels = ensureAndReadSimSlotChannels(sims)
+                _uiState.update { current ->
+                    current.copy(
+                        activeSims = sims,
+                        simNotificationChannels =
+                            if (current.perSimNotificationChannelsEnabled) simChannels else emptyList(),
+                    )
+                }
+            }
+        }
     }
 
     fun onSelectDefaultInboxTab(tab: InboxFilterTab) {
@@ -1966,6 +2076,24 @@ class SettingsViewModel private constructor(
     }
 
     fun onOpenChannelNotificationSettingsClicked(channelId: String) {
+        if (NotificationChannelRouter.isSimSlotChannelId(channelId)) {
+            val matchingSim =
+                _uiState.value.activeSims.firstOrNull { sim ->
+                    NotificationChannelRouter.simSlotChannelId(sim.slotNumber) == channelId
+                }
+            if (matchingSim != null) {
+                NotificationChannelSupport.ensureSimSlotChannelsRegistered(
+                    context = context,
+                    slots =
+                        listOf(
+                            SimSlotChannelDescriptor(
+                                slotNumber = matchingSim.slotNumber,
+                                carrierLabel = matchingSim.carrierName.ifBlank { matchingSim.displayName },
+                            ),
+                        ),
+                )
+            }
+        }
         _effects.trySend(SettingsEffect.OpenChannelNotificationSettings(channelId))
     }
 

@@ -169,6 +169,9 @@ object SettingsTestTags {
     const val SETTINGS_SIMPLE_CHARACTERS_CARD = "settings_simple_characters_card"
     const val SETTINGS_SIMPLE_CHARACTERS_SWITCH = "settings_simple_characters_switch"
     const val SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH = "settings_hide_notification_previews_switch"
+    const val SETTINGS_PER_SIM_NOTIFICATION_CHANNELS_SWITCH = "settings_per_sim_notification_channels_switch"
+    const val SETTINGS_ASK_SIM_EVERY_TIME_CARD = "settings_ask_sim_every_time_card"
+    const val SETTINGS_ASK_SIM_EVERY_TIME_SWITCH = "settings_ask_sim_every_time_switch"
     const val SETTINGS_SPAM_AND_BLOCKED_CARD = "settings_spam_and_blocked_card"
     const val SETTINGS_OPEN_SPAM_AND_BLOCKED_BUTTON = "settings_open_spam_and_blocked_button"
     const val SETTINGS_SEARCH_INPUT = "settings_search_input"
@@ -648,6 +651,8 @@ fun SettingsRoute(
             onToggleHideNotificationPreviews = viewModel::onToggleHideNotificationPreviews,
             onSelectRepeatUnreadIntervalMinutes = viewModel::onSelectRepeatUnreadIntervalMinutes,
             onSelectRepeatUnreadMaxCount = viewModel::onSelectRepeatUnreadMaxCount,
+            onTogglePerSimNotificationChannels = viewModel::onTogglePerSimNotificationChannels,
+            onToggleAskSimEveryTime = viewModel::onToggleAskSimEveryTime,
             onSelectChatFontSize = viewModel::onSelectChatFontSize,
             onToggleSimpleCharacters = viewModel::onToggleSimpleCharacters,
             onSelectLongSmsToMmsMode = viewModel::onSelectLongSmsToMmsMode,
@@ -790,6 +795,8 @@ fun SettingsScreen(
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
     onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
+    onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
+    onToggleAskSimEveryTime: (Boolean) -> Unit = {},
     onSelectChatFontSize: (ChatFontSizeOption) -> Unit = {},
     onToggleSimpleCharacters: (Boolean) -> Unit = {},
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit = {},
@@ -1186,6 +1193,7 @@ fun SettingsScreen(
                         onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
                         onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
                         onSelectSmsSendDelay = onSelectSmsSendDelay,
+                        onToggleAskSimEveryTime = onToggleAskSimEveryTime,
                         onToggleAutoDownloadMms = onToggleAutoDownloadMms,
                         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
                         onToggleGroupMmsDefault = onToggleGroupMmsDefault,
@@ -1218,6 +1226,7 @@ fun SettingsScreen(
                         onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
                         onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
                         onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
+                        onTogglePerSimNotificationChannels = onTogglePerSimNotificationChannels,
                         onSelectOemSkin = onSelectOemSkin,
                         onOpenBatteryOptimizationSettingsClick = onOpenBatteryOptimizationSettingsClick,
                         onRequestContactsPermissionClick = onRequestContactsPermissionClick,

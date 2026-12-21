@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.telephony.DualSimSelectionState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -145,6 +146,8 @@ data class SettingsExperiencePreferences(
     val smsSendDelay: SmsSendDelayOption = SmsSendDelayOption.OFF,
     val repeatUnreadIntervalMinutes: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
     val repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
+    val perSimNotificationChannelsEnabled: Boolean = false,
+    val askSimEveryTimeEnabled: Boolean = false,
 )
 
 /**
@@ -209,6 +212,16 @@ class SettingsExperiencePreferencesStore
                         byKey[KEY_REPEAT_UNREAD_MAX_COUNT]?.metadataValue?.toIntOrNull()
                             ?: NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
                     ),
+                perSimNotificationChannelsEnabled =
+                    byKey[KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED]
+                        ?.metadataValue
+                        ?.trim()
+                        ?.equals("true", ignoreCase = true) == true,
+                askSimEveryTimeEnabled =
+                    byKey[KEY_ASK_SIM_EVERY_TIME]
+                        ?.metadataValue
+                        ?.trim()
+                        ?.equals("true", ignoreCase = true) == true,
             )
         }
 
@@ -278,6 +291,20 @@ class SettingsExperiencePreferencesStore
             upsert(KEY_REPEAT_UNREAD_MAX_COUNT, normalized.toString(), nowMillis)
         }
 
+        suspend fun setPerSimNotificationChannelsEnabled(
+            enabled: Boolean,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            upsert(KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED, enabled.toString(), nowMillis)
+        }
+
+        suspend fun setAskSimEveryTimeEnabled(
+            enabled: Boolean,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            upsert(KEY_ASK_SIM_EVERY_TIME, enabled.toString(), nowMillis)
+        }
+
         suspend fun setLeftSwipeOverride(
             option: SwipeActionUiOption?,
             nowMillis: Long = System.currentTimeMillis(),
@@ -327,6 +354,10 @@ class SettingsExperiencePreferencesStore
                 NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES
             const val KEY_REPEAT_UNREAD_MAX_COUNT =
                 NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_MAX_COUNT
+            const val KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED =
+                NotificationActionContract.METADATA_KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED
+            const val KEY_ASK_SIM_EVERY_TIME =
+                DualSimSelectionState.METADATA_KEY_ASK_SIM_EVERY_TIME
             private val ALL_KEYS: List<String> =
                 listOf(
                     KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
@@ -341,6 +372,8 @@ class SettingsExperiencePreferencesStore
                     KEY_SMS_SEND_DELAY_SECONDS,
                     KEY_REPEAT_UNREAD_INTERVAL_MINUTES,
                     KEY_REPEAT_UNREAD_MAX_COUNT,
+                    KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED,
+                    KEY_ASK_SIM_EVERY_TIME,
                 )
             const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
             const val PRIVACY_MODE_HIDE_OTP_CODES = "HIDE_OTP_CODES"
