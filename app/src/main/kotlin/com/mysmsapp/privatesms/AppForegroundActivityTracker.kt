@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.os.Bundle
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
+import com.mysmsapp.privatesms.core.notifications.isFinanceLocked
 import com.mysmsapp.privatesms.core.notifications.isWholeAppLocked
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -120,18 +121,25 @@ internal fun handleActivityStopSessionLock(
 
 /**
  * Locks [VaultAuthSessionManager] and [FinanceAuthSessionManager] and cancels active sensitive
- * notifications when Whole-App Lock is active.
+ * notifications when Whole-App Lock or Finance Lock is active.
  */
 internal fun lockAppSessionsOnBackground(
     vaultAuthSessionManager: VaultAuthSessionManager?,
     financeAuthSessionManager: FinanceAuthSessionManager?,
     smsNotificationDispatcher: SmsNotificationDispatcher?,
 ) {
+    var cancelledAll = false
     vaultAuthSessionManager?.let { authManager ->
         authManager.lockSession()
         if (authManager.isWholeAppLocked()) {
             smsNotificationDispatcher?.cancelAllActiveNotifications()
+            cancelledAll = true
         }
     }
-    financeAuthSessionManager?.lockSession()
+    financeAuthSessionManager?.let { authManager ->
+        authManager.lockSession()
+        if (!cancelledAll && authManager.isFinanceLocked()) {
+            smsNotificationDispatcher?.cancelActiveBudgetAlertNotifications()
+        }
+    }
 }
