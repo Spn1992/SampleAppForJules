@@ -839,4 +839,263 @@ class BoundedMessageQueryDaoTest {
                 olderPlanDetails.any { it.contains("index_message_meta_thread_id_storage_state", ignoreCase = true) },
             )
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `thread-scoped substring search matches mid-word numeric and symbol queries escapes wildcards and excludes Vault and Trash`() =
+        runTest {
+            val baseTs = 1_766_100_000_000L
+            val targetThreadId = 42L
+            val targetAddress = "+1 (555) 234-5678"
+            val vaultDao = db.vaultTrashDao()
+
+            suspend fun seed(
+                threadId: Long,
+                address: String,
+                providerId: Long,
+                tsOffset: Long,
+                body: String,
+                previewSummary: String = body,
+                storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
+            ) {
+                val rowId =
+                    vaultDao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = threadId,
+                            address = address,
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = providerId,
+                            storageState = storageState,
+                            timestampMillis = baseTs + tsOffset,
+                            isRead = true,
+                            displayTitle = "Contact",
+                            previewSummary = previewSummary,
+                            createdAtMillis = baseTs + tsOffset,
+                            updatedAtMillis = baseTs + tsOffset,
+                        ),
+                    )
+                vaultDao.upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = rowId,
+                        senderAddress = address,
+                        displayTitle = "Contact",
+                        searchableBody = body,
+                    ),
+                )
+            }
+
+            seed(targetThreadId, targetAddress, 101L, 1_000L, "Card XX4567 charged $50 at store")
+            seed(targetThreadId, targetAddress, 102L, 2_000L, "Debited ₹500 via UPI")
+            seed(targetThreadId, targetAddress, 103L, 3_000L, "Discount 50% off promo")
+            seed(targetThreadId, targetAddress, 104L, 4_000L, "Discount 500 points earned")
+            seed(targetThreadId, targetAddress, 105L, 5_000L, "Ref user_id_99 confirmed")
+            seed(targetThreadId, targetAddress, 106L, 6_000L, "Ref userXidX99 confirmed")
+            seed(targetThreadId, targetAddress, 107L, 7_000L, "Path C:\\temp\\receipt.pdf")
+            seed(targetThreadId, targetAddress, 108L, 8_000L, "Path C:tempreceipt.pdf")
+            seed(
+                threadId = targetThreadId,
+                address = targetAddress,
+                providerId = 109L,
+                tsOffset = 9_000L,
+                body = "Full body mentions hidden suffix ZZ9876 inside",
+                previewSummary = "Full body mentions...",
+            )
+
+            // Vault & Trash in same thread must NEVER be returned
+            seed(
+                targetThreadId,
+                targetAddress,
+                9001L,
+                10_000L,
+                "Vault Card XX4567 50% user_id C:\\temp",
+                storageState = MessageStorageState.VAULT_OWNED,
+            )
+            seed(
+                targetThreadId,
+                targetAddress,
+                9002L,
+                11_000L,
+                "Trash Card XX4567 50% user_id C:\\temp",
+                storageState = MessageStorageState.TRASH_OWNED,
+            )
+            // Other thread must NEVER be returned
+            seed(99L, "+15559990000", 9003L, 12_000L, "Other thread Card XX4567")
+
+            val dao = db.boundedMessageQueryDao()
+
+            // Mid-word numeric substring
+            val numericHits =
+                dao.searchProviderBackedSubstringForThreadPage(
+                    likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("4567"),
+                    threadId = targetThreadId,
+                    limit = 50,
+                )
+            assertEquals(listOf(101L), numericHits.map { it.providerMessageId })
+            assertTrue(numericHits.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
+
+            // Currency symbols
+            assertEquals(
+                listOf(101L),
+                dao
+                    .searchProviderBackedSubstringForThreadPage(
+                        likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("$50"),
+                        threadId = targetThreadId,
+                        limit = 50,
+                    ).map { it.providerMessageId },
+            )
+            assertEquals(
+                listOf(102L),
+                dao
+                    .searchProviderBackedSubstringForThreadPage(
+                        likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("₹500"),
+                        threadId = targetThreadId,
+                        limit = 50,
+                    ).map { it.providerMessageId },
+            )
+
+            // Escaped SQL wildcards: %, _, \
+            assertEquals(
+                listOf(103L),
+                dao
+                    .searchProviderBackedSubstringForThreadPage(
+                        likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("50%"),
+                        threadId = targetThreadId,
+                        limit = 50,
+                    ).map { it.providerMessageId },
+            )
+            assertEquals(
+                listOf(105L),
+                dao
+                    .searchProviderBackedSubstringForThreadPage(
+                        likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("user_id"),
+                        threadId = targetThreadId,
+                        limit = 50,
+                    ).map { it.providerMessageId },
+            )
+            assertEquals(
+                listOf(107L),
+                dao
+                    .searchProviderBackedSubstringForThreadPage(
+                        likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("C:\\temp"),
+                        threadId = targetThreadId,
+                        limit = 50,
+                    ).map { it.providerMessageId },
+            )
+
+            // Searches full searchable_body even when preview_summary is truncated
+            assertEquals(
+                listOf(109L),
+                dao
+                    .searchProviderBackedSubstringForThreadPage(
+                        likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("9876"),
+                        threadId = targetThreadId,
+                        limit = 50,
+                    ).map { it.providerMessageId },
+            )
+
+            // Address-only thread lookup (threadId <= 0) with normalized address
+            val addressOnlyHits =
+                dao.searchProviderBackedSubstringForThreadPage(
+                    likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("4567"),
+                    threadId = -1L,
+                    rawAddress = null,
+                    normalizedAddress = "+15552345678",
+                    limit = 50,
+                )
+            assertEquals(listOf(101L), addressOnlyHits.map { it.providerMessageId })
+            assertTrue(addressOnlyHits.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `thread-scoped substring search paginates deterministically across tied timestamps and uses thread index`() =
+        runTest {
+            val baseTs = 1_766_200_000_000L
+            val threadId = 55L
+            val address = "+15550005555"
+            val vaultDao = db.vaultTrashDao()
+
+            // Seed 5 matching rows including two sharing an identical timestamp
+            val timestamps = listOf(1_000L, 2_000L, 3_000L, 3_000L, 4_000L)
+            timestamps.forEachIndexed { index, offset ->
+                val providerId = (index + 1).toLong()
+                val body = "Order XX4567 item #$providerId"
+                val rowId =
+                    vaultDao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = threadId,
+                            address = address,
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = providerId,
+                            storageState = MessageStorageState.PROVIDER_BACKED,
+                            timestampMillis = baseTs + offset,
+                            isRead = true,
+                            displayTitle = "Shop",
+                            previewSummary = body,
+                            createdAtMillis = baseTs + offset,
+                            updatedAtMillis = baseTs + offset,
+                        ),
+                    )
+                vaultDao.upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = rowId,
+                        senderAddress = address,
+                        displayTitle = "Shop",
+                        searchableBody = body,
+                    ),
+                )
+            }
+
+            val dao = db.boundedMessageQueryDao()
+            val pattern = BoundedMessageQueryDao.buildEscapedLikePattern("4567")
+
+            val page1 = dao.searchProviderBackedSubstringForThreadIdPage(likePattern = pattern, threadId = threadId, limit = 2)
+            assertEquals(listOf(5L, 4L), page1.map { it.providerMessageId })
+
+            val page2 =
+                dao.searchProviderBackedSubstringForThreadIdPage(
+                    likePattern = pattern,
+                    threadId = threadId,
+                    cursorTimestampMillis = page1.last().timestampMillis,
+                    cursorMessageMetaId = page1.last().messageMetaId,
+                    limit = 2,
+                )
+            assertEquals(listOf(3L, 2L), page2.map { it.providerMessageId })
+
+            val page3 =
+                dao.searchProviderBackedSubstringForThreadIdPage(
+                    likePattern = pattern,
+                    threadId = threadId,
+                    cursorTimestampMillis = page2.last().timestampMillis,
+                    cursorMessageMetaId = page2.last().messageMetaId,
+                    limit = 2,
+                )
+            assertEquals(listOf(1L), page3.map { it.providerMessageId })
+
+            // Verify EXPLAIN QUERY PLAN uses (thread_id, storage_state) index without full table scan
+            val sqliteDb = db.openHelper.readableDatabase
+            val explainSql =
+                "EXPLAIN QUERY PLAN " +
+                    BoundedMessageQueryDao.SEARCH_PROVIDER_BACKED_SUBSTRING_FOR_THREAD_ID_PAGE_SQL
+                        .replace(":threadId", "55")
+                        .replace(":likePattern", "'%4567%'")
+                        .replace(":cursorTimestampMillis", "NULL")
+                        .replace(":cursorMessageMetaId", Long.MAX_VALUE.toString())
+                        .replace(":limit", "200")
+            val planDetails = mutableListOf<String>()
+            sqliteDb.query(SimpleSQLiteQuery(explainSql)).use { cursor ->
+                val detailIndex = cursor.getColumnIndexOrThrow("detail")
+                while (cursor.moveToNext()) {
+                    planDetails += cursor.getString(detailIndex)
+                }
+            }
+            assertTrue(
+                "Expected thread substring query to use (thread_id, storage_state) index, got: $planDetails",
+                planDetails.any { it.contains("index_message_meta_thread_id_storage_state", ignoreCase = true) },
+            )
+            assertTrue(
+                "Expected no full table scan on message_meta, got: $planDetails",
+                planDetails.none { it.contains("SCAN m", ignoreCase = true) || it.contains("SCAN message_meta", ignoreCase = true) },
+            )
+        }
 }
