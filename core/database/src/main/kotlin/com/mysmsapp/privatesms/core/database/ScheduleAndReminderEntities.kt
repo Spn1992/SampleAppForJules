@@ -876,19 +876,19 @@ interface ScheduledMessageLedgerDao {
     @Transaction
     @Query(
         """
-        SELECT sm.* FROM scheduled_messages sm
-        WHERE sm.state IN (:states)
+        SELECT * FROM scheduled_messages
+        WHERE state IN (:states)
           AND NOT EXISTS (
             SELECT 1 FROM vaulted_thread_rule vtr
-            WHERE sm.conversation_id > 0
-              AND vtr.thread_id = sm.conversation_id
+            WHERE scheduled_messages.conversation_id > 0
+              AND vtr.thread_id = scheduled_messages.conversation_id
           )
           AND NOT EXISTS (
             SELECT 1 FROM vaulted_thread_rule vtr
             WHERE vtr.normalized_address_key != ''
-              AND vtr.normalized_address_key = sm.recipient_address
+              AND vtr.normalized_address_key = scheduled_messages.recipient_address
           )
-        ORDER BY sm.scheduled_for_epoch_millis ASC
+        ORDER BY scheduled_for_epoch_millis ASC
         """,
     )
     fun observeWithPartsByStates(states: List<String>): Flow<List<ScheduledMessageWithParts>>
