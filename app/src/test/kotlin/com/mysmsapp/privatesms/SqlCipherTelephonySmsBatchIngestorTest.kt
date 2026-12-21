@@ -512,6 +512,57 @@ class SqlCipherTelephonySmsBatchIngestorTest {
             )
         }
 
+    @Test
+    fun `extractSmartCards forwards pre-parsed decision traiHeader into SmartCardInput`() =
+        runTest {
+            val (_, coordinator) = buildReminderTestCoordinator()
+            val capturedInputs =
+                mutableListOf<com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput>()
+            val capturingExtractor =
+                object : com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundary {
+                    override fun extract(
+                        input: com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput,
+                        nowEpochMillis: Long,
+                    ): com.mysmsapp.privatesms.intelligence.extractors.ExtractedSmartCard? {
+                        capturedInputs += input
+                        return null
+                    }
+                }
+            val smartIngestor =
+                SqlCipherTelephonySmsBatchIngestor(
+                    scopedInboxRepository =
+                        ScopedInboxRepository(
+                            database = passbookDb,
+                            passbookRepository = offlinePassbookRepository,
+                        ),
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    ledgerEngine = spyLedgerEngine,
+                    smartCardExtractor = capturingExtractor,
+                    scheduleCoordinator = coordinator,
+                )
+
+            val decisions =
+                smartIngestor.ingestBatch(
+                    listOf(
+                        IngestedTelephonyMessage(
+                            smsId = "sms:sc-trai-1",
+                            threadId = 901L,
+                            senderAddress = "AD-IRCTCi-T",
+                            body =
+                                "IRCTC: PNR 8421904412 Train No 12009 Shatabdi Express DOJ 16-Dec-2026 " +
+                                    "06:20 Coach C4 Seat 21 Confirmed.",
+                            timestampEpochMs = 1_794_200_000_000L,
+                            formattedTime = "8 Nov",
+                            simSlot = 0,
+                            isMms = false,
+                        ),
+                    ),
+                )
+
+            assertEquals(1, capturedInputs.size)
+            assertEquals(decisions.getValue("sms:sc-trai-1").traiHeader, capturedInputs.single().parsedHeader)
+        }
+
     private fun buildReminderTestCoordinator(
         unlockCheckCount: AtomicInteger? = null,
         exactAlarmCheckCount: AtomicInteger? = null,

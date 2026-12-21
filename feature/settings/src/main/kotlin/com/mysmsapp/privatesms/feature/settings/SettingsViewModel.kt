@@ -32,6 +32,7 @@ import com.mysmsapp.privatesms.core.model.PackageSourceKind
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -114,6 +115,8 @@ data class SettingsUiState(
     val hasConfiguredPinForErasure: Boolean = false,
     val eraseAllPinThrottledUntilMillis: Long = 0L,
     val hideNotificationPreviews: Boolean = false,
+    val repeatUnreadIntervalMinutes: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
+    val repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
     val chatFontSize: ChatFontSizeOption = ChatFontSizeOption.NORMAL,
     val simpleCharactersEnabled: Boolean = false,
     val longSmsToMmsMode: LongSmsToMmsModeOption = LongSmsToMmsModeOption.CARRIER_DEFAULT,
@@ -658,6 +661,8 @@ class SettingsViewModel private constructor(
                     _uiState.update { current ->
                         current.copy(
                             hideNotificationPreviews = prefs.hideNotificationPreviews,
+                            repeatUnreadIntervalMinutes = prefs.repeatUnreadIntervalMinutes,
+                            repeatUnreadMaxCount = prefs.repeatUnreadMaxCount,
                             chatFontSize = prefs.chatFontSize,
                             simpleCharactersEnabled = prefs.simpleCharactersEnabled,
                             longSmsToMmsMode = prefs.longSmsToMmsMode,
@@ -1633,6 +1638,48 @@ class SettingsViewModel private constructor(
         }
         viewModelScope.launch {
             settingsExperiencePreferencesStore?.setHideNotificationPreviews(enabled)
+        }
+    }
+
+    fun onSelectRepeatUnreadIntervalMinutes(intervalMinutes: Int) {
+        val normalized = SettingsExperiencePreferencesStore.normalizeRepeatUnreadIntervalMinutes(intervalMinutes)
+        val statusMessage =
+            if (normalized <= 0) {
+                context.getString(R.string.settings_status_repeat_unread_off)
+            } else {
+                context.resources.getQuantityString(
+                    R.plurals.settings_status_repeat_unread_interval_minutes,
+                    normalized,
+                    normalized,
+                )
+            }
+        _uiState.update {
+            it.copy(
+                repeatUnreadIntervalMinutes = normalized,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setRepeatUnreadIntervalMinutes(normalized)
+        }
+    }
+
+    fun onSelectRepeatUnreadMaxCount(maxCount: Int) {
+        val normalized = SettingsExperiencePreferencesStore.normalizeRepeatUnreadMaxCount(maxCount)
+        val statusMessage =
+            context.resources.getQuantityString(
+                R.plurals.settings_status_repeat_unread_max_count,
+                normalized,
+                normalized,
+            )
+        _uiState.update {
+            it.copy(
+                repeatUnreadMaxCount = normalized,
+                snackbarEvent = newSnackbarEvent(statusMessage),
+            )
+        }
+        viewModelScope.launch {
+            settingsExperiencePreferencesStore?.setRepeatUnreadMaxCount(normalized)
         }
     }
 

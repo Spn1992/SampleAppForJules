@@ -385,7 +385,7 @@ class BackupOrganizationStateRoundTripTest {
         assertNotEquals(seededIds.originalSmsId, newSmsId)
         assertNotEquals(seededIds.originalMmsId, newMmsId)
 
-        val restoredAudit = database.classificationAuditDao().getByMessageIds(listOf(newSmsId.toString())).singleOrNull()
+        val restoredAudit = database.classificationAuditDao().getByMessageIds(listOf("sms:$newSmsId")).singleOrNull()
         assertNotNull(restoredAudit)
         assertEquals("Receipts", restoredAudit?.customFolderName)
 

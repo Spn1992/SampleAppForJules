@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,22 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
+
+@Composable
+internal fun SettingsCardSurface(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    val extended = LocalPrivateSmsExtendedColors.current
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, extended.cardBorder),
+        content = content,
+    )
+}
 
 private val WHITESPACE_REGEX = Regex("\\s+")
 
@@ -149,6 +166,7 @@ internal fun SettingsCollapsibleAdvancedHeader(
                 ),
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.cardBorder),
     ) {
         Row(
             modifier =
@@ -192,14 +210,11 @@ internal fun SettingsSearchEmptyState(
     query: String,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
+    SettingsCardSurface(
         modifier =
             modifier
-                .fillMaxWidth()
                 .testTag(SettingsTestTags.SETTINGS_SEARCH_EMPTY_STATE)
                 .semantics { liveRegion = LiveRegionMode.Polite },
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Text(
             text = stringResource(R.string.settings_search_empty_state, query),

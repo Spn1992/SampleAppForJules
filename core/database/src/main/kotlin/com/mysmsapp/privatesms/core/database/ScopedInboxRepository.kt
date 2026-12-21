@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.core.database
 
+import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
@@ -63,9 +64,10 @@ class ScopedInboxRepository(
         messages: List<IncomingSms>,
         nowEpochMs: Long = System.currentTimeMillis(),
         outboundMessageIds: Set<String> = emptySet(),
-        persistDerivedLedger: Boolean = true,
+        persistDerivedLedger: Boolean = false,
         suppressedSmsIds: Set<String>? = null,
         pruneHiddenSuppressed: Boolean = true,
+        extractInMemoryTransactions: Boolean = false,
     ): List<EvaluatedSmsMessage> =
         withContext(ioDispatcher) {
             if (messages.isEmpty()) {
@@ -115,6 +117,7 @@ class ScopedInboxRepository(
                     persistDerivedLedger = persistDerivedLedger,
                     suppressedSmsIds = resolvedSuppressedIds,
                     pruneHiddenSuppressed = pruneHiddenSuppressed,
+                    extractInMemoryTransactions = extractInMemoryTransactions,
                 )
             extractAndPersistOffers(
                 decisions = decisions,
@@ -137,6 +140,7 @@ class ScopedInboxRepository(
         persistDerivedLedger: Boolean,
         suppressedSmsIds: Set<String>?,
         pruneHiddenSuppressed: Boolean,
+        extractInMemoryTransactions: Boolean = false,
     ): Map<String, FinancialTransaction> {
         val smsRecords =
             decisions.map { (sms, decision) ->
@@ -149,6 +153,16 @@ class ScopedInboxRepository(
                     category = decision.category.name,
                 )
             }
+        if (!persistDerivedLedger) {
+            return persistMetadataAndPruneWithoutDerivedLedger(
+                decisions = decisions,
+                smsRecords = smsRecords,
+                nowEpochMs = nowEpochMs,
+                suppressedSmsIds = suppressedSmsIds,
+                extractInMemoryTransactions = extractInMemoryTransactions,
+            )
+        }
+
         val ledgerSummary =
             passbookLedgerEngine.processClassifiedBatch(
                 items = decisions,
@@ -163,27 +177,13 @@ class ScopedInboxRepository(
                 }
             }
 
-        if (persistDerivedLedger) {
-            passbookRepository.persistComputedLedger(
-                messages = smsRecords,
-                summary = ledgerSummary,
-                nowMillis = nowEpochMs,
-                suppressedSmsIds = suppressedSmsIds,
-                pruneHiddenSuppressed = pruneHiddenSuppressed,
-            )
-        } else {
-            val suppressedIds = suppressedSmsIds ?: passbookRepository.getSuppressedPassbookSmsIds()
-            val visibleSmsRecords =
-                if (suppressedIds.isEmpty()) {
-                    smsRecords
-                } else {
-                    smsRecords.filter { it.smsId !in suppressedIds }
-                }
-            passbookRepository.upsertSmsMessages(
-                messages = visibleSmsRecords,
-                nowMillis = nowEpochMs,
-            )
-        }
+        passbookRepository.persistComputedLedger(
+            messages = smsRecords,
+            summary = ledgerSummary,
+            nowMillis = nowEpochMs,
+            suppressedSmsIds = suppressedSmsIds,
+            pruneHiddenSuppressed = pruneHiddenSuppressed,
+        )
         val nonTransactionIds =
             decisions.mapNotNull { (sms, _) ->
                 sms.messageId.takeIf { it !in linkedSmsIds }
@@ -199,6 +199,35 @@ class ScopedInboxRepository(
             }
         }
         return validTxnByMsgId
+    }
+
+    private suspend fun persistMetadataAndPruneWithoutDerivedLedger(
+        decisions: List<Pair<IncomingSms, ClassificationDecision>>,
+        smsRecords: List<PassbookSmsRecord>,
+        nowEpochMs: Long,
+        suppressedSmsIds: Set<String>?,
+        extractInMemoryTransactions: Boolean,
+    ): Map<String, FinancialTransaction> {
+        val suppressedIds = suppressedSmsIds ?: passbookRepository.getSuppressedPassbookSmsIds()
+        val visibleSmsRecords =
+            if (suppressedIds.isEmpty()) {
+                smsRecords
+            } else {
+                smsRecords.filter { it.smsId !in suppressedIds }
+            }
+        passbookRepository.upsertSmsMessages(
+            messages = visibleSmsRecords,
+            nowMillis = nowEpochMs,
+        )
+        if (!extractInMemoryTransactions) {
+            return emptyMap()
+        }
+        return passbookLedgerEngine
+            .processClassifiedBatch(
+                items = decisions,
+                referenceTimeEpochMillis = nowEpochMs,
+            ).allTransactions
+            .associateBy { it.sourceSmsId }
     }
 
     private suspend fun recomputeSurvivingAccountsAfterPrune(
@@ -333,6 +362,105 @@ class ScopedInboxRepository(
             database.singleMessageOverrideDao().deleteByMessageId(anchorSms.messageId)
             rule
         }
+
+    /**
+     * Batch-applies user Move decisions for multiple anchor messages inside a single Room
+     * transaction, committing overrides or scoped rules and clearing superseded single-message
+     * overrides atomically.
+     */
+    suspend fun applyMoveDecisions(
+        anchorMessages: List<IncomingSms>,
+        targetCategory: SmsCategory,
+        scope: RuleScope,
+        customFolderName: String? = null,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): List<ScopedMoveRule> =
+        withContext(ioDispatcher) {
+            if (anchorMessages.isEmpty()) return@withContext emptyList()
+            if (scope == RuleScope.JUST_THIS_MESSAGE) {
+                val overrides =
+                    anchorMessages.map { anchorSms ->
+                        SingleMessageOverrideEntity.fromModel(
+                            SingleMessageOverride(
+                                messageId = anchorSms.messageId,
+                                targetCategory = targetCategory,
+                                customFolderName = customFolderName,
+                                updatedAtEpochMs = nowEpochMs,
+                            ),
+                        )
+                    }
+                database.withTransaction {
+                    database.singleMessageOverrideDao().upsertOverrides(overrides)
+                }
+                return@withContext emptyList()
+            }
+
+            val rules =
+                anchorMessages.map { anchorSms ->
+                    val baselineDecision = scorer.classify(anchorSms)
+                    val header = TraiHeaderParser.parse(anchorSms.sender)
+                    val templateHash = SmsTemplateNormalizer.computeTemplateHash(anchorSms.body)
+                    val ruleId = "rule_${scope.name.lowercase()}_${UUID.randomUUID().toString().take(8)}"
+                    ScopedMoveRule(
+                        ruleId = ruleId,
+                        normalizedSender = header.normalizedSender,
+                        displaySender = header.rawSender.ifBlank { header.normalizedSender },
+                        scope = scope,
+                        targetCategory = targetCategory,
+                        customFolderName = customFolderName,
+                        normalizedTemplateHash = templateHash,
+                        intentLabels = baselineDecision.labels,
+                        createdAtEpochMs = nowEpochMs,
+                        updatedAtEpochMs = nowEpochMs,
+                    )
+                }
+            val ruleEntities = rules.map { ScopedMoveRuleEntity.fromModel(it) }
+            val messageIds = anchorMessages.map { it.messageId }
+            database.withTransaction {
+                database.scopedMoveRuleDao().upsertRules(ruleEntities)
+                database.singleMessageOverrideDao().deleteByMessageIdsChunked(messageIds)
+            }
+            rules
+        }
+
+    /**
+     * Persists non-spam rescue overrides ([SmsCategory.PERSONAL]) and refreshes
+     * [ClassificationAuditEntity] rows for messages rescued by the user via "Not spam".
+     */
+    suspend fun persistNotSpamMessageRescues(
+        rescuedMessages: List<EvaluatedSmsMessage>,
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ) = withContext(ioDispatcher) {
+        if (rescuedMessages.isEmpty()) return@withContext
+        val overrides =
+            rescuedMessages.map { item ->
+                SingleMessageOverrideEntity.fromModel(
+                    SingleMessageOverride(
+                        messageId = item.sms.messageId,
+                        targetCategory = SmsCategory.PERSONAL,
+                        customFolderName = null,
+                        updatedAtEpochMs = nowEpochMs,
+                    ),
+                )
+            }
+        val audits =
+            rescuedMessages.map { item ->
+                val rescuedDecision =
+                    item.decision.copy(
+                        category = SmsCategory.PERSONAL,
+                        phishingBanner = null,
+                        customFolderName = null,
+                    )
+                ClassificationAuditEntity.fromDecision(
+                    decision = rescuedDecision,
+                    evaluatedAtEpochMs = nowEpochMs,
+                )
+            }
+        database.withTransaction {
+            database.singleMessageOverrideDao().upsertOverrides(overrides)
+            database.classificationAuditDao().upsertAll(audits)
+        }
+    }
 
     suspend fun deleteScopedRule(ruleId: String) =
         withContext(ioDispatcher) {

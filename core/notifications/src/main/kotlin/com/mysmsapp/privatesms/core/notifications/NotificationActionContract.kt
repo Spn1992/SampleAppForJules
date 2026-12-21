@@ -10,6 +10,7 @@ package com.mysmsapp.privatesms.core.notifications
 object NotificationActionContract {
     const val GROUP_KEY_INCOMING_MESSAGES = "com.mysmsapp.privatesms.GROUP_INCOMING_MESSAGES"
     const val GROUP_SUMMARY_NOTIFICATION_ID = 100
+    const val DISCREET_VAULT_NOTIFICATION_ID = 101
 
     const val ACTION_RECEIVER_CLASS_NAME =
         "com.mysmsapp.privatesms.core.telephony.notifications.NotificationActionReceiver"
@@ -50,6 +51,7 @@ object NotificationActionContract {
 
     const val DESTINATION_REMINDERS = "reminders"
     const val DESTINATION_SCHEDULER = "scheduler"
+    const val DESTINATION_VAULT_DISCREET = "vault_discreet"
 
     const val DEFAULT_CLIPBOARD_AUTO_CLEAR_SECONDS = 0
     const val DEFAULT_OTP_EXPIRY_MINUTES = 10
@@ -63,6 +65,15 @@ object NotificationActionContract {
     const val METADATA_KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS = "otp_clipboard_auto_clear_seconds"
     const val METADATA_KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE = "notification_preview_privacy_mode"
     const val METADATA_KEY_HIDE_NOTIFICATION_PREVIEWS = "notification_hide_sensitive_previews"
+    const val METADATA_KEY_DISCREET_VAULT_NOTIFICATIONS_ENABLED = "vault_discreet_notifications_enabled"
+    const val METADATA_KEY_DISCREET_VAULT_NOTIFICATION_LABEL = "vault_discreet_notification_label"
+    const val METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES = "notification_repeat_unread_interval_minutes"
+    const val METADATA_KEY_REPEAT_UNREAD_MAX_COUNT = "notification_repeat_unread_max_count"
+    const val METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX = "chat_repeat_interval_minutes:"
+    const val DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES = 0
+    const val DEFAULT_REPEAT_UNREAD_MAX_COUNT = 3
+    val REPEAT_UNREAD_INTERVAL_PRESET_MINUTES: List<Int> = listOf(0, 2, 5, 10, 15)
+    val REPEAT_UNREAD_MAX_COUNT_PRESETS: List<Int> = listOf(1, 2, 3, 5)
     const val SECURITY_PREFS_NAME = "privatesms_app_security_prefs"
 }
 

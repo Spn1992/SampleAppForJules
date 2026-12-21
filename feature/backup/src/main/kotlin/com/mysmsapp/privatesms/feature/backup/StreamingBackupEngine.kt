@@ -89,7 +89,10 @@ class PreparedStreamingRestore<S>
         private var closed: Boolean = false
 
         @Throws(IOException::class, GeneralSecurityException::class)
-        suspend fun <T> executePass2Suspend(restorer: suspend (InputStream, RestoredBackupMetadata) -> T): T {
+        suspend fun <T> executePass2Suspend(
+            transactionRunner: SuspendRestoreTransactionRunner = SuspendRestoreTransactionRunner.NO_OP,
+            restorer: suspend (InputStream, RestoredBackupMetadata) -> T,
+        ): T {
             check(!closed) { "PreparedStreamingRestore session has already been closed" }
             val openCiphertextStream: suspend () -> InputStream = {
                 val cached = cloudCiphertextCache
@@ -102,6 +105,7 @@ class PreparedStreamingRestore<S>
                 expectedPlaintextBytes = expectedPlaintextBytes,
                 expectedPlaintextSha256 = expectedPlaintextSha256,
                 metadata = metadata,
+                transactionRunner = transactionRunner,
                 restorer = restorer,
             )
         }
@@ -141,6 +145,22 @@ interface RestoreTransactionRunner {
         val NO_OP: RestoreTransactionRunner =
             object : RestoreTransactionRunner {
                 override fun <T> runInTransaction(block: () -> T): T = block()
+            }
+    }
+}
+
+/**
+ * Coroutine-friendly reversible transaction boundary (e.g., Room `withTransaction`) wrapping Pass 2
+ * of [PreparedStreamingRestore.executePass2Suspend]. Any midway I/O error, cancellation, or
+ * ciphertext tamper detected before or during `finishAndVerify()` aborts and rolls back all writes.
+ */
+interface SuspendRestoreTransactionRunner {
+    suspend fun <T> runInTransaction(block: suspend () -> T): T
+
+    companion object {
+        val NO_OP: SuspendRestoreTransactionRunner =
+            object : SuspendRestoreTransactionRunner {
+                override suspend fun <T> runInTransaction(block: suspend () -> T): T = block()
             }
     }
 }
@@ -677,6 +697,7 @@ class StreamingBackupEngine(
         expectedPlaintextBytes: Long,
         expectedPlaintextSha256: ByteArray,
         metadata: RestoredBackupMetadata,
+        transactionRunner: SuspendRestoreTransactionRunner = SuspendRestoreTransactionRunner.NO_OP,
         restorer: suspend (InputStream, RestoredBackupMetadata) -> T,
     ): T =
         openCiphertextStream().use { pass2CiphertextStream ->
@@ -695,9 +716,11 @@ class StreamingBackupEngine(
                             expectedPlaintextBytes = expectedPlaintextBytes,
                             expectedPlaintextSha256 = expectedPlaintextSha256,
                         )
-                    val result = restorer(verifyingStream, metadata)
-                    verifyingStream.finishAndVerify()
-                    result
+                    transactionRunner.runInTransaction {
+                        val result = restorer(verifyingStream, metadata)
+                        verifyingStream.finishAndVerify()
+                        result
+                    }
                 }
         }
 

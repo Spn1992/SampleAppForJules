@@ -12,6 +12,7 @@ import androidx.annotation.RequiresApi
 import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -27,6 +28,12 @@ internal sealed interface MmsMediaSaveResult {
         val message: String,
     ) : MmsMediaSaveResult
 }
+
+internal data class MmsMediaBatchSaveResult(
+    val savedCount: Int,
+    val failedCount: Int,
+    val errorMessage: String? = null,
+)
 
 internal data class MmsMediaStoreDestination(
     val collectionUri: Uri,
@@ -131,6 +138,58 @@ internal suspend fun saveMmsMediaToDevice(
     }
 }
 
+/**
+ * Exports all selected MMS parts sequentially on [Dispatchers.IO] into [MediaStore] on API 29+,
+ * ensuring incomplete rows are cleaned up on per-item failure and reporting saved/failed counts.
+ */
+internal suspend fun saveMmsMediaBatchToDevice(
+    context: Context,
+    parts: List<ThreadMmsPart>,
+    saveSingle: suspend (Context, ThreadMmsPart) -> MmsMediaSaveResult = ::saveMmsMediaToDevice,
+): MmsMediaBatchSaveResult {
+    if (parts.isEmpty()) {
+        return MmsMediaBatchSaveResult(savedCount = 0, failedCount = 0)
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        return MmsMediaBatchSaveResult(
+            savedCount = 0,
+            failedCount = parts.size,
+            errorMessage = context.getString(R.string.inbox_media_save_error_use_picker),
+        )
+    }
+    return withContext(Dispatchers.IO) {
+        var savedCount = 0
+        var failedCount = 0
+        var firstError: String? = null
+        for (part in parts) {
+            val result =
+                try {
+                    saveSingle(context, part)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: IOException) {
+                    MmsMediaSaveResult.Error(context.getString(R.string.inbox_media_save_error_file_unavailable))
+                } catch (_: SecurityException) {
+                    MmsMediaSaveResult.Error(context.getString(R.string.inbox_media_save_error_access_denied))
+                } catch (_: IllegalArgumentException) {
+                    MmsMediaSaveResult.Error(context.getString(R.string.inbox_media_save_error_generic))
+                }
+            when (result) {
+                is MmsMediaSaveResult.Success -> savedCount++
+                is MmsMediaSaveResult.Error -> {
+                    failedCount++
+                    if (firstError == null) firstError = result.message
+                }
+            }
+        }
+        MmsMediaBatchSaveResult(
+            savedCount = savedCount,
+            failedCount = failedCount,
+            errorMessage = firstError,
+        )
+    }
+}
+
 @RequiresApi(Build.VERSION_CODES.Q)
 private fun insertAndCopyToMediaStore(
     context: Context,
@@ -198,6 +257,36 @@ private fun deletePendingRow(
         runCatching { resolver.delete(uri, null, null) }
     }
 }
+
+internal suspend fun deleteSafeGalleryPartsOnIo(
+    parts: List<ThreadMmsPart>,
+    sizeByUri: Map<String, Long>,
+    ioDispatcher: kotlinx.coroutines.CoroutineDispatcher,
+    deletePartByUri: suspend (Uri) -> Int,
+): Triple<Set<String>, Int, Long> =
+    withContext(ioDispatcher) {
+        val deleted = LinkedHashSet<String>()
+        var failed = 0
+        var reclaimed = 0L
+        for (part in parts) {
+            if (!ThreadGalleryStorageHelpers.isSafeDeletableTelephonyMmsPart(part)) {
+                failed++
+                continue
+            }
+            val rowsDeleted =
+                runCatching { deletePartByUri(part.partUri) }
+                    .onFailure { if (it is CancellationException) throw it }
+                    .getOrDefault(0)
+            if (rowsDeleted > 0) {
+                val key = part.partUri.toString()
+                deleted += key
+                reclaimed += sizeByUri[key] ?: 0L
+            } else {
+                failed++
+            }
+        }
+        Triple(deleted, failed, reclaimed)
+    }
 
 /**
  * Copies an MMS part stream to a user-chosen document [destinationUri] on [Dispatchers.IO]

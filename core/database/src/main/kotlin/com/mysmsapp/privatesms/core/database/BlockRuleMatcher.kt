@@ -24,6 +24,13 @@ class CompiledBlockRuleSet internal constructor(
     internal val hasWildcardRules: Boolean = false,
     internal val hasNonNumericRules: Boolean = false,
     internal val hasInternationalPrefixRules: Boolean = false,
+    internal val senderByCompact: Map<String, Int> = emptyMap(),
+    internal val senderByCanonical: Map<String, Int> = emptyMap(),
+    internal val headerByNormalizedPattern: Map<String, Int> = emptyMap(),
+    internal val headerByCompactPattern: Map<String, Int> = emptyMap(),
+    internal val headerByHeaderCode: Map<String, Int> = emptyMap(),
+    internal val nonIndexedRules: List<CompiledBlockRule> = emptyList(),
+    internal val nonIndexedRuleIndices: IntArray = IntArray(0),
 ) {
     val isEmpty: Boolean
         get() = rules.isEmpty()
@@ -39,6 +46,48 @@ class CompiledBlockRuleSet internal constructor(
 
     internal val needsSenderDigits: Boolean
         get() = hasPrefixRules || hasWildcardRules
+
+    internal fun findEarliestSenderMatchIndex(
+        compactSender: String,
+        canonicalSender: String,
+    ): Int {
+        if (compactSender.isEmpty()) return Int.MAX_VALUE
+        var best = senderByCompact[compactSender] ?: Int.MAX_VALUE
+        if (canonicalSender.isNotEmpty()) {
+            val canonicalIdx = senderByCanonical[canonicalSender]
+            if (canonicalIdx != null && canonicalIdx < best) {
+                best = canonicalIdx
+            }
+        }
+        return best
+    }
+
+    internal fun findEarliestHeaderMatchIndex(
+        rawSenderUpper: String,
+        compactSender: String,
+        headerCode: String,
+        normalizedHeaderSender: String,
+    ): Int {
+        if (rawSenderUpper.isEmpty()) return Int.MAX_VALUE
+        var best = headerByNormalizedPattern[rawSenderUpper] ?: Int.MAX_VALUE
+        val compactIdx = headerByCompactPattern[compactSender]
+        if (compactIdx != null && compactIdx < best) {
+            best = compactIdx
+        }
+        if (normalizedHeaderSender.isNotEmpty()) {
+            val normalizedIdx = headerByNormalizedPattern[normalizedHeaderSender]
+            if (normalizedIdx != null && normalizedIdx < best) {
+                best = normalizedIdx
+            }
+        }
+        if (headerCode.isNotEmpty()) {
+            val codeIdx = headerByHeaderCode[headerCode]
+            if (codeIdx != null && codeIdx < best) {
+                best = codeIdx
+            }
+        }
+        return best
+    }
 
     companion object {
         val EMPTY =
@@ -125,13 +174,15 @@ class BlockRuleMatcher private constructor(
         unusedMarker = Unit,
     )
 
-    private data class CachedCompiledRules(
-        val source: List<BlockRuleEntity>,
+    private class CachedCompiledRules(
+        val sourceIdentity: List<BlockRuleEntity>?,
+        val snapshot: Array<BlockRuleEntity>,
         val compiled: CompiledBlockRuleSet,
     )
 
-    private data class CachedTrustedSenders(
-        val source: List<TrustedSenderEntity>,
+    private class CachedTrustedSenders(
+        val sourceIdentity: List<TrustedSenderEntity>?,
+        val snapshot: Array<TrustedSenderEntity>,
         val normalizedKeys: Set<String>,
     )
 
@@ -146,8 +197,8 @@ class BlockRuleMatcher private constructor(
 
     suspend fun loadCompiledSnapshot(): CompiledBlockRuleSnapshot {
         val compiledRules = loadCompiledRules()
-        if (compiledRules.isEmpty) return CompiledBlockRuleSnapshot.EMPTY
         val trustedKeys = trustedSenderDao?.let { getOrCompileTrustedKeys(it.getAll()) }.orEmpty()
+        if (compiledRules.isEmpty && trustedKeys.isEmpty()) return CompiledBlockRuleSnapshot.EMPTY
         return CompiledBlockRuleSnapshot(
             compiledRules = compiledRules,
             trustedSenderKeys = trustedKeys,
@@ -161,11 +212,20 @@ class BlockRuleMatcher private constructor(
         trustedSenders: List<TrustedSenderEntity>,
     ): CompiledBlockRuleSnapshot {
         val compiledRules = getOrCompile(rules)
-        if (compiledRules.isEmpty) return CompiledBlockRuleSnapshot.EMPTY
+        val trustedKeys = getOrCompileTrustedKeys(trustedSenders)
+        if (compiledRules.isEmpty && trustedKeys.isEmpty()) return CompiledBlockRuleSnapshot.EMPTY
         return CompiledBlockRuleSnapshot(
             compiledRules = compiledRules,
-            trustedSenderKeys = getOrCompileTrustedKeys(trustedSenders),
+            trustedSenderKeys = trustedKeys,
         )
+    }
+
+    fun isTrustedSender(
+        snapshot: CompiledBlockRuleSnapshot,
+        senderAddress: String?,
+    ): Boolean {
+        if (!snapshot.hasTrustedSenders || senderAddress.isNullOrBlank()) return false
+        return matchesTrustedKeys(senderAddress, snapshot.trustedSenderKeys)
     }
 
     suspend fun isTrustedSender(senderAddress: String?): Boolean {
@@ -301,10 +361,10 @@ class BlockRuleMatcher private constructor(
     private fun getOrCompileTrustedKeys(trustedSenders: List<TrustedSenderEntity>): Set<String> {
         if (trustedSenders.isEmpty()) return emptySet()
         val cached = trustedCache.get()
-        if (cached != null && cached.source == trustedSenders) {
+        if (cached != null && matchesSnapshot(cached.sourceIdentity, cached.snapshot, trustedSenders)) {
             return cached.normalizedKeys
         }
-        val snapshot = trustedSenders.toList()
+        val snapshot = trustedSenders.toTypedArray()
         val keys =
             buildSet(snapshot.size * 2) {
                 for (entry in snapshot) {
@@ -312,7 +372,13 @@ class BlockRuleMatcher private constructor(
                     addNormalizedSenderKeys(raw)
                 }
             }
-        trustedCache.set(CachedTrustedSenders(source = snapshot, normalizedKeys = keys))
+        trustedCache.set(
+            CachedTrustedSenders(
+                sourceIdentity = trustedSenders.takeIf { isTrulyImmutableList(it) },
+                snapshot = snapshot,
+                normalizedKeys = keys,
+            ),
+        )
         return keys
     }
 
@@ -355,16 +421,54 @@ class BlockRuleMatcher private constructor(
         if (normalizedHeader.isNotEmpty()) add(normalizedHeader)
     }
 
-    private fun getOrCompile(rules: List<BlockRuleEntity>): CompiledBlockRuleSet {
+    internal fun getOrCompile(rules: List<BlockRuleEntity>): CompiledBlockRuleSet {
         if (rules.isEmpty()) return CompiledBlockRuleSet.EMPTY
         val cached = compiledCache.get()
-        if (cached != null && cached.source == rules) {
+        if (cached != null && matchesSnapshot(cached.sourceIdentity, cached.snapshot, rules)) {
             return cached.compiled
         }
-        val snapshot = rules.toList()
-        val compiled = compileRules(snapshot)
-        compiledCache.set(CachedCompiledRules(source = snapshot, compiled = compiled))
+        val snapshot = rules.toTypedArray()
+        val compiled = compileRules(snapshot.asList())
+        compiledCache.set(
+            CachedCompiledRules(
+                sourceIdentity = rules.takeIf { isTrulyImmutableList(it) },
+                snapshot = snapshot,
+                compiled = compiled,
+            ),
+        )
         return compiled
+    }
+
+    private fun <T> matchesSnapshot(
+        sourceIdentity: List<T>?,
+        snapshot: Array<T>,
+        candidate: List<T>,
+    ): Boolean {
+        if (sourceIdentity === candidate) return true
+        if (snapshot.size != candidate.size) return false
+        if (candidate is RandomAccess) {
+            for (i in snapshot.indices) {
+                val expected = snapshot[i]
+                val actual = candidate[i]
+                if (expected !== actual && expected != actual) return false
+            }
+            return true
+        }
+        var index = 0
+        for (actual in candidate) {
+            val expected = snapshot[index++]
+            if (expected !== actual && expected != actual) return false
+        }
+        return true
+    }
+
+    private fun isTrulyImmutableList(list: List<*>): Boolean {
+        if (list.isEmpty()) return true
+        val className = list.javaClass.name
+        return className == "java.util.Collections\$SingletonList" ||
+            className == "java.util.Collections\$EmptyList" ||
+            className == "kotlin.collections.EmptyList" ||
+            className.startsWith("java.util.ImmutableCollections\$")
     }
 
     companion object {
@@ -393,12 +497,37 @@ class BlockRuleMatcher private constructor(
         ): BlockRuleEntity? {
             if (compiledRules.isEmpty) return null
             val context = buildEvaluationContext(compiledRules, senderAddress, messageBody)
-            for (rule in compiledRules.rules) {
-                if (matchesRule(rule, context)) {
-                    return rule.entity
+            var bestIndex = Int.MAX_VALUE
+            if (compiledRules.hasSenderRules) {
+                bestIndex =
+                    compiledRules.findEarliestSenderMatchIndex(
+                        compactSender = context.compactSender,
+                        canonicalSender = context.canonicalSender,
+                    )
+            }
+            if (compiledRules.hasHeaderRules && bestIndex > 0) {
+                val headerIndex =
+                    compiledRules.findEarliestHeaderMatchIndex(
+                        rawSenderUpper = context.rawSenderUpper,
+                        compactSender = context.compactSender,
+                        headerCode = context.headerCode,
+                        normalizedHeaderSender = context.normalizedHeaderSender,
+                    )
+                if (headerIndex < bestIndex) {
+                    bestIndex = headerIndex
                 }
             }
-            return null
+            val nonIndexed = compiledRules.nonIndexedRules
+            val nonIndexedIndices = compiledRules.nonIndexedRuleIndices
+            for (i in nonIndexed.indices) {
+                val ruleIndex = nonIndexedIndices[i]
+                if (ruleIndex >= bestIndex) break
+                if (matchesRule(nonIndexed[i], context)) {
+                    bestIndex = ruleIndex
+                    break
+                }
+            }
+            return if (bestIndex != Int.MAX_VALUE) compiledRules.rules[bestIndex].entity else null
         }
 
         private fun buildEvaluationContext(
@@ -577,40 +706,120 @@ class BlockRuleMatcher private constructor(
             defaultLocalCallingCode: String = DEFAULT_LOCAL_CALLING_CODE,
         ): CompiledBlockRuleSet {
             if (rules.isEmpty()) return CompiledBlockRuleSet.EMPTY
-            val compiled = ArrayList<CompiledBlockRule>(rules.size)
-            var hasSender = false
-            var hasHeader = false
-            var hasPrefix = false
-            var hasKeyword = false
-            var hasWildcard = false
-            var hasNonNumeric = false
-            var hasInternationalPrefix = false
-
+            val builder = CompiledBlockRuleSetBuilder(rules.size)
             for (rule in rules) {
                 val entry = compileSingleRule(rule, defaultLocalCallingCode) ?: continue
+                builder.add(entry)
+            }
+            return builder.build()
+        }
+
+        private class CompiledBlockRuleSetBuilder(
+            initialCapacity: Int,
+        ) {
+            private val compiled = ArrayList<CompiledBlockRule>(initialCapacity)
+            private var hasSender = false
+            private var hasHeader = false
+            private var hasPrefix = false
+            private var hasKeyword = false
+            private var hasWildcard = false
+            private var hasNonNumeric = false
+            private var hasInternationalPrefix = false
+            private var senderByCompact: HashMap<String, Int>? = null
+            private var senderByCanonical: HashMap<String, Int>? = null
+            private var headerByNormalizedPattern: HashMap<String, Int>? = null
+            private var headerByCompactPattern: HashMap<String, Int>? = null
+            private var headerByHeaderCode: HashMap<String, Int>? = null
+            private var nonIndexedRules: ArrayList<CompiledBlockRule>? = null
+            private var nonIndexedIndices: ArrayList<Int>? = null
+
+            fun add(entry: CompiledBlockRule) {
+                val ruleIndex = compiled.size
+                compiled.add(entry)
                 when (entry.type) {
-                    CompiledBlockRuleKind.SENDER -> hasSender = true
-                    CompiledBlockRuleKind.HEADER -> hasHeader = true
+                    CompiledBlockRuleKind.SENDER -> addSender(entry, ruleIndex)
+                    CompiledBlockRuleKind.HEADER -> addHeader(entry, ruleIndex)
+                    else -> addNonIndexed(entry, ruleIndex)
+                }
+            }
+
+            private fun addSender(
+                entry: CompiledBlockRule,
+                ruleIndex: Int,
+            ) {
+                hasSender = true
+                val compactMap = senderByCompact ?: HashMap<String, Int>().also { senderByCompact = it }
+                compactMap.putIfAbsent(entry.normalizedPattern, ruleIndex)
+                if (entry.canonicalPattern.isNotEmpty()) {
+                    val canonicalMap = senderByCanonical ?: HashMap<String, Int>().also { senderByCanonical = it }
+                    canonicalMap.putIfAbsent(entry.canonicalPattern, ruleIndex)
+                }
+            }
+
+            private fun addHeader(
+                entry: CompiledBlockRule,
+                ruleIndex: Int,
+            ) {
+                hasHeader = true
+                val normalizedMap =
+                    headerByNormalizedPattern ?: HashMap<String, Int>().also { headerByNormalizedPattern = it }
+                val compactMap =
+                    headerByCompactPattern ?: HashMap<String, Int>().also { headerByCompactPattern = it }
+                val codeMap =
+                    headerByHeaderCode ?: HashMap<String, Int>().also { headerByHeaderCode = it }
+                normalizedMap.putIfAbsent(entry.normalizedPattern, ruleIndex)
+                compactMap.putIfAbsent(entry.compactPattern, ruleIndex)
+                codeMap.putIfAbsent(entry.normalizedPattern, ruleIndex)
+                if (entry.compactPattern.isNotEmpty()) {
+                    codeMap.putIfAbsent(entry.compactPattern, ruleIndex)
+                }
+                if (entry.parsedHeaderCode.isNotEmpty()) {
+                    codeMap.putIfAbsent(entry.parsedHeaderCode, ruleIndex)
+                }
+            }
+
+            private fun addNonIndexed(
+                entry: CompiledBlockRule,
+                ruleIndex: Int,
+            ) {
+                when (entry.type) {
                     CompiledBlockRuleKind.PREFIX -> hasPrefix = true
                     CompiledBlockRuleKind.KEYWORD -> hasKeyword = true
                     CompiledBlockRuleKind.WILDCARD -> hasWildcard = true
                     CompiledBlockRuleKind.NON_NUMERIC -> hasNonNumeric = true
                     CompiledBlockRuleKind.INTERNATIONAL_PREFIX -> hasInternationalPrefix = true
+                    CompiledBlockRuleKind.SENDER, CompiledBlockRuleKind.HEADER -> Unit
                 }
-                compiled.add(entry)
+                val list = nonIndexedRules ?: ArrayList<CompiledBlockRule>().also { nonIndexedRules = it }
+                val indices = nonIndexedIndices ?: ArrayList<Int>().also { nonIndexedIndices = it }
+                list.add(entry)
+                indices.add(ruleIndex)
             }
 
-            if (compiled.isEmpty()) return CompiledBlockRuleSet.EMPTY
-            return CompiledBlockRuleSet(
-                rules = compiled,
-                hasSenderRules = hasSender,
-                hasHeaderRules = hasHeader,
-                hasPrefixRules = hasPrefix,
-                hasKeywordRules = hasKeyword,
-                hasWildcardRules = hasWildcard,
-                hasNonNumericRules = hasNonNumeric,
-                hasInternationalPrefixRules = hasInternationalPrefix,
-            )
+            fun build(): CompiledBlockRuleSet {
+                if (compiled.isEmpty()) return CompiledBlockRuleSet.EMPTY
+                val nonIndexedIndexArray =
+                    nonIndexedIndices?.let { indices ->
+                        IntArray(indices.size) { i -> indices[i] }
+                    } ?: IntArray(0)
+                return CompiledBlockRuleSet(
+                    rules = compiled,
+                    hasSenderRules = hasSender,
+                    hasHeaderRules = hasHeader,
+                    hasPrefixRules = hasPrefix,
+                    hasKeywordRules = hasKeyword,
+                    hasWildcardRules = hasWildcard,
+                    hasNonNumericRules = hasNonNumeric,
+                    hasInternationalPrefixRules = hasInternationalPrefix,
+                    senderByCompact = senderByCompact.orEmpty(),
+                    senderByCanonical = senderByCanonical.orEmpty(),
+                    headerByNormalizedPattern = headerByNormalizedPattern.orEmpty(),
+                    headerByCompactPattern = headerByCompactPattern.orEmpty(),
+                    headerByHeaderCode = headerByHeaderCode.orEmpty(),
+                    nonIndexedRules = nonIndexedRules.orEmpty(),
+                    nonIndexedRuleIndices = nonIndexedIndexArray,
+                )
+            }
         }
 
         private fun compileSingleRule(

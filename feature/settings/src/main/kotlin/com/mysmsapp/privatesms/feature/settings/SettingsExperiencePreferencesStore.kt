@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.settings
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.LongSmsToMmsConversionMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -143,6 +144,8 @@ data class SettingsExperiencePreferences(
     val longSmsToMmsCustomThreshold: Int =
         SettingsExperiencePreferencesStore.DEFAULT_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
     val smsSendDelay: SmsSendDelayOption = SmsSendDelayOption.OFF,
+    val repeatUnreadIntervalMinutes: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
+    val repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
 ) {
     fun toLongSmsToMmsConversionMode(): LongSmsToMmsConversionMode =
         when (longSmsToMmsMode) {
@@ -221,6 +224,16 @@ class SettingsExperiencePreferencesStore
                     ),
                 smsSendDelay =
                     SmsSendDelayOption.fromStorageValue(byKey[KEY_SMS_SEND_DELAY_SECONDS]?.metadataValue),
+                repeatUnreadIntervalMinutes =
+                    normalizeRepeatUnreadIntervalMinutes(
+                        byKey[KEY_REPEAT_UNREAD_INTERVAL_MINUTES]?.metadataValue?.toIntOrNull()
+                            ?: NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
+                    ),
+                repeatUnreadMaxCount =
+                    normalizeRepeatUnreadMaxCount(
+                        byKey[KEY_REPEAT_UNREAD_MAX_COUNT]?.metadataValue?.toIntOrNull()
+                            ?: NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
+                    ),
             )
         }
 
@@ -274,6 +287,22 @@ class SettingsExperiencePreferencesStore
             upsert(KEY_SMS_SEND_DELAY_SECONDS, option.storageValue, nowMillis)
         }
 
+        suspend fun setRepeatUnreadIntervalMinutes(
+            intervalMinutes: Int,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            val normalized = normalizeRepeatUnreadIntervalMinutes(intervalMinutes)
+            upsert(KEY_REPEAT_UNREAD_INTERVAL_MINUTES, normalized.toString(), nowMillis)
+        }
+
+        suspend fun setRepeatUnreadMaxCount(
+            maxCount: Int,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) {
+            val normalized = normalizeRepeatUnreadMaxCount(maxCount)
+            upsert(KEY_REPEAT_UNREAD_MAX_COUNT, normalized.toString(), nowMillis)
+        }
+
         suspend fun setLeftSwipeOverride(
             option: SwipeActionUiOption?,
             nowMillis: Long = System.currentTimeMillis(),
@@ -319,6 +348,10 @@ class SettingsExperiencePreferencesStore
             const val KEY_SMS_SEND_DELAY_SECONDS = "sms_send_delay_seconds"
             const val KEY_SWIPE_LEFT_OVERRIDE = "inbox_swipe_left_override"
             const val KEY_SWIPE_RIGHT_OVERRIDE = "inbox_swipe_right_override"
+            const val KEY_REPEAT_UNREAD_INTERVAL_MINUTES =
+                NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES
+            const val KEY_REPEAT_UNREAD_MAX_COUNT =
+                NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_MAX_COUNT
             private val NOTIFICATION_PREVIEW_KEYS: List<String> =
                 listOf(
                     KEY_NOTIFICATION_PREVIEW_PRIVACY_MODE,
@@ -336,6 +369,8 @@ class SettingsExperiencePreferencesStore
                     KEY_LONG_SMS_TO_MMS_MODE,
                     KEY_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
                     KEY_SMS_SEND_DELAY_SECONDS,
+                    KEY_REPEAT_UNREAD_INTERVAL_MINUTES,
+                    KEY_REPEAT_UNREAD_MAX_COUNT,
                 )
             const val PRIVACY_MODE_HIDE_SENDER_AND_CONTENT = "HIDE_SENDER_AND_CONTENT"
             const val PRIVACY_MODE_HIDE_OTP_CODES = "HIDE_OTP_CODES"
@@ -348,6 +383,19 @@ class SettingsExperiencePreferencesStore
                 raw.coerceIn(
                     MIN_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
                     MAX_LONG_SMS_TO_MMS_CUSTOM_THRESHOLD,
+                )
+
+            fun normalizeRepeatUnreadIntervalMinutes(raw: Int): Int =
+                if (raw <= 0) {
+                    0
+                } else {
+                    raw.coerceAtMost(NotificationActionContract.REPEAT_UNREAD_INTERVAL_PRESET_MINUTES.max())
+                }
+
+            fun normalizeRepeatUnreadMaxCount(raw: Int): Int =
+                raw.coerceIn(
+                    NotificationActionContract.REPEAT_UNREAD_MAX_COUNT_PRESETS.min(),
+                    NotificationActionContract.REPEAT_UNREAD_MAX_COUNT_PRESETS.max(),
                 )
         }
     }

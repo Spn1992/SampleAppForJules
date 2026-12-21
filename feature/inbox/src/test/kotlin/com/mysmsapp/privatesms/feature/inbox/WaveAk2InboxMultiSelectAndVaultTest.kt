@@ -108,6 +108,7 @@ class WaveAk2InboxMultiSelectAndVaultTest {
         }
 
         composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
         composeRule.onNodeWithTag("conversation_menu_select_messages").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("conversation_multiselect_top_bar").assertIsDisplayed()
 

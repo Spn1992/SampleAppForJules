@@ -355,7 +355,7 @@ class BackupDeviceDataReaderTest {
             assertEquals(1, smsProvider.rowCount())
             assertEquals("Overwritten body from backup", smsProvider.allRows().single().body)
 
-            val savedAudit = runBlocking { database.classificationAuditDao().getByMessageId(existingId.toString()) }
+            val savedAudit = runBlocking { database.classificationAuditDao().getByMessageId("sms:$existingId") }
             assertNotNull("Expected classification metadata linked to overwritten row", savedAudit)
             assertEquals(SmsCategory.TRANSACTIONS.name, savedAudit!!.category)
             assertEquals("ALERT,BANKING", savedAudit.labelsCsv)

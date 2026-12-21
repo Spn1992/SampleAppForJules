@@ -35,6 +35,7 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":core:database"))
     implementation(project(":core:logging"))
+    implementation(project(":core:notifications"))
 
     implementation(libs.androidx.activity.compose)
 

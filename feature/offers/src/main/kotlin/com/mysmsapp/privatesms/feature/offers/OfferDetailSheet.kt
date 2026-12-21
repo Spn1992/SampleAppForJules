@@ -26,10 +26,12 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +54,6 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -62,7 +63,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
@@ -194,6 +194,7 @@ internal fun OfferDetailSheet(
                         text = annotatedPreview,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag(OffersTestTags.SHEET_ORIGINAL_SMS_BODY),
                     )
                 }
             }
@@ -243,22 +244,10 @@ internal fun OfferDetailSheet(
                 )
             }
 
-            Button(
+            ViewSourceSmsActionButton(
+                isPrimary = dealUrl == null,
                 onClick = onOpenSourceSms,
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("offer_sheet_view_source_sms"),
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Sms,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(text = stringResource(R.string.offers_detail_view_source_sms))
-            }
+            )
 
             if (canScheduleReminder) {
                 val remindCd = stringResource(R.string.offers_remind_before_expiry_cd, offer.merchantDisplayName)
@@ -307,61 +296,126 @@ internal fun OfferDetailSheet(
                 )
             }
 
-            val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
-            val shareCd = stringResource(R.string.offers_share_cd, offer.merchantDisplayName)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = onShareOffer,
-                    border = BorderStroke(1.dp, controlBorder),
+            if (offer.isUsed && offer.isExpired) {
+                AccessibleStatusBanner(
+                    message = stringResource(R.string.offers_detail_expired_cannot_restore),
+                    severity = AccessibleStatusBannerSeverity.Info,
+                    leadingIcon = Icons.Outlined.Schedule,
                     modifier =
                         Modifier
-                            .heightIn(min = 48.dp)
-                            .semantics {
-                                contentDescription = shareCd
-                            }.testTag(OffersTestTags.SHEET_SHARE_BUTTON),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = stringResource(R.string.offers_detail_share))
-                }
-                OutlinedButton(
-                    onClick = onToggleUsed,
-                    border = BorderStroke(1.dp, controlBorder),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("offer_sheet_mark_used"),
-                ) {
-                    Text(
-                        text =
-                            if (offer.isUsed) {
-                                stringResource(R.string.offers_detail_mark_active)
-                            } else {
-                                stringResource(R.string.offers_detail_mark_used)
-                            },
-                    )
-                }
-                OutlinedButton(
-                    onClick = onDismissOffer,
-                    border = BorderStroke(1.dp, controlBorder),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("offer_sheet_dismiss"),
-                ) {
-                    Text(text = stringResource(R.string.offers_detail_dismiss))
-                }
+                            .fillMaxWidth()
+                            .testTag(OffersTestTags.SHEET_EXPIRED_NOTICE),
+                )
             }
 
+            OfferDetailSecondaryActionsRow(
+                offer = offer,
+                onShareOffer = onShareOffer,
+                onToggleUsed = onToggleUsed,
+                onDismissOffer = onDismissOffer,
+            )
+
             Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun OfferDetailSecondaryActionsRow(
+    offer: OfferCardItem,
+    onShareOffer: () -> Unit,
+    onToggleUsed: () -> Unit,
+    onDismissOffer: () -> Unit,
+) {
+    val controlBorder = LocalPrivateSmsExtendedColors.current.controlBorder
+    val shareCd = stringResource(R.string.offers_share_cd, offer.merchantDisplayName)
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedButton(
+            onClick = onShareOffer,
+            border = BorderStroke(1.dp, controlBorder),
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = shareCd
+                    }.testTag(OffersTestTags.SHEET_SHARE_BUTTON),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Share,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(text = stringResource(R.string.offers_detail_share))
+        }
+        if (!offer.isUsed || offer.canRestoreToActive) {
+            OutlinedButton(
+                onClick = onToggleUsed,
+                border = BorderStroke(1.dp, controlBorder),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("offer_sheet_mark_used"),
+            ) {
+                Text(
+                    text =
+                        if (offer.isUsed) {
+                            stringResource(R.string.offers_detail_mark_active)
+                        } else {
+                            stringResource(R.string.offers_detail_mark_used)
+                        },
+                )
+            }
+        }
+        OutlinedButton(
+            onClick = onDismissOffer,
+            border = BorderStroke(1.dp, controlBorder),
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("offer_sheet_dismiss"),
+        ) {
+            Text(text = stringResource(R.string.offers_detail_dismiss))
+        }
+    }
+}
+
+@Composable
+private fun ViewSourceSmsActionButton(
+    isPrimary: Boolean,
+    onClick: () -> Unit,
+) {
+    val buttonModifier =
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("offer_sheet_view_source_sms")
+    val buttonContent: @Composable () -> Unit = {
+        Icon(
+            imageVector = Icons.Outlined.Sms,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = stringResource(R.string.offers_detail_view_source_sms))
+    }
+    if (isPrimary) {
+        Button(
+            onClick = onClick,
+            modifier = buttonModifier,
+        ) {
+            buttonContent()
+        }
+    } else {
+        FilledTonalButton(
+            onClick = onClick,
+            modifier = buttonModifier,
+        ) {
+            buttonContent()
         }
     }
 }
@@ -377,9 +431,12 @@ internal fun OffersEmptyState(
 ) {
     val (title, body) =
         when {
-            hasActiveFilters ->
+            hasSearchQuery ->
                 stringResource(R.string.offers_empty_search_title) to
                     stringResource(R.string.offers_empty_search_body)
+            hasActiveFilters ->
+                stringResource(R.string.offers_empty_filters_title) to
+                    stringResource(R.string.offers_empty_filters_body)
             selectedFilter == OfferFilterTab.EXPIRING_SOON ->
                 stringResource(R.string.offers_empty_expiring_title) to
                     stringResource(R.string.offers_empty_expiring_body)
@@ -511,94 +568,6 @@ internal fun OffersLoadErrorState(
         titleIsHeading = true,
         modifier = modifier.testTag(OffersTestTags.LOAD_ERROR_STATE),
     )
-}
-
-@Composable
-internal fun OfferDealLinkConfirmationDialog(
-    url: String,
-    couponCode: String?,
-    onOpenLink: () -> Unit,
-    onCopyCodeAndOpen: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val hasCouponCode = !couponCode.isNullOrBlank()
-    PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
-        title = stringResource(R.string.offers_deal_link_confirm_title),
-        modifier = Modifier.testTag(OffersTestTags.DEAL_LINK_CONFIRM_DIALOG),
-        confirmButton = {
-            TextButton(
-                onClick = if (hasCouponCode) onCopyCodeAndOpen else onOpenLink,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(OffersTestTags.DEAL_LINK_CONFIRM_OPEN),
-            ) {
-                Text(
-                    text =
-                        if (hasCouponCode) {
-                            stringResource(R.string.offers_deal_link_confirm_copy_and_open)
-                        } else {
-                            stringResource(R.string.offers_deal_link_confirm_open)
-                        },
-                )
-            }
-        },
-        neutralButton =
-            if (hasCouponCode) {
-                {
-                    TextButton(
-                        onClick = onOpenLink,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(OffersTestTags.DEAL_LINK_CONFIRM_OPEN_ONLY),
-                    ) {
-                        Text(text = stringResource(R.string.offers_deal_link_confirm_open_only))
-                    }
-                }
-            } else {
-                null
-            },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(OffersTestTags.DEAL_LINK_CONFIRM_CANCEL),
-            ) {
-                Text(text = stringResource(R.string.offers_deal_link_confirm_cancel))
-            }
-        },
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.offers_deal_link_confirm_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-            Surface(
-                color = colors.surfaceContainerHigh,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = url,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = colors.onSurface,
-                    modifier =
-                        Modifier
-                            .padding(10.dp)
-                            .testTag(OffersTestTags.DEAL_LINK_CONFIRM_URL),
-                )
-            }
-        }
-    }
 }
 
 private fun buildOfferSmsPreviewAnnotatedString(

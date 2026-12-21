@@ -86,4 +86,44 @@
     <string name="inbox_feedback_chat_theme_updated">Chat color updated</string>
     <string name="inbox_all_messages_sim_filter_all">All SIMs</string>
     <string name="inbox_all_messages_delete_unavailable">Delete isn\'t available from this view.</string>
+    <string name="inbox_thread_search_scanning_history">Searching conversation history…</string>
+    <string name="inbox_thread_search_jumping_to_match">Loading older match…</string>
+    <string name="inbox_gallery_storage_total_format">Attachments storage · %1$s</string>
+    <string name="inbox_gallery_storage_photos_format">Photos (%1$d) · %2$s</string>
+    <string name="inbox_gallery_storage_videos_format">Videos (%1$d) · %2$s</string>
+    <string name="inbox_gallery_storage_audio_format">Audio (%1$d) · %2$s</string>
+    <string name="inbox_gallery_storage_files_format">Files (%1$d) · %2$s</string>
+    <string name="inbox_gallery_sort_newest">Newest</string>
+    <string name="inbox_gallery_sort_largest">Largest first</string>
+    <string name="inbox_gallery_select_action">Select</string>
+    <string name="inbox_gallery_select_all">Select all</string>
+    <string name="inbox_gallery_deselect_all">Clear</string>
+    <string name="inbox_gallery_close_selection_cd">Exit selection mode</string>
+    <string name="inbox_gallery_selected_summary_format">%1$d selected · %2$s</string>
+    <string name="inbox_gallery_item_selected_state">Selected</string>
+    <string name="inbox_gallery_item_not_selected_state">Not selected</string>
+    <string name="inbox_gallery_bulk_export_cta">Save selected</string>
+    <string name="inbox_gallery_bulk_delete_cta">Delete selected</string>
+    <string name="inbox_gallery_readonly_delete_notice">Set MySMSApp as your default SMS app to delete attachments.</string>
+    <string name="inbox_gallery_delete_dialog_title">Delete selected attachments?</string>
+    <plurals name="inbox_gallery_delete_dialog_body">
+        <item quantity="one">Delete 1 attachment (%2$s)? Your text messages and captions will be kept.</item>
+        <item quantity="other">Delete %1$d attachments (%2$s)? Your text messages and captions will be kept.</item>
+    </plurals>
+    <plurals name="inbox_gallery_delete_attachment_only_warning">
+        <item quantity="one">Warning: 1 attachment-only MMS message will have no remaining attachments.</item>
+        <item quantity="other">Warning: %1$d attachment-only MMS messages will have no remaining attachments.</item>
+    </plurals>
+    <string name="inbox_gallery_delete_confirm_cta">Delete</string>
+    <plurals name="inbox_gallery_batch_export_success">
+        <item quantity="one">Saved 1 attachment to device</item>
+        <item quantity="other">Saved %1$d attachments to device</item>
+    </plurals>
+    <string name="inbox_gallery_batch_export_partial">Saved %1$d, failed %2$d</string>
+    <string name="inbox_gallery_batch_export_failed">Could not save selected attachments</string>
+    <plurals name="inbox_gallery_bulk_delete_success">
+        <item quantity="one">Deleted 1 attachment (%2$s freed)</item>
+        <item quantity="other">Deleted %1$d attachments (%2$s freed)</item>
+    </plurals>
+    <string name="inbox_gallery_bulk_delete_partial">Deleted %1$d, failed %2$d</string>
 </resources>

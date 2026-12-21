@@ -71,6 +71,22 @@ data class QuarantinedMessageItem(
     val reason: QuarantineReason,
 )
 
+enum class QuarantineBatchDeleteMode {
+    MOVE_TO_RECYCLE_BIN,
+    DELETE_PERMANENTLY,
+}
+
+data class BatchRestoreResult(
+    val restoredCount: Int,
+    val preservedBroadRuleKinds: Set<BlockingRuleKind>,
+)
+
+data class BatchDeleteResult(
+    val affectedCount: Int,
+    val movedToRecycleBinCount: Int,
+    val permanentlyDeletedCount: Int,
+)
+
 sealed interface Report1909DispatchResult {
     data object Queued : Report1909DispatchResult
 
@@ -380,6 +396,61 @@ class BlockingRepository internal constructor(
         restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
     }
 
+    suspend fun restoreQuarantinedMessages(
+        items: List<QuarantinedMessageItem>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): BatchRestoreResult {
+        val uniqueItems = items.distinctBy { it.smsId }
+        if (uniqueItems.isEmpty()) {
+            return BatchRestoreResult(
+                restoredCount = 0,
+                preservedBroadRuleKinds = emptySet(),
+            )
+        }
+        val overrides =
+            uniqueItems.map { item ->
+                SingleMessageOverrideEntity(
+                    messageId = item.smsId,
+                    targetCategory = SmsCategory.PERSONAL.name,
+                    customFolderName = null,
+                    updatedAtEpochMs = nowEpochMillis,
+                )
+            }
+        singleMessageOverrideDao?.upsertOverridesInTransaction(overrides)
+
+        val updatedMessages =
+            uniqueItems.mapNotNull { item ->
+                passbookDao?.getSmsById(item.smsId)?.copy(
+                    category = SmsCategory.PERSONAL.name,
+                    updatedAt = nowEpochMillis,
+                )
+            }
+        if (updatedMessages.isNotEmpty()) {
+            passbookDao?.upsertSmsMessages(updatedMessages)
+        }
+
+        val senderRuleIdsToDelete = LinkedHashSet<String>()
+        val preservedBroadKinds = LinkedHashSet<BlockingRuleKind>()
+        for (item in uniqueItems) {
+            val reason = item.reason
+            if (reason is QuarantineReason.BlockedRule) {
+                if (reason.ruleKind == BlockingRuleKind.SENDER) {
+                    senderRuleIdsToDelete += reason.ruleId
+                } else {
+                    preservedBroadKinds += reason.ruleKind
+                }
+            }
+        }
+        for (ruleId in senderRuleIdsToDelete) {
+            blockRuleDao.deleteRuleById(ruleId)
+        }
+        restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
+        return BatchRestoreResult(
+            restoredCount = uniqueItems.size,
+            preservedBroadRuleKinds = preservedBroadKinds,
+        )
+    }
+
     private suspend fun loadRestoredOverrideMessageIds(candidateMessageIds: List<String>): Set<String> {
         if (candidateMessageIds.isEmpty()) return emptySet()
         val overrideDao = singleMessageOverrideDao ?: return emptySet()
@@ -392,17 +463,7 @@ class BlockingRepository internal constructor(
     }
 
     suspend fun deleteQuarantinedMessage(smsId: String) {
-        val canonicalKey = parseCanonicalProviderMessageId(smsId)
-        val trashDao = vaultTrashDao
-        val meta: MessageMetaEntity? =
-            if (canonicalKey != null && trashDao != null) {
-                trashDao.findByProviderMessage(canonicalKey.protocol, canonicalKey.providerId)
-                    ?: trashDao
-                        .findTombstoneByProviderId(canonicalKey.protocol, canonicalKey.providerId)
-                        ?.let { tombstone -> trashDao.getMessageMetaById(tombstone.messageMetaId) }
-            } else {
-                null
-            }
+        val meta = resolveVaultTrashMeta(smsId)
 
         if (meta != null) {
             val stateMachine =
@@ -428,6 +489,117 @@ class BlockingRepository internal constructor(
         }
 
         passbookDao?.deleteMessagesAndDerivedByIds(listOf(smsId))
+    }
+
+    suspend fun deleteQuarantinedMessages(
+        smsIds: List<String>,
+        mode: QuarantineBatchDeleteMode = QuarantineBatchDeleteMode.MOVE_TO_RECYCLE_BIN,
+    ): BatchDeleteResult {
+        val uniqueIds = smsIds.distinct()
+        if (uniqueIds.isEmpty()) {
+            return BatchDeleteResult(
+                affectedCount = 0,
+                movedToRecycleBinCount = 0,
+                permanentlyDeletedCount = 0,
+            )
+        }
+        val partition = partitionQuarantinedMetaIds(uniqueIds)
+        return when (mode) {
+            QuarantineBatchDeleteMode.MOVE_TO_RECYCLE_BIN ->
+                moveQuarantinedMessagesToRecycleBin(uniqueIds, partition)
+
+            QuarantineBatchDeleteMode.DELETE_PERMANENTLY ->
+                permanentlyDeleteQuarantinedMessages(uniqueIds, partition)
+        }
+    }
+
+    private data class QuarantinedMetaPartition(
+        val providerBackedMetaIds: List<Long>,
+        val trashOwnedMetaIds: List<Long>,
+        val vaultOwnedMetaIds: List<Long>,
+    ) {
+        val hasTrackedMetas: Boolean
+            get() =
+                providerBackedMetaIds.isNotEmpty() ||
+                    trashOwnedMetaIds.isNotEmpty() ||
+                    vaultOwnedMetaIds.isNotEmpty()
+    }
+
+    private suspend fun partitionQuarantinedMetaIds(uniqueIds: List<String>): QuarantinedMetaPartition {
+        val providerBackedMetaIds = mutableListOf<Long>()
+        val trashOwnedMetaIds = mutableListOf<Long>()
+        val vaultOwnedMetaIds = mutableListOf<Long>()
+        for (smsId in uniqueIds) {
+            val meta = resolveVaultTrashMeta(smsId) ?: continue
+            when (meta.storageState) {
+                MessageStorageState.PROVIDER_BACKED -> providerBackedMetaIds += meta.messageMetaId
+                MessageStorageState.TRASH_OWNED -> trashOwnedMetaIds += meta.messageMetaId
+                MessageStorageState.VAULT_OWNED -> vaultOwnedMetaIds += meta.messageMetaId
+            }
+        }
+        return QuarantinedMetaPartition(
+            providerBackedMetaIds = providerBackedMetaIds,
+            trashOwnedMetaIds = trashOwnedMetaIds,
+            vaultOwnedMetaIds = vaultOwnedMetaIds,
+        )
+    }
+
+    private suspend fun moveQuarantinedMessagesToRecycleBin(
+        uniqueIds: List<String>,
+        partition: QuarantinedMetaPartition,
+    ): BatchDeleteResult {
+        val idsToMoveToTrash = partition.providerBackedMetaIds + partition.vaultOwnedMetaIds
+        if (idsToMoveToTrash.isNotEmpty()) {
+            val stateMachine =
+                checkNotNull(vaultTrashStateMachine) {
+                    "VaultTrashStateMachine is required to move quarantined messages to Recycle Bin."
+                }
+            stateMachine.moveToTrash(idsToMoveToTrash)
+        }
+        passbookDao?.deleteMessagesAndDerivedByIds(uniqueIds)
+        val movedCount = idsToMoveToTrash.size + partition.trashOwnedMetaIds.size
+        return BatchDeleteResult(
+            affectedCount = uniqueIds.size,
+            movedToRecycleBinCount = movedCount,
+            permanentlyDeletedCount = uniqueIds.size - movedCount,
+        )
+    }
+
+    private suspend fun permanentlyDeleteQuarantinedMessages(
+        uniqueIds: List<String>,
+        partition: QuarantinedMetaPartition,
+    ): BatchDeleteResult {
+        if (partition.hasTrackedMetas) {
+            val stateMachine =
+                checkNotNull(vaultTrashStateMachine) {
+                    "VaultTrashStateMachine is required to permanently delete quarantined messages."
+                }
+            if (partition.providerBackedMetaIds.isNotEmpty()) {
+                stateMachine.moveToTrash(partition.providerBackedMetaIds)
+                stateMachine.emptyRecycleBin(partition.providerBackedMetaIds)
+            }
+            if (partition.trashOwnedMetaIds.isNotEmpty()) {
+                stateMachine.emptyRecycleBin(partition.trashOwnedMetaIds)
+            }
+            if (partition.vaultOwnedMetaIds.isNotEmpty()) {
+                stateMachine.purgeVaultMessagesPermanently(partition.vaultOwnedMetaIds)
+            }
+        }
+        passbookDao?.deleteMessagesAndDerivedByIds(uniqueIds)
+        return BatchDeleteResult(
+            affectedCount = uniqueIds.size,
+            movedToRecycleBinCount = 0,
+            permanentlyDeletedCount = uniqueIds.size,
+        )
+    }
+
+    private suspend fun resolveVaultTrashMeta(smsId: String): MessageMetaEntity? {
+        val canonicalKey = parseCanonicalProviderMessageId(smsId) ?: return null
+        val trashDao = vaultTrashDao ?: return null
+        return trashDao.findByProviderMessage(canonicalKey.protocol, canonicalKey.providerId)
+            ?: trashDao
+                .findTombstoneByProviderId(canonicalKey.protocol, canonicalKey.providerId)
+                ?.let { tombstone -> trashDao.getMessageMetaById(tombstone.messageMetaId) }
     }
 
     suspend fun addRule(

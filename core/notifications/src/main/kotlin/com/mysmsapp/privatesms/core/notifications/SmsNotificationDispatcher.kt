@@ -337,6 +337,26 @@ interface SmsNotificationDispatcher {
     fun cancelThreadNotification(notificationId: Int) = Unit
 
     fun cancelAllActiveNotifications() = Unit
+
+    @Suppress("LongParameterList")
+    suspend fun notifyDiscreetVaultMessageSuspend(
+        threadId: Long? = null,
+        sender: String? = null,
+        messageUri: Uri? = null,
+        messageBody: String? = null,
+        routingOptions: IncomingNotificationRoutingOptions = IncomingNotificationRoutingOptions(),
+    ): Boolean = false
+
+    fun clearDiscreetVaultNotification() = Unit
+
+    @Suppress("LongParameterList")
+    suspend fun handleRepeatingUnreadAlertSuspend(
+        notificationId: Int,
+        threadId: Long? = null,
+        attemptIndex: Int,
+        maxRepeats: Int,
+        intervalMinutes: Int,
+    ): Boolean = false
 }
 
 /**
@@ -353,6 +373,7 @@ object NotificationChannelRouter {
     const val CHANNEL_OTP = "messages_otp"
     const val CHANNEL_PROMOTIONS = "messages_promotions"
     const val CHANNEL_FAILED = "failed_messages"
+    const val CHANNEL_VAULT_DISCREET = "vault_updates"
 
     fun isOtpMessage(body: String): Boolean = OtpCodeExtractor.isOtpMessage(body)
 
@@ -419,6 +440,9 @@ class AndroidSmsNotificationDispatcher private constructor(
     private val routingStoresProvider: (() -> NotificationRoutingStores?)? = null,
     private val previewPreferencesStoreProvider: (() -> NotificationPreviewPreferencesStore?)? = null,
     private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val discreetVaultPreferencesStoreProvider: (() -> DiscreetVaultNotificationPreferencesStore?)? = null,
+    private val repeatAlertSchedulerProvider: (() -> RepeatingUnreadAlertScheduler?)? = null,
+    private val unreadThreadChecker: (suspend (Long?, String?) -> Boolean?)? = null,
 ) : SmsNotificationDispatcher {
     private data class ThreadMessageEntry(
         val text: String,
@@ -428,6 +452,7 @@ class AndroidSmsNotificationDispatcher private constructor(
 
     private data class ThreadNotificationState(
         val channelId: String,
+        val baseChannelId: String = channelId,
         val sender: String,
         val senderDisplayName: String? = null,
         val threadId: Long?,
@@ -435,9 +460,24 @@ class AndroidSmsNotificationDispatcher private constructor(
         val messages: List<ThreadMessageEntry> = emptyList(),
         val isScamOrPhishing: Boolean = false,
         val isGroupThread: Boolean = false,
+        val isMms: Boolean = false,
+        val silentOverride: Boolean = false,
+    )
+
+    private data class RedactedRepeatContext(
+        val channelId: String,
+        val baseChannelId: String,
+        val threadId: Long?,
+        val sender: String,
+        val isMms: Boolean,
+        val silentOverride: Boolean,
     )
 
     private val threadStates = ConcurrentHashMap<Int, ThreadNotificationState>()
+    private val redactedRepeatContexts = ConcurrentHashMap<Int, RedactedRepeatContext>()
+    private val defaultRepeatAlertScheduler: RepeatingUnreadAlertScheduler by lazy {
+        WorkManagerRepeatingUnreadAlertScheduler(context)
+    }
     private val erasureListener: () -> Unit
 
     init {
@@ -463,6 +503,24 @@ class AndroidSmsNotificationDispatcher private constructor(
     @Inject
     constructor(
         @ApplicationContext context: Context,
+        privacyFilter: Lazy<MessageNotificationPrivacyFilter>,
+        vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
+        routingStores: Lazy<NotificationRoutingStores>,
+        previewPreferencesStore: Lazy<NotificationPreviewPreferencesStore>,
+        discreetVaultPreferencesStore: Lazy<DiscreetVaultNotificationPreferencesStore>,
+        repeatAlertScheduler: Lazy<RepeatingUnreadAlertScheduler>,
+    ) : this(
+        context = context,
+        privacyFilterProvider = { privacyFilter.get() },
+        vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
+        routingStoresProvider = { routingStores.get() },
+        previewPreferencesStoreProvider = { previewPreferencesStore.get() },
+        discreetVaultPreferencesStoreProvider = { discreetVaultPreferencesStore.get() },
+        repeatAlertSchedulerProvider = { repeatAlertScheduler.get() },
+    )
+
+    constructor(
+        context: Context,
         privacyFilter: Lazy<MessageNotificationPrivacyFilter>,
         vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
         routingStores: Lazy<NotificationRoutingStores>,
@@ -494,6 +552,9 @@ class AndroidSmsNotificationDispatcher private constructor(
         routingStores: NotificationRoutingStores = NotificationRoutingStores(),
         previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
         clockMillis: () -> Long = System::currentTimeMillis,
+        discreetVaultPreferencesStore: DiscreetVaultNotificationPreferencesStore? = null,
+        repeatAlertScheduler: RepeatingUnreadAlertScheduler? = null,
+        unreadThreadChecker: (suspend (Long?, String?) -> Boolean?)? = null,
     ) : this(
         context = context,
         privacyFilterProvider = { privacyFilter },
@@ -503,6 +564,9 @@ class AndroidSmsNotificationDispatcher private constructor(
         routingStoresProvider = { routingStores },
         previewPreferencesStoreProvider = previewPreferencesStore?.let { store -> { store } },
         clockMillis = clockMillis,
+        discreetVaultPreferencesStoreProvider = discreetVaultPreferencesStore?.let { store -> { store } },
+        repeatAlertSchedulerProvider = repeatAlertScheduler?.let { scheduler -> { scheduler } },
+        unreadThreadChecker = unreadThreadChecker,
     )
 
     override fun ensureChannelsRegistered() {
@@ -706,6 +770,14 @@ class AndroidSmsNotificationDispatcher private constructor(
         val notificationId = threadNotificationId(threadId = threadId, sender = sender)
         val redactedNewMessage = context.getString(R.string.notification_redacted_new_message)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
+        val repeatEligible =
+            RepeatingUnreadAlertPreferencesResolver.isEligibleForRepeatingUnreadAlert(
+                baseChannelId = baseChannelId,
+                resolvedAlertLevel = resolvedAlertLevel,
+                isMutedSender = routingOptions.isMutedSender,
+                isScamOrPhishing = scamOrPhishing,
+                effectiveCategory = effectiveCategory,
+            )
         if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
             threadStates.remove(notificationId)
             val notification =
@@ -717,8 +789,29 @@ class AndroidSmsNotificationDispatcher private constructor(
                 )
             postGroupSummaryNotification(channelId = channelId)
             postSafely(notificationId, notification)
+            if (repeatEligible) {
+                redactedRepeatContexts[notificationId] =
+                    RedactedRepeatContext(
+                        channelId = channelId,
+                        baseChannelId = baseChannelId,
+                        threadId = threadId,
+                        sender = sender,
+                        isMms = false,
+                        silentOverride = silentOverride,
+                    )
+            } else {
+                redactedRepeatContexts.remove(notificationId)
+            }
+            scheduleOrCancelRepeatingUnreadAlertSuspend(
+                notificationId = notificationId,
+                threadId = threadId,
+                sender = sender,
+                isEligible = repeatEligible,
+                stores = stores,
+            )
             return
         }
+        redactedRepeatContexts.remove(notificationId)
         val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
         val displayTitle = cleanDisplayName ?: sender.ifBlank { redactedNewMessage }
         val otpCode = NotificationChannelRouter.extractOtpCode(body)
@@ -748,6 +841,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             recordThreadMessage(
                 notificationId = notificationId,
                 channelId = channelId,
+                baseChannelId = baseChannelId,
                 sender = sender,
                 senderDisplayName = cleanDisplayName,
                 threadId = threadId,
@@ -760,6 +854,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                     ),
                 isScamOrPhishing = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
                 isGroupThread = routingOptions.isGroupThread,
+                isMms = false,
+                silentOverride = silentOverride,
             )
 
         val isPersonalReplyEligible =
@@ -801,6 +897,13 @@ class AndroidSmsNotificationDispatcher private constructor(
 
         postGroupSummaryNotification(channelId = channelId)
         postSafely(notificationId, notification)
+        scheduleOrCancelRepeatingUnreadAlertSuspend(
+            notificationId = notificationId,
+            threadId = threadId,
+            sender = sender,
+            isEligible = repeatEligible,
+            stores = stores,
+        )
     }
 
     override fun notifyIncomingMms(
@@ -979,6 +1082,14 @@ class AndroidSmsNotificationDispatcher private constructor(
         val notificationId = threadNotificationId(threadId = threadId, sender = normalizedSender)
         val redactedNewMms = context.getString(R.string.notification_redacted_new_mms)
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
+        val repeatEligible =
+            RepeatingUnreadAlertPreferencesResolver.isEligibleForRepeatingUnreadAlert(
+                baseChannelId = baseChannelId,
+                resolvedAlertLevel = resolvedAlertLevel,
+                isMutedSender = routingOptions.isMutedSender,
+                isScamOrPhishing = scamOrPhishing,
+                effectiveCategory = effectiveCategory,
+            )
         if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) {
             threadStates.remove(notificationId)
             val notification =
@@ -990,8 +1101,29 @@ class AndroidSmsNotificationDispatcher private constructor(
                 )
             postGroupSummaryNotification(channelId = channelId)
             postSafely(notificationId, notification)
+            if (repeatEligible) {
+                redactedRepeatContexts[notificationId] =
+                    RedactedRepeatContext(
+                        channelId = channelId,
+                        baseChannelId = baseChannelId,
+                        threadId = threadId,
+                        sender = normalizedSender,
+                        isMms = true,
+                        silentOverride = silentOverride,
+                    )
+            } else {
+                redactedRepeatContexts.remove(notificationId)
+            }
+            scheduleOrCancelRepeatingUnreadAlertSuspend(
+                notificationId = notificationId,
+                threadId = threadId,
+                sender = normalizedSender,
+                isEligible = repeatEligible,
+                stores = stores,
+            )
             return
         }
+        redactedRepeatContexts.remove(notificationId)
         val cleanDisplayName = senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
         val displayTitle =
             cleanDisplayName ?: normalizedSender.ifBlank {
@@ -1020,6 +1152,7 @@ class AndroidSmsNotificationDispatcher private constructor(
             recordThreadMessage(
                 notificationId = notificationId,
                 channelId = channelId,
+                baseChannelId = baseChannelId,
                 sender = normalizedSender,
                 senderDisplayName = cleanDisplayName,
                 threadId = threadId,
@@ -1032,6 +1165,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                     ),
                 isScamOrPhishing = scamOrPhishing || effectiveCategory == SmsCategory.SPAM,
                 isGroupThread = routingOptions.isGroupThread,
+                isMms = true,
+                silentOverride = silentOverride,
             )
 
         val notification =
@@ -1065,6 +1200,13 @@ class AndroidSmsNotificationDispatcher private constructor(
 
         postGroupSummaryNotification(channelId = channelId)
         postSafely(notificationId, notification)
+        scheduleOrCancelRepeatingUnreadAlertSuspend(
+            notificationId = notificationId,
+            threadId = threadId,
+            sender = normalizedSender,
+            isEligible = repeatEligible,
+            stores = stores,
+        )
     }
 
     override fun appendInlineReply(
@@ -1096,6 +1238,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         senderDisplayName: String?,
     ) {
         if (replyText.isBlank()) return
+        redactedRepeatContexts.remove(notificationId)
+        resolveRepeatAlertScheduler().cancelRepeat(notificationId)
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return
         val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
@@ -1179,6 +1323,8 @@ class AndroidSmsNotificationDispatcher private constructor(
 
     override fun cancelThreadNotification(notificationId: Int) {
         threadStates.remove(notificationId)
+        redactedRepeatContexts.remove(notificationId)
+        resolveRepeatAlertScheduler().cancelRepeat(notificationId)
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (notificationId > 0) {
             manager.cancel(notificationId)
@@ -1198,6 +1344,8 @@ class AndroidSmsNotificationDispatcher private constructor(
     override fun cancelAllActiveNotifications() {
         val trackedIds = threadStates.keys.toList()
         threadStates.clear()
+        redactedRepeatContexts.clear()
+        resolveRepeatAlertScheduler().cancelAllRepeats()
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         for (id in trackedIds) {
             if (id > 0) {
@@ -1209,6 +1357,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 manager.activeNotifications
                     .filter { sbn ->
                         sbn.id == NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID ||
+                            sbn.id == NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID ||
                             sbn.notification.group == NotificationActionContract.GROUP_KEY_INCOMING_MESSAGES ||
                             sbn.notification.channelId in MESSAGE_NOTIFICATION_CHANNEL_IDS ||
                             PerThreadNotificationChannelManager.isPerThreadChannelId(sbn.notification.channelId)
@@ -1218,6 +1367,210 @@ class AndroidSmsNotificationDispatcher private constructor(
             manager.cancel(id)
         }
         manager.cancel(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID)
+        manager.cancel(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID)
+    }
+
+    @Suppress("LongParameterList", "ReturnCount")
+    override suspend fun notifyDiscreetVaultMessageSuspend(
+        threadId: Long?,
+        sender: String?,
+        messageUri: Uri?,
+        messageBody: String?,
+        routingOptions: IncomingNotificationRoutingOptions,
+    ): Boolean {
+        if (routingOptions.isMutedSender) return false
+        val stores = resolveRoutingStores()
+        val preferences = resolveDiscreetVaultPreferencesSuspend(stores)
+        if (!preferences.enabled) return false
+        val normalizedSender = sender.orEmpty().trim()
+        if (reconcileChatSnoozeBeforeDispatchSuspend(stores = stores, threadId = threadId, sender = normalizedSender)) {
+            return false
+        }
+        val conversationPreference =
+            PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
+                preferenceDao = stores?.conversationNotificationPreferenceDaoOrNull(),
+                appMetadataDao = stores?.appMetadataDaoOrNull(),
+                threadId = threadId,
+                sender = normalizedSender,
+            )
+        val resolvedAlertLevel =
+            conversationPreference?.let(PerThreadNotificationChannelManager::resolveEffectiveAlertLevel)
+                ?: ConversationAlertLevel.DEFAULT
+        if (resolvedAlertLevel == ConversationAlertLevel.MUTED) {
+            return false
+        }
+        if (
+            !routingOptions.privacyFilterPreVerified &&
+            !isDiscreetVaultNotificationPermittedSuspend(threadId, sender, messageUri, messageBody)
+        ) {
+            return false
+        }
+        ensureChannelsRegistered()
+        if (!NotificationChannelSupport.canPostNotifications(context)) return false
+
+        val defaultLabel = context.getString(R.string.notification_discreet_vault_default_label)
+        val displayLabel =
+            DiscreetVaultNotificationLabelSanitizer.resolveDisplayLabel(
+                raw = preferences.customLabel,
+                defaultLabel = defaultLabel,
+            )
+        val notification = buildDiscreetVaultNotification(displayLabel = displayLabel)
+        postSafely(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID, notification)
+        return true
+    }
+
+    override fun clearDiscreetVaultNotification() {
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return
+        runCatching { manager.cancel(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID) }
+    }
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
+    override suspend fun handleRepeatingUnreadAlertSuspend(
+        notificationId: Int,
+        threadId: Long?,
+        attemptIndex: Int,
+        maxRepeats: Int,
+        intervalMinutes: Int,
+    ): Boolean {
+        if (notificationId <= 0 || intervalMinutes <= 0) {
+            return false
+        }
+        if (attemptIndex <= 0 || maxRepeats <= 0) {
+            return false
+        }
+        val trackedState = threadStates[notificationId]
+        val redactedState = redactedRepeatContexts[notificationId]
+        if (trackedState == null && redactedState == null) {
+            return false
+        }
+        val effectiveThreadId = threadId?.takeIf { it > 0L } ?: trackedState?.threadId ?: redactedState?.threadId
+        val effectiveSender = trackedState?.sender ?: redactedState?.sender.orEmpty()
+        val effectiveChannelId = trackedState?.channelId ?: redactedState?.channelId ?: return false
+        val effectiveBaseChannelId = trackedState?.baseChannelId ?: redactedState?.baseChannelId ?: effectiveChannelId
+        val isMms = trackedState?.isMms ?: redactedState?.isMms ?: false
+        val stores = resolveRoutingStores()
+
+        val stillUnread =
+            isThreadStillUnreadForRepeatSuspend(
+                notificationId = notificationId,
+                threadId = effectiveThreadId,
+                sender = effectiveSender,
+                stores = stores,
+            )
+        if (!stillUnread) {
+            resolveRepeatAlertScheduler().cancelRepeat(notificationId)
+            return false
+        }
+
+        if (reconcileChatSnoozeBeforeDispatchSuspend(stores = stores, threadId = effectiveThreadId, sender = effectiveSender)) {
+            resolveRepeatAlertScheduler().cancelRepeat(notificationId)
+            return false
+        }
+        val conversationPreference =
+            PerThreadNotificationChannelManager.resolveEffectivePreferenceForConversation(
+                preferenceDao = stores?.conversationNotificationPreferenceDaoOrNull(),
+                appMetadataDao = stores?.appMetadataDaoOrNull(),
+                threadId = effectiveThreadId,
+                sender = effectiveSender,
+            )
+        val resolvedAlertLevel =
+            conversationPreference?.let(PerThreadNotificationChannelManager::resolveEffectiveAlertLevel)
+                ?: ConversationAlertLevel.DEFAULT
+        val eligible =
+            RepeatingUnreadAlertPreferencesResolver.isEligibleForRepeatingUnreadAlert(
+                baseChannelId = effectiveBaseChannelId,
+                resolvedAlertLevel = resolvedAlertLevel,
+                isMutedSender = false,
+                isScamOrPhishing = trackedState?.isScamOrPhishing == true,
+                effectiveCategory = null,
+            )
+        if (!eligible) {
+            resolveRepeatAlertScheduler().cancelRepeat(notificationId)
+            return false
+        }
+        if (!isIncomingNotificationPermittedSuspend(effectiveThreadId, effectiveSender, null, null)) {
+            resolveRepeatAlertScheduler().cancelRepeat(notificationId)
+            return false
+        }
+        val effectiveConfig =
+            RepeatingUnreadAlertPreferencesResolver.resolveEffectiveConfigSuspend(
+                appMetadataDao = stores?.appMetadataDaoOrNull(),
+                threadId = effectiveThreadId,
+                sender = effectiveSender,
+            )
+        val effectiveMaxRepeats =
+            if (stores?.appMetadataDaoOrNull() != null) {
+                if (!effectiveConfig.isEnabled) {
+                    resolveRepeatAlertScheduler().cancelRepeat(notificationId)
+                    return false
+                }
+                minOf(maxRepeats, effectiveConfig.maxRepeats)
+            } else {
+                maxRepeats
+            }
+        val effectiveIntervalMinutes =
+            if (stores?.appMetadataDaoOrNull() != null && effectiveConfig.intervalMinutes > 0) {
+                effectiveConfig.intervalMinutes
+            } else {
+                intervalMinutes
+            }
+        if (attemptIndex > effectiveMaxRepeats) {
+            return false
+        }
+
+        ensureChannelsRegistered()
+        if (!NotificationChannelSupport.canPostNotifications(context)) return false
+
+        val previewPrivacyMode = resolveEffectivePreviewPrivacyModeSuspend()
+        val redactedText =
+            if (isMms) {
+                context.getString(R.string.notification_redacted_new_mms)
+            } else {
+                context.getString(R.string.notification_redacted_new_message)
+            }
+        val notification =
+            if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT || trackedState == null) {
+                buildRedactedLockedNotification(
+                    notificationId = notificationId,
+                    channelId = effectiveChannelId,
+                    redactedText = redactedText,
+                    silentOverride = false,
+                )
+            } else {
+                val displayTitle =
+                    trackedState.senderDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: trackedState.sender.ifBlank { redactedText }
+                val latestText = trackedState.messages.lastOrNull()?.text ?: redactedText
+                buildIncomingMessagingNotification(
+                    notificationId = notificationId,
+                    channelId = effectiveChannelId,
+                    sender = trackedState.sender,
+                    displayTitle = displayTitle,
+                    previewText = latestText,
+                    redactedText = redactedText,
+                    threadId = effectiveThreadId,
+                    subId = trackedState.subId,
+                    entries = trackedState.messages,
+                    otpCode = null,
+                    silentOverride = false,
+                    suppressReplyAction = trackedState.isScamOrPhishing || trackedState.isGroupThread,
+                    previewPrivacyMode = previewPrivacyMode,
+                    allowBubble = false,
+                )
+            }
+        postGroupSummaryNotification(channelId = effectiveChannelId)
+        postSafely(notificationId, notification)
+
+        if (attemptIndex < effectiveMaxRepeats) {
+            resolveRepeatAlertScheduler().scheduleNextRepeat(
+                notificationId = notificationId,
+                threadId = effectiveThreadId,
+                attemptIndex = attemptIndex + 1,
+                maxRepeats = effectiveMaxRepeats,
+                intervalMinutes = effectiveIntervalMinutes,
+            )
+        }
+        return true
     }
 
     override fun notifyFailedMessage(
@@ -2010,6 +2363,7 @@ class AndroidSmsNotificationDispatcher private constructor(
     private fun recordThreadMessage(
         notificationId: Int,
         channelId: String,
+        baseChannelId: String = channelId,
         sender: String,
         senderDisplayName: String? = null,
         threadId: Long?,
@@ -2017,6 +2371,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         entry: ThreadMessageEntry,
         isScamOrPhishing: Boolean = false,
         isGroupThread: Boolean = false,
+        isMms: Boolean = false,
+        silentOverride: Boolean = false,
     ): List<ThreadMessageEntry> {
         pruneInactiveThreadStates()
         val state =
@@ -2026,6 +2382,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                         .takeLast(MAX_THREAD_HISTORY_MESSAGES)
                 existing?.copy(
                     channelId = channelId,
+                    baseChannelId = baseChannelId,
                     sender = sender.ifBlank { existing.sender },
                     senderDisplayName = senderDisplayName?.takeIf { it.isNotBlank() } ?: existing.senderDisplayName,
                     threadId = threadId?.takeIf { it > 0L } ?: existing.threadId,
@@ -2033,8 +2390,11 @@ class AndroidSmsNotificationDispatcher private constructor(
                     messages = updatedMessages,
                     isScamOrPhishing = existing.isScamOrPhishing || isScamOrPhishing,
                     isGroupThread = existing.isGroupThread || isGroupThread,
+                    isMms = isMms,
+                    silentOverride = silentOverride,
                 ) ?: ThreadNotificationState(
                     channelId = channelId,
+                    baseChannelId = baseChannelId,
                     sender = sender,
                     senderDisplayName = senderDisplayName?.takeIf { it.isNotBlank() },
                     threadId = threadId?.takeIf { it > 0L },
@@ -2042,6 +2402,8 @@ class AndroidSmsNotificationDispatcher private constructor(
                     messages = updatedMessages,
                     isScamOrPhishing = isScamOrPhishing,
                     isGroupThread = isGroupThread,
+                    isMms = isMms,
+                    silentOverride = silentOverride,
                 )
             }
         return state?.messages ?: listOf(entry)
@@ -2106,6 +2468,148 @@ class AndroidSmsNotificationDispatcher private constructor(
         }.getOrDefault(false)
     }
 
+    private suspend fun isDiscreetVaultNotificationPermittedSuspend(
+        threadId: Long?,
+        sender: String?,
+        messageUri: Uri?,
+        messageBody: String? = null,
+    ): Boolean {
+        val filter = privacyFilterProvider?.let { runCatching { it.invoke() }.getOrNull() } ?: return false
+        return runCatching {
+            filter.shouldPostDiscreetVaultNotification(
+                threadId = threadId,
+                senderAddress = sender,
+                providerMessageUri = messageUri?.toString(),
+                messageBody = messageBody,
+            )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
+        }.getOrDefault(false)
+    }
+
+    private suspend fun resolveDiscreetVaultPreferencesSuspend(stores: NotificationRoutingStores?): DiscreetVaultNotificationPreferences {
+        val store =
+            discreetVaultPreferencesStoreProvider?.let { provider ->
+                runCatching { provider.invoke() }.getOrNull()
+            }
+        return DiscreetVaultNotificationPreferencesResolver.resolveSuspend(
+            preferencesStore = store,
+            stores = stores,
+        )
+    }
+
+    private fun resolveRepeatAlertScheduler(): RepeatingUnreadAlertScheduler =
+        repeatAlertSchedulerProvider?.let { provider ->
+            runCatching { provider.invoke() }.getOrNull()
+        } ?: defaultRepeatAlertScheduler
+
+    private suspend fun scheduleOrCancelRepeatingUnreadAlertSuspend(
+        notificationId: Int,
+        threadId: Long?,
+        sender: String?,
+        isEligible: Boolean,
+        stores: NotificationRoutingStores?,
+    ) {
+        val scheduler = resolveRepeatAlertScheduler()
+        if (!isEligible) {
+            scheduler.cancelRepeat(notificationId)
+            return
+        }
+        val config =
+            RepeatingUnreadAlertPreferencesResolver.resolveEffectiveConfigSuspend(
+                appMetadataDao = stores?.appMetadataDaoOrNull(),
+                threadId = threadId,
+                sender = sender,
+            )
+        if (!config.isEnabled) {
+            scheduler.cancelRepeat(notificationId)
+            return
+        }
+        scheduler.scheduleNextRepeat(
+            notificationId = notificationId,
+            threadId = threadId,
+            attemptIndex = 1,
+            maxRepeats = config.maxRepeats,
+            intervalMinutes = config.intervalMinutes,
+        )
+    }
+
+    @Suppress("ReturnCount")
+    private suspend fun isThreadStillUnreadForRepeatSuspend(
+        notificationId: Int,
+        threadId: Long?,
+        sender: String?,
+        stores: NotificationRoutingStores?,
+    ): Boolean {
+        val checker = unreadThreadChecker
+        if (checker != null) {
+            val customResult =
+                runCatching { checker.invoke(threadId, sender) }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrNull()
+            if (customResult != null) return customResult
+        }
+        val summaryDao = stores?.inboxThreadSummaryDaoOrNull()
+        if (summaryDao != null) {
+            val summaries =
+                runCatching { summaryDao.getAll() }
+                    .onFailure { throwable ->
+                        if (throwable is CancellationException) throw throwable
+                    }.getOrNull()
+            val match =
+                summaries?.firstOrNull { summary ->
+                    (threadId != null && threadId > 0L && summary.threadId == threadId) ||
+                        (!sender.isNullOrBlank() && summary.senderAddress.equals(sender.trim(), ignoreCase = true))
+                }
+            if (match != null) {
+                return match.unreadCount > 0 || !match.latestMessageIsRead
+            }
+        }
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        return runCatching {
+            manager.activeNotifications.any { it.id == notificationId }
+        }.getOrDefault(false)
+    }
+
+    private fun buildDiscreetVaultNotification(displayLabel: String): Notification {
+        val builder =
+            NotificationCompat
+                .Builder(context, NotificationChannelRouter.CHANNEL_VAULT_DISCREET)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setContentTitle(AppBrandConfig.DEFAULT_APP_NAME)
+                .setContentText(displayLabel)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setAutoCancel(true)
+                .setNumber(0)
+
+        buildNeutralDiscreetVaultPendingIntent()?.let { builder.setContentIntent(it) }
+        return builder.build()
+    }
+
+    private fun buildNeutralDiscreetVaultPendingIntent(): PendingIntent? {
+        val launchIntent =
+            context.packageManager
+                .getLaunchIntentForPackage(context.packageName)
+                ?.apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(
+                        NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION,
+                        NotificationActionContract.DESTINATION_VAULT_DISCREET,
+                    )
+                } ?: return null
+        return PendingIntent.getActivity(
+            context,
+            NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID,
+            launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun postSafely(
         id: Int,
         notification: Notification,
@@ -2156,6 +2660,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 NotificationChannelRouter.CHANNEL_OTP,
                 NotificationChannelRouter.CHANNEL_PROMOTIONS,
                 NotificationChannelRouter.CHANNEL_FAILED,
+                NotificationChannelRouter.CHANNEL_VAULT_DISCREET,
                 ScheduleNotificationHelper.CHANNEL_REMINDERS,
                 ScheduleNotificationHelper.CHANNEL_BILLS,
                 ScheduleNotificationHelper.CHANNEL_SCHEDULED_MESSAGES,
@@ -2163,7 +2668,9 @@ class AndroidSmsNotificationDispatcher private constructor(
 
         private fun wipeNotificationState(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java)
+            runCatching { manager?.cancel(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID) }
             runCatching { manager?.cancelAll() }
+            WorkManagerRepeatingUnreadAlertScheduler.cancelAllRepeats(context)
             PerThreadNotificationChannelManager.deleteAllPerThreadChannels(context)
             ConversationBubbleSupport.clearConversationShortcuts(context)
             runCatching {
@@ -2195,4 +2702,14 @@ abstract class NotificationsModule {
     abstract fun bindNotificationPreviewPreferencesStore(
         impl: AppMetadataNotificationPreviewPreferencesStore,
     ): NotificationPreviewPreferencesStore
+
+    @Binds
+    @Singleton
+    abstract fun bindDiscreetVaultNotificationPreferencesStore(
+        impl: AppMetadataDiscreetVaultNotificationPreferencesStore,
+    ): DiscreetVaultNotificationPreferencesStore
+
+    @Binds
+    @Singleton
+    abstract fun bindRepeatingUnreadAlertScheduler(impl: WorkManagerRepeatingUnreadAlertScheduler): RepeatingUnreadAlertScheduler
 }

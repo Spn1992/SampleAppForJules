@@ -215,6 +215,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
+import com.mysmsapp.privatesms.core.telephony.ThreadReadTarget
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
@@ -464,6 +465,9 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var telephonySyncReconciler: Lazy<TelephonySyncReconciler>
+
+    @Inject
+    lateinit var smsBatchIngestor: Lazy<SqlCipherTelephonySmsBatchIngestor>
 
     @Inject
     lateinit var messageSearchRepository: Lazy<MessageSearchRepository>
@@ -1545,12 +1549,8 @@ class MainActivity : FragmentActivity() {
                                                                                     )
                                                                                 }
                                                                             }
-                                                                            resumeSyncCoordinator.recordExternalSync(
+                                                                            resumeSyncCoordinator.recordExternalSyncWithoutFingerprint(
                                                                                 nowMs = System.currentTimeMillis(),
-                                                                                fingerprint =
-                                                                                    readTelephonyProviderFingerprint(
-                                                                                        context.contentResolver,
-                                                                                    ),
                                                                             )
                                                                         }
                                                                     }
@@ -2476,11 +2476,23 @@ class MainActivity : FragmentActivity() {
                                             onSelectScope = conversationViewModel::selectScope,
                                             onApplyScopedMove = {
                                                 conversationViewModel.applyScopedMove {
+                                                    val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
+                                                    preLockScope.launch(Dispatchers.IO) {
+                                                        runCatching {
+                                                            smsBatchIngestor.get().reconcilePassbookForSmsIds(affectedSmsIds)
+                                                        }
+                                                    }
                                                     backgroundInboxSorter.refreshInboxIfAuthorized()
                                                 }
                                             },
                                             onJustThisMessageClick = {
                                                 conversationViewModel.applyJustThisMessageMove {
+                                                    val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
+                                                    preLockScope.launch(Dispatchers.IO) {
+                                                        runCatching {
+                                                            smsBatchIngestor.get().reconcilePassbookForSmsIds(affectedSmsIds)
+                                                        }
+                                                    }
                                                     backgroundInboxSorter.refreshInboxIfAuthorized()
                                                 }
                                             },
@@ -2488,6 +2500,12 @@ class MainActivity : FragmentActivity() {
                                             onEditRuleFromWhySheet = conversationViewModel::openEditRuleSheet,
                                             onDeleteActiveRule = { ruleId ->
                                                 conversationViewModel.removeRule(ruleId) {
+                                                    val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
+                                                    preLockScope.launch(Dispatchers.IO) {
+                                                        runCatching {
+                                                            smsBatchIngestor.get().reconcilePassbookForSmsIds(affectedSmsIds)
+                                                        }
+                                                    }
                                                     backgroundInboxSorter.refreshInboxIfAuthorized()
                                                 }
                                             },
@@ -2708,18 +2726,22 @@ class MainActivity : FragmentActivity() {
                                             onUndoLastAction = {
                                                 conversationViewModel.undoLastAction { restoredMessages ->
                                                     preLockScope.launch(Dispatchers.IO) {
+                                                        val restoredIds = restoredMessages.map { it.sms.messageId }
+                                                        val inFlightDeferreds =
+                                                            buildMap {
+                                                                for (messageId in restoredIds) {
+                                                                    trashedMetaIdsByMessageId
+                                                                        .remove(messageId)
+                                                                        ?.let { put(messageId, it) }
+                                                                }
+                                                            }
                                                         val allIdsToRestore =
-                                                            restoredMessages
-                                                                .flatMap { msg ->
-                                                                    val inFlightTrash =
-                                                                        trashedMetaIdsByMessageId.remove(msg.sms.messageId)
-                                                                    resolveTrashedMetaIdsForUndo(
-                                                                        messageId = msg.sms.messageId,
-                                                                        inFlightTrashDeferred = inFlightTrash,
-                                                                        vaultTrashDao =
-                                                                            privateSmsDatabase.get().vaultTrashDao(),
-                                                                    )
-                                                                }.distinct()
+                                                            resolveBatchTrashedMetaIdsForUndo(
+                                                                messageIds = restoredIds,
+                                                                inFlightTrashDeferreds = inFlightDeferreds,
+                                                                vaultTrashDao =
+                                                                    privateSmsDatabase.get().vaultTrashDao(),
+                                                            )
                                                         if (allIdsToRestore.isNotEmpty()) {
                                                             runCatching {
                                                                 vaultTrashStateMachine
@@ -3390,16 +3412,18 @@ class MainActivity : FragmentActivity() {
     ): Int {
         if (!smsRoleController.isSmsRoleHeld() || threads.isEmpty()) return 0
         val repo = telephonyThreadRepository.get()
-        var total = 0
-        for (thread in threads) {
-            total +=
-                if (markRead) {
-                    repo.markThreadAsRead(threadId = thread.threadId, fallbackAddress = thread.senderAddress)
-                } else {
-                    repo.markThreadAsUnread(threadId = thread.threadId, fallbackAddress = thread.senderAddress)
-                }
+        val targets =
+            threads.map { thread ->
+                ThreadReadTarget(
+                    threadId = thread.threadId,
+                    fallbackAddress = thread.senderAddress,
+                )
+            }
+        return if (markRead) {
+            repo.markThreadsAsRead(targets)
+        } else {
+            repo.markThreadsAsUnread(targets)
         }
-        return total
     }
 
     private suspend fun applyInboxMoveRule(
@@ -3413,8 +3437,8 @@ class MainActivity : FragmentActivity() {
         val now = System.currentTimeMillis()
         val savedStatusBySender =
             contactsResolver.resolveSavedContactStatus(threads.map { it.senderAddress })
-        for (thread in threads) {
-            val anchorSms =
+        val anchorMessages =
+            threads.map { thread ->
                 IncomingSms(
                     messageId = "thread_anchor:${thread.threadKey}",
                     sender = thread.senderAddress,
@@ -3423,14 +3447,14 @@ class MainActivity : FragmentActivity() {
                     formattedTime = thread.formattedTimestamp,
                     isSavedContact = savedStatusBySender[thread.senderAddress] == true,
                 )
-            repo.applyMoveDecision(
-                anchorSms = anchorSms,
-                targetCategory = destination,
-                scope = scope,
-                nowEpochMs = now,
-                customFolderName = customFolderName,
-            )
-        }
+            }
+        repo.applyMoveDecisions(
+            anchorMessages = anchorMessages,
+            targetCategory = destination,
+            scope = scope,
+            nowEpochMs = now,
+            customFolderName = customFolderName,
+        )
         backgroundInboxSorter.refreshInboxIfAuthorized()
     }
 
@@ -4848,12 +4872,20 @@ fun InboxHomeScreen(
 
                 if (visibleThreads.isEmpty()) {
                     item(key = "empty_threads_card") {
+                        val activeSimFilterLabel =
+                            remember(activeSimFilterId, availableSims) {
+                                activeSimFilterId?.let { filterId ->
+                                    availableSims.firstOrNull { it.subscriptionId == filterId }?.chipLabel
+                                }
+                            }
                         InboxEmptyThreadsCard(
                             activeFilterLabel = selectedCustomFolder ?: selectedTab.label,
                             isAllMessagesSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ALL_MESSAGES,
                             isStarredSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED,
                             isArchivedSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ARCHIVED,
                             unreadOnly = unreadOnly,
+                            isSimFilterActive = activeSimFilterId != null,
+                            activeSimFilterLabel = activeSimFilterLabel,
                             onShowAllClick = {
                                 selectedCustomFolder = null
                                 selectedTab = InboxFilterTab.ALL_MESSAGES
@@ -5762,15 +5794,66 @@ private fun InboxThreadBadge(
 }
 
 @Composable
-private fun InboxEmptyThreadsCard(
+private fun resolveInboxEmptyTitle(
+    activeFilterLabel: String,
+    unreadOnly: Boolean,
+    isSimFilterActive: Boolean,
+    resolvedSimLabel: String?,
+): String =
+    when {
+        isSimFilterActive && unreadOnly && resolvedSimLabel != null ->
+            stringResource(R.string.inbox_empty_unread_sim_title, activeFilterLabel, resolvedSimLabel)
+        isSimFilterActive && unreadOnly ->
+            stringResource(R.string.inbox_empty_unread_selected_sim_title, activeFilterLabel)
+        isSimFilterActive && resolvedSimLabel != null ->
+            stringResource(R.string.inbox_empty_sim_title, activeFilterLabel, resolvedSimLabel)
+        isSimFilterActive ->
+            stringResource(R.string.inbox_empty_selected_sim_title, activeFilterLabel)
+        unreadOnly -> stringResource(R.string.inbox_empty_unread_title, activeFilterLabel)
+        else -> stringResource(R.string.inbox_empty_title, activeFilterLabel)
+    }
+
+@Composable
+private fun resolveInboxEmptySubtitle(
+    isStarredSelected: Boolean,
+    isArchivedSelected: Boolean,
+    unreadOnly: Boolean,
+    isSimFilterActive: Boolean,
+    resolvedSimLabel: String?,
+): String =
+    when {
+        isSimFilterActive && resolvedSimLabel != null ->
+            stringResource(R.string.inbox_empty_sim_subtitle, resolvedSimLabel)
+        isSimFilterActive -> stringResource(R.string.inbox_empty_selected_sim_subtitle)
+        isStarredSelected && !unreadOnly -> stringResource(R.string.inbox_empty_starred_subtitle)
+        isArchivedSelected && !unreadOnly -> stringResource(R.string.inbox_empty_archived_subtitle)
+        else -> stringResource(R.string.inbox_empty_default_subtitle)
+    }
+
+@Suppress("LongParameterList")
+@Composable
+internal fun InboxEmptyThreadsCard(
     activeFilterLabel: String,
     isAllMessagesSelected: Boolean,
     isStarredSelected: Boolean = false,
     isArchivedSelected: Boolean = false,
     unreadOnly: Boolean = false,
+    isSimFilterActive: Boolean = false,
+    activeSimFilterLabel: String? = null,
     onShowAllClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val resolvedSimLabel = activeSimFilterLabel?.trim()?.takeIf { it.isNotEmpty() }
+    val titleText = resolveInboxEmptyTitle(activeFilterLabel, unreadOnly, isSimFilterActive, resolvedSimLabel)
+    val subtitleText =
+        resolveInboxEmptySubtitle(isStarredSelected, isArchivedSelected, unreadOnly, isSimFilterActive, resolvedSimLabel)
+    val showResetButton = !isAllMessagesSelected || unreadOnly || isSimFilterActive
+    val emptyIcon =
+        when {
+            isStarredSelected && !unreadOnly && !isSimFilterActive -> Icons.Outlined.StarOutline
+            isArchivedSelected && !unreadOnly && !isSimFilterActive -> Icons.Outlined.Archive
+            else -> Icons.Outlined.Sms
+        }
     Surface(
         modifier =
             modifier
@@ -5784,44 +5867,30 @@ private fun InboxEmptyThreadsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
-                imageVector =
-                    when {
-                        isStarredSelected && !unreadOnly -> Icons.Outlined.StarOutline
-                        isArchivedSelected && !unreadOnly -> Icons.Outlined.Archive
-                        else -> Icons.Outlined.Sms
-                    },
+                imageVector = emptyIcon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(24.dp),
             )
             Text(
-                text =
-                    if (unreadOnly) {
-                        stringResource(R.string.inbox_empty_unread_title, activeFilterLabel)
-                    } else {
-                        stringResource(R.string.inbox_empty_title, activeFilterLabel)
-                    },
+                text = titleText,
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text =
-                    when {
-                        isStarredSelected && !unreadOnly -> stringResource(R.string.inbox_empty_starred_subtitle)
-                        isArchivedSelected && !unreadOnly -> stringResource(R.string.inbox_empty_archived_subtitle)
-                        else -> stringResource(R.string.inbox_empty_default_subtitle)
-                    },
+                text = subtitleText,
                 style = MaterialTheme.typography.bodySmall,
                 color = LocalPrivateSmsExtendedColors.current.subtleText,
             )
-            if (!isAllMessagesSelected || unreadOnly) {
+            if (showResetButton) {
                 FilledTonalButton(
                     onClick = onShowAllClick,
                     modifier =
                         Modifier
                             .padding(top = 4.dp)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp)
+                            .testTag("inbox_empty_view_all_button"),
                 ) {
                     Text(
                         text = stringResource(R.string.inbox_empty_view_all),

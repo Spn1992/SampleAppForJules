@@ -1564,6 +1564,187 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * Non-destructive migration from v21 to v22: rebuilds `message_meta` with `COLLATE NOCASE`
+     * on `address` so `index_message_meta_storage_state_address` matches case-insensitive
+     * `address = :address COLLATE NOCASE` lookups, while preserving all `message_meta` rows
+     * and all cascading foreign-key child tables (`archived_sms_envelope`, `archived_mms_pdu`,
+     * `archived_mms_addr`, `archived_mms_part`, and `suppression_tombstone`).
+     */
+    val MIGRATION_21_22: Migration =
+        object : Migration(21, 22) {
+            @Suppress("LongMethod")
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `_tmp_archived_sms_envelope_v21_backup`")
+                db.execSQL("DROP TABLE IF EXISTS `_tmp_archived_mms_pdu_v21_backup`")
+                db.execSQL("DROP TABLE IF EXISTS `_tmp_archived_mms_addr_v21_backup`")
+                db.execSQL("DROP TABLE IF EXISTS `_tmp_archived_mms_part_v21_backup`")
+                db.execSQL("DROP TABLE IF EXISTS `_tmp_suppression_tombstone_v21_backup`")
+                db.execSQL("DROP TABLE IF EXISTS `message_meta_new`")
+
+                // Back up all cascading FK child tables before rebuilding message_meta.
+                db.execSQL(
+                    "CREATE TABLE `_tmp_archived_sms_envelope_v21_backup` AS SELECT * FROM `archived_sms_envelope`",
+                )
+                db.execSQL(
+                    "CREATE TABLE `_tmp_archived_mms_pdu_v21_backup` AS SELECT * FROM `archived_mms_pdu`",
+                )
+                db.execSQL(
+                    "CREATE TABLE `_tmp_archived_mms_addr_v21_backup` AS SELECT * FROM `archived_mms_addr`",
+                )
+                db.execSQL(
+                    "CREATE TABLE `_tmp_archived_mms_part_v21_backup` AS SELECT * FROM `archived_mms_part`",
+                )
+                db.execSQL(
+                    "CREATE TABLE `_tmp_suppression_tombstone_v21_backup` AS SELECT * FROM `suppression_tombstone`",
+                )
+
+                db.execSQL("DELETE FROM `archived_mms_addr`")
+                db.execSQL("DELETE FROM `archived_mms_part`")
+                db.execSQL("DELETE FROM `archived_mms_pdu`")
+                db.execSQL("DELETE FROM `archived_sms_envelope`")
+                db.execSQL("DELETE FROM `suppression_tombstone`")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE `message_meta_new` (
+                        `message_meta_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `thread_id` INTEGER NOT NULL,
+                        `address` TEXT NOT NULL COLLATE NOCASE,
+                        `protocol` TEXT NOT NULL,
+                        `provider_message_id` INTEGER,
+                        `storage_state` TEXT NOT NULL,
+                        `origin_before_trash` TEXT,
+                        `timestamp_millis` INTEGER NOT NULL,
+                        `is_read` INTEGER NOT NULL,
+                        `display_title` TEXT NOT NULL,
+                        `preview_summary` TEXT NOT NULL,
+                        `attachment_count` INTEGER NOT NULL,
+                        `mms_photo_count` INTEGER NOT NULL,
+                        `trashed_at_millis` INTEGER,
+                        `purge_eligible_at_millis` INTEGER,
+                        `created_at_millis` INTEGER NOT NULL,
+                        `updated_at_millis` INTEGER NOT NULL,
+                        `subscription_id` INTEGER,
+                        `sim_slot` INTEGER
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO `message_meta_new` (
+                        `message_meta_id`,
+                        `thread_id`,
+                        `address`,
+                        `protocol`,
+                        `provider_message_id`,
+                        `storage_state`,
+                        `origin_before_trash`,
+                        `timestamp_millis`,
+                        `is_read`,
+                        `display_title`,
+                        `preview_summary`,
+                        `attachment_count`,
+                        `mms_photo_count`,
+                        `trashed_at_millis`,
+                        `purge_eligible_at_millis`,
+                        `created_at_millis`,
+                        `updated_at_millis`,
+                        `subscription_id`,
+                        `sim_slot`
+                    )
+                    SELECT
+                        `message_meta_id`,
+                        `thread_id`,
+                        `address`,
+                        `protocol`,
+                        `provider_message_id`,
+                        `storage_state`,
+                        `origin_before_trash`,
+                        `timestamp_millis`,
+                        `is_read`,
+                        `display_title`,
+                        `preview_summary`,
+                        `attachment_count`,
+                        `mms_photo_count`,
+                        `trashed_at_millis`,
+                        `purge_eligible_at_millis`,
+                        `created_at_millis`,
+                        `updated_at_millis`,
+                        `subscription_id`,
+                        `sim_slot`
+                    FROM `message_meta`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `message_meta`")
+                db.execSQL("ALTER TABLE `message_meta_new` RENAME TO `message_meta`")
+
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_timestamp_millis` " +
+                        "ON `message_meta` (`storage_state`, `timestamp_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_timestamp_millis` " +
+                        "ON `message_meta` (`timestamp_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_thread_id_storage_state` " +
+                        "ON `message_meta` (`thread_id`, `storage_state`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_protocol_provider_message_id` " +
+                        "ON `message_meta` (`protocol`, `provider_message_id`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_purge_eligible_at_millis` " +
+                        "ON `message_meta` (`purge_eligible_at_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_sim_slot` " +
+                        "ON `message_meta` (`storage_state`, `sim_slot`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_address` " +
+                        "ON `message_meta` (`storage_state`, `address`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_origin_before_trash` " +
+                        "ON `message_meta` (`storage_state`, `origin_before_trash`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_purge_eligible_at_millis` " +
+                        "ON `message_meta` (`storage_state`, `purge_eligible_at_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_message_meta_id` " +
+                        "ON `message_meta` (`storage_state`, `message_meta_id`)",
+                )
+
+                // Restore dependent tables in parent-to-leaf FK order.
+                db.execSQL(
+                    "INSERT INTO `archived_sms_envelope` SELECT * FROM `_tmp_archived_sms_envelope_v21_backup`",
+                )
+                db.execSQL(
+                    "INSERT INTO `archived_mms_pdu` SELECT * FROM `_tmp_archived_mms_pdu_v21_backup`",
+                )
+                db.execSQL(
+                    "INSERT INTO `archived_mms_addr` SELECT * FROM `_tmp_archived_mms_addr_v21_backup`",
+                )
+                db.execSQL(
+                    "INSERT INTO `archived_mms_part` SELECT * FROM `_tmp_archived_mms_part_v21_backup`",
+                )
+                db.execSQL(
+                    "INSERT INTO `suppression_tombstone` SELECT * FROM `_tmp_suppression_tombstone_v21_backup`",
+                )
+
+                db.execSQL("DROP TABLE `_tmp_archived_sms_envelope_v21_backup`")
+                db.execSQL("DROP TABLE `_tmp_archived_mms_pdu_v21_backup`")
+                db.execSQL("DROP TABLE `_tmp_archived_mms_addr_v21_backup`")
+                db.execSQL("DROP TABLE `_tmp_archived_mms_part_v21_backup`")
+                db.execSQL("DROP TABLE `_tmp_suppression_tombstone_v21_backup`")
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1586,6 +1767,7 @@ object DatabaseMigrations {
             MIGRATION_18_19,
             MIGRATION_19_20,
             MIGRATION_20_21,
+            MIGRATION_21_22,
         )
 }
 
@@ -1625,7 +1807,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 21,
+    version = 22,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -1956,12 +2138,14 @@ object DatabaseModule {
     fun provideScopedInboxRepository(
         database: PrivateSmsDatabase,
         diagnosticLogger: DiagnosticLogger,
+        passbookLedgerEngine: com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine,
         passbookRepository: OfflinePassbookRepository,
         enrichmentPipeline: MessageEnrichmentPipeline,
     ): ScopedInboxRepository =
         ScopedInboxRepository(
             database = database,
             diagnosticLogger = diagnosticLogger,
+            passbookLedgerEngine = passbookLedgerEngine,
             passbookRepository = passbookRepository,
             enrichmentPipeline = enrichmentPipeline,
         )

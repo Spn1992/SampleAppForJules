@@ -31,7 +31,7 @@ class DeterministicSmartCardExtractor
             val body = input.body.trim()
             if (body.length < MIN_BODY_LENGTH) return null
 
-            val header = TraiHeaderParser.parse(input.sender)
+            val header = input.parsedHeader ?: TraiHeaderParser.parse(input.sender)
             if (isSkippedSender(header.suffix, header.senderKind)) return null
 
             val lower = body.lowercase(Locale.ROOT)

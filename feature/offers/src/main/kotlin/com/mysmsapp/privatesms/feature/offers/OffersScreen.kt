@@ -48,6 +48,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -67,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -126,12 +128,18 @@ object OffersTestTags {
     const val SHEET_REMINDER_SUCCESS = "offer_sheet_reminder_success"
     const val SHEET_REMINDER_ERROR = "offer_sheet_reminder_error"
     const val SHEET_OPEN_DEAL_BUTTON = "offer_sheet_open_deal"
+    const val SHEET_ORIGINAL_SMS_BODY = "offer_sheet_original_sms_body"
     const val SHEET_DEAL_LINK_ERROR = "offer_sheet_deal_link_error"
+    const val SHEET_EXPIRED_NOTICE = "offer_sheet_expired_notice"
     const val DEAL_LINK_CONFIRM_DIALOG = "offer_deal_link_confirm_dialog"
+    const val DEAL_LINK_CONFIRM_DESTINATION_HOST = "offer_deal_link_confirm_destination_host"
     const val DEAL_LINK_CONFIRM_URL = "offer_deal_link_confirm_url"
+    const val DEAL_LINK_CONFIRM_RISK_SIGNALS = "offer_deal_link_confirm_risk_signals"
     const val DEAL_LINK_CONFIRM_OPEN = "offer_deal_link_confirm_open"
     const val DEAL_LINK_CONFIRM_OPEN_ONLY = "offer_deal_link_confirm_open_only"
     const val DEAL_LINK_CONFIRM_CANCEL = "offer_deal_link_confirm_cancel"
+
+    fun dealLinkRiskChip(signal: OfferDealUrlRiskSignal): String = "offer_deal_link_risk_${signal.name.lowercase(Locale.ROOT)}"
 
     fun brandFilterChip(normalizedKey: String): String = "offers_brand_chip_$normalizedKey"
 
@@ -414,19 +422,19 @@ private fun OfferDetailSheetHost(
     var isSchedulingReminder by remember { mutableStateOf(false) }
     var reminderSuccessMessage by remember { mutableStateOf<String?>(null) }
     var reminderErrorMessage by remember { mutableStateOf<String?>(null) }
-    var pendingDealUrl by remember { mutableStateOf<String?>(null) }
+    var pendingDealUrlAssessment by remember { mutableStateOf<OfferDealUrlAssessment?>(null) }
     var dealLinkErrorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(selectedOffer.offerId) {
         reminderSuccessMessage = null
         reminderErrorMessage = null
         isSchedulingReminder = false
-        pendingDealUrl = null
+        pendingDealUrlAssessment = null
         dealLinkErrorMessage = null
     }
 
     val openVerifiedDealUrl: (String) -> Unit = { url ->
-        pendingDealUrl = null
+        pendingDealUrlAssessment = null
         val launched = OfferDealLinkHelper.launchDealUrlIntent(context, url)
         dealLinkErrorMessage =
             if (launched) {
@@ -452,7 +460,9 @@ private fun OfferDetailSheetHost(
         },
         onToggleUsed = {
             if (selectedOffer.isUsed) {
-                onMarkAsActive(selectedOffer.offerId)
+                if (selectedOffer.canRestoreToActive) {
+                    onMarkAsActive(selectedOffer.offerId)
+                }
             } else {
                 onMarkAsUsed(selectedOffer.offerId)
             }
@@ -503,25 +513,25 @@ private fun OfferDetailSheetHost(
         },
         dealLinkErrorMessage = dealLinkErrorMessage,
         onRequestOpenDealUrl = { candidateUrl ->
-            val safeUrl = OfferDealLinkHelper.normalizeSafeDealUrl(candidateUrl)
-            if (safeUrl != null) {
+            val assessment = OfferDealLinkHelper.assessDealUrl(candidateUrl)
+            if (assessment != null) {
                 dealLinkErrorMessage = null
-                pendingDealUrl = safeUrl
+                pendingDealUrlAssessment = assessment
             }
         },
     )
 
-    val urlToConfirm = pendingDealUrl
-    if (urlToConfirm != null) {
+    val assessmentToConfirm = pendingDealUrlAssessment
+    if (assessmentToConfirm != null) {
         OfferDealLinkConfirmationDialog(
-            url = urlToConfirm,
+            assessment = assessmentToConfirm,
             couponCode = selectedOffer.couponCode,
-            onOpenLink = { openVerifiedDealUrl(urlToConfirm) },
+            onOpenLink = { openVerifiedDealUrl(assessmentToConfirm.normalizedUrl) },
             onCopyCodeAndOpen = {
                 selectedOffer.couponCode?.takeIf { it.isNotBlank() }?.let(onCopyCode)
-                openVerifiedDealUrl(urlToConfirm)
+                openVerifiedDealUrl(assessmentToConfirm.normalizedUrl)
             },
-            onDismiss = { pendingDealUrl = null },
+            onDismiss = { pendingDealUrlAssessment = null },
         )
     }
 }
@@ -645,7 +655,14 @@ private fun OffersFilterRow(
                                 Icon(
                                     imageVector = Icons.Outlined.Schedule,
                                     contentDescription = null,
-                                    tint = extendedColors.onAutoPayBadgeContainer,
+                                    tint =
+                                        resolveOfferFilterChipLeadingIconTint(
+                                            tab = tab,
+                                            isSelected = isSelected,
+                                            selectedContentColor = LocalContentColor.current,
+                                            expiringSoonUnselectedColor = extendedColors.onAutoPayBadgeContainer,
+                                            savedUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -656,7 +673,14 @@ private fun OffersFilterRow(
                                 Icon(
                                     imageVector = Icons.Outlined.BookmarkBorder,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint =
+                                        resolveOfferFilterChipLeadingIconTint(
+                                            tab = tab,
+                                            isSelected = isSelected,
+                                            selectedContentColor = LocalContentColor.current,
+                                            expiringSoonUnselectedColor = extendedColors.onAutoPayBadgeContainer,
+                                            savedUnselectedColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -766,7 +790,9 @@ private fun OffersContentGrid(
                 onCopyCode = onCopyCode,
                 onToggleUsed = {
                     if (offer.isUsed) {
-                        onMarkAsActive(offer.offerId)
+                        if (offer.canRestoreToActive) {
+                            onMarkAsActive(offer.offerId)
+                        }
                     } else {
                         onMarkAsUsed(offer.offerId)
                     }
@@ -1081,24 +1107,26 @@ private fun CouponGridCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.Center,
             ) {
-                TextButton(
-                    onClick = onToggleUsed,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(OffersTestTags.markUsedButton(offer.offerId)),
-                ) {
-                    Text(
-                        text =
-                            if (offer.isUsed) {
-                                stringResource(R.string.offers_restore)
-                            } else {
-                                stringResource(R.string.offers_mark_used)
-                            },
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = extendedColors.subtleText,
-                    )
+                if (!offer.isUsed || offer.canRestoreToActive) {
+                    TextButton(
+                        onClick = onToggleUsed,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(OffersTestTags.markUsedButton(offer.offerId)),
+                    ) {
+                        Text(
+                            text =
+                                if (offer.isUsed) {
+                                    stringResource(R.string.offers_restore)
+                                } else {
+                                    stringResource(R.string.offers_mark_used)
+                                },
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = extendedColors.subtleText,
+                        )
+                    }
                 }
                 TextButton(
                     onClick = onOpenSourceSms,
@@ -1200,6 +1228,23 @@ internal fun DashedCouponCodePill(
         }
     }
 }
+
+internal fun resolveOfferFilterChipLeadingIconTint(
+    tab: OfferFilterTab,
+    isSelected: Boolean,
+    selectedContentColor: Color,
+    expiringSoonUnselectedColor: Color,
+    savedUnselectedColor: Color,
+): Color =
+    if (isSelected) {
+        selectedContentColor
+    } else {
+        when (tab) {
+            OfferFilterTab.EXPIRING_SOON -> expiringSoonUnselectedColor
+            OfferFilterTab.SAVED -> savedUnselectedColor
+            else -> selectedContentColor
+        }
+    }
 
 private fun copyCouponCodeToClipboard(
     context: Context,

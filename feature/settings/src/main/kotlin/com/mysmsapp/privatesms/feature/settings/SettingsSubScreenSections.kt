@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -219,6 +218,8 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
     onOpenAppNotificationSettings: () -> Unit,
     onOpenChannelSettings: (String) -> Unit,
     onToggleHideNotificationPreviews: (Boolean) -> Unit,
+    onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
+    onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
     onSelectOemSkin: (OemSkin) -> Unit,
     onOpenBatteryOptimizationSettingsClick: () -> Unit,
     onRequestContactsPermissionClick: () -> Unit,
@@ -238,6 +239,10 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
             onOpenChannelSettings = onOpenChannelSettings,
             hideNotificationPreviews = uiState.hideNotificationPreviews,
             onToggleHideNotificationPreviews = onToggleHideNotificationPreviews,
+            repeatUnreadIntervalMinutes = uiState.repeatUnreadIntervalMinutes,
+            repeatUnreadMaxCount = uiState.repeatUnreadMaxCount,
+            onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
+            onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
         )
     }
     item(key = "np_battery_exemption") {
@@ -370,11 +375,7 @@ private fun SettingsNavigationActionCard(
     buttonTestTag: String,
     onClick: () -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
+    SettingsCardSurface {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -420,13 +421,8 @@ private fun SettingsSwipeGesturesCard(
     onSelectLeftSwipeOption: (SwipeActionUiOption) -> Unit,
     onSelectRightSwipeOption: (SwipeActionUiOption) -> Unit,
 ) {
-    Surface(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = Modifier.testTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),

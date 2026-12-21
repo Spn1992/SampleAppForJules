@@ -217,7 +217,7 @@ class InPlaceIndexedRestoreAcceptanceTest {
         assertEquals(0, updatedRow.read)
         assertEquals(0, updatedRow.seen)
 
-        val audit = runBlocking { targetDb.classificationAuditDao().getByMessageId(existingId.toString()) }
+        val audit = runBlocking { targetDb.classificationAuditDao().getByMessageId("sms:$existingId") }
         assertNotNull("Expected ClassificationAuditEntity re-linked to existingId=$existingId", audit)
         assertEquals(SmsCategory.TRANSACTIONS.name, audit!!.category)
         assertEquals("BANK,IMPORTANT", audit.labelsCsv)
@@ -288,7 +288,7 @@ class InPlaceIndexedRestoreAcceptanceTest {
         val finalRow = smsProvider.allRows().single()
         assertEquals("Archived fallback body", finalRow.body)
 
-        val audit = runBlocking { targetDb.classificationAuditDao().getByMessageId(finalRow.id.toString()) }
+        val audit = runBlocking { targetDb.classificationAuditDao().getByMessageId("sms:${finalRow.id}") }
         assertNotNull(audit)
         assertEquals("FALLBACK", audit!!.labelsCsv)
     }

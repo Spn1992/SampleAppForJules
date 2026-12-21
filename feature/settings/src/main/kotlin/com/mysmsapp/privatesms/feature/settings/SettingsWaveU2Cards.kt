@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.settings
 
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,8 +49,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+internal sealed interface OpenSourceLicensesUiState {
+    data object Loading : OpenSourceLicensesUiState
+
+    data class Loaded(
+        val items: List<OpenSourceLicenseEntry>,
+    ) : OpenSourceLicensesUiState
+
+    data object Empty : OpenSourceLicensesUiState
+
+    data object Error : OpenSourceLicensesUiState
+}
 
 object SettingsWaveU2TestTags {
     const val ROOT_TAMPER_BANNER = "settings_root_tamper_banner"
@@ -73,6 +88,9 @@ object SettingsWaveU2TestTags {
     const val OPEN_SOURCE_LICENSES_BUTTON = "settings_open_source_licenses_button"
     const val PRIVACY_POLICY_DIALOG = "settings_privacy_policy_dialog"
     const val OPEN_SOURCE_LICENSES_DIALOG = "settings_open_source_licenses_dialog"
+    const val OPEN_SOURCE_LICENSES_LOADING = "settings_open_source_licenses_loading"
+    const val OPEN_SOURCE_LICENSES_EMPTY = "settings_open_source_licenses_empty"
+    const val OPEN_SOURCE_LICENSES_ERROR = "settings_open_source_licenses_error"
 }
 
 @Composable
@@ -155,35 +173,20 @@ internal fun SettingsWholeAppFlagSecureCard(
     modifier: Modifier = Modifier,
 ) {
     val switchCd = stringResource(R.string.settings_whole_app_flag_secure_switch_cd)
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_CARD),
     ) {
-        Column(
+        Row(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Security,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(
-                    text = stringResource(R.string.settings_whole_app_flag_secure_title),
-                    modifier = Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-            }
+            Icon(
+                imageVector = Icons.Filled.Security,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
             SettingsToggleRow(
                 title = stringResource(R.string.settings_whole_app_flag_secure_title),
                 subtitle = stringResource(R.string.settings_whole_app_flag_secure_body),
@@ -191,6 +194,7 @@ internal fun SettingsWholeAppFlagSecureCard(
                 onCheckedChange = onToggle,
                 modifier =
                     Modifier
+                        .weight(1f)
                         .testTag(SettingsWaveU2TestTags.WHOLE_APP_FLAG_SECURE_SWITCH)
                         .semantics { contentDescription = switchCd },
             )
@@ -215,13 +219,8 @@ internal fun SettingsDataManagementCard(
     var showEraseAllDialog by remember { mutableStateOf(false) }
     val locale = LocalLocale.current.platformLocale
 
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveU2TestTags.DATA_MANAGEMENT_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveU2TestTags.DATA_MANAGEMENT_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -539,18 +538,18 @@ private fun SelectiveClearDialog(
 }
 
 @Composable
-internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
+internal fun SettingsAboutAndLegalCard(
+    modifier: Modifier = Modifier,
+    loadLicenses: suspend (Context) -> List<OpenSourceLicenseEntry> = { ctx ->
+        withContext(Dispatchers.IO) { SettingsLegalContent.loadOpenSourceLicenses(ctx) }
+    },
+) {
     var showPrivacyPolicy by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
     val context = LocalContext.current
 
-    Surface(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SettingsWaveU2TestTags.LEGAL_CARD),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    SettingsCardSurface(
+        modifier = modifier.testTag(SettingsWaveU2TestTags.LEGAL_CARD),
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -631,50 +630,136 @@ internal fun SettingsAboutAndLegalCard(modifier: Modifier = Modifier) {
     }
 
     if (showLicenses) {
-        val licenses by produceState(initialValue = emptyList<OpenSourceLicenseEntry>(), key1 = context) {
-            value = withContext(Dispatchers.IO) { SettingsLegalContent.loadOpenSourceLicenses(context) }
-        }
-        PrivateSmsAlertDialog(
-            modifier = Modifier.testTag(SettingsWaveU2TestTags.OPEN_SOURCE_LICENSES_DIALOG),
-            onDismissRequest = { showLicenses = false },
-            title = stringResource(R.string.settings_open_source_licenses_dialog_title),
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    licenses.forEach { entry ->
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = entry.name,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.semantics { heading() },
-                            )
-                            if (entry.coordinate.isNotBlank()) {
-                                Text(
-                                    text = entry.coordinate,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Text(
-                                text = entry.license,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        HorizontalDivider()
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { showLicenses = false },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.settings_dialog_close))
-                }
-            },
+        OpenSourceLicensesDialog(
+            context = context,
+            loadLicenses = loadLicenses,
+            onDismiss = { showLicenses = false },
         )
     }
+}
+
+@Composable
+private fun OpenSourceLicensesDialog(
+    context: Context,
+    loadLicenses: suspend (Context) -> List<OpenSourceLicenseEntry>,
+    onDismiss: () -> Unit,
+) {
+    val licensesState by produceState<OpenSourceLicensesUiState>(
+        initialValue = OpenSourceLicensesUiState.Loading,
+        key1 = context,
+        key2 = loadLicenses,
+    ) {
+        value =
+            try {
+                val items = loadLicenses(context)
+                if (items.isEmpty()) {
+                    OpenSourceLicensesUiState.Empty
+                } else {
+                    OpenSourceLicensesUiState.Loaded(items)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (
+                @Suppress("TooGenericExceptionCaught")
+                _: Exception,
+            ) {
+                OpenSourceLicensesUiState.Error
+            }
+    }
+
+    PrivateSmsAlertDialog(
+        modifier = Modifier.testTag(SettingsWaveU2TestTags.OPEN_SOURCE_LICENSES_DIALOG),
+        onDismissRequest = onDismiss,
+        title = stringResource(R.string.settings_open_source_licenses_dialog_title),
+        text = {
+            when (val state = licensesState) {
+                OpenSourceLicensesUiState.Loading -> {
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp)
+                                .testTag(SettingsWaveU2TestTags.OPEN_SOURCE_LICENSES_LOADING)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_open_source_licenses_loading),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                OpenSourceLicensesUiState.Empty -> {
+                    Text(
+                        text = stringResource(R.string.settings_open_source_licenses_empty),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(SettingsWaveU2TestTags.OPEN_SOURCE_LICENSES_EMPTY)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                OpenSourceLicensesUiState.Error -> {
+                    Text(
+                        text = stringResource(R.string.settings_open_source_licenses_error),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .testTag(SettingsWaveU2TestTags.OPEN_SOURCE_LICENSES_ERROR)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+
+                is OpenSourceLicensesUiState.Loaded -> {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        state.items.forEach { entry ->
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = entry.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.semantics { heading() },
+                                )
+                                if (entry.coordinate.isNotBlank()) {
+                                    Text(
+                                        text = entry.coordinate,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = entry.license,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(stringResource(R.string.settings_dialog_close))
+            }
+        },
+    )
 }

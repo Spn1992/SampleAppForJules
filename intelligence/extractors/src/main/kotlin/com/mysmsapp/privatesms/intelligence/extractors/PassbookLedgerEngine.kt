@@ -153,6 +153,7 @@ open class PassbookLedgerEngine(
                     lowerBody = lowerBody,
                 )
         if (excluded) return null
+        onUncachedExtraction(sms)
         return extractor.extract(
             sms = sms,
             header = parsedHeaders.senderHeader,
@@ -160,6 +161,8 @@ open class PassbookLedgerEngine(
             lowerBody = lowerBody,
         )
     }
+
+    protected open fun onUncachedExtraction(sms: PassbookSmsRecord) = Unit
 
     private fun toTraiSenderHeader(headerInfo: TraiHeaderInfo): TraiSenderHeader {
         val rawTrimmed = headerInfo.rawSender
@@ -230,7 +233,7 @@ open class PassbookLedgerEngine(
      * Processes pre-classified `(IncomingSms, ClassificationDecision)` pairs through the
      * multi-state Passbook ledger, gating each message with [JointSmsScorer]'s decision.
      */
-    fun processClassifiedBatch(
+    open fun processClassifiedBatch(
         items: List<Pair<IncomingSms, ClassificationDecision>>,
         userOverrides: Map<String, UserTransactionOverride> = emptyMap(),
         referenceTimeEpochMillis: Long? = null,

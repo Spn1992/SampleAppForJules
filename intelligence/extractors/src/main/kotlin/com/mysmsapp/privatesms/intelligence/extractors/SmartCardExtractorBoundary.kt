@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
 import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.core.model.TraiHeaderInfo
 
 /**
  * Architectural boundary for `:intelligence:extractors` on-device bill, travel,
@@ -37,6 +38,7 @@ data class SmartCardInput(
     val sender: String,
     val body: String,
     val timestampEpochMillis: Long,
+    val parsedHeader: TraiHeaderInfo? = null,
 )
 
 data class ExtractedSmartCard(

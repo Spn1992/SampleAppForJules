@@ -49,6 +49,7 @@ enum class OfferFilterTab(
 
 enum class UndoableOfferAction {
     MARKED_USED,
+    RESTORED_ACTIVE,
     DISMISSED,
 }
 
@@ -97,7 +98,11 @@ data class OfferCardItem(
     val isBookmarked: Boolean = false,
     val expiryDisplay: OfferExpiryDisplay? = null,
     val dealUrl: String? = null,
-)
+    val isExpired: Boolean = expiryDisplay == OfferExpiryDisplay.Expired,
+) {
+    val canRestoreToActive: Boolean
+        get() = isUsed && !isExpired
+}
 
 data class OffersUiState(
     val isLoading: Boolean = true,
@@ -248,6 +253,9 @@ class OffersViewModel
         private var latestStatusByOfferId: Map<String, String> = emptyMap()
 
         @Volatile
+        private var latestExpiryByOfferId: Map<String, Long?> = emptyMap()
+
+        @Volatile
         private var isStreamFailed: Boolean = false
 
         val events: Flow<OffersUiEvent> = eventsChannel.receiveAsFlow()
@@ -275,10 +283,13 @@ class OffersViewModel
                             .distinctUntilChanged()
                             .map<List<ExtractedOfferEntity>, OffersStreamState> { entities ->
                                 isStreamFailed = false
-                                latestStatusByOfferId =
+                                val (statusesById, expiriesById) =
                                     withContext(computationDispatcher) {
-                                        entities.associate { it.offerId to it.status }
+                                        entities.associate { it.offerId to it.status } to
+                                            entities.associate { it.offerId to it.expiryEpochMillis }
                                     }
+                                latestStatusByOfferId = statusesById
+                                latestExpiryByOfferId = expiriesById
                                 errorFlow.update { current ->
                                     if (current is OffersErrorState.LoadFailure) null else current
                                 }
@@ -498,7 +509,19 @@ class OffersViewModel
         }
 
         fun markAsActive(offerId: String) {
-            updateOfferStatus(offerId = offerId, targetStatus = ExtractedOfferStatus.ACTIVE)
+            val nowMillis = clockMillis()
+            val expiryEpochMillis = latestExpiryByOfferId[offerId]
+            if (expiryEpochMillis != null && expiryEpochMillis <= nowMillis) {
+                clockTickFlow.value = nowMillis
+                return
+            }
+            val previousStatus = latestStatusByOfferId[offerId] ?: ExtractedOfferStatus.USED
+            updateOfferStatus(
+                offerId = offerId,
+                targetStatus = ExtractedOfferStatus.ACTIVE,
+                undoAction = UndoableOfferAction.RESTORED_ACTIVE,
+                previousStatus = previousStatus,
+            )
         }
 
         fun dismissOffer(offerId: String) {

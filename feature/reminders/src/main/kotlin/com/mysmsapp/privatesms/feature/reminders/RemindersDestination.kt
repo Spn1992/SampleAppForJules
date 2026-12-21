@@ -73,6 +73,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +87,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -338,6 +340,30 @@ fun RemindersRoute(
     fun showLaunchFailure(message: String) {
         coroutineScope.launch {
             snackbarHostState.showSnackbar(message = message, duration = SnackbarDuration.Short)
+        }
+    }
+
+    LaunchedEffect(viewModel, snackbarHostState, resources) {
+        viewModel.uiEvents.collect { event ->
+            when (event) {
+                is RemindersUiEvent.CompletedRemindersCleared -> {
+                    snackbarHostState.showSnackbar(
+                        message =
+                            resources.getQuantityString(
+                                R.plurals.reminders_cleared_completed_snackbar,
+                                event.count,
+                                event.count,
+                            ),
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+                is RemindersUiEvent.ClearCompletedFailed -> {
+                    snackbarHostState.showSnackbar(
+                        message = resources.getString(event.messageRes),
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
         }
     }
 
@@ -934,6 +960,7 @@ fun RemindersScreen(
                     val showSearchEmptyState =
                         hasActiveSearchQuery &&
                             !state.isLoading &&
+                            !showLockedAutoPayNotice &&
                             if (isCompletedFilter) {
                                 state.completedReminders.isEmpty()
                             } else {
@@ -1089,7 +1116,12 @@ fun RemindersScreen(
             val completedCount = state.completedReminders.size
             DestructiveActionConfirmDialog(
                 title = stringResource(R.string.reminders_clear_completed_confirm_title),
-                impactSummary = stringResource(R.string.reminders_clear_completed_confirm_body, completedCount),
+                impactSummary =
+                    pluralStringResource(
+                        R.plurals.reminders_clear_completed_confirm_body,
+                        completedCount,
+                        completedCount,
+                    ),
                 confirmLabel = stringResource(R.string.reminders_clear_completed_confirm_cta),
                 cancelLabel = stringResource(R.string.reminders_clear_completed_cancel_cta),
                 dialogTestTag = RemindersTestTags.CLEAR_COMPLETED_CONFIRM_DIALOG,
@@ -1099,12 +1131,6 @@ fun RemindersScreen(
                 onConfirm = {
                     showClearCompletedDialog = false
                     onClearCompletedRemindersClick()
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar(
-                            message = resources.getString(R.string.reminders_cleared_completed_snackbar, completedCount),
-                            duration = SnackbarDuration.Short,
-                        )
-                    }
                 },
             )
         }

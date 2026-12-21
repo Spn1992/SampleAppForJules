@@ -415,7 +415,10 @@ private fun DraftRulePreviewMatchesContent(matches: DraftRulePreviewState.Matche
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.testTag("add_block_rule_preview_warning"),
+            modifier =
+                Modifier
+                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
+                    .testTag("add_block_rule_preview_warning"),
         ) {
             Icon(
                 imageVector = Icons.Outlined.WarningAmber,
