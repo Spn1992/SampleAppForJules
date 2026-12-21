@@ -451,6 +451,161 @@ class RemindersScreenComposeAndScreenshotTest {
         assertEquals(1, clearCompletedClicks)
     }
 
+    @Test
+    fun remindersScreen_emptyCategoryFilter_showsFilterEmptyStateAndResetsToAll() {
+        val trainId = "aaaaaaaa-1111-4222-8333-bbbbbbbbbbbb"
+        val billId = "cccccccc-2222-4333-8444-dddddddddddd"
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        RemindersUiState(
+                            isLoading = false,
+                            activeReminders = listOf(buildSampleActiveCards(trainId, billId).first()),
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Shatabdi Express 12009 · Mumbai Central").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("reminders_filter_BILLS").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.FILTER_EMPTY_STATE).assertIsDisplayed()
+        composeRule.onNodeWithText("No Bills reminders").assertIsDisplayed()
+        composeRule
+            .onNodeWithText("No reminders match the Bills filter. Show all reminders to view other categories.")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Show all reminders").assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.EMPTY_STATE).assertDoesNotExist()
+        composeRule.onNodeWithText("No upcoming reminders").assertDoesNotExist()
+
+        val filterEmptyScreenshot = File("/tmp/reminders_filter_empty_state.png")
+        saveAllRootViewsScreenshot(filterEmptyScreenshot)
+        assertTrue("Filtered empty state screenshot must be non-empty", filterEmptyScreenshot.length() > 1024)
+
+        composeRule.onNodeWithTag(RemindersTestTags.FILTER_EMPTY_RESET_BUTTON).performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.FILTER_EMPTY_STATE).assertDoesNotExist()
+        composeRule.onNodeWithText("Shatabdi Express 12009 · Mumbai Central").assertIsDisplayed()
+    }
+
+    @Test
+    fun remindersScreen_activeSearchWithEmptyCategoryFilter_prioritizesSearchEmptyState() {
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        RemindersUiState(
+                            isLoading = false,
+                            searchQuery = "nonexistent-bill",
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("reminders_filter_BILLS").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.SEARCH_EMPTY_STATE).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.FILTER_EMPTY_STATE).assertDoesNotExist()
+    }
+
+    @Test
+    fun remindersScreen_lockedAutoPayFilter_showsLockedNoticeInsteadOfFilterEmptyState() {
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        RemindersUiState(
+                            isLoading = false,
+                            isFinanceLocked = true,
+                            autoPayNotices = emptyList(),
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
+            .performScrollToNode(hasTestTag("reminders_filter_AUTOPAY"))
+        composeRule.onNodeWithTag("reminders_filter_AUTOPAY").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(RemindersTestTags.AUTOPAY_LOCKED_NOTICE).assertIsDisplayed()
+        composeRule.onNodeWithTag(RemindersTestTags.FILTER_EMPTY_STATE).assertDoesNotExist()
+    }
+
+    @Test
+    fun remindersScreen_autoPayCards_showPlainLanguageStatusAndOmitRawSourceSmsId() {
+        var openedSmsId: String? = null
+        val settledAutoPay =
+            SmartReminderItem(
+                reminderId = "autopay_settled",
+                sourceSmsId = "sms_9001",
+                linkedTransactionId = "txn_9001",
+                title = "Netflix AutoPay",
+                provider = "HDFC Bank",
+                accountLast4 = "4321",
+                amountPaise = 64_900L,
+                dueAtEpochMillis = 1_765_000_000_000L,
+                state = ReminderLifecycleState.COMPLETED,
+                umnOrMandateRef = "UMN98765",
+            )
+        val expiredAutoPay =
+            SmartReminderItem(
+                reminderId = "autopay_expired",
+                sourceSmsId = "sms_9002",
+                linkedTransactionId = "txn_9002",
+                title = "Spotify AutoPay",
+                provider = "ICICI Bank",
+                accountLast4 = "8899",
+                amountPaise = 11_900L,
+                dueAtEpochMillis = 1_765_100_000_000L,
+                state = ReminderLifecycleState.EXPIRED,
+                umnOrMandateRef = "UMN54321",
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        RemindersUiState(
+                            isLoading = false,
+                            canScheduleExactAlarms = true,
+                            isDirectBootReady = true,
+                            autoPayNotices = listOf(settledAutoPay, expiredAutoPay),
+                        ),
+                    onOpenSourceSms = { openedSmsId = it },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Paid").assertIsDisplayed()
+        composeRule.onNodeWithText("Expired").assertIsDisplayed()
+        composeRule.onNodeWithText("Mandate UMN98765 · Tap to view source SMS").assertIsDisplayed()
+        composeRule.onNodeWithText("Mandate UMN54321 · Tap to view source SMS").assertIsDisplayed()
+        composeRule.onNodeWithText("Settled via RRN", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("Expired (48h Opt-Out)", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("sms_9001", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("sms_9002", substring = true).assertDoesNotExist()
+
+        val autoPayScreenshot = File("/tmp/reminders_autopay_plain_copy.png")
+        saveAllRootViewsScreenshot(autoPayScreenshot)
+        assertTrue("AutoPay plain copy screenshot must be non-empty", autoPayScreenshot.length() > 1024)
+
+        composeRule.onNodeWithTag("autopay_notice_autopay_settled").performClick()
+        composeRule.waitForIdle()
+        assertEquals("sms_9001", openedSmsId)
+    }
+
     private fun buildSmartAssistTestState(
         suggestedId: String,
         trainId: String,
