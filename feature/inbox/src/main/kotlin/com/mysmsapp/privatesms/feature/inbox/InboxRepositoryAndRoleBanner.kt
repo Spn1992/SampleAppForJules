@@ -44,7 +44,6 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
-import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -57,67 +56,9 @@ import javax.inject.Singleton
 class InboxMessagesRepository
     @Inject
     constructor(
+        @Suppress("unused")
         private val dao: VaultTrashDao,
-    ) {
-        /**
-         * Removes any orphaned `vaulted_thread_rule` rows matching the original thread ID,
-         * restored thread ID, or normalized sender address after unvaulting/offboarding so
-         * future incoming messages from the sender do not re-vault or stay muted.
-         */
-        suspend fun cleanupVaultedThreadRulesForUnvaultedThread(
-            originalThreadId: Long? = null,
-            restoredThreadId: Long? = null,
-            senderAddress: String? = null,
-        ): Int {
-            val targetThreadIds =
-                buildSet {
-                    if (originalThreadId != null && originalThreadId > 0L) add(originalThreadId)
-                    if (restoredThreadId != null && restoredThreadId > 0L) add(restoredThreadId)
-                }
-            val trimmedSender = senderAddress.orEmpty().trim()
-            val normalizedSender =
-                if (trimmedSender.isNotEmpty()) {
-                    SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-                } else {
-                    ""
-                }
-            val rulesToDelete =
-                dao.getAllVaultedThreads().filter { rule ->
-                    matchesUnvaultTarget(
-                        rule = rule,
-                        targetThreadIds = targetThreadIds,
-                        trimmedSender = trimmedSender,
-                        normalizedSender = normalizedSender,
-                    )
-                }
-            var deletedCount = 0
-            for (rule in rulesToDelete) {
-                dao.deleteVaultedThread(rule.threadId)
-                deletedCount += 1
-            }
-            for (threadId in targetThreadIds) {
-                if (rulesToDelete.none { it.threadId == threadId }) {
-                    dao.deleteVaultedThread(threadId)
-                }
-            }
-            return deletedCount
-        }
-
-        private fun matchesUnvaultTarget(
-            rule: com.mysmsapp.privatesms.core.database.VaultedThreadEntity,
-            targetThreadIds: Set<Long>,
-            trimmedSender: String,
-            normalizedSender: String,
-        ): Boolean {
-            if (rule.threadId in targetThreadIds) return true
-            val ruleAddress = rule.normalizedAddressKey.trim()
-            if (trimmedSender.isEmpty() || ruleAddress.isEmpty()) return false
-            if (ruleAddress.equals(trimmedSender, ignoreCase = true)) return true
-            if (normalizedSender.isEmpty()) return false
-            return ruleAddress.equals(normalizedSender, ignoreCase = true) ||
-                SenderAddressNormalizer.DEFAULT.normalize(ruleAddress) == normalizedSender
-        }
-    }
+    )
 
 /**
  * Role banner displayed in Inbox and Settings (`SPEC.md` Section 4.1 & Requirement 8):

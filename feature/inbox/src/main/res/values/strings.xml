@@ -33,6 +33,18 @@
     <string name="inbox_url_safety_open">Open in browser</string>
     <string name="inbox_url_safety_cancel">Cancel</string>
     <string name="inbox_url_safety_destination_host_label">Actual destination</string>
+    <string name="inbox_phone_safety_title">Check phone number before dialing</string>
+    <string name="inbox_phone_safety_body">Verify this phone number before opening it in your dialer:</string>
+    <string name="inbox_phone_safety_copy">Copy number</string>
+    <string name="inbox_phone_safety_open">Open in dialer</string>
+    <string name="inbox_email_safety_title">Check email before sending</string>
+    <string name="inbox_email_safety_body">Verify this email address before opening your email app:</string>
+    <string name="inbox_email_safety_copy">Copy email</string>
+    <string name="inbox_email_safety_open">Open email app</string>
+    <string name="inbox_email_safety_destination_host_label">Email domain</string>
+    <string name="inbox_clipboard_label_email">Email address</string>
+    <string name="inbox_feedback_phone_copied">Phone number copied</string>
+    <string name="inbox_feedback_email_copied">Email address copied</string>
     <string name="inbox_url_risk_insecure_http">Not HTTPS (http://)</string>
     <string name="inbox_url_risk_ip_host">IP address host</string>
     <string name="inbox_url_risk_punycode_host">Internationalized domain (xn--)</string>
@@ -43,6 +55,7 @@
     <string name="inbox_url_context_unsaved_sender">Sender is not in your contacts</string>
     <string name="inbox_url_context_otp_message">Link inside an OTP message</string>
     <string name="inbox_url_context_phishing_alert">Conversation has a phishing alert</string>
+    <string name="inbox_url_context_spam_thread">Conversation is flagged as spam</string>
     <string name="inbox_url_context_malformed_url">URL contains unusual or malformed characters</string>
     <string name="inbox_intent_error_no_dialer">No dialer app available on this device.</string>
     <string name="inbox_intent_error_no_browser">No browser app available to open this link.</string>
@@ -259,7 +272,6 @@
     <string name="inbox_media_save_contact_card_named_cd">Save contact card %1$s</string>
     <string name="inbox_media_open_contact_card_cd">Open contact card</string>
     <string name="inbox_media_save_generic_format">Save %1$s</string>
-    <string name="inbox_media_open_attachment_cd">Open attachment</string>
     <string name="inbox_media_attach_file_cd">Attach file</string>
     <string name="inbox_photo_viewer_loading_cd">Loading photo</string>
     <string name="inbox_photo_viewer_previous_cd">Previous photo</string>

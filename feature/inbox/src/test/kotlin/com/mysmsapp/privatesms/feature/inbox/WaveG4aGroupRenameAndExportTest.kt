@@ -76,11 +76,20 @@ class WaveG4aGroupRenameAndExportTest {
 
             val saved = saveCustomGroupName(dao, threadKey, "  Family Chat  ")
             assertEquals("Family Chat", saved)
-            assertEquals("Family Chat", readCustomGroupName(dao, threadKey))
+            assertEquals(
+                "Family Chat",
+                normalizeCustomGroupName(
+                    dao.getByKey(buildGroupCustomNameMetadataKey(threadKey))?.metadataValue,
+                ),
+            )
 
             val cleared = saveCustomGroupName(dao, threadKey, "   ")
             assertNull(cleared)
-            assertNull(readCustomGroupName(dao, threadKey))
+            assertNull(
+                normalizeCustomGroupName(
+                    dao.getByKey(buildGroupCustomNameMetadataKey(threadKey))?.metadataValue,
+                ),
+            )
         }
 
     @Test

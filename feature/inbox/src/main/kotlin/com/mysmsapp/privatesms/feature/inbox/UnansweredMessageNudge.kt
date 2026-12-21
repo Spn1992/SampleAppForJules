@@ -279,26 +279,6 @@ fun parseUnansweredNudgesPreference(raw: String?): Boolean {
     }
 }
 
-suspend fun readUnansweredNudgesEnabled(appMetadataDao: AppMetadataDao?): Boolean {
-    val raw =
-        runCatching {
-            appMetadataDao?.getByKey(PREF_UNANSWERED_NUDGES_ENABLED)?.metadataValue
-        }.getOrNull()
-    return parseUnansweredNudgesPreference(raw)
-}
-
-suspend fun readUnansweredNudgeSuppression(
-    appMetadataDao: AppMetadataDao?,
-    threadKey: String,
-): UnansweredNudgeSuppression? {
-    if (appMetadataDao == null || threadKey.isBlank()) return null
-    val raw =
-        runCatching {
-            appMetadataDao.getByKey(buildUnansweredNudgeMetadataKey(threadKey))?.metadataValue
-        }.getOrNull()
-    return UnansweredNudgeSuppression.parse(raw)
-}
-
 suspend fun persistUnansweredNudgeDismissal(
     appMetadataDao: AppMetadataDao?,
     threadKey: String,

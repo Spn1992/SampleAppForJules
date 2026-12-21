@@ -34,7 +34,8 @@ class WaveG4aUnreadBadgesAndPreviewDensityTest {
                 sampleThread("t5", SmsCategory.PERSONAL, unreadCount = 4, isArchived = true, customFolder = "Family"),
             )
 
-        val byTab = InboxUnreadBadgeCalculator.computeUnreadCountsByTab(threads)
+        val singlePass = InboxUnreadBadgeCalculator.computeUnreadCountsSinglePass(threads)
+        val byTab = singlePass.byTab
         assertEquals(4, byTab[InboxFilterTab.ALL_MESSAGES])
         assertEquals(1, byTab[InboxFilterTab.PERSONAL])
         assertEquals(1, byTab[InboxFilterTab.TRANSACTIONS])
@@ -42,7 +43,7 @@ class WaveG4aUnreadBadgesAndPreviewDensityTest {
         assertEquals(1, byTab[InboxFilterTab.STARRED])
         assertEquals(1, byTab[InboxFilterTab.ARCHIVED])
 
-        val byFolder = InboxUnreadBadgeCalculator.computeUnreadCountsByCustomFolder(threads)
+        val byFolder = singlePass.byCustomFolder
         assertEquals(1, byFolder["Family"])
 
         assertNull(InboxUnreadBadgeCalculator.formatUnreadBadgeCount(0))
@@ -128,9 +129,14 @@ class WaveG4aUnreadBadgesAndPreviewDensityTest {
             )
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
 
-        val byTab = InboxUnreadBadgeCalculator.computeUnreadCountsByTab(threads)
-        assertEquals(byTab, result.byTab)
         assertEquals(2_500, result.byTab[InboxFilterTab.ALL_MESSAGES])
+        val expectedNonArchivedUnread = threads.count { it.isUnread && !it.isArchived }
+        val sumCategoryTabs =
+            (result.byTab[InboxFilterTab.PERSONAL] ?: 0) +
+                (result.byTab[InboxFilterTab.TRANSACTIONS] ?: 0) +
+                (result.byTab[InboxFilterTab.PROMOTIONS] ?: 0)
+        assertEquals(expectedNonArchivedUnread, sumCategoryTabs)
+        assertEquals(threads.count { it.isUnread && it.isArchived }, result.byTab[InboxFilterTab.ARCHIVED])
         assertTrue("5,000-thread single-pass unread count should stay fast, elapsedMs=$elapsedMs", elapsedMs < 250.0)
     }
 

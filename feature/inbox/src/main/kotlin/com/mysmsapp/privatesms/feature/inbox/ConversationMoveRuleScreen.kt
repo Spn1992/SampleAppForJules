@@ -224,6 +224,7 @@ import com.mysmsapp.privatesms.feature.compose.sanitizeMmsSubjectInput
 import com.mysmsapp.privatesms.feature.compose.stripDuplicatedMmsSubjectFromBody
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -358,6 +359,7 @@ class ConversationActionBridge(
     val onSendDelayedNow: (() -> Unit)? = null,
     val onFlushDelayedSendOnExit: (() -> Unit)? = null,
     val onDeleteGalleryParts: (suspend (List<ThreadMmsPart>) -> GalleryPartDeleteResult)? = null,
+    val onContinueThreadSearch: (() -> Unit)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -420,6 +422,8 @@ data class ConversationMoveUiState(
     val threadSearchMatchIds: List<String> = emptyList(),
     val activeThreadSearchMatchIndex: Int = -1,
     val isSearchingThreadHistory: Boolean = false,
+    val isThreadSearchTruncated: Boolean = false,
+    val isThreadSearchJumpCapped: Boolean = false,
     val selectedMessageIds: Set<String> = emptySet(),
     val pendingUndoAction: ConversationUndoAction? = null,
     val globalSignature: String = "",
@@ -663,9 +667,11 @@ fun ConversationMoveRuleScreen(
     var localSelectedMessageIds by remember(state.threadHeader.rawSender) { mutableStateOf<Set<String>>(emptySet()) }
     var localPendingUndoAction by remember(state.threadHeader.rawSender) { mutableStateOf<ConversationUndoAction?>(null) }
     var pendingLegacySavePart by remember { mutableStateOf<ThreadMmsPart?>(null) }
+    var pendingLegacyBatchExportUriDeferred by remember { mutableStateOf<CompletableDeferred<Uri?>?>(null) }
     var localMediaError by remember(state.mmsStatusMessage) { mutableStateOf<String?>(null) }
     var localActionFeedback by remember(state.actionFeedbackMessage) { mutableStateOf<String?>(null) }
     var pendingUrlSafetyAssessment by remember { mutableStateOf<UrlSafetyAssessment?>(null) }
+    var pendingUrlSafetyConfirmAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showLocalGroupParticipantsSheet by remember(state.threadHeader.rawSender, state.isGroupMmsThread) {
         mutableStateOf(false)
     }
@@ -751,7 +757,11 @@ fun ConversationMoveRuleScreen(
     val effectiveHighlightedMessageId =
         when {
             effectiveSearchOpen && effectiveSearchQuery.isNotBlank() ->
-                effectiveSearchMatchIds.getOrNull(effectiveActiveSearchIndex)
+                if (useExternalThreadSearch) {
+                    state.highlightedMessageId
+                } else {
+                    effectiveSearchMatchIds.getOrNull(effectiveActiveSearchIndex)
+                }
             localGalleryHighlightedMessageId != null -> localGalleryHighlightedMessageId
             else -> state.highlightedMessageId
         }
@@ -805,12 +815,33 @@ fun ConversationMoveRuleScreen(
     val isSavedContact = !state.contactDisplayName.isNullOrBlank() || !state.contactLookupKey.isNullOrBlank()
     val canDirectPhoneAction =
         !state.isGroupMmsThread && AndroidContactsResolver.isPhoneLookupCandidate(state.threadHeader.rawSender)
-    val handleCallSender: () -> Unit = {
-        val number = state.threadHeader.rawSender
+    val activePhishingBanner =
+        remember(state.messages) {
+            state.messages.firstNotNullOfOrNull { it.decision.phishingBanner }
+        }
+    val performCallSender: (String) -> Unit = { number ->
         if (onCallSender != null) {
             onCallSender(number)
         } else {
             launchDialerIntent(context, number)?.let(reportActionFeedback)
+        }
+    }
+    val handleCallSender: () -> Unit = {
+        val number = state.threadHeader.rawSender
+        if (activePhishingBanner != null || state.isSpamThread) {
+            val assessment =
+                ConversationLinkDetector.assessLinkSafety(
+                    target = number,
+                    kind = DetectedLinkKind.PHONE,
+                    isSavedContact = isSavedContact,
+                    isOtpMessage = false,
+                    hasPhishingBanner = activePhishingBanner != null,
+                    isSpamThread = state.isSpamThread,
+                )
+            pendingUrlSafetyAssessment = assessment
+            pendingUrlSafetyConfirmAction = { performCallSender(assessment.normalizedUrl) }
+        } else {
+            performCallSender(number)
         }
     }
     val handleOpenOrAddContact: () -> Unit = {
@@ -843,22 +874,55 @@ fun ConversationMoveRuleScreen(
             launchSendEmailIntent(context, email)?.let(reportActionFeedback)
         }
     }
-    val activePhishingBanner =
-        remember(state.messages) {
-            state.messages.firstNotNullOfOrNull { it.decision.phishingBanner }
-        }
     val handleBubbleUrlClick: (String, Boolean) -> Unit = { url, isOtpMessage ->
         val assessment =
-            ConversationLinkDetector.assessUrlSafety(
-                url = url,
+            ConversationLinkDetector.assessLinkSafety(
+                target = url,
+                kind = DetectedLinkKind.URL,
                 isSavedContact = isSavedContact,
                 isOtpMessage = isOtpMessage,
                 hasPhishingBanner = activePhishingBanner != null,
+                isSpamThread = state.isSpamThread,
             )
         if (assessment.requiresConfirmation) {
             pendingUrlSafetyAssessment = assessment
+            pendingUrlSafetyConfirmAction = { handleOpenUrl(assessment.normalizedUrl) }
         } else {
             handleOpenUrl(assessment.normalizedUrl)
+        }
+    }
+    val handleBubblePhoneClick: (String, Boolean) -> Unit = { phone, isOtpMessage ->
+        val assessment =
+            ConversationLinkDetector.assessLinkSafety(
+                target = phone,
+                kind = DetectedLinkKind.PHONE,
+                isSavedContact = isSavedContact,
+                isOtpMessage = isOtpMessage,
+                hasPhishingBanner = activePhishingBanner != null,
+                isSpamThread = state.isSpamThread,
+            )
+        if (assessment.requiresConfirmation) {
+            pendingUrlSafetyAssessment = assessment
+            pendingUrlSafetyConfirmAction = { handleDialPhone(assessment.normalizedUrl) }
+        } else {
+            handleDialPhone(assessment.normalizedUrl)
+        }
+    }
+    val handleBubbleEmailClick: (String, Boolean) -> Unit = { email, isOtpMessage ->
+        val assessment =
+            ConversationLinkDetector.assessLinkSafety(
+                target = email,
+                kind = DetectedLinkKind.EMAIL,
+                isSavedContact = isSavedContact,
+                isOtpMessage = isOtpMessage,
+                hasPhishingBanner = activePhishingBanner != null,
+                isSpamThread = state.isSpamThread,
+            )
+        if (assessment.requiresConfirmation) {
+            pendingUrlSafetyAssessment = assessment
+            pendingUrlSafetyConfirmAction = { handleSendEmail(assessment.normalizedUrl) }
+        } else {
+            handleSendEmail(assessment.normalizedUrl)
         }
     }
 
@@ -1277,6 +1341,51 @@ fun ConversationMoveRuleScreen(
         }
     }
 
+    val legacyBatchZipExportLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { destinationUri ->
+            val deferred = pendingLegacyBatchExportUriDeferred
+            pendingLegacyBatchExportUriDeferred = null
+            deferred?.complete(destinationUri)
+        }
+    val legacyBatchSingleExportLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { destinationUri ->
+            val deferred = pendingLegacyBatchExportUriDeferred
+            pendingLegacyBatchExportUriDeferred = null
+            deferred?.complete(destinationUri)
+        }
+
+    val handleBatchExportGalleryParts: suspend (List<ThreadMmsPart>) -> MmsMediaBatchSaveResult = { parts ->
+        if (parts.isEmpty()) {
+            MmsMediaBatchSaveResult(savedCount = 0, failedCount = 0)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            saveMmsMediaBatchToDevice(context, parts)
+        } else {
+            val deferred = CompletableDeferred<Uri?>()
+            pendingLegacyBatchExportUriDeferred?.cancel()
+            pendingLegacyBatchExportUriDeferred = deferred
+            if (parts.size == 1) {
+                val singlePart = parts.first()
+                val normalizedMime =
+                    MmsPduStagingStore.normalizeBaseMimeType(singlePart.contentType).ifBlank { "application/octet-stream" }
+                legacyBatchSingleExportLauncher.launch(resolveSaveFilename(singlePart.filename, normalizedMime))
+                val destinationUri = deferred.await()
+                if (destinationUri == null) {
+                    MmsMediaBatchSaveResult(savedCount = 0, failedCount = 0, cancelled = true)
+                } else {
+                    exportSingleMmsPartToUri(context, singlePart, destinationUri)
+                }
+            } else {
+                legacyBatchZipExportLauncher.launch("attachments_${System.currentTimeMillis()}.zip")
+                val destinationUri = deferred.await()
+                if (destinationUri == null) {
+                    MmsMediaBatchSaveResult(savedCount = 0, failedCount = 0, cancelled = true)
+                } else {
+                    exportMmsPartsToZipUri(context, parts, destinationUri)
+                }
+            }
+        }
+    }
+
     val effectiveThreadGalleryOpen = state.isThreadGalleryOpen || showLocalThreadGallery
     if (effectiveThreadGalleryOpen) {
         val galleryContent =
@@ -1294,8 +1403,9 @@ fun ConversationMoveRuleScreen(
                 }
             }
         val hasTextCaptionByMessageId =
-            remember(state.messages) {
-                state.messages.associate { it.sms.messageId to it.sms.body.isNotBlank() }
+            remember(galleryContent.hasTextCaptionByMessageId, state.messages) {
+                galleryContent.hasTextCaptionByMessageId +
+                    state.messages.associate { it.sms.messageId to it.sms.body.isNotBlank() }
             }
         ConversationThreadGalleryDialog(
             threadTitle = state.headerDisplayTitle,
@@ -1313,6 +1423,8 @@ fun ConversationMoveRuleScreen(
             isSmsRoleHeld = state.isSmsRoleHeld,
             hasTextCaptionByMessageId = hasTextCaptionByMessageId,
             onDeleteSelectedParts = state.actionBridge?.onDeleteGalleryParts,
+            onBatchExportParts = handleBatchExportGalleryParts,
+            bulkActionScope = coroutineScope,
         )
     }
 
@@ -1381,25 +1493,48 @@ fun ConversationMoveRuleScreen(
     val clipboardLabelLink = stringResource(R.string.inbox_clipboard_label_link)
     val clipboardLabelSms = stringResource(R.string.inbox_clipboard_label_sms)
     val clipboardLabelPhone = stringResource(R.string.inbox_clipboard_label_phone)
+    val clipboardLabelEmail = stringResource(R.string.inbox_clipboard_label_email)
+    val phoneCopiedFeedbackText = stringResource(R.string.inbox_feedback_phone_copied)
+    val emailCopiedFeedbackText = stringResource(R.string.inbox_feedback_email_copied)
 
     pendingUrlSafetyAssessment?.let { assessment ->
         UrlSafetyConfirmationDialog(
             assessment = assessment,
             onOpenInBrowser = {
+                val confirmAction = pendingUrlSafetyConfirmAction
                 pendingUrlSafetyAssessment = null
-                handleOpenUrl(assessment.normalizedUrl)
+                pendingUrlSafetyConfirmAction = null
+                if (confirmAction != null) {
+                    confirmAction()
+                } else {
+                    when (assessment.kind) {
+                        DetectedLinkKind.URL -> handleOpenUrl(assessment.normalizedUrl)
+                        DetectedLinkKind.PHONE -> handleDialPhone(assessment.normalizedUrl)
+                        DetectedLinkKind.EMAIL -> handleSendEmail(assessment.normalizedUrl)
+                    }
+                }
             },
             onCopyLink = {
                 pendingUrlSafetyAssessment = null
+                pendingUrlSafetyConfirmAction = null
+                val (clipLabel, copiedFeedback) =
+                    when (assessment.kind) {
+                        DetectedLinkKind.URL -> clipboardLabelLink to linkCopiedFeedbackText
+                        DetectedLinkKind.PHONE -> clipboardLabelPhone to phoneCopiedFeedbackText
+                        DetectedLinkKind.EMAIL -> clipboardLabelEmail to emailCopiedFeedbackText
+                    }
                 copyTextToClipboard(
                     context = context,
-                    label = clipboardLabelLink,
+                    label = clipLabel,
                     text = assessment.normalizedUrl,
                     isSensitive = false,
                 )
-                reportActionFeedback(linkCopiedFeedbackText)
+                reportActionFeedback(copiedFeedback)
             },
-            onDismiss = { pendingUrlSafetyAssessment = null },
+            onDismiss = {
+                pendingUrlSafetyAssessment = null
+                pendingUrlSafetyConfirmAction = null
+            },
         )
     }
 
@@ -1544,8 +1679,8 @@ fun ConversationMoveRuleScreen(
     val currentThreadImageIndexByUri by rememberUpdatedState(threadImageIndexByUri)
     val currentHandleMediaLaunch by rememberUpdatedState(handleMediaLaunch)
     val currentHandleBubbleUrlClick by rememberUpdatedState(handleBubbleUrlClick)
-    val currentHandleDialPhone by rememberUpdatedState(handleDialPhone)
-    val currentHandleSendEmail by rememberUpdatedState(handleSendEmail)
+    val currentHandleBubblePhoneClick by rememberUpdatedState(handleBubblePhoneClick)
+    val currentHandleBubbleEmailClick by rememberUpdatedState(handleBubbleEmailClick)
     val rowCallbacks =
         remember(context) {
             ConversationRowCallbacks(
@@ -1587,8 +1722,8 @@ fun ConversationMoveRuleScreen(
                 onOpenMmsAttachment = { part -> currentHandleMediaLaunch(part, MmsMediaAction.VIEW) },
                 onSaveMmsAttachment = { part -> currentHandleMediaLaunch(part, MmsMediaAction.SAVE) },
                 onUrlClick = { url, isOtp -> currentHandleBubbleUrlClick(url, isOtp) },
-                onPhoneClick = { phone -> currentHandleDialPhone(phone) },
-                onEmailClick = { email -> currentHandleSendEmail(email) },
+                onPhoneClick = { phone, isOtp -> currentHandleBubblePhoneClick(phone, isOtp) },
+                onEmailClick = { email, isOtp -> currentHandleBubbleEmailClick(email, isOtp) },
                 onReactionClick = { id -> localReactionDetailMessageId = id },
             )
         }
@@ -1791,6 +1926,9 @@ fun ConversationMoveRuleScreen(
                         onLoadOlderClick = onLoadOlderMessages,
                         isSearchingFullHistory = state.isSearchingThreadHistory,
                         isFullHistorySearchSupported = onThreadSearchQueryChange != null,
+                        isSearchTruncated = state.isThreadSearchTruncated,
+                        isJumpLoadCapped = state.isThreadSearchJumpCapped,
+                        onContinueSearchClick = state.actionBridge?.onContinueThreadSearch,
                     )
                 }
                 else -> {
@@ -1942,10 +2080,12 @@ fun ConversationMoveRuleScreen(
                         item is ConversationTimelineItem.MessageItem &&
                             item.entry.item.sms.messageId == targetId
                     }
+                val canPaginateOlder = state.hasMoreOlderMessages && !state.isLoadingOlderMessages
+                val isSearchSettled = !state.isThreadSearchJumpCapped && !state.isSearchingThreadHistory
                 if (targetReversedIndex >= 0) {
                     listState.scrollToItem(index = (scheduledCount + targetReversedIndex).coerceAtLeast(0))
                     lastScrolledHighlightKey = targetKey
-                } else if (state.hasMoreOlderMessages && !state.isLoadingOlderMessages) {
+                } else if (canPaginateOlder && isSearchSettled) {
                     currentOnLoadOlderMessages()
                 }
             }
@@ -3111,8 +3251,8 @@ private data class ConversationRowCallbacks(
     val onOpenMmsAttachment: (ThreadMmsPart) -> Unit,
     val onSaveMmsAttachment: (ThreadMmsPart) -> Unit,
     val onUrlClick: (String, Boolean) -> Unit,
-    val onPhoneClick: (String) -> Unit,
-    val onEmailClick: (String) -> Unit,
+    val onPhoneClick: (String, Boolean) -> Unit,
+    val onEmailClick: (String, Boolean) -> Unit,
     val onReactionClick: (String) -> Unit,
 )
 
@@ -4079,6 +4219,8 @@ private fun IncomingSmsBubble(
     val onLongClick = remember(messageId, callbacks) { { callbacks.onLongPressMessage(messageId) } }
     val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
     val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
+    val onPhoneClick = remember(isOtpMessage, callbacks) { { phone: String -> callbacks.onPhoneClick(phone, isOtpMessage) } }
+    val onEmailClick = remember(isOtpMessage, callbacks) { { email: String -> callbacks.onEmailClick(email, isOtpMessage) } }
     val onReactionClick = remember(messageId, callbacks) { { callbacks.onReactionClick(messageId) } }
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
@@ -4217,8 +4359,8 @@ private fun IncomingSmsBubble(
                                 callbacks =
                                     MessageLinkCallbacks(
                                         onUrlClick = onUrlClick,
-                                        onPhoneClick = callbacks.onPhoneClick,
-                                        onEmailClick = callbacks.onEmailClick,
+                                        onPhoneClick = onPhoneClick,
+                                        onEmailClick = onEmailClick,
                                     ),
                             )
                         }
@@ -4286,6 +4428,8 @@ private fun OutboundSmsBubble(
     val onToggleSelectionAction = remember(messageId, callbacks) { { callbacks.onToggleSelectionAction(messageId) } }
     val onRetryClick = remember(meta.providerUri, callbacks) { { callbacks.onRetryFailedMessage(meta.providerUri) } }
     val onUrlClick = remember(isOtpMessage, callbacks) { { url: String -> callbacks.onUrlClick(url, isOtpMessage) } }
+    val onPhoneClick = remember(isOtpMessage, callbacks) { { phone: String -> callbacks.onPhoneClick(phone, isOtpMessage) } }
+    val onEmailClick = remember(isOtpMessage, callbacks) { { email: String -> callbacks.onEmailClick(email, isOtpMessage) } }
     val onReactionClick = remember(messageId, callbacks) { { callbacks.onReactionClick(messageId) } }
     val colors = MaterialTheme.colorScheme
     val outboundColors = LocalPrivateSmsExtendedColors.current.prominentContainer
@@ -4391,8 +4535,8 @@ private fun OutboundSmsBubble(
                                 callbacks =
                                     MessageLinkCallbacks(
                                         onUrlClick = onUrlClick,
-                                        onPhoneClick = callbacks.onPhoneClick,
-                                        onEmailClick = callbacks.onEmailClick,
+                                        onPhoneClick = onPhoneClick,
+                                        onEmailClick = onEmailClick,
                                     ),
                             )
                         }

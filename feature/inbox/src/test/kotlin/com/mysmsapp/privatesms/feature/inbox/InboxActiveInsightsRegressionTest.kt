@@ -18,7 +18,6 @@ import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceE
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
-import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
@@ -223,39 +222,6 @@ class InboxActiveInsightsRegressionTest {
             assertEquals(1, reminders.size)
             val parsedUuid = UUID.fromString(reminders.first().reminderId)
             assertNotNull(parsedUuid)
-        }
-
-    @Test
-    fun `cleanupVaultedThreadRulesForUnvaultedThread removes matching vaulted thread rules`() =
-        runBlocking {
-            val vaultTrashDao = db.vaultTrashDao()
-            vaultTrashDao.upsertVaultedThread(
-                VaultedThreadEntity(
-                    threadId = 101L,
-                    normalizedAddressKey = "+919820144120",
-                    lockedAtMillis = 1_000L,
-                ),
-            )
-            vaultTrashDao.upsertVaultedThread(
-                VaultedThreadEntity(
-                    threadId = 202L,
-                    normalizedAddressKey = "+919999888877",
-                    lockedAtMillis = 2_000L,
-                ),
-            )
-
-            val repo = InboxMessagesRepository(dao = vaultTrashDao)
-            val removed =
-                repo.cleanupVaultedThreadRulesForUnvaultedThread(
-                    originalThreadId = 101L,
-                    restoredThreadId = 303L,
-                    senderAddress = "+91 98201 44120",
-                )
-
-            assertEquals(1, removed)
-            val remaining = vaultTrashDao.getAllVaultedThreads()
-            assertEquals(1, remaining.size)
-            assertEquals(202L, remaining.first().threadId)
         }
 
     @Test

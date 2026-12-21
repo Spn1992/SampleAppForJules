@@ -89,14 +89,6 @@ data class FoldedTapbackTimeline(
     val reactionRecordsByMessageId: Map<String, List<SmsReactionRecord>>,
 )
 
-suspend fun readShowIphoneReactionsAsEmoji(appMetadataDao: AppMetadataDao?): Boolean {
-    val raw =
-        runCatching {
-            appMetadataDao?.getByKey(PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI)?.metadataValue
-        }.getOrNull()
-    return parseShowIphoneReactionsPreference(raw)
-}
-
 suspend fun setShowIphoneReactionsAsEmoji(
     appMetadataDao: AppMetadataDao?,
     enabled: Boolean,

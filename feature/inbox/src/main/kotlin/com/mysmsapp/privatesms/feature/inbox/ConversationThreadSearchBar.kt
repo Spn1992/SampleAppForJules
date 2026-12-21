@@ -79,6 +79,9 @@ internal fun ConversationThreadSearchTopBar(
     modifier: Modifier = Modifier,
     isSearchingFullHistory: Boolean = false,
     isFullHistorySearchSupported: Boolean = false,
+    isSearchTruncated: Boolean = false,
+    isJumpLoadCapped: Boolean = false,
+    onContinueSearchClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val counterLabel = formatThreadSearchCounter(query, matchCount, activeMatchIndex)
@@ -185,78 +188,158 @@ internal fun ConversationThreadSearchTopBar(
             }
 
             if (isFullHistorySearchSupported) {
-                if (isSearchingFullHistory || isLoadingOlderMessages) {
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .semantics(mergeDescendants = true) {
-                                    liveRegion = LiveRegionMode.Polite
-                                }.testTag("conversation_thread_search_scanning"),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = colors.primary,
-                        )
-                        Text(
-                            text =
-                                stringResource(
-                                    if (isLoadingOlderMessages && !isSearchingFullHistory) {
-                                        R.string.inbox_thread_search_jumping_to_match
-                                    } else {
-                                        R.string.inbox_thread_search_scanning_history
-                                    },
-                                ),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
+                ThreadSearchFullHistoryBanner(
+                    isSearchingFullHistory = isSearchingFullHistory,
+                    isLoadingOlderMessages = isLoadingOlderMessages,
+                    isJumpLoadCapped = isJumpLoadCapped,
+                    isSearchTruncated = isSearchTruncated,
+                    onLoadOlderClick = onLoadOlderClick,
+                    onContinueSearchClick = onContinueSearchClick,
+                )
             } else if (hasMoreOlderMessages) {
-                FlowRow(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.inbox_thread_search_loaded_hint),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                    TextButton(
-                        onClick = onLoadOlderClick,
-                        enabled = !isLoadingOlderMessages,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("conversation_thread_search_load_older"),
-                    ) {
-                        Text(
-                            text =
-                                stringResource(
-                                    if (isLoadingOlderMessages) {
-                                        R.string.inbox_thread_search_loading_older
-                                    } else {
-                                        R.string.inbox_thread_search_load_older
-                                    },
-                                ),
-                            color = colors.primary,
-                        )
-                    }
-                }
+                ThreadSearchLoadOlderHintBanner(
+                    isLoadingOlderMessages = isLoadingOlderMessages,
+                    onLoadOlderClick = onLoadOlderClick,
+                )
             }
 
             HorizontalDivider(
                 thickness = 1.dp,
                 color = LocalPrivateSmsExtendedColors.current.cardBorder,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThreadSearchFullHistoryBanner(
+    isSearchingFullHistory: Boolean,
+    isLoadingOlderMessages: Boolean,
+    isJumpLoadCapped: Boolean,
+    isSearchTruncated: Boolean,
+    onLoadOlderClick: () -> Unit,
+    onContinueSearchClick: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    if (isSearchingFullHistory || isLoadingOlderMessages) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    }.testTag("conversation_thread_search_scanning"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = colors.primary,
+            )
+            Text(
+                text =
+                    stringResource(
+                        if (isLoadingOlderMessages && !isSearchingFullHistory) {
+                            R.string.inbox_thread_search_jumping_to_match
+                        } else {
+                            R.string.inbox_thread_search_scanning_history
+                        },
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    } else if (isJumpLoadCapped || isSearchTruncated) {
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                    }.testTag("conversation_thread_search_truncated"),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        if (isJumpLoadCapped) {
+                            R.string.inbox_thread_search_jump_capped
+                        } else {
+                            R.string.inbox_thread_search_scan_truncated
+                        },
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+            val actionClick = if (isJumpLoadCapped) onLoadOlderClick else onContinueSearchClick
+            if (actionClick != null) {
+                TextButton(
+                    onClick = actionClick,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("conversation_thread_search_continue"),
+                ) {
+                    Text(
+                        text =
+                            stringResource(
+                                if (isJumpLoadCapped) {
+                                    R.string.inbox_thread_search_load_older
+                                } else {
+                                    R.string.inbox_thread_search_search_older
+                                },
+                            ),
+                        color = colors.primary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadSearchLoadOlderHintBanner(
+    isLoadingOlderMessages: Boolean,
+    onLoadOlderClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.inbox_thread_search_loaded_hint),
+            style = MaterialTheme.typography.labelSmall,
+            color = colors.onSurfaceVariant,
+        )
+        TextButton(
+            onClick = onLoadOlderClick,
+            enabled = !isLoadingOlderMessages,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("conversation_thread_search_load_older"),
+        ) {
+            Text(
+                text =
+                    stringResource(
+                        if (isLoadingOlderMessages) {
+                            R.string.inbox_thread_search_loading_older
+                        } else {
+                            R.string.inbox_thread_search_load_older
+                        },
+                    ),
+                color = colors.primary,
             )
         }
     }
