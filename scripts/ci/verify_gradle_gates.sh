@@ -51,11 +51,11 @@ Stages:
                  gates, assemble serialized release APKs, and verify 16 KB alignment
                  (without debug or AndroidTest APKs).
   test           Run `:build-logic:convention:check`, unit tests across all 25 active Gradle
-                 modules (debug-only across both `standard` and `offline` flavors in --pr
-                 mode, full root `test` otherwise), and verify committed Roborazzi golden
-                 screenshots (unless --skip-roborazzi is passed). When --shard / UNIT_TEST_SHARD
-                 is set, runs only that shard's module test tasks (and `:build-logic:convention:check`
-                 only on `app-and-core`).
+                 modules (debug unit tests across both `standard` and `offline` flavors plus
+                 `:app:testStandardReleaseUnitTest` in --pr mode, full root `test` otherwise),
+                 and verify committed Roborazzi golden screenshots (unless --skip-roborazzi is
+                 passed). When --shard / UNIT_TEST_SHARD is set, runs only that shard's module
+                 test tasks (and `:build-logic:convention:check` only on `app-and-core`).
   roborazzi      Verify committed Roborazzi golden screenshots only (scoped with -ProborazziOnly=true).
   static         Run release Android Lint (lintRelease and lintStandardRelease in --pr mode;
                  all 3 lint tasks otherwise), Detekt, Spotless, Licensee, and CycloneDX SBOM
@@ -69,8 +69,8 @@ Options:
   --skip-roborazzi  Skip Roborazzi verification during --stage test (for parallel CI jobs;
                     can also be enabled via SKIP_ROBORAZZI=true).
   --shard NAME      Run only the named unit-test shard during --stage test (can also be set
-                    via UNIT_TEST_SHARD). Valid shards: app-and-core, backup-and-security,
-                    settings-and-features, telephony-and-messaging.
+                    via UNIT_TEST_SHARD). Valid shards: app-and-core, backup-standard,
+                    backup-offline-and-security, settings-and-features, telephony-and-messaging.
 
 Any additional arguments (such as --max-workers=2 or --dry-run) are forwarded
 to every ./gradlew invocation.
@@ -105,7 +105,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --shard)
       if [[ $# -lt 2 ]]; then
-        echo "Missing value for --shard (expected app-and-core, backup-and-security, settings-and-features, or telephony-and-messaging)" >&2
+        echo "Missing value for --shard (expected app-and-core, backup-standard, backup-offline-and-security, settings-and-features, or telephony-and-messaging)" >&2
         exit 2
       fi
       UNIT_TEST_SHARD="$2"
@@ -196,16 +196,19 @@ PR_UNIT_TEST_TASKS=(
   testDebugUnitTest
   testStandardDebugUnitTest
   testOfflineDebugUnitTest
+  :app:testStandardReleaseUnitTest
   :core:model:test
   :domain:test
 )
 
 # Balanced deterministic unit-test shards partitioning all 25 active modules from settings.gradle.kts.
-# Heavy modules (:app, :feature:backup with forkEvery=1L, :feature:settings, :core:telephony) are
-# isolated on distinct runners; :build-logic:convention:check runs only on app-and-core.
+# Heavy modules (:app, :feature:backup with forkEvery=1L split across standard/offline flavor shards,
+# :feature:settings, :core:telephony) are isolated on distinct runners; :build-logic:convention:check
+# runs only on app-and-core.
 UNIT_TEST_SHARD_NAMES=(
   app-and-core
-  backup-and-security
+  backup-standard
+  backup-offline-and-security
   settings-and-features
   telephony-and-messaging
 )
@@ -219,7 +222,11 @@ UNIT_TEST_SHARD_APP_AND_CORE_MODULES=(
   :domain
 )
 
-UNIT_TEST_SHARD_BACKUP_AND_SECURITY_MODULES=(
+UNIT_TEST_SHARD_BACKUP_STANDARD_MODULES=(
+  :feature:backup
+)
+
+UNIT_TEST_SHARD_BACKUP_OFFLINE_AND_SECURITY_MODULES=(
   :feature:backup
   :core:security
   :intelligence:extractors
@@ -269,8 +276,11 @@ resolve_shard_unit_test_tasks() {
     app-and-core)
       modules=("${UNIT_TEST_SHARD_APP_AND_CORE_MODULES[@]}")
       ;;
-    backup-and-security)
-      modules=("${UNIT_TEST_SHARD_BACKUP_AND_SECURITY_MODULES[@]}")
+    backup-standard)
+      modules=("${UNIT_TEST_SHARD_BACKUP_STANDARD_MODULES[@]}")
+      ;;
+    backup-offline-and-security)
+      modules=("${UNIT_TEST_SHARD_BACKUP_OFFLINE_AND_SECURITY_MODULES[@]}")
       ;;
     settings-and-features)
       modules=("${UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES[@]}")
@@ -287,12 +297,49 @@ resolve_shard_unit_test_tasks() {
   SHARD_UNIT_TEST_TASKS=()
   local module
   for module in "${modules[@]}"; do
+    if [[ "$module" == ":feature:backup" ]]; then
+      case "$shard" in
+        backup-standard)
+          if [[ "$PR_MODE" == "true" ]]; then
+            SHARD_UNIT_TEST_TASKS+=(":feature:backup:testStandardDebugUnitTest")
+          else
+            SHARD_UNIT_TEST_TASKS+=(
+              ":feature:backup:testStandardDebugUnitTest"
+              ":feature:backup:testStandardReleaseUnitTest"
+            )
+          fi
+          ;;
+        backup-offline-and-security)
+          if [[ "$PR_MODE" == "true" ]]; then
+            SHARD_UNIT_TEST_TASKS+=(":feature:backup:testOfflineDebugUnitTest")
+          else
+            SHARD_UNIT_TEST_TASKS+=(
+              ":feature:backup:testOfflineDebugUnitTest"
+              ":feature:backup:testOfflineReleaseUnitTest"
+            )
+          fi
+          ;;
+        *)
+          echo "Unexpected shard '$shard' for module ':feature:backup'" >&2
+          exit 2
+          ;;
+      esac
+      continue
+    fi
+
     if [[ "$PR_MODE" == "true" ]]; then
       case "$module" in
         :core:model|:domain)
           SHARD_UNIT_TEST_TASKS+=("${module}:test")
           ;;
-        :app|:feature:backup|:feature:settings)
+        :app)
+          SHARD_UNIT_TEST_TASKS+=(
+            "${module}:testStandardDebugUnitTest"
+            "${module}:testOfflineDebugUnitTest"
+            "${module}:testStandardReleaseUnitTest"
+          )
+          ;;
+        :feature:settings)
           SHARD_UNIT_TEST_TASKS+=(
             "${module}:testStandardDebugUnitTest"
             "${module}:testOfflineDebugUnitTest"

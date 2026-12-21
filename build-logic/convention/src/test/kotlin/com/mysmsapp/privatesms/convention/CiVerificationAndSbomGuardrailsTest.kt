@@ -181,31 +181,37 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
-    fun `verify_gradle_gates test stage runs both standard and offline debug unit tests in PR mode`() {
+    fun `verify_gradle_gates test stage runs app standardRelease plus debug unit tests in PR mode`() {
         val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
         val prUnitTestTasksBody = extractShellArrayBody(script, "PR_UNIT_TEST_TASKS")
         val testStageBody = extractShellFunctionBody(script, "run_test_stage")
 
         assertTrue(
-            Regex("""\btestDebugUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
+            Regex("""(?m)^\s*testDebugUnitTest\s*$""").containsMatchIn(prUnitTestTasksBody),
             "PR_UNIT_TEST_TASKS must include testDebugUnitTest for unflavored Android library modules",
         )
         assertTrue(
-            Regex("""\btestStandardDebugUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
+            Regex("""(?m)^\s*testStandardDebugUnitTest\s*$""").containsMatchIn(prUnitTestTasksBody),
             "PR_UNIT_TEST_TASKS must include testStandardDebugUnitTest for standard-flavor modules",
         )
         assertTrue(
-            Regex("""\btestOfflineDebugUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
+            Regex("""(?m)^\s*testOfflineDebugUnitTest\s*$""").containsMatchIn(prUnitTestTasksBody),
             "PR_UNIT_TEST_TASKS must include testOfflineDebugUnitTest for offline-flavor modules",
         )
+        assertTrue(
+            Regex("""(?m)^\s*:app:testStandardReleaseUnitTest\s*$""").containsMatchIn(prUnitTestTasksBody),
+            "PR_UNIT_TEST_TASKS must include :app:testStandardReleaseUnitTest so PRs exercise app release unit tests",
+        )
         assertFalse(
-            Regex("""\btestStandardReleaseUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
-            "PR_UNIT_TEST_TASKS should keep standard release unit tests scoped to --full mode",
+            Regex("""(?m)^\s*testStandardReleaseUnitTest\s*$""").containsMatchIn(prUnitTestTasksBody),
+            "PR_UNIT_TEST_TASKS must keep unscoped library testStandardReleaseUnitTest tasks scoped to --full mode",
         )
         assertFalse(
             Regex("""\btestOfflineReleaseUnitTest\b""").containsMatchIn(prUnitTestTasksBody),
-            "PR_UNIT_TEST_TASKS should keep offline release unit tests scoped to --full mode",
+            "PR_UNIT_TEST_TASKS must keep offline release unit tests scoped to --full mode",
         )
+
+        assertAppShardPrReleaseTestConfig(script)
 
         assertTrue(
             testStageBody.contains("else"),
@@ -220,6 +226,60 @@ class CiVerificationAndSbomGuardrailsTest {
         assertTrue(
             Regex("""\btest\b""").containsMatchIn(fullBranch),
             "run_test_stage() full mode must execute the root test task",
+        )
+    }
+
+    private fun assertAppShardPrReleaseTestConfig(script: String) {
+        val resolveShardBody = extractShellFunctionBody(script, "resolve_shard_unit_test_tasks")
+        val appShardPrBranch =
+            Regex("""(?ms)^\s*:app\)\s*(.*?);;""")
+                .find(resolveShardBody)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate :app case in resolve_shard_unit_test_tasks()")
+        assertTrue(
+            appShardPrBranch.contains("\${module}:testStandardDebugUnitTest") &&
+                appShardPrBranch.contains("\${module}:testOfflineDebugUnitTest") &&
+                appShardPrBranch.contains("\${module}:testStandardReleaseUnitTest"),
+            "resolve_shard_unit_test_tasks() :app PR branch must run standardDebug, offlineDebug, and standardRelease unit tests",
+        )
+        assertFalse(
+            appShardPrBranch.contains("testOfflineReleaseUnitTest"),
+            "resolve_shard_unit_test_tasks() :app PR branch must keep :app:testOfflineReleaseUnitTest scoped to --full mode",
+        )
+    }
+
+    @Test
+    fun `app Compose Robolectric tests using ComponentActivity register it for release unit tests`() {
+        val appTestDir = File(repoRoot, "app/src/test/kotlin")
+        assertTrue(appTestDir.isDirectory, "Expected app/src/test/kotlin directory to exist")
+
+        val composeRulePattern = Regex("""createComposeRule\(|createAndroidComposeRule<ComponentActivity>""")
+        val matchingFiles =
+            appTestDir
+                .walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .filter { composeRulePattern.containsMatchIn(it.readText()) }
+                .sortedBy { it.relativeTo(repoRoot).path }
+                .toList()
+
+        assertTrue(
+            matchingFiles.isNotEmpty(),
+            "Expected at least one Compose Robolectric test in app/src/test/kotlin",
+        )
+
+        val missingRegistration =
+            matchingFiles
+                .filterNot { file ->
+                    val content = file.readText()
+                    content.contains("ComponentActivity::class.java.name") &&
+                        content.contains("addOrUpdateActivity")
+                }.map { it.relativeTo(repoRoot).path }
+
+        assertTrue(
+            missingRegistration.isEmpty(),
+            "Compose Robolectric tests in :app must register ComponentActivity via addOrUpdateActivity " +
+                "for :app:testStandardReleaseUnitTest: $missingRegistration",
         )
     }
 
@@ -283,13 +343,23 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
-    fun `verify_gradle_gates unit-test shards partition all 25 active modules without duplicates or omissions`() {
+    fun `verify_gradle_gates unit-test shards partition all 25 active modules with split backup flavors`() {
         val activeModules = parseActiveModules()
         assertEquals(25, activeModules.size, "Expected 25 active modules in settings.gradle.kts")
 
         val script = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
         val shardNames = parseShellArrayItems(script, "UNIT_TEST_SHARD_NAMES")
-        assertTrue(shardNames.size >= 2, "Expected multiple unit-test shards in UNIT_TEST_SHARD_NAMES")
+        assertEquals(
+            listOf(
+                "app-and-core",
+                "backup-standard",
+                "backup-offline-and-security",
+                "settings-and-features",
+                "telephony-and-messaging",
+            ),
+            shardNames,
+            "UNIT_TEST_SHARD_NAMES must define the 5 balanced unit-test shards",
+        )
 
         val modulesByShard =
             shardNames.associateWith { shardName ->
@@ -300,6 +370,7 @@ class CiVerificationAndSbomGuardrailsTest {
             }
 
         assertShardPartitionCoverage(activeModules, modulesByShard)
+        assertBackupFlavorShardSplit(script)
 
         val shardedStageBody = extractShellFunctionBody(script, "run_sharded_test_stage")
         assertTrue(
@@ -345,31 +416,99 @@ class CiVerificationAndSbomGuardrailsTest {
         activeModules: List<String>,
         modulesByShard: Map<String, List<String>>,
     ) {
-        val allShardedModules = modulesByShard.values.flatten()
-        val duplicates =
-            allShardedModules
-                .groupingBy { it }
-                .eachCount()
-                .filterValues { it > 1 }
-                .keys
-        assertTrue(duplicates.isEmpty(), "Duplicate module(s) across unit-test shards: $duplicates")
+        val flavorSplitModules =
+            mapOf(
+                ":feature:backup" to setOf("backup-standard", "backup-offline-and-security"),
+            )
 
-        val missing = activeModules.toSet() - allShardedModules.toSet()
-        val extra = allShardedModules.toSet() - activeModules.toSet()
+        modulesByShard.forEach { (shard, modules) ->
+            assertEquals(
+                modules.size,
+                modules.distinct().size,
+                "Shard '$shard' must not list duplicate modules: $modules",
+            )
+        }
+
+        val shardsByModule =
+            modulesByShard.entries
+                .flatMap { (shard, modules) -> modules.map { module -> module to shard } }
+                .groupBy({ it.first }, { it.second })
+
+        val unexpectedDuplicates =
+            shardsByModule.filter { (module, shards) ->
+                val allowedShards = flavorSplitModules[module]
+                if (allowedShards != null) {
+                    shards.toSet() != allowedShards
+                } else {
+                    shards.size > 1
+                }
+            }
+        assertTrue(
+            unexpectedDuplicates.isEmpty(),
+            "Unexpected duplicate or misassigned module(s) across unit-test shards: $unexpectedDuplicates",
+        )
+
+        val coveredModules = shardsByModule.keys
+        val missing = activeModules.toSet() - coveredModules
+        val extra = coveredModules - activeModules.toSet()
         assertTrue(missing.isEmpty(), "Active module(s) missing from unit-test shards: $missing")
         assertTrue(extra.isEmpty(), "Unknown module(s) configured in unit-test shards: $extra")
-        assertEquals(activeModules.size, allShardedModules.size)
+        assertEquals(activeModules.size, coveredModules.size)
 
         // Heavy modules must not stack on the same shard runner
         val heavyModules = listOf(":app", ":feature:backup", ":feature:settings", ":core:telephony")
-        val heavyModuleShards =
-            heavyModules.map { module ->
-                modulesByShard.entries.first { (_, mods) -> module in mods }.key
+        val heavyModuleShardSets =
+            heavyModules.associateWith { module ->
+                shardsByModule.getValue(module).toSet()
             }
+        val allHeavyShards = heavyModuleShardSets.values.flatten()
         assertEquals(
-            heavyModules.size,
-            heavyModuleShards.toSet().size,
-            "Heavy modules $heavyModules must be assigned to distinct shards, got $heavyModuleShards",
+            allHeavyShards.size,
+            allHeavyShards.toSet().size,
+            "Heavy modules $heavyModules must be assigned to disjoint shards, got $heavyModuleShardSets",
+        )
+    }
+
+    private fun assertBackupFlavorShardSplit(script: String) {
+        val resolveShardBody = extractShellFunctionBody(script, "resolve_shard_unit_test_tasks")
+        val backupBranch =
+            Regex("""(?ms)if\s+\[\[\s+"\${'$'}module"\s*==\s*":feature:backup"\s*\]\];\s*then(.*?)\bcontinue\b""")
+                .find(resolveShardBody)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate :feature:backup flavor split in resolve_shard_unit_test_tasks()")
+
+        val standardBranch =
+            Regex("""(?ms)^\s*backup-standard\)(.*?);;""")
+                .find(backupBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate backup-standard case in :feature:backup flavor split")
+        val offlineBranch =
+            Regex("""(?ms)^\s*backup-offline-and-security\)(.*?);;""")
+                .find(backupBranch)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate backup-offline-and-security case in :feature:backup flavor split")
+
+        assertTrue(
+            standardBranch.contains(":feature:backup:testStandardDebugUnitTest") &&
+                standardBranch.contains(":feature:backup:testStandardReleaseUnitTest"),
+            "backup-standard must map :feature:backup to standardDebug (PR) and standardDebug + standardRelease (full)",
+        )
+        assertFalse(
+            standardBranch.contains("Offline"),
+            "backup-standard must not execute offline :feature:backup unit tests",
+        )
+
+        assertTrue(
+            offlineBranch.contains(":feature:backup:testOfflineDebugUnitTest") &&
+                offlineBranch.contains(":feature:backup:testOfflineReleaseUnitTest"),
+            "backup-offline-and-security must map :feature:backup to offlineDebug (PR) and offlineDebug + offlineRelease (full)",
+        )
+        assertFalse(
+            offlineBranch.contains("Standard"),
+            "backup-offline-and-security must not execute standard :feature:backup unit tests",
         )
     }
 
@@ -395,12 +534,20 @@ class CiVerificationAndSbomGuardrailsTest {
             jobBlock.contains("name: unit-test-reports-\${{ matrix.shard }}"),
             "$workflowPath job '$jobName' must upload per-shard artifact name unit-test-reports-\${{ matrix.shard }}",
         )
-        expectedShards.forEach { shard ->
-            assertTrue(
-                Regex("""(?m)^\s*-\s*$shard\s*$""").containsMatchIn(jobBlock),
-                "$workflowPath job '$jobName' matrix.shard must include '$shard'",
-            )
-        }
+        val matrixShardMatch =
+            Regex("""(?ms)^\s*shard:\s*\n((?:\s*-\s*[a-z0-9-]+\s*\n)+)""")
+                .find(jobBlock)
+                ?: error("$workflowPath job '$jobName' must declare strategy.matrix.shard list")
+        val actualShards =
+            matrixShardMatch.groupValues[1]
+                .lines()
+                .map { it.trim().removePrefix("-").trim() }
+                .filter { it.isNotEmpty() }
+        assertEquals(
+            expectedShards,
+            actualShards,
+            "$workflowPath job '$jobName' matrix.shard must match UNIT_TEST_SHARD_NAMES exactly",
+        )
     }
 
     private fun assertSourceDateEpochBeforeStaticStage(
