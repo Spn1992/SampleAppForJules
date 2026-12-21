@@ -66,12 +66,14 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
+import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.MmsThreadAddressBatchResolver
 import com.mysmsapp.privatesms.feature.backup.PassbookAccountNicknameBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
@@ -84,6 +86,7 @@ import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
+import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.canonicalMmsThreadAddressKey
@@ -91,6 +94,7 @@ import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
 import com.mysmsapp.privatesms.feature.backup.toSenderRuleRecord
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.nio.charset.StandardCharsets
@@ -118,6 +122,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
     private val dispatcherProvider: DispatcherProvider
     private val addressNormalizer = SenderAddressNormalizer()
     private val mmsAndVaultHelper: PersistentMmsAndVaultRestoreHelper
+    private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor>
 
     @Inject
     @Suppress("LongParameterList")
@@ -130,6 +135,29 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         dispatcherProvider: DispatcherProvider,
         providerGateway: TelephonyProviderGateway,
         attachmentCrypto: TinkStreamingAttachmentCrypto,
+    ) : this(
+        context = context,
+        databaseProvider = databaseProvider,
+        smsRoleController = smsRoleController,
+        logger = logger,
+        scheduleCoordinatorProvider = scheduleCoordinatorProvider,
+        dispatcherProvider = dispatcherProvider,
+        providerGateway = providerGateway,
+        attachmentCrypto = attachmentCrypto,
+        externalPreferencesContributors = emptySet(),
+    )
+
+    @Suppress("LongParameterList")
+    constructor(
+        context: Context,
+        databaseProvider: Provider<PrivateSmsDatabase>,
+        smsRoleController: SmsRoleController,
+        logger: PrivacySafeLogger,
+        scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>?,
+        dispatcherProvider: DispatcherProvider,
+        providerGateway: TelephonyProviderGateway?,
+        attachmentCrypto: TinkStreamingAttachmentCrypto?,
+        externalPreferencesContributors: Set<BackupExternalPreferencesContributor>,
     ) {
         this.context = context
         this.databaseProvider = databaseProvider
@@ -137,6 +165,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         this.logger = logger
         this.scheduleCoordinatorProvider = scheduleCoordinatorProvider
         this.dispatcherProvider = dispatcherProvider
+        this.externalPreferencesContributors = externalPreferencesContributors
         this.mmsAndVaultHelper =
             PersistentMmsAndVaultRestoreHelper(
                 databaseProvider = databaseProvider,
@@ -156,23 +185,17 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         logger: PrivacySafeLogger,
         scheduleCoordinatorProvider: Provider<DirectBootScheduleCoordinator>,
         dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
-    ) {
-        this.context = context
-        this.databaseProvider = databaseProvider
-        this.smsRoleController = smsRoleController
-        this.logger = logger
-        this.scheduleCoordinatorProvider = scheduleCoordinatorProvider
-        this.dispatcherProvider = dispatcherProvider
-        this.mmsAndVaultHelper =
-            PersistentMmsAndVaultRestoreHelper(
-                databaseProvider = databaseProvider,
-                providerGateway = null,
-                attachmentCrypto = null,
-                smsRoleController = smsRoleController,
-                logger = logger,
-                ioDispatcher = dispatcherProvider.io,
-            )
-    }
+    ) : this(
+        context = context,
+        databaseProvider = databaseProvider,
+        smsRoleController = smsRoleController,
+        logger = logger,
+        scheduleCoordinatorProvider = scheduleCoordinatorProvider,
+        dispatcherProvider = dispatcherProvider,
+        providerGateway = null,
+        attachmentCrypto = null,
+        externalPreferencesContributors = emptySet(),
+    )
 
     @Suppress("LongParameterList")
     constructor(
@@ -183,36 +206,37 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
         providerGateway: TelephonyProviderGateway? = null,
         attachmentCrypto: TinkStreamingAttachmentCrypto? = null,
-    ) {
-        this.context = context
-        this.databaseProvider = databaseProvider
-        this.smsRoleController = smsRoleController
-        this.logger = logger
-        this.scheduleCoordinatorProvider = null
-        this.dispatcherProvider = dispatcherProvider
-        this.mmsAndVaultHelper =
-            PersistentMmsAndVaultRestoreHelper(
-                databaseProvider = databaseProvider,
-                providerGateway = providerGateway,
-                attachmentCrypto = attachmentCrypto,
-                smsRoleController = smsRoleController,
-                logger = logger,
-                ioDispatcher = dispatcherProvider.io,
-            )
-    }
+    ) : this(
+        context = context,
+        databaseProvider = databaseProvider,
+        smsRoleController = smsRoleController,
+        logger = logger,
+        scheduleCoordinatorProvider = null,
+        dispatcherProvider = dispatcherProvider,
+        providerGateway = providerGateway,
+        attachmentCrypto = attachmentCrypto,
+        externalPreferencesContributors = emptySet(),
+    )
 
     private class SmsRestoreSessionIndex(
         val providerIdByFingerprint: MutableMap<String, Long?>,
         val providerIdBySlot: MutableMap<String, Long?>,
         val fingerprintBySlot: MutableMap<String, String>,
         val threadIdByNormalizedAddress: MutableMap<String, Long>,
-        var hasInsertedSinceThreadScan: Boolean = false,
     ) {
+        val indexedMmsThreadIds: MutableSet<Long> = HashSet()
+        var lastIndexedSmsId: Long = 0L
+        var lastIndexedMmsId: Long = 0L
+        var hasInsertedSinceThreadScan: Boolean = false
+
         fun clear() {
             providerIdByFingerprint.clear()
             providerIdBySlot.clear()
             fingerprintBySlot.clear()
             threadIdByNormalizedAddress.clear()
+            indexedMmsThreadIds.clear()
+            lastIndexedSmsId = 0L
+            lastIndexedMmsId = 0L
             hasInsertedSinceThreadScan = false
         }
     }
@@ -456,20 +480,40 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             )
         }
 
+    @Suppress("TooGenericExceptionCaught")
     override suspend fun restoreAppSettings(settings: Map<String, String>): Int {
         val allowed = BackupSettingsAllowlist.filterAllowed(settings)
         if (allowed.isEmpty()) return 0
         return withRestoreIoContext {
-            val now = System.currentTimeMillis()
-            val dao = databaseProvider.get().appMetadataDao()
-            allowed.forEach { (key, value) ->
-                dao.upsertValue(
-                    key = key,
-                    value = value,
-                    nowMillis = now,
-                )
+            val externalKeys = externalPreferencesContributors.flatMapTo(HashSet()) { it.managedKeys }
+            val metadataEntries = allowed.filterKeys { it !in externalKeys }
+            var restoredCount = 0
+            if (metadataEntries.isNotEmpty()) {
+                val now = System.currentTimeMillis()
+                val dao = databaseProvider.get().appMetadataDao()
+                metadataEntries.forEach { (key, value) ->
+                    dao.upsertValue(
+                        key = key,
+                        value = value,
+                        nowMillis = now,
+                    )
+                }
+                restoredCount += metadataEntries.size
             }
-            allowed.size
+            for (contributor in externalPreferencesContributors) {
+                val subset = allowed.filterKeys { it in contributor.managedKeys }
+                if (subset.isEmpty()) continue
+                restoredCount +=
+                    try {
+                        contributor.restorePreferences(subset)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        logger.warn(event = "restore_external_preferences_failed")
+                        0
+                    }
+            }
+            restoredCount
         }
     }
 
@@ -665,6 +709,60 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 dao.upsertAll(chunk)
             }
             entities.size
+        }
+    }
+
+    override suspend fun restoreThreadCustomizationsBatch(
+        customizations: List<ThreadCustomizationBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
+        if (customizations.isEmpty()) return 0
+        return withRestoreIoContext {
+            val metadataDao = databaseProvider.get().appMetadataDao()
+            val nowMs = System.currentTimeMillis()
+            var restoredCount = 0
+            for (record in customizations) {
+                val remappedThreadKey =
+                    remapThreadTriageKey(
+                        rawThreadKey = record.threadKey,
+                        normalizedAddressKey = record.normalizedAddressKey,
+                        resolveThreadIdByNormalizedAddress = resolveThreadIdByNormalizedAddress,
+                    ) ?: continue
+                val timestampMs = record.updatedAtEpochMillis.takeIf { it > 0L } ?: nowMs
+                var wroteAny = false
+                val customName =
+                    record.customGroupName
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.take(MAX_GROUP_NAME_LENGTH)
+                if (customName != null) {
+                    metadataDao.upsert(
+                        AppMetadataEntity(
+                            metadataKey = "${BackupSettingsAllowlist.GROUP_CUSTOM_NAME_KEY_PREFIX}$remappedThreadKey",
+                            metadataValue = customName,
+                            createdAtEpochMillis = timestampMs,
+                            updatedAtEpochMillis = timestampMs,
+                        ),
+                    )
+                    wroteAny = true
+                }
+                val themeColor = record.chatThemeColor?.trim()?.takeIf { it.isNotEmpty() }
+                if (themeColor != null) {
+                    metadataDao.upsert(
+                        AppMetadataEntity(
+                            metadataKey = "${BackupSettingsAllowlist.CHAT_THEME_COLOR_KEY_PREFIX}$remappedThreadKey",
+                            metadataValue = themeColor,
+                            createdAtEpochMillis = timestampMs,
+                            updatedAtEpochMillis = timestampMs,
+                        ),
+                    )
+                    wroteAny = true
+                }
+                if (wroteAny) {
+                    restoredCount++
+                }
+            }
+            restoredCount
         }
     }
 
@@ -1000,89 +1098,113 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
 
     private fun refreshThreadIdMap(index: SmsRestoreSessionIndex) {
         runCatching {
-            context.contentResolver
-                .query(Telephony.Sms.CONTENT_URI, THREAD_ADDRESS_PROJECTION, null, null, null)
-                ?.use { cursor ->
-                    val threadIdCol = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
-                    val addressCol = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
-                    if (threadIdCol < 0 || addressCol < 0) return@use
-                    while (cursor.moveToNext()) {
-                        val threadId = cursor.getLongOrNull(threadIdCol) ?: continue
-                        if (threadId <= 0L) continue
-                        val normalized = addressNormalizer.normalize(cursor.getStringOrEmpty(addressCol))
-                        if (normalized.isNotEmpty()) {
-                            index.threadIdByNormalizedAddress[normalized] = threadId
-                        }
+            querySmsThreadRefreshCursor(index.lastIndexedSmsId)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(Telephony.Sms._ID)
+                val threadIdCol = cursor.getColumnIndex(Telephony.Sms.THREAD_ID)
+                val addressCol = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
+                if (threadIdCol < 0 || addressCol < 0) return@use
+                while (cursor.moveToNext()) {
+                    val smsId = cursor.getLongOrNull(idCol)
+                    if (smsId != null && smsId > index.lastIndexedSmsId) {
+                        index.lastIndexedSmsId = smsId
+                    }
+                    val threadId = cursor.getLongOrNull(threadIdCol) ?: continue
+                    if (threadId <= 0L) continue
+                    val normalized = addressNormalizer.normalize(cursor.getStringOrEmpty(addressCol))
+                    if (normalized.isNotEmpty()) {
+                        index.threadIdByNormalizedAddress[normalized] = threadId
                     }
                 }
+            }
         }
-        indexMmsThreads(index)
+        indexMmsThreads(index, incremental = true)
     }
 
-    private fun indexMmsThreads(index: SmsRestoreSessionIndex) {
-        val mmsCursor = queryMmsThreadCursor() ?: return
-        val indexedMmsThreads = HashSet<Long>()
+    private fun querySmsThreadRefreshCursor(lastIndexedSmsId: Long): Cursor? {
+        val selection = if (lastIndexedSmsId > 0L) "${Telephony.Sms._ID} > ?" else null
+        val selectionArgs = if (lastIndexedSmsId > 0L) arrayOf(lastIndexedSmsId.toString()) else null
+        return try {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                THREAD_ADDRESS_PROJECTION,
+                selection,
+                selectionArgs,
+                null,
+            )
+        } catch (_: IllegalArgumentException) {
+            context.contentResolver.query(
+                Telephony.Sms.CONTENT_URI,
+                THREAD_ADDRESS_PROJECTION,
+                null,
+                null,
+                null,
+            )
+        }
+    }
+
+    private fun indexMmsThreads(
+        index: SmsRestoreSessionIndex,
+        incremental: Boolean = false,
+    ) {
+        val minMmsId = if (incremental) index.lastIndexedMmsId else 0L
+        val mmsCursor = queryMmsThreadCursor(minMmsId) ?: return
+        val representativeMmsIdByThreadId = collectUnindexedMmsRepresentativeIds(mmsCursor, index)
+        if (representativeMmsIdByThreadId.isEmpty()) return
+        val addressesByMmsId =
+            MmsThreadAddressBatchResolver.resolveMmsAddressesBatch(
+                contentResolver = context.contentResolver,
+                mmsIds = representativeMmsIdByThreadId.values.toList(),
+            )
+        for ((threadId, mmsId) in representativeMmsIdByThreadId) {
+            val rawAddresses = addressesByMmsId[mmsId].orEmpty()
+            val canonicalKey = canonicalMmsThreadAddressKey(rawAddresses, addressNormalizer) ?: continue
+            index.threadIdByNormalizedAddress.putIfAbsent(canonicalKey, threadId)
+            index.indexedMmsThreadIds.add(threadId)
+        }
+    }
+
+    private fun collectUnindexedMmsRepresentativeIds(
+        mmsCursor: Cursor,
+        index: SmsRestoreSessionIndex,
+    ): LinkedHashMap<Long, Long> {
+        val representativeMmsIdByThreadId = LinkedHashMap<Long, Long>()
         mmsCursor.use { cursor ->
             val idCol = cursor.getColumnIndex(Telephony.Mms._ID)
             val threadIdCol = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
-            if (idCol < 0 || threadIdCol < 0) return
+            if (idCol < 0 || threadIdCol < 0) return representativeMmsIdByThreadId
             while (cursor.moveToNext()) {
                 val mmsId = cursor.getLongOrNull(idCol) ?: -1L
                 val threadId = cursor.getLongOrNull(threadIdCol) ?: -1L
-                val isNewValidThread = mmsId > 0L && threadId > 0L && threadId !in indexedMmsThreads
-                if (isNewValidThread && indexMmsAddressesForThread(mmsId, threadId, index)) {
-                    indexedMmsThreads.add(threadId)
+                if (mmsId > index.lastIndexedMmsId) {
+                    index.lastIndexedMmsId = mmsId
+                }
+                if (mmsId > 0L && threadId > 0L && threadId !in index.indexedMmsThreadIds) {
+                    representativeMmsIdByThreadId.putIfAbsent(threadId, mmsId)
                 }
             }
         }
+        return representativeMmsIdByThreadId
     }
 
-    private fun indexMmsAddressesForThread(
-        mmsId: Long,
-        threadId: Long,
-        index: SmsRestoreSessionIndex,
-    ): Boolean {
-        val addrUri =
-            Telephony.Mms.CONTENT_URI
-                .buildUpon()
-                .appendPath(mmsId.toString())
-                .appendPath("addr")
-                .build()
-        val addrCursor = queryMmsAddrCursor(addrUri) ?: return false
-        val rawAddresses = ArrayList<String>()
-        addrCursor.use { cursor ->
-            val addressCol = cursor.getColumnIndex(Telephony.Mms.Addr.ADDRESS)
-            if (addressCol < 0) return false
-            while (cursor.moveToNext()) {
-                rawAddresses.add(cursor.getStringOrEmpty(addressCol))
-            }
-        }
-        val canonicalKey = canonicalMmsThreadAddressKey(rawAddresses, addressNormalizer) ?: return false
-        index.threadIdByNormalizedAddress.putIfAbsent(canonicalKey, threadId)
-        return true
-    }
-
-    private fun queryMmsThreadCursor(): Cursor? =
-        try {
+    private fun queryMmsThreadCursor(minMmsId: Long = 0L): Cursor? {
+        val selection = if (minMmsId > 0L) "${Telephony.Mms._ID} > ?" else null
+        val selectionArgs = if (minMmsId > 0L) arrayOf(minMmsId.toString()) else null
+        return try {
             try {
-                context.contentResolver.query(Telephony.Mms.CONTENT_URI, MMS_THREAD_PROJECTION, null, null, null)
+                context.contentResolver.query(
+                    Telephony.Mms.CONTENT_URI,
+                    MMS_THREAD_PROJECTION,
+                    selection,
+                    selectionArgs,
+                    null,
+                )
             } catch (_: IllegalArgumentException) {
                 context.contentResolver.query(Telephony.Mms.CONTENT_URI, null, null, null, null)
             }
         } catch (_: SecurityException) {
             null
         }
-
-    private fun queryMmsAddrCursor(addrUri: Uri): Cursor? =
-        try {
-            try {
-                context.contentResolver.query(addrUri, MMS_ADDR_PROJECTION, null, null, null)
-            } catch (_: IllegalArgumentException) {
-                context.contentResolver.query(addrUri, null, null, null, null)
-            }
-        } catch (_: SecurityException) {
-            null
-        }
+    }
 
     private fun flushPendingInsertBatch(
         index: SmsRestoreSessionIndex,
@@ -1239,6 +1361,9 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         index: SmsRestoreSessionIndex,
     ) {
         val id = c.getLongOrNull(cols.idCol)
+        if (id != null && id > index.lastIndexedSmsId) {
+            index.lastIndexedSmsId = id
+        }
         val threadId = c.getLongOrNull(cols.threadIdCol)
         val address = c.getStringOrEmpty(cols.addressCol).trim()
         val body = c.getStringOrEmpty(cols.bodyCol)
@@ -1367,6 +1492,24 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 .map { it.toReminderRecord() }
         }
 
+    override suspend fun currentRestorableReminders(): List<RestorableReminderRecord> =
+        withRestoreIoContext {
+            val db = databaseProvider.get()
+            db
+                .reminderScheduleDao()
+                .observeAllRemindersWithSchedules()
+                .first()
+                .map { bundle ->
+                    RestorableReminderRecord(
+                        record = bundle.toReminderRecord(),
+                        sourceMessageId = bundle.reminder.sourceMessageId,
+                        userModifiedAtEpochMillis = bundle.reminder.userModifiedAtEpochMillis,
+                        createdAtEpochMillis = bundle.reminder.createdAtEpochMillis,
+                        updatedAtEpochMillis = bundle.reminder.updatedAtEpochMillis,
+                    )
+                }
+        }
+
     override suspend fun replaceReminders(reminders: List<ReminderRecord>) {
         replaceRemindersWithSourceLinks(
             reminders = reminders.map { RestorableReminderRecord(it) },
@@ -1405,42 +1548,87 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                         } else {
                             existingBundle?.reminder?.sourceMessageId
                         }
+                    val existingReminder = existingBundle?.reminder
+                    val keepExistingUserEdit = shouldKeepExistingReminderUserEdit(existingReminder, item)
                     reminderEntities.add(
                         buildRestoredReminderEntity(
-                            record = record,
-                            existing = existingBundle?.reminder,
+                            item = item,
+                            existing = existingReminder,
                             resolvedType = resolvedType,
                             resolvedStatus = resolvedStatus,
                             resolvedSourceMessageId = resolvedSourceMessageId,
+                            keepExistingUserEdit = keepExistingUserEdit,
                         ),
                     )
-                    scheduleEntities.addAll(
-                        buildRestoredReminderScheduleEntities(record, existingBundle?.schedules.orEmpty(), resolvedStatus),
-                    )
+                    if (!keepExistingUserEdit) {
+                        scheduleEntities.addAll(
+                            buildRestoredReminderScheduleEntities(record, existingBundle?.schedules.orEmpty(), resolvedStatus),
+                        )
+                    }
                 }
                 dao.upsertRemindersWithSchedulesBatch(reminderEntities, scheduleEntities)
             }
 
             // Keep reminder alarm reconciliation outside any open SQLite write transaction.
-            scheduleCoordinatorProvider?.get()?.let { coordinator ->
-                runCatching {
-                    coordinator.reconcileAll(ReconcileReason.BACKUP_RESTORED)
-                }.onFailure {
-                    logger.warn(event = "restore_reminder_reconcile_failed")
-                }
+            reconcileRestoredReminderAlarms()
+        }
+    }
+
+    private suspend fun reconcileRestoredReminderAlarms() {
+        scheduleCoordinatorProvider?.get()?.let { coordinator ->
+            runCatching {
+                coordinator.reconcileAll(ReconcileReason.BACKUP_RESTORED)
+            }.onFailure {
+                logger.warn(event = "restore_reminder_reconcile_failed")
             }
         }
     }
 
+    private fun shouldKeepExistingReminderUserEdit(
+        existing: ReminderEntity?,
+        incoming: RestorableReminderRecord,
+    ): Boolean {
+        val existingEditAt = existing?.userModifiedAtEpochMillis ?: return false
+        val incomingEditAt = incoming.userModifiedAtEpochMillis ?: return true
+        return existingEditAt >= incomingEditAt
+    }
+
+    private fun mergeUserModifiedAt(
+        existingEditAt: Long?,
+        incomingEditAt: Long?,
+    ): Long? =
+        when {
+            existingEditAt == null -> incomingEditAt
+            incomingEditAt == null -> existingEditAt
+            else -> maxOf(existingEditAt, incomingEditAt)
+        }
+
+    @Suppress("LongParameterList")
     private fun buildRestoredReminderEntity(
-        record: ReminderRecord,
+        item: RestorableReminderRecord,
         existing: ReminderEntity?,
         resolvedType: ReminderType,
         resolvedStatus: ReminderStatus,
         resolvedSourceMessageId: Long?,
-    ): ReminderEntity =
+        keepExistingUserEdit: Boolean,
+    ): ReminderEntity {
+        val record = item.record
         if (existing != null) {
-            existing.copy(
+            if (keepExistingUserEdit) {
+                return existing.copy(
+                    sourceMessageId = existing.sourceMessageId ?: resolvedSourceMessageId,
+                )
+            }
+            val mergedUserModifiedAt = mergeUserModifiedAt(existing.userModifiedAtEpochMillis, item.userModifiedAtEpochMillis)
+            val mergedCreatedAt =
+                item.createdAtEpochMillis?.let { minOf(existing.createdAtEpochMillis, it) }
+                    ?: existing.createdAtEpochMillis
+            val mergedUpdatedAt =
+                maxOf(
+                    existing.updatedAtEpochMillis,
+                    item.updatedAtEpochMillis ?: record.dueEpochMs,
+                )
+            return existing.copy(
                 sourceMessageId = resolvedSourceMessageId,
                 reminderType = resolvedType.name,
                 title = record.title,
@@ -1450,24 +1638,27 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 referenceCode = record.sourceMessageFingerprint ?: existing.referenceCode,
                 status = resolvedStatus.name,
                 recurrenceRule = record.recurrenceRule ?: existing.recurrenceRule,
-                updatedAtEpochMillis = maxOf(existing.updatedAtEpochMillis, record.dueEpochMs),
-            )
-        } else {
-            ReminderEntity(
-                reminderId = record.id,
-                sourceMessageId = resolvedSourceMessageId,
-                reminderType = resolvedType.name,
-                title = record.title,
-                providerName = record.providerName,
-                eventEpochMillis = record.dueEpochMs,
-                amountPaise = record.amountMinorUnits,
-                referenceCode = record.sourceMessageFingerprint,
-                status = resolvedStatus.name,
-                recurrenceRule = record.recurrenceRule,
-                createdAtEpochMillis = record.dueEpochMs,
-                updatedAtEpochMillis = record.dueEpochMs,
+                createdAtEpochMillis = mergedCreatedAt,
+                updatedAtEpochMillis = mergedUpdatedAt,
+                userModifiedAtEpochMillis = mergedUserModifiedAt,
             )
         }
+        return ReminderEntity(
+            reminderId = record.id,
+            sourceMessageId = resolvedSourceMessageId,
+            reminderType = resolvedType.name,
+            title = record.title,
+            providerName = record.providerName,
+            eventEpochMillis = record.dueEpochMs,
+            amountPaise = record.amountMinorUnits,
+            referenceCode = record.sourceMessageFingerprint,
+            status = resolvedStatus.name,
+            recurrenceRule = record.recurrenceRule,
+            createdAtEpochMillis = item.createdAtEpochMillis ?: record.dueEpochMs,
+            updatedAtEpochMillis = item.updatedAtEpochMillis ?: record.dueEpochMs,
+            userModifiedAtEpochMillis = item.userModifiedAtEpochMillis,
+        )
+    }
 
     private fun buildRestoredReminderScheduleEntities(
         record: ReminderRecord,
@@ -2317,11 +2508,11 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         private const val DB_BATCH_CHUNK_SIZE = 250
         private const val AUDIT_LOOKUP_CHUNK_SIZE = 500
         private const val THREAD_KEY_PREFIX = "thread:"
+        private const val MAX_GROUP_NAME_LENGTH = 64
 
         private val EMPTY_CHECK_PROJECTION = arrayOf(Telephony.Sms._ID)
-        private val THREAD_ADDRESS_PROJECTION = arrayOf(Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS)
+        private val THREAD_ADDRESS_PROJECTION = arrayOf(Telephony.Sms._ID, Telephony.Sms.THREAD_ID, Telephony.Sms.ADDRESS)
         private val MMS_THREAD_PROJECTION = arrayOf(Telephony.Mms._ID, Telephony.Mms.THREAD_ID)
-        private val MMS_ADDR_PROJECTION = arrayOf(Telephony.Mms.Addr.ADDRESS)
 
         private val INDEX_SMS_PROJECTION =
             arrayOf(

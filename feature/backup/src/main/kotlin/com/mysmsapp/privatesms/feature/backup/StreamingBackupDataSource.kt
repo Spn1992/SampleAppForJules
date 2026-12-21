@@ -90,6 +90,12 @@ data class VaultTrashMmsBackupSource(
     val parts: List<VaultTrashMmsPartBackupSource> = emptyList(),
 )
 
+data class ReminderLifecycleMetadata(
+    val userModifiedAtEpochMillis: Long? = null,
+    val createdAtEpochMillis: Long? = null,
+    val updatedAtEpochMillis: Long? = null,
+)
+
 /**
  * Lazy, bounded-memory source of backup records streamed into `PSMSBK01` NDJSON + sidecar blobs.
  */
@@ -129,11 +135,15 @@ interface StreamingBackupDataSource : AutoCloseable {
 
     fun conversationNotificationPreferences(): Flow<ConversationNotificationPreferenceBackupRecord> = emptyFlow()
 
+    fun threadCustomizations(): Flow<ThreadCustomizationBackupRecord> = emptyFlow()
+
     fun pendingScheduledSms(): Flow<PendingScheduledSmsBackupRecord> = emptyFlow()
 
     fun reminders(): Flow<ReminderRecord> = emptyFlow()
 
     fun reminderSourceMessageId(reminderId: String): Long? = null
+
+    fun reminderLifecycleMetadata(reminderId: String): ReminderLifecycleMetadata? = null
 
     fun financeTransactions(): Flow<FinanceTransactionRecord> = emptyFlow()
 
