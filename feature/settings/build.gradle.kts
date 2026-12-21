@@ -41,6 +41,7 @@ dependencies {
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
+    testImplementation(testFixtures(project(":core:designsystem")))
     testImplementation(project(":intelligence:extractors"))
     testImplementation(project(":intelligence:rules"))
     testImplementation(libs.androidx.test.core)
