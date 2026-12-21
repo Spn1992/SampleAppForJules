@@ -181,7 +181,7 @@ class MmsMediaViewerAndRetryTest {
                 ?.status,
         )
 
-        // 3. Failed SMS retry still routes to retryFailedSms and surfaces OutboundSmsResult.Failed reason
+        // 3. Failed SMS retry still routes to retryFailedSmsSuspend and surfaces OutboundSmsResult.Failed reason
         vm.onRetryFailedMessage("content://sms/99")
         composeRule.waitUntil(timeoutMillis = 3_000L) {
             vm.uiState.value.mmsStatusMessage == "Failed message not found"
