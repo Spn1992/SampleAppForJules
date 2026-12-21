@@ -59,6 +59,10 @@ sealed interface OffersUiEvent {
         val action: UndoableOfferAction,
         val previousStatus: String,
     ) : OffersUiEvent
+
+    data class ShowBookmarkRemovedUndoSnackbar(
+        val offerId: String,
+    ) : OffersUiEvent
 }
 
 sealed interface OfferExpiryDisplay {
@@ -180,6 +184,11 @@ class OffersViewModel
             val previousStatus: String? = null,
         )
 
+        private data class FailedBookmarkMutation(
+            val offerId: String,
+            val targetBookmarked: Boolean? = null,
+        )
+
         private sealed interface OffersErrorState {
             val message: String
 
@@ -195,6 +204,12 @@ class OffersViewModel
                 override val message: String,
                 val failedMutation: FailedStatusMutation,
                 @StringRes override val messageRes: Int = R.string.offers_error_mutation,
+            ) : OffersErrorState
+
+            data class BookmarkMutationFailure(
+                override val message: String,
+                val failedMutation: FailedBookmarkMutation,
+                @StringRes override val messageRes: Int = R.string.offers_error_bookmark,
             ) : OffersErrorState
         }
 
@@ -391,7 +406,9 @@ class OffersViewModel
             ) { filteredState, selectedOfferId, errorState ->
                 val errorMessage = errorState?.message
                 val errorMessageRes = errorState?.messageRes
-                val canRetryLastMutation = errorState is OffersErrorState.MutationFailure
+                val canRetryLastMutation =
+                    errorState is OffersErrorState.MutationFailure ||
+                        errorState is OffersErrorState.BookmarkMutationFailure
                 when (filteredState) {
                     is FilteredOffersStreamState.Loading ->
                         OffersUiState(
@@ -486,8 +503,28 @@ class OffersViewModel
 
         fun toggleBookmark(offerId: String) {
             viewModelScope.launch {
-                bookmarkStore.toggleBookmark(offerId)
+                runCatching {
+                    bookmarkStore.toggleBookmark(offerId)
+                }.onSuccess { nowBookmarked ->
+                    errorFlow.value = null
+                    if (!nowBookmarked) {
+                        eventsChannel.trySend(
+                            OffersUiEvent.ShowBookmarkRemovedUndoSnackbar(offerId = offerId),
+                        )
+                    }
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value =
+                        OffersErrorState.BookmarkMutationFailure(
+                            message = resources?.getString(R.string.offers_error_bookmark) ?: BOOKMARK_ERROR_MESSAGE,
+                            failedMutation = FailedBookmarkMutation(offerId = offerId),
+                        )
+                }
             }
+        }
+
+        fun undoBookmarkRemoval(offerId: String) {
+            setOfferBookmarked(offerId = offerId, bookmarked = true)
         }
 
         fun onSelectOffer(offerId: String?) {
@@ -566,11 +603,47 @@ class OffersViewModel
                     )
                 }
 
+                is OffersErrorState.BookmarkMutationFailure -> {
+                    val pending = currentError.failedMutation
+                    if (pending.targetBookmarked == null) {
+                        toggleBookmark(pending.offerId)
+                    } else {
+                        setOfferBookmarked(
+                            offerId = pending.offerId,
+                            bookmarked = pending.targetBookmarked,
+                        )
+                    }
+                }
+
                 null -> {
                     if (isStreamFailed) {
                         isStreamFailed = false
                         loadRetryTrigger.value += 1
                     }
+                }
+            }
+        }
+
+        private fun setOfferBookmarked(
+            offerId: String,
+            bookmarked: Boolean,
+        ) {
+            viewModelScope.launch {
+                runCatching {
+                    bookmarkStore.setBookmarked(offerId = offerId, bookmarked = bookmarked)
+                }.onSuccess {
+                    errorFlow.value = null
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value =
+                        OffersErrorState.BookmarkMutationFailure(
+                            message = resources?.getString(R.string.offers_error_bookmark) ?: BOOKMARK_ERROR_MESSAGE,
+                            failedMutation =
+                                FailedBookmarkMutation(
+                                    offerId = offerId,
+                                    targetBookmarked = bookmarked,
+                                ),
+                        )
                 }
             }
         }
@@ -623,5 +696,6 @@ class OffersViewModel
             private const val STOP_TIMEOUT_MILLIS = 5_000L
             private const val LOAD_ERROR_MESSAGE = "Unable to load saved offers right now."
             private const val MUTATION_ERROR_MESSAGE = "Could not update offer status."
+            private const val BOOKMARK_ERROR_MESSAGE = "Could not update saved offer."
         }
     }

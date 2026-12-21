@@ -355,7 +355,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
     }
 
     @Test
-    fun loadStreamFailure_hidesEmptyState_showsRetryableErrorBanner_andRetryResubscribes() {
+    fun loadStreamFailure_suppressesErrorBanner_showsSingleLoadErrorState_andRetryResubscribes() {
         val flakyDao = FlakyLoadOfferDao(database.extractedOfferDao())
         val viewModel =
             OffersViewModel(
@@ -392,13 +392,15 @@ class WaveAo3OffersExpiryAndRecoveryTest {
 
         assertEquals(1, flakyDao.observeCount.get())
         assertTrue(viewModel.uiState.value.canRetryError)
-        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertIsDisplayed()
-        composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_STATE).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_RETRY_BUTTON).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.EMPTY_STATE).assertDoesNotExist()
         composeRule.onNodeWithText("No active offers yet").assertDoesNotExist()
 
         flakyDao.shouldFailLoad = false
-        composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).performClick()
+        composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_RETRY_BUTTON).performClick()
         composeRule.waitForIdle()
         waitUntilState {
             !viewModel.uiState.value.isLoading &&
@@ -408,6 +410,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
         composeRule.waitForIdle()
 
         assertEquals(2, flakyDao.observeCount.get())
+        composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_STATE).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
         composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
         composeRule.onNodeWithText("Myntra").assertIsDisplayed()
@@ -415,7 +418,7 @@ class WaveAo3OffersExpiryAndRecoveryTest {
     }
 
     @Test
-    fun loadStreamFailure_dismissingErrorBanner_keepsInBodyRetryState_andRetryRecovers() {
+    fun loadStreamFailure_clearingErrorMessage_keepsInBodyRetryState_andRetryRecovers() {
         val flakyDao = FlakyLoadOfferDao(database.extractedOfferDao())
         val viewModel =
             OffersViewModel(
@@ -423,11 +426,9 @@ class WaveAo3OffersExpiryAndRecoveryTest {
                 clockMillis = { baseNowMillis },
                 zoneId = { pacificZone },
             )
-        var capturedView: View? = null
 
         composeRule.setContent {
             MySmsTheme {
-                capturedView = LocalView.current
                 Box(
                     modifier =
                         Modifier
@@ -448,20 +449,17 @@ class WaveAo3OffersExpiryAndRecoveryTest {
         }
         composeRule.waitForIdle()
 
-        // Dismiss the top error banner
-        composeRule.onNodeWithTag(OffersTestTags.ERROR_DISMISS_BUTTON).performClick()
+        // Clearing errorFlow still keeps user on the single in-body retry state (never blank)
+        viewModel.clearError()
         waitUntilState { viewModel.uiState.value.errorMessage == null && viewModel.uiState.value.hasLoadError }
         composeRule.waitForIdle()
 
-        captureViewScreenshot(capturedView, "/tmp/offers_load_error_after_dismiss.png")
-
-        // Top banner is gone, but user is NOT stranded on a blank screen
         composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.EMPTY_STATE).assertDoesNotExist()
         composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_STATE).assertIsDisplayed()
         composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_RETRY_BUTTON).assertIsDisplayed()
 
-        // Tapping in-body Try again recovers even after banner was dismissed
+        // Tapping in-body Try again recovers even after errorFlow was cleared
         flakyDao.shouldFailLoad = false
         composeRule.onNodeWithTag(OffersTestTags.LOAD_ERROR_RETRY_BUTTON).performClick()
         composeRule.waitForIdle()

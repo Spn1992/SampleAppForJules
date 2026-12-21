@@ -19,6 +19,7 @@ import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -171,13 +172,77 @@ class WaveAr7OffersFilteringAndBookmarksTest {
         composeRule.onNodeWithText("Uber").assertDoesNotExist()
     }
 
-    private fun mountOffersRoute(): OffersViewModel {
+    @Test
+    fun `unbookmarking on Saved tab emits undo snackbar and Undo restores bookmark`() {
+        seedSampleOffers()
+        val bookmarkStore = InMemoryOfferBookmarkStore(initialIds = setOf("offer-swiggy"))
+        val viewModel = mountOffersRoute(bookmarkStore = bookmarkStore)
+
+        // Switch to Saved tab -> Swiggy is shown
+        composeRule.onNodeWithTag(OffersTestTags.FILTER_SAVED).performScrollTo().performClick()
+        waitUntilState {
+            viewModel.uiState.value.selectedFilter == OfferFilterTab.SAVED &&
+                viewModel.uiState.value.visibleOffers
+                    .map { it.offerId } == listOf("offer-swiggy")
+        }
+        composeRule.waitForIdle()
+
+        // Unbookmark Swiggy -> removed from Saved and Undo snackbar is shown
+        composeRule.onNodeWithTag(OffersTestTags.bookmarkButton("offer-swiggy")).performClick()
+        waitUntilState {
+            viewModel.uiState.value.savedCount == 0 &&
+                viewModel.uiState.value.visibleOffers
+                    .isEmpty()
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Offer removed from Saved").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").assertIsDisplayed().performClick()
+
+        // Undo restores the bookmark and Swiggy reappears in Saved tab
+        waitUntilState {
+            viewModel.uiState.value.savedCount == 1 &&
+                viewModel.uiState.value.visibleOffers
+                    .map { it.offerId } == listOf("offer-swiggy")
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Swiggy").assertIsDisplayed()
+    }
+
+    @Test
+    fun `toggleBookmark failure surfaces error banner without crashing and retry recovers`() {
+        seedSampleOffers()
+        val flakyStore = FlakyOfferBookmarkStore(InMemoryOfferBookmarkStore())
+        val viewModel = mountOffersRoute(bookmarkStore = flakyStore)
+
+        // Bookmarking fails -> error banner shown, no crash, no undo snackbar
+        composeRule.onNodeWithTag(OffersTestTags.bookmarkButton("offer-swiggy")).performClick()
+        waitUntilState { viewModel.uiState.value.errorMessage != null }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithText("Could not update saved offer.").assertIsDisplayed()
+        composeRule.onNodeWithText("Offer removed from Saved").assertDoesNotExist()
+        assertEquals(0, viewModel.uiState.value.savedCount)
+
+        // Retry succeeds -> clears error banner and persists bookmark
+        flakyStore.shouldFail = false
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_RETRY_BUTTON).performClick()
+        waitUntilState {
+            viewModel.uiState.value.errorMessage == null && viewModel.uiState.value.savedCount == 1
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(OffersTestTags.ERROR_BANNER).assertDoesNotExist()
+        assertTrue("offer-swiggy" in flakyStore.bookmarkedOfferIds.value)
+    }
+
+    private fun mountOffersRoute(bookmarkStore: OfferBookmarkStore = InMemoryOfferBookmarkStore()): OffersViewModel {
         val viewModel =
             OffersViewModel(
                 extractedOfferDao = database.extractedOfferDao(),
                 clockMillis = { nowMillis },
                 zoneId = { ZoneOffset.UTC },
-                bookmarkStore = InMemoryOfferBookmarkStore(),
+                bookmarkStore = bookmarkStore,
             )
         composeRule.setContent {
             MySmsTheme {
@@ -266,6 +331,37 @@ class WaveAr7OffersFilteringAndBookmarksTest {
         composeRule.waitUntil(timeoutMillis = timeoutMillis) {
             ShadowLooper.idleMainLooper()
             condition()
+        }
+    }
+
+    private class FlakyOfferBookmarkStore(
+        private val delegate: OfferBookmarkStore,
+    ) : OfferBookmarkStore {
+        @Volatile
+        var shouldFail: Boolean = true
+
+        override val bookmarkedOfferIds: StateFlow<Set<String>>
+            get() = delegate.bookmarkedOfferIds
+
+        override suspend fun toggleBookmark(offerId: String): Boolean {
+            if (shouldFail) {
+                throw IllegalStateException("Simulated bookmark persistence failure")
+            }
+            return delegate.toggleBookmark(offerId)
+        }
+
+        override suspend fun setBookmarked(
+            offerId: String,
+            bookmarked: Boolean,
+        ) {
+            if (shouldFail) {
+                throw IllegalStateException("Simulated bookmark persistence failure")
+            }
+            delegate.setBookmarked(offerId, bookmarked)
+        }
+
+        override suspend fun clearAll() {
+            delegate.clearAll()
         }
     }
 }

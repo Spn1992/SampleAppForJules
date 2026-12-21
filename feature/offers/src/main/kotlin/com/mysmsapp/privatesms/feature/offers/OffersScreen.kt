@@ -125,6 +125,7 @@ object OffersTestTags {
     const val SHEET_BOOKMARK_BUTTON = "offer_sheet_bookmark"
     const val SHEET_SHARE_BUTTON = "offer_sheet_share"
     const val SHEET_REMIND_BUTTON = "offer_sheet_remind"
+    const val SHEET_REMIND_PROGRESS = "offer_sheet_remind_progress"
     const val SHEET_REMINDER_SUCCESS = "offer_sheet_reminder_success"
     const val SHEET_REMINDER_ERROR = "offer_sheet_reminder_error"
     const val SHEET_OPEN_DEAL_BUTTON = "offer_sheet_open_deal"
@@ -188,6 +189,7 @@ fun OffersRoute(
         modifier = modifier,
         events = viewModel.events,
         onUndoStatusChange = viewModel::undoStatusChange,
+        onUndoBookmarkRemoval = viewModel::undoBookmarkRemoval,
         onDismissError = viewModel::clearError,
         onRetryError = viewModel::retryError,
         onSelectBrand = viewModel::onSelectBrand,
@@ -214,6 +216,7 @@ fun OffersScreen(
     modifier: Modifier = Modifier,
     events: Flow<OffersUiEvent> = emptyFlow(),
     onUndoStatusChange: (offerId: String, previousStatus: String) -> Unit = { _, _ -> },
+    onUndoBookmarkRemoval: (offerId: String) -> Unit = {},
     onDismissError: () -> Unit = {},
     onRetryError: () -> Unit = {},
     onSelectBrand: (String?) -> Unit = {},
@@ -268,6 +271,7 @@ fun OffersScreen(
             activeSnackbarJob = newJob
         },
         onUndoStatusChange = onUndoStatusChange,
+        onUndoBookmarkRemoval = onUndoBookmarkRemoval,
     )
 
     Scaffold(
@@ -312,9 +316,10 @@ fun OffersScreen(
                 )
             }
 
+            val showFullErrorState = !state.isLoading && state.hasLoadError
             val resolvedErrorMessage =
                 state.errorMessageRes?.let { stringResource(it) } ?: state.errorMessage
-            if (!resolvedErrorMessage.isNullOrBlank()) {
+            if (!resolvedErrorMessage.isNullOrBlank() && !showFullErrorState) {
                 OffersErrorBanner(
                     message = resolvedErrorMessage,
                     canRetry = state.canRetryError,
@@ -324,50 +329,20 @@ fun OffersScreen(
                 )
             }
 
-            when {
-                state.isLoading -> {
-                    AccessibleStatePlaceholder(
-                        kind = AccessibleStatePlaceholderKind.Loading,
-                        message = stringResource(R.string.offers_loading),
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                state.hasLoadError -> {
-                    OffersLoadErrorState(
-                        onRetry = onRetryError,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                state.expiringTonightFeatured == null && state.visibleOffers.isEmpty() -> {
-                    OffersEmptyState(
-                        selectedFilter = state.selectedFilter,
-                        hasSearchQuery = state.query.isNotBlank(),
-                        onClearSearch = { onQueryChange("") },
-                        hasActiveFilters = state.hasActiveFilters,
-                        onClearFilters = onClearFilters,
-                        modifier =
-                            Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                    )
-                }
-
-                else -> {
-                    OffersContentGrid(
-                        state = state,
-                        onSelectOffer = onSelectOffer,
-                        onCopyCode = triggerCopyWithConfirmation,
-                        onMarkAsUsed = onMarkAsUsed,
-                        onMarkAsActive = onMarkAsActive,
-                        onToggleBookmark = onToggleBookmark,
-                        onShareOffer = triggerShareOffer,
-                        onOpenSourceSms = onOpenSourceSms,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
+            OffersBodyContent(
+                state = state,
+                onQueryChange = onQueryChange,
+                onClearFilters = onClearFilters,
+                onRetryError = onRetryError,
+                onSelectOffer = onSelectOffer,
+                onCopyCode = triggerCopyWithConfirmation,
+                onMarkAsUsed = onMarkAsUsed,
+                onMarkAsActive = onMarkAsActive,
+                onToggleBookmark = onToggleBookmark,
+                onShareOffer = triggerShareOffer,
+                onOpenSourceSms = onOpenSourceSms,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 
@@ -398,6 +373,68 @@ fun OffersScreen(
             },
             onDismiss = { showBrandPickerSheet = false },
         )
+    }
+}
+
+@Composable
+@Suppress("LongParameterList")
+private fun OffersBodyContent(
+    state: OffersUiState,
+    onQueryChange: (String) -> Unit,
+    onClearFilters: () -> Unit,
+    onRetryError: () -> Unit,
+    onSelectOffer: (String?) -> Unit,
+    onCopyCode: (String) -> Unit,
+    onMarkAsUsed: (String) -> Unit,
+    onMarkAsActive: (String) -> Unit,
+    onToggleBookmark: (String) -> Unit,
+    onShareOffer: (OfferCardItem) -> Unit,
+    onOpenSourceSms: (smsId: String, senderAddress: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when {
+        state.isLoading -> {
+            AccessibleStatePlaceholder(
+                kind = AccessibleStatePlaceholderKind.Loading,
+                message = stringResource(R.string.offers_loading),
+                modifier = modifier.fillMaxWidth(),
+            )
+        }
+
+        state.hasLoadError -> {
+            OffersLoadErrorState(
+                onRetry = onRetryError,
+                modifier = modifier.fillMaxWidth(),
+            )
+        }
+
+        state.expiringTonightFeatured == null && state.visibleOffers.isEmpty() -> {
+            OffersEmptyState(
+                selectedFilter = state.selectedFilter,
+                hasSearchQuery = state.query.isNotBlank(),
+                onClearSearch = { onQueryChange("") },
+                hasActiveFilters = state.hasActiveFilters,
+                onClearFilters = onClearFilters,
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+            )
+        }
+
+        else -> {
+            OffersContentGrid(
+                state = state,
+                onSelectOffer = onSelectOffer,
+                onCopyCode = onCopyCode,
+                onMarkAsUsed = onMarkAsUsed,
+                onMarkAsActive = onMarkAsActive,
+                onToggleBookmark = onToggleBookmark,
+                onShareOffer = onShareOffer,
+                onOpenSourceSms = onOpenSourceSms,
+                modifier = modifier,
+            )
+        }
     }
 }
 

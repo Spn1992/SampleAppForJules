@@ -47,18 +47,22 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 @Composable
+@Suppress("LongParameterList")
 internal fun OffersEventEffect(
     events: Flow<OffersUiEvent>,
     snackbarHostState: SnackbarHostState,
     scope: CoroutineScope,
     onReplaceSnackbarJob: (Job) -> Unit,
     onUndoStatusChange: (offerId: String, previousStatus: String) -> Unit,
+    onUndoBookmarkRemoval: (offerId: String) -> Unit = {},
 ) {
     val dismissedSnackbarMessage = stringResource(R.string.offers_dismissed_snackbar)
     val markedUsedSnackbarMessage = stringResource(R.string.offers_marked_used_snackbar)
     val restoredActiveSnackbarMessage = stringResource(R.string.offers_restored_active_snackbar)
+    val bookmarkRemovedSnackbarMessage = stringResource(R.string.offers_bookmark_removed_snackbar)
     val undoLabel = stringResource(R.string.offers_dismissed_undo)
     val latestUndoStatusChange by rememberUpdatedState(onUndoStatusChange)
+    val latestUndoBookmarkRemoval by rememberUpdatedState(onUndoBookmarkRemoval)
     val latestReplaceJob by rememberUpdatedState(onReplaceSnackbarJob)
 
     LaunchedEffect(events) {
@@ -82,6 +86,23 @@ internal fun OffersEventEffect(
                                 )
                             if (result == SnackbarResult.ActionPerformed) {
                                 latestUndoStatusChange(event.offerId, event.previousStatus)
+                            }
+                        }
+                    latestReplaceJob(job)
+                }
+
+                is OffersUiEvent.ShowBookmarkRemovedUndoSnackbar -> {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val job =
+                        scope.launch {
+                            val result =
+                                snackbarHostState.showSnackbar(
+                                    message = bookmarkRemovedSnackbarMessage,
+                                    actionLabel = undoLabel,
+                                    duration = SnackbarDuration.Long,
+                                )
+                            if (result == SnackbarResult.ActionPerformed) {
+                                latestUndoBookmarkRemoval(event.offerId)
                             }
                         }
                     latestReplaceJob(job)
