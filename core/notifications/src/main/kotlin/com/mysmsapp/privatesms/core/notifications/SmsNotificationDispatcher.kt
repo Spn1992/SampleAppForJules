@@ -894,11 +894,12 @@ class AndroidSmsNotificationDispatcher private constructor(
                 allowSystemGeneratedContextualActions = isPersonalReplyEligible,
                 previewPrivacyMode = previewPrivacyMode,
                 preResolvedClipboardDelaySeconds = configuredClipboardDelaySeconds,
+                isGroupThread = routingOptions.isGroupThread,
                 allowBubble =
                     otpCode == null &&
                         !scamOrPhishing &&
                         effectiveCategory != SmsCategory.SPAM &&
-                        sender.isNotBlank(),
+                        (sender.isNotBlank() || (threadId != null && threadId > 0L)),
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -1197,11 +1198,12 @@ class AndroidSmsNotificationDispatcher private constructor(
                 allowSystemGeneratedContextualActions = false,
                 previewPrivacyMode = previewPrivacyMode,
                 preResolvedClipboardDelaySeconds = configuredClipboardDelaySeconds,
+                isGroupThread = routingOptions.isGroupThread,
                 allowBubble =
                     otpCode == null &&
                         !scamOrPhishing &&
                         effectiveCategory != SmsCategory.SPAM &&
-                        normalizedSender.isNotBlank(),
+                        (normalizedSender.isNotBlank() || (threadId != null && threadId > 0L)),
             )
 
         postGroupSummaryNotification(channelId = channelId)
@@ -1321,7 +1323,10 @@ class AndroidSmsNotificationDispatcher private constructor(
                 silentOverride = true,
                 suppressReplyAction = existing?.isScamOrPhishing == true || existing?.isGroupThread == true,
                 previewPrivacyMode = previewPrivacyMode,
-                allowBubble = existing?.isScamOrPhishing != true && effectiveSender.isNotBlank(),
+                isGroupThread = existing?.isGroupThread == true,
+                allowBubble =
+                    existing?.isScamOrPhishing != true &&
+                        (effectiveSender.isNotBlank() || (effectiveThreadId != null && effectiveThreadId > 0L)),
             )
 
         postSafely(notificationId, notification)
@@ -1702,6 +1707,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                     silentOverride = false,
                     suppressReplyAction = trackedState.isScamOrPhishing || trackedState.isGroupThread,
                     previewPrivacyMode = previewPrivacyMode,
+                    isGroupThread = trackedState.isGroupThread,
                     allowBubble = false,
                 )
             }
@@ -1955,6 +1961,7 @@ class AndroidSmsNotificationDispatcher private constructor(
         allowSystemGeneratedContextualActions: Boolean = allowGeneratedReplies,
         previewPrivacyMode: NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.DEFAULT,
         preResolvedClipboardDelaySeconds: Int? = null,
+        isGroupThread: Boolean = false,
         allowBubble: Boolean = false,
     ): Notification {
         val publicRedacted =
@@ -1969,6 +1976,14 @@ class AndroidSmsNotificationDispatcher private constructor(
                 .setKey("self")
                 .build()
         val messagingStyle = NotificationCompat.MessagingStyle(selfPerson)
+        if (isGroupThread) {
+            messagingStyle.setGroupConversation(true)
+            val conversationTitle =
+                displayTitle.trim().ifBlank {
+                    context.getString(R.string.notification_default_conversation_title)
+                }
+            messagingStyle.setConversationTitle(conversationTitle)
+        }
         for (entry in entries) {
             val senderPerson =
                 entry.senderName?.let { name ->
@@ -2140,7 +2155,8 @@ class AndroidSmsNotificationDispatcher private constructor(
         notificationId: Int,
         previewPrivacyMode: NotificationPreviewPrivacyMode,
     ) {
-        if (!allowBubble || otpCode != null || sender.isBlank()) return
+        val hasValidTarget = sender.isNotBlank() || (threadId != null && threadId > 0L)
+        if (!allowBubble || otpCode != null || !hasValidTarget) return
         if (previewPrivacyMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT) return
         val shortcutId =
             ConversationBubbleSupport.shortcutIdForConversation(
@@ -2151,8 +2167,11 @@ class AndroidSmsNotificationDispatcher private constructor(
             Person
                 .Builder()
                 .setName(displayTitle)
-                .setKey(sender.ifBlank { displayTitle })
-                .build()
+                .setKey(
+                    sender.ifBlank {
+                        threadId?.takeIf { it > 0L }?.let { "thread:$it" } ?: displayTitle
+                    },
+                ).build()
         ConversationBubbleSupport.publishConversationShortcut(
             context = context,
             shortcutId = shortcutId,

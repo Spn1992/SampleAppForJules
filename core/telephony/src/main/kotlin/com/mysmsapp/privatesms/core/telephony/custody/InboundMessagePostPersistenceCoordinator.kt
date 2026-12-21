@@ -360,6 +360,7 @@ internal class InboundMessagePostPersistenceCoordinator private constructor(
                     categoryOverride = evaluation.categoryOverride,
                     phishingBanner = evaluation.phishingBanner,
                     privacyFilterPreVerified = true,
+                    isGroupThread = (request as? InboundMmsPostPersistenceRequest)?.isGroupThread == true,
                 )
             dispatchChannelNotificationSuspend(
                 request = request,
