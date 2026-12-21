@@ -7,14 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
 import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,14 +21,16 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
-import java.net.URI
-import java.net.URLDecoder
+import com.mysmsapp.privatesms.core.common.UrlSafetyEngine
+import com.mysmsapp.privatesms.core.designsystem.component.UrlSafetyDialogTestTags
+import com.mysmsapp.privatesms.core.designsystem.component.UrlSafetyWarningChip
 import java.util.Locale
+import com.mysmsapp.privatesms.core.common.UrlRiskSignal as CoreUrlRiskSignal
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
+import com.mysmsapp.privatesms.core.designsystem.component.UrlSafetyConfirmationDialog as SharedUrlSafetyConfirmationDialog
 
 internal enum class DetectedLinkKind {
     URL,
@@ -51,17 +46,19 @@ internal data class DetectedLinkSpan(
     val kind: DetectedLinkKind,
 )
 
-internal enum class UrlRiskSignal(
-    @StringRes val labelResId: Int,
-) {
-    INSECURE_HTTP(R.string.inbox_url_risk_insecure_http),
-    IP_HOST(R.string.inbox_url_risk_ip_host),
-    PUNYCODE_HOST(R.string.inbox_url_risk_punycode_host),
-    HOMOGLYPH_HOST(R.string.inbox_url_risk_homoglyph_host),
-    USERINFO_SPOOF(R.string.inbox_url_risk_userinfo_spoof),
-    URL_SHORTENER(R.string.inbox_url_risk_shortener),
-    APK_DOWNLOAD(R.string.inbox_url_risk_apk_download),
-}
+internal typealias UrlRiskSignal = CoreUrlRiskSignal
+
+@StringRes
+private fun UrlRiskSignal.labelResId(): Int =
+    when (this) {
+        UrlRiskSignal.INSECURE_HTTP -> DesignSystemR.string.url_risk_insecure_http
+        UrlRiskSignal.IP_HOST -> DesignSystemR.string.url_risk_ip_host
+        UrlRiskSignal.PUNYCODE_HOST -> DesignSystemR.string.url_risk_punycode_host
+        UrlRiskSignal.HOMOGLYPH_HOST -> DesignSystemR.string.url_risk_homoglyph_host
+        UrlRiskSignal.USERINFO_SPOOF -> DesignSystemR.string.url_risk_userinfo_spoof
+        UrlRiskSignal.URL_SHORTENER -> DesignSystemR.string.url_risk_shortener
+        UrlRiskSignal.APK_DOWNLOAD -> DesignSystemR.string.url_risk_apk_download
+    }
 
 internal enum class UrlContextReason(
     @StringRes val labelResId: Int,
@@ -84,11 +81,6 @@ internal data class UrlSafetyAssessment(
 )
 
 internal object ConversationLinkDetector {
-    private val urlRegex =
-        Regex(
-            pattern = """(?i)\b((?:https?://|www\.)[^\s<>()\[\]{}"'|^`\\]+)""",
-        )
-
     private val emailRegex =
         Regex(
             pattern = """(?i)\b[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}\b""",
@@ -99,30 +91,6 @@ internal object ConversationLinkDetector {
     private val phoneRegex =
         Regex(
             pattern = """(?<![\w@/.+])(\+?\d[\d\s\-().]{6,19}\d)(?![\w@/])""",
-        )
-
-    private val trailingPunctuation = setOf('.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\'')
-
-    private val urlShortenerHosts =
-        setOf(
-            "bit.ly",
-            "tinyurl.com",
-            "t.co",
-            "goo.gl",
-            "rb.gy",
-            "cutt.ly",
-            "is.gd",
-            "ow.ly",
-            "buff.ly",
-            "shorturl.at",
-            "rebrand.ly",
-            "tiny.cc",
-            "lnkd.in",
-            "s.id",
-            "v.gd",
-            "u.to",
-            "bl.ink",
-            "short.io",
         )
 
     fun detectLinks(text: String): List<DetectedLinkSpan> {
@@ -139,16 +107,12 @@ internal object ConversationLinkDetector {
         text: String,
         spans: MutableList<DetectedLinkSpan>,
     ) {
-        for (match in urlRegex.findAll(text)) {
-            val trimmedEnd = trimTrailingPunctuation(text, match.range.first, match.range.last + 1)
+        for (match in UrlSafetyEngine.urlRegex.findAll(text)) {
+            val trimmedEnd =
+                UrlSafetyEngine.trimTrailingPunctuation(text, match.range.first, match.range.last + 1)
             if (trimmedEnd <= match.range.first) continue
             val raw = text.substring(match.range.first, trimmedEnd)
-            val normalized =
-                if (raw.startsWith("www.", ignoreCase = true)) {
-                    "https://$raw"
-                } else {
-                    raw
-                }
+            val normalized = UrlSafetyEngine.normalizeUrlCandidate(raw)
             spans +=
                 DetectedLinkSpan(
                     start = match.range.first,
@@ -266,7 +230,7 @@ internal object ConversationLinkDetector {
             DetectedLinkKind.EMAIL -> {
                 val normalized = target.trim()
                 val domain = normalized.substringAfterLast('@', missingDelimiterValue = "").trim().lowercase(Locale.ROOT)
-                val signals = DomainSpoofSignalDetector.collect(domain)
+                val signals = UrlSafetyEngine.collectDomainSpoofSignals(domain)
                 val contextReasons =
                     collectUrlContextReasons(
                         isSavedContact = isSavedContact,
@@ -294,15 +258,8 @@ internal object ConversationLinkDetector {
         hasPhishingBanner: Boolean,
         isSpamThread: Boolean,
     ): UrlSafetyAssessment {
-        val trimmed = url.trim()
-        val normalized =
-            if (trimmed.startsWith("www.", ignoreCase = true)) {
-                "https://$trimmed"
-            } else {
-                trimmed
-            }
-        val parsedUrl = ParsedUrlComponents.parse(normalized)
-        val signals = collectUrlRiskSignals(normalized, parsedUrl)
+        val parsedUrl = UrlSafetyEngine.parseWithFallback(url)
+        val signals = UrlSafetyEngine.collectRiskSignals(parsedUrl)
         val contextReasons =
             collectUrlContextReasons(
                 isSavedContact = isSavedContact,
@@ -311,13 +268,10 @@ internal object ConversationLinkDetector {
                 isSpamThread = isSpamThread,
                 isStrictlyValidUrl = parsedUrl.isStrictlyValid,
             )
-        val decodedDisplay =
-            runCatching {
-                URLDecoder.decode(normalized, "UTF-8")
-            }.getOrDefault(normalized)
+        val decodedDisplay = parsedUrl.decodeDisplayUrl()
 
         return UrlSafetyAssessment(
-            normalizedUrl = normalized,
+            normalizedUrl = parsedUrl.normalizedUrl,
             displayUrl = decodedDisplay,
             riskSignals = signals,
             requiresConfirmation = contextReasons.isNotEmpty() || signals.isNotEmpty(),
@@ -325,35 +279,6 @@ internal object ConversationLinkDetector {
             destinationHost = parsedUrl.host,
             kind = DetectedLinkKind.URL,
         )
-    }
-
-    private fun collectUrlRiskSignals(
-        normalized: String,
-        parsedUrl: ParsedUrlComponents,
-    ): List<UrlRiskSignal> {
-        val scheme = parsedUrl.scheme
-        val host = parsedUrl.host
-        val path = parsedUrl.path
-        val lowerNormalized = normalized.lowercase(Locale.ROOT)
-        val pathWithoutQueryOrFragment = lowerNormalized.substringBefore('#').substringBefore('?')
-        return buildList {
-            if (scheme == "http" || lowerNormalized.startsWith("http://")) {
-                add(UrlRiskSignal.INSECURE_HTTP)
-            }
-            if (parsedUrl.hasUserinfo) {
-                add(UrlRiskSignal.USERINFO_SPOOF)
-            }
-            if (isIpAddressHost(host)) {
-                add(UrlRiskSignal.IP_HOST)
-            }
-            addAll(DomainSpoofSignalDetector.collect(host))
-            if (ParsedUrlComponents.isShortenerHost(host, urlShortenerHosts)) {
-                add(UrlRiskSignal.URL_SHORTENER)
-            }
-            if (path.endsWith(".apk") || pathWithoutQueryOrFragment.endsWith(".apk")) {
-                add(UrlRiskSignal.APK_DOWNLOAD)
-            }
-        }
     }
 
     private fun collectUrlContextReasons(
@@ -380,124 +305,9 @@ internal object ConversationLinkDetector {
                 add(UrlContextReason.MALFORMED_URL)
             }
         }
-
-    private fun trimTrailingPunctuation(
-        text: String,
-        start: Int,
-        initialEnd: Int,
-    ): Int {
-        var end = initialEnd
-        while (end > start && text[end - 1] in trailingPunctuation) {
-            // Preserve balanced closing paren if URL itself contains an opening paren
-            if (text[end - 1] == ')' && text.substring(start, end - 1).contains('(')) {
-                break
-            }
-            end--
-        }
-        return end
-    }
 }
 
-private const val MAX_ASCII_CODE = 0x7F
-
-private data class ParsedUrlComponents(
-    val scheme: String,
-    val host: String,
-    val path: String,
-    val isStrictlyValid: Boolean,
-    val hasUserinfo: Boolean,
-) {
-    companion object {
-        fun parse(normalized: String): ParsedUrlComponents {
-            val strictUri = runCatching { URI(normalized) }.getOrNull()
-            val strictHost = strictUri?.host
-            if (strictUri != null && !strictHost.isNullOrBlank()) {
-                val hasUserinfo =
-                    !strictUri.rawUserInfo.isNullOrEmpty() ||
-                        strictUri.rawAuthority?.contains('@') == true
-                return ParsedUrlComponents(
-                    scheme = strictUri.scheme?.lowercase(Locale.ROOT).orEmpty(),
-                    host = strictHost.lowercase(Locale.ROOT),
-                    path = strictUri.path?.lowercase(Locale.ROOT).orEmpty(),
-                    isStrictlyValid = true,
-                    hasUserinfo = hasUserinfo,
-                )
-            }
-            return parseFallback(normalized)
-        }
-
-        fun isShortenerHost(
-            host: String,
-            shortenerHosts: Set<String>,
-        ): Boolean {
-            if (host.isEmpty()) return false
-            val normalizedHost = host.trimEnd('.').removePrefix("www.")
-            return normalizedHost in shortenerHosts ||
-                shortenerHosts.any { shortener -> normalizedHost.endsWith(".$shortener") }
-        }
-
-        private fun parseFallback(normalized: String): ParsedUrlComponents {
-            val schemeEnd = normalized.indexOf("://")
-            val scheme =
-                if (schemeEnd > 0) {
-                    normalized.substring(0, schemeEnd).lowercase(Locale.ROOT)
-                } else {
-                    ""
-                }
-            val afterScheme =
-                if (schemeEnd >= 0) {
-                    normalized.substring(schemeEnd + 3)
-                } else {
-                    normalized
-                }
-            val authorityEnd =
-                afterScheme
-                    .indexOfAny(charArrayOf('/', '?', '#'))
-                    .let { if (it < 0) afterScheme.length else it }
-            val rawAuthority = afterScheme.substring(0, authorityEnd)
-            val remainder = afterScheme.substring(authorityEnd)
-            val path =
-                if (remainder.startsWith("/")) {
-                    remainder.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
-                } else {
-                    ""
-                }
-            return ParsedUrlComponents(
-                scheme = scheme,
-                host = extractHostFromAuthority(rawAuthority),
-                path = path,
-                isStrictlyValid = false,
-                hasUserinfo = '@' in rawAuthority,
-            )
-        }
-
-        private fun extractHostFromAuthority(rawAuthority: String): String {
-            val hostPort = rawAuthority.substringAfterLast('@')
-            val host =
-                if (hostPort.startsWith("[")) {
-                    val closingBracket = hostPort.indexOf(']')
-                    if (closingBracket > 0) {
-                        hostPort.substring(0, closingBracket + 1)
-                    } else {
-                        hostPort
-                    }
-                } else {
-                    hostPort.substringBefore(':')
-                }
-            return host.trim().lowercase(Locale.ROOT)
-        }
-    }
-}
-
-private val ipv4HostRegex = Regex("""^\d{1,3}(\.\d{1,3}){3}$""")
 private val dateLikeCandidateRegex = Regex("""^\d{2,4}[-/]\d{1,2}[-/]\d{1,4}$""")
-
-private fun isIpAddressHost(host: String): Boolean {
-    if (host.isEmpty()) return false
-    if (ipv4HostRegex.matches(host)) return true
-    // IPv6 literal in URI host is wrapped in brackets or contains colons
-    return host.contains(':')
-}
 
 private fun looksLikeDateOrTime(candidate: String): Boolean {
     if (candidate.startsWith("+")) return false
@@ -588,12 +398,25 @@ internal fun UrlSafetyConfirmationDialog(
     onCopyLink: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
     val copy = LinkSafetyDialogCopy.forKind(assessment.kind)
-    PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
+    val warningResIds =
+        assessment.riskSignals.map(UrlRiskSignal::labelResId) +
+            assessment.contextReasons.map(UrlContextReason::labelResId)
+    SharedUrlSafetyConfirmationDialog(
         title = stringResource(copy.titleResId),
-        modifier = Modifier.testTag("conversation_url_safety_dialog"),
+        body = stringResource(copy.bodyResId),
+        displayUrl = assessment.displayUrl,
+        destinationHost = assessment.destinationHost,
+        destinationHostLabel = stringResource(copy.destinationHostLabelResId),
+        highlightHostAsError = UrlSafetyEngine.hasSpoofingSignal(assessment.riskSignals),
+        warningChips = warningResIds.map { resId -> UrlSafetyWarningChip(label = stringResource(resId)) },
+        testTags =
+            UrlSafetyDialogTestTags(
+                dialog = "conversation_url_safety_dialog",
+                destinationHost = "conversation_url_safety_destination_host",
+                fullUrl = "conversation_url_safety_full_url",
+            ),
+        onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(
                 onClick = onOpenInBrowser,
@@ -627,89 +450,7 @@ internal fun UrlSafetyConfirmationDialog(
                 Text(stringResource(R.string.inbox_url_safety_cancel))
             }
         },
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = stringResource(copy.bodyResId),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-            if (assessment.destinationHost.isNotBlank()) {
-                val isSpoofedHost =
-                    UrlRiskSignal.USERINFO_SPOOF in assessment.riskSignals ||
-                        UrlRiskSignal.HOMOGLYPH_HOST in assessment.riskSignals ||
-                        UrlRiskSignal.PUNYCODE_HOST in assessment.riskSignals
-                Surface(
-                    color = if (isSpoofedHost) colors.errorContainer else colors.secondaryContainer,
-                    shape = MaterialTheme.shapes.small,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("conversation_url_safety_destination_host"),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = stringResource(copy.destinationHostLabelResId),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSpoofedHost) colors.onErrorContainer else colors.onSecondaryContainer,
-                        )
-                        Text(
-                            text = assessment.destinationHost,
-                            style =
-                                MaterialTheme.typography.titleSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                ),
-                            color = if (isSpoofedHost) colors.onErrorContainer else colors.onSecondaryContainer,
-                        )
-                    }
-                }
-            }
-            Surface(
-                color = colors.surfaceContainerHigh,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = assessment.displayUrl,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = colors.onSurface,
-                    modifier =
-                        Modifier
-                            .padding(10.dp)
-                            .testTag("conversation_url_safety_full_url"),
-                )
-            }
-            val warningResIds =
-                assessment.riskSignals.map { it.labelResId } + assessment.contextReasons.map { it.labelResId }
-            if (warningResIds.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (warningResId in warningResIds) {
-                        Surface(
-                            color = colors.errorContainer,
-                            shape = MaterialTheme.shapes.small,
-                        ) {
-                            Text(
-                                text = stringResource(warningResId),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onErrorContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
+    )
 }
 
 internal fun launchDialerIntent(
@@ -731,13 +472,7 @@ internal fun launchOpenUrlIntent(
     context: Context,
     url: String,
 ): String? {
-    val trimmed = url.trim()
-    val normalized =
-        if (trimmed.startsWith("www.", ignoreCase = true)) {
-            "https://$trimmed"
-        } else {
-            trimmed
-        }
+    val normalized = UrlSafetyEngine.normalizeUrlCandidate(url)
     val intent =
         Intent(Intent.ACTION_VIEW, Uri.parse(normalized)).apply {
             if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -804,18 +539,6 @@ private fun startExternalIntentSafely(
         fallbackErrorMessage
     }
 
-private object DomainSpoofSignalDetector {
-    fun collect(host: String): List<UrlRiskSignal> =
-        buildList {
-            if (host.split('.').any { it.startsWith("xn--") }) {
-                add(UrlRiskSignal.PUNYCODE_HOST)
-            }
-            if (host.any { it.code > MAX_ASCII_CODE }) {
-                add(UrlRiskSignal.HOMOGLYPH_HOST)
-            }
-        }
-}
-
 private data class LinkSafetyDialogCopy(
     val titleResId: Int,
     val bodyResId: Int,
@@ -832,7 +555,7 @@ private data class LinkSafetyDialogCopy(
                         bodyResId = R.string.inbox_url_safety_body,
                         openLabelResId = R.string.inbox_url_safety_open,
                         copyLabelResId = R.string.inbox_url_safety_copy,
-                        destinationHostLabelResId = R.string.inbox_url_safety_destination_host_label,
+                        destinationHostLabelResId = DesignSystemR.string.url_safety_destination_host_label,
                     )
 
                 DetectedLinkKind.PHONE ->
@@ -841,7 +564,7 @@ private data class LinkSafetyDialogCopy(
                         bodyResId = R.string.inbox_phone_safety_body,
                         openLabelResId = R.string.inbox_phone_safety_open,
                         copyLabelResId = R.string.inbox_phone_safety_copy,
-                        destinationHostLabelResId = R.string.inbox_url_safety_destination_host_label,
+                        destinationHostLabelResId = DesignSystemR.string.url_safety_destination_host_label,
                     )
 
                 DetectedLinkKind.EMAIL ->

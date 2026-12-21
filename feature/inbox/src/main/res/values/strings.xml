@@ -32,7 +32,6 @@
     <string name="inbox_url_safety_copy">Copy link</string>
     <string name="inbox_url_safety_open">Open in browser</string>
     <string name="inbox_url_safety_cancel">Cancel</string>
-    <string name="inbox_url_safety_destination_host_label">Actual destination</string>
     <string name="inbox_phone_safety_title">Check phone number before dialing</string>
     <string name="inbox_phone_safety_body">Verify this phone number before opening it in your dialer:</string>
     <string name="inbox_phone_safety_copy">Copy number</string>
@@ -45,13 +44,6 @@
     <string name="inbox_clipboard_label_email">Email address</string>
     <string name="inbox_feedback_phone_copied">Phone number copied</string>
     <string name="inbox_feedback_email_copied">Email address copied</string>
-    <string name="inbox_url_risk_insecure_http">Not HTTPS (http://)</string>
-    <string name="inbox_url_risk_ip_host">IP address host</string>
-    <string name="inbox_url_risk_punycode_host">Internationalized domain (xn--)</string>
-    <string name="inbox_url_risk_homoglyph_host">Lookalike non-ASCII domain</string>
-    <string name="inbox_url_risk_userinfo_spoof">Deceptive @ link prefix</string>
-    <string name="inbox_url_risk_shortener">Shortened URL</string>
-    <string name="inbox_url_risk_apk_download">Android app download (.apk)</string>
     <string name="inbox_url_context_unsaved_sender">Sender is not in your contacts</string>
     <string name="inbox_url_context_otp_message">Link inside an OTP message</string>
     <string name="inbox_url_context_phishing_alert">Conversation has a phishing alert</string>

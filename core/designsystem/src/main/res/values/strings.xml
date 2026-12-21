@@ -146,4 +146,14 @@
     <string name="unlock_step_completed_cd">Completed</string>
     <string name="unlock_step_current_cd">Current step</string>
     <string name="unlock_step_upcoming_cd">Upcoming step</string>
+
+    <!-- UrlSafetyConfirmationDialog -->
+    <string name="url_safety_destination_host_label">Actual destination</string>
+    <string name="url_risk_insecure_http">Not HTTPS (http://)</string>
+    <string name="url_risk_ip_host">IP address host</string>
+    <string name="url_risk_punycode_host">Internationalized domain (xn--)</string>
+    <string name="url_risk_homoglyph_host">Lookalike non-ASCII domain</string>
+    <string name="url_risk_userinfo_spoof">Deceptive @ link prefix</string>
+    <string name="url_risk_shortener">Shortened URL</string>
+    <string name="url_risk_apk_download">Android app download (.apk)</string>
 </resources>
