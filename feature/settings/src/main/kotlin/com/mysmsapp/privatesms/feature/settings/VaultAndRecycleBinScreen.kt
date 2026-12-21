@@ -67,6 +67,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedCo
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationLabelSanitizer
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
+import com.mysmsapp.privatesms.core.security.PinIntrusionAuditEntry
 
 /**
  * Primary `Vault & Recycle Bin` hub screen matching the approved Stitch design
@@ -94,9 +95,15 @@ fun VaultAndRecycleBinScreen(
     discreetVaultNotificationLabel: String = "",
     onToggleDiscreetVaultNotifications: (Boolean) -> Unit = {},
     onSaveDiscreetVaultNotificationLabel: (String) -> Unit = {},
+    unacknowledgedIntrusionCount: Int = 0,
+    intrusionAuditEntries: List<PinIntrusionAuditEntry> = emptyList(),
+    onDismissIntrusionAlert: () -> Unit = {},
+    onClearIntrusionHistory: () -> Unit = {},
+    formatIntrusionTimestamp: ((Long) -> String)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val effectiveLoading = isLoading || inventory == null
+    val isVaultAuthenticated = !effectiveLoading && inventory != null && !inventory.isVaultBiometricLocked
 
     Scaffold(
         modifier =
@@ -164,9 +171,22 @@ fun VaultAndRecycleBinScreen(
                     )
                 }
 
+                VaultIntrusionAlertBannerSection(
+                    isAuthenticated = isVaultAuthenticated,
+                    unacknowledgedCount = unacknowledgedIntrusionCount,
+                    onDismiss = onDismissIntrusionAlert,
+                )
+
                 PrivateVaultInventoryCard(
                     inventory = if (effectiveLoading) null else inventory,
                     onManageVaultClick = onManageVaultClick,
+                )
+
+                VaultIntrusionHistoryCardSection(
+                    isAuthenticated = isVaultAuthenticated,
+                    entries = intrusionAuditEntries,
+                    onClearHistory = onClearIntrusionHistory,
+                    formatTimestamp = formatIntrusionTimestamp,
                 )
 
                 RecycleBinInventoryCard(
