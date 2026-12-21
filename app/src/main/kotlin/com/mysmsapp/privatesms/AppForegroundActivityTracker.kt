@@ -75,17 +75,48 @@ class AppForegroundActivityTracker
                     startedActivities.isEmpty()
                 }
             }
-
-        fun hasOtherStartedActivity(activity: Activity): Boolean =
-            synchronized(lock) {
-                startedActivities.any { it !== activity }
-            }
-
-        fun startedActivityCount(): Int =
-            synchronized(lock) {
-                startedActivities.size
-            }
     }
+
+/**
+ * Refreshes active [VaultAuthSessionManager] (app and optional vault inactivity timers) and
+ * [FinanceAuthSessionManager] on user interaction from any foreground activity.
+ */
+internal fun handleActivityUserInteraction(
+    vaultAuthSessionManager: VaultAuthSessionManager?,
+    financeAuthSessionManager: FinanceAuthSessionManager?,
+    isVaultRouteActive: Boolean = false,
+) {
+    vaultAuthSessionManager?.let { authManager ->
+        authManager.onAppUserInteraction()
+        if (isVaultRouteActive) {
+            authManager.onVaultUserInteraction()
+        }
+    }
+    financeAuthSessionManager?.onUserInteraction()
+}
+
+/**
+ * Coordinates background session locking in `onStop` using [AppForegroundActivityTracker]
+ * (falling back to `!activity.isChangingConfigurations` when the tracker is unavailable in tests).
+ */
+internal fun handleActivityStopSessionLock(
+    activity: Activity,
+    foregroundActivityTracker: AppForegroundActivityTracker?,
+    vaultAuthSessionManager: VaultAuthSessionManager?,
+    financeAuthSessionManager: FinanceAuthSessionManager?,
+    smsNotificationDispatcher: SmsNotificationDispatcher?,
+) {
+    val shouldLock =
+        foregroundActivityTracker?.shouldLockOnActivityStop(activity)
+            ?: !activity.isChangingConfigurations
+    if (shouldLock) {
+        lockAppSessionsOnBackground(
+            vaultAuthSessionManager = vaultAuthSessionManager,
+            financeAuthSessionManager = financeAuthSessionManager,
+            smsNotificationDispatcher = smsNotificationDispatcher,
+        )
+    }
+}
 
 /**
  * Locks [VaultAuthSessionManager] and [FinanceAuthSessionManager] and cancels active sensitive

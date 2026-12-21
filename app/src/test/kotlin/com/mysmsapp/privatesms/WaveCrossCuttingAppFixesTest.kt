@@ -176,14 +176,14 @@ class WaveCrossCuttingAppFixesTest {
         InboxAvatarBitmapCache.put("contact://1", ImageBitmap(4, 4))
 
         assertTrue(securityStore.isWholeAppFlagSecureEnabled())
-        assertEquals(120, securityStore.currentOtpClipboardAutoClearSeconds())
+        assertEquals(120, securityStore.otpClipboardAutoClearSeconds.value)
         assertEquals(30, otpExpiryStore.currentExpiryMinutes())
         assertTrue(InboxAvatarBitmapCache.get("contact://1") != null)
 
         DatabaseDataErasureNotifier.notifyAllAppDataErased()
 
         assertFalse(securityStore.isWholeAppFlagSecureEnabled())
-        assertEquals(0, securityStore.currentOtpClipboardAutoClearSeconds())
+        assertEquals(0, securityStore.otpClipboardAutoClearSeconds.value)
         assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, otpExpiryStore.currentExpiryMinutes())
         assertNull(InboxAvatarBitmapCache.get("contact://1"))
 
@@ -191,7 +191,7 @@ class WaveCrossCuttingAppFixesTest {
         val reloadedSecurity = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
         val reloadedOtp = SharedPreferencesOtpExpiryPreferencesStore(context, Dispatchers.Unconfined)
         assertFalse(reloadedSecurity.isWholeAppFlagSecureEnabled())
-        assertEquals(0, reloadedSecurity.currentOtpClipboardAutoClearSeconds())
+        assertEquals(0, reloadedSecurity.otpClipboardAutoClearSeconds.value)
         assertEquals(DEFAULT_OTP_EXPIRY_MINUTES, reloadedOtp.currentExpiryMinutes())
     }
 

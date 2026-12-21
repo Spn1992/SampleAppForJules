@@ -12,6 +12,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.ConversationBubbleSupport
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -139,23 +140,89 @@ class ConversationShortcutManagerTest {
     }
 
     @Test
-    fun requestPinShortcutRefusesWhenAppLockEnabled() {
-        val candidate =
-            ConversationShortcutCandidate(
-                shortcutId = "chat_test",
-                threadId = 99L,
-                senderAddress = "+15558887777",
-                displayTitle = "Private",
-                isPinned = false,
-                timestampEpochMs = 1_760_000_000_000L,
-            )
-        assertFalse(
-            ConversationShortcutManager.requestPinConversationShortcut(
-                context = context,
-                candidate = candidate,
-                isAppLockEnabled = true,
+    fun revokeConversationShortcutsRemovesLongLivedConvAndDisablesPinnedChatForTargetOnly() {
+        val shortcutManager = context.getSystemService(ShortcutManager::class.java)!!
+        val lockedThreadId = 42L
+        val lockedSender = "+15550004242"
+        val otherThreadId = 84L
+        val otherSender = "+15550008484"
+
+        val lockedConvId = requireNotNull(ConversationBubbleSupport.shortcutIdForConversation(lockedThreadId, lockedSender))
+        val lockedChatId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(lockedThreadId, lockedSender))
+        val otherConvId = requireNotNull(ConversationBubbleSupport.shortcutIdForConversation(otherThreadId, otherSender))
+        val otherChatId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(otherThreadId, otherSender))
+
+        val lockedConv = buildTestShortcut(id = lockedConvId, label = "Vaulted Bubble", longLived = true)
+        val otherConv = buildTestShortcut(id = otherConvId, label = "Active Bubble", longLived = true)
+        val lockedPinnedChat = buildTestShortcut(id = lockedChatId, label = "Vaulted Chat")
+        val otherPinnedChat = buildTestShortcut(id = otherChatId, label = "Active Chat")
+
+        ShortcutManagerCompat.pushDynamicShortcut(context, lockedConv)
+        ShortcutManagerCompat.pushDynamicShortcut(context, otherConv)
+        ShortcutManagerCompat.requestPinShortcut(context, lockedPinnedChat, null)
+        ShortcutManagerCompat.requestPinShortcut(context, otherPinnedChat, null)
+
+        ConversationShortcutManager.revokeConversationShortcuts(
+            context = context,
+            threadIds = listOf(lockedThreadId),
+            senderAddresses = listOf(lockedSender),
+        )
+
+        val remainingDynamicIds = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }
+        assertFalse("Locked conv_* shortcut must be removed", lockedConvId in remainingDynamicIds)
+        assertTrue("Other conversation conv_* shortcut must remain active", otherConvId in remainingDynamicIds)
+        assertTrue(
+            "Locked pinned chat_* shortcut must be disabled",
+            runCatching {
+                shortcutManager.requestPinShortcut(lockedPinnedChat.toShortcutInfo(), null)
+            }.exceptionOrNull() is IllegalArgumentException,
+        )
+        assertTrue(
+            "Other conversation pinned chat_* shortcut must remain active",
+            shortcutManager.requestPinShortcut(otherPinnedChat.toShortcutInfo(), null),
+        )
+    }
+
+    @Test
+    fun syncDynamicShortcutsRevokesHiddenVaultedAndTrashedThreadsEvenWithActiveCandidates() {
+        val shortcutManager = context.getSystemService(ShortcutManager::class.java)!!
+        val activeThread = sampleThread(threadId = 10L, sender = "+15550010", title = "Active", ts = 1_760_000_000_000L)
+        val vaultedConvId = requireNotNull(ConversationBubbleSupport.shortcutIdForConversation(20L, "+15550020"))
+        val trashedChatId = requireNotNull(ConversationShortcutManager.shortcutIdForConversation(30L, "+15550030"))
+
+        val vaultedConv = buildTestShortcut(id = vaultedConvId, label = "Vaulted", longLived = true)
+        val trashedPinned = buildTestShortcut(id = trashedChatId, label = "Trashed")
+        ShortcutManagerCompat.pushDynamicShortcut(context, vaultedConv)
+        ShortcutManagerCompat.requestPinShortcut(context, trashedPinned, null)
+
+        val candidates =
+            ConversationShortcutManager.selectCandidates(
+                threads = listOf(activeThread),
+                isAppLockEnabled = false,
                 isAuthStateHydrated = true,
+            )
+        assertTrue(
+            ConversationShortcutManager.syncDynamicShortcuts(
+                context = context,
+                candidates = candidates,
+                isAppLockEnabled = false,
+                isAuthStateHydrated = true,
+                revokedThreadIds = listOf(20L, 30L),
+                revokedSenderAddresses = listOf("+15550020", "+15550030"),
             ),
+        )
+
+        val remainingDynamicIds = ShortcutManagerCompat.getDynamicShortcuts(context).map { it.id }
+        assertFalse("Vaulted conv_* shortcut must be revoked during sync", vaultedConvId in remainingDynamicIds)
+        assertTrue(
+            "Active candidate chat_* shortcut must remain published",
+            candidates.single().shortcutId in remainingDynamicIds,
+        )
+        assertTrue(
+            "Trashed pinned chat_* shortcut must be disabled during sync",
+            runCatching {
+                shortcutManager.requestPinShortcut(trashedPinned.toShortcutInfo(), null)
+            }.exceptionOrNull() is IllegalArgumentException,
         )
     }
 

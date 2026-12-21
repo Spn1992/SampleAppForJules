@@ -4,7 +4,6 @@ package com.mysmsapp.privatesms
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -953,56 +952,6 @@ internal fun InboxThreadOverflowMenu(
                     actions.onMoveToTrash()
                 },
                 modifier = Modifier.testTag(InboxTestTags.threadOverflowAction(thread.threadKey, "trash")),
-            )
-        }
-    }
-}
-
-/**
- * Compact discoverable entry for Archived conversations (Google Messages parity) shown in the
- * inbox list whenever at least one conversation is archived and the Archived tab is not active.
- */
-@Composable
-internal fun InboxArchivedChatsEntry(
-    archivedCount: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val extended = LocalPrivateSmsExtendedColors.current
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, extended.controlBorder),
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.medium)
-                .clickable(
-                    role = Role.Button,
-                    onClickLabel = stringResource(R.string.inbox_archived_entry_cd, archivedCount),
-                    onClick = onClick,
-                ).testTag(InboxTestTags.ARCHIVED_CHATS_ENTRY),
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Archive,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-            Text(
-                text = stringResource(R.string.inbox_archived_entry_title, archivedCount),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.weight(1f),
             )
         }
     }

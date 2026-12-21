@@ -134,6 +134,72 @@ class WaveV9BubbleActionsAndLifecycleTest {
     }
 
     @Test
+    fun `BubbleMainActivityHandoff rejects forged and replayed handoff intents`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        val forgedVaultIntent =
+            Intent().apply {
+                putExtra(BubbleMainActivityHandoff.EXTRA_OPEN_VAULT_LOCK_PIN_SETUP, true)
+                putExtra(BubbleMainActivityHandoff.EXTRA_VAULT_LOCK_SENDER, "+15550199")
+                putExtra(BubbleMainActivityHandoff.EXTRA_VAULT_LOCK_THREAD_ID, 1L)
+            }
+        assertNull(BubbleMainActivityHandoff.extractVaultLockPinSetupHandoff(forgedVaultIntent))
+
+        val forgedBlockingIntent =
+            Intent().apply {
+                putExtra(BubbleMainActivityHandoff.EXTRA_OPEN_BLOCKING, true)
+                putExtra(BubbleMainActivityHandoff.EXTRA_BLOCKING_SENDER, "+15550199")
+                putExtra(BubbleMainActivityHandoff.EXTRA_BLOCKING_OPEN_REPORT, true)
+            }
+        assertNull(BubbleMainActivityHandoff.extractBlockingHandoff(forgedBlockingIntent))
+
+        val validVaultIntent =
+            BubbleMainActivityHandoff.createVaultPinSetupForConversationIntent(
+                context = context,
+                senderAddress = "+15550199",
+                threadId = 42L,
+            )
+        val firstVaultExtraction = BubbleMainActivityHandoff.extractVaultLockPinSetupHandoff(validVaultIntent)
+        assertNotNull(firstVaultExtraction)
+        assertEquals("+15550199", firstVaultExtraction?.senderAddress)
+        assertEquals(42L, firstVaultExtraction?.threadId)
+        assertNull(BubbleMainActivityHandoff.extractVaultLockPinSetupHandoff(validVaultIntent))
+
+        val validBlockingIntent =
+            BubbleMainActivityHandoff.createBlockingIntent(
+                context = context,
+                sender = "+15550199",
+                reportBody = "Spam",
+                openReport = true,
+            )
+        assertNotNull(BubbleMainActivityHandoff.extractBlockingHandoff(validBlockingIntent))
+        assertNull(BubbleMainActivityHandoff.extractBlockingHandoff(validBlockingIntent))
+    }
+
+    @Test
+    fun `BubbleMainActivityHandoff rejects expired handoff tokens`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        var fakeNow = 1_000_000L
+        val originalClock = BubbleMainActivityHandoff.nowMillisProvider
+        try {
+            BubbleMainActivityHandoff.nowMillisProvider = { fakeNow }
+            val expiringVaultIntent =
+                BubbleMainActivityHandoff.createVaultPinSetupForConversationIntent(
+                    context = context,
+                    senderAddress = "+15550200",
+                    threadId = 99L,
+                )
+            fakeNow += 120_000L
+            assertNull(
+                "Expired handoff token must be rejected",
+                BubbleMainActivityHandoff.extractVaultLockPinSetupHandoff(expiringVaultIntent),
+            )
+        } finally {
+            BubbleMainActivityHandoff.nowMillisProvider = originalClock
+        }
+    }
+
+    @Test
     fun `AppForegroundActivityTracker keeps vault unlocked while another activity is started and locks on last stop`() {
         val tracker = AppForegroundActivityTracker()
         val mainActivity = Robolectric.buildActivity(ComponentActivity::class.java).create().get()
@@ -141,16 +207,12 @@ class WaveV9BubbleActionsAndLifecycleTest {
 
         tracker.onActivityStarted(mainActivity)
         tracker.onActivityStarted(bubbleActivity)
-        assertEquals(2, tracker.startedActivityCount())
-        assertTrue(tracker.hasOtherStartedActivity(bubbleActivity))
 
         // Stopping bubble while MainActivity remains started must NOT lock.
         assertFalse(tracker.shouldLockOnActivityStop(bubbleActivity))
-        assertEquals(1, tracker.startedActivityCount())
 
         // Stopping the last visible activity (MainActivity) MUST lock.
         assertTrue(tracker.shouldLockOnActivityStop(mainActivity))
-        assertEquals(0, tracker.startedActivityCount())
     }
 
     @Test
@@ -163,7 +225,46 @@ class WaveV9BubbleActionsAndLifecycleTest {
 
         tracker.onActivityStarted(rotatingActivity)
         assertFalse(tracker.shouldLockOnActivityStop(rotatingActivity))
-        assertEquals(0, tracker.startedActivityCount())
+    }
+
+    @Test
+    fun `BubbleConversationActivity onUserInteraction refreshes both vault and finance inactivity timers`() {
+        var nowMillis = 10_000L
+        val vaultAuth =
+            VaultAuthSessionManager(
+                clockMillis = { nowMillis },
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                unlockVaultWithBiometricSuccess()
+                configureVaultPin("1234".toCharArray())
+                setAppLockEnabled(true)
+            }
+        val financeAuth =
+            FinanceAuthSessionManager(
+                clockMillis = { nowMillis },
+                pbkdf2Iterations = 10_000,
+            ).apply {
+                unlockWithBiometricSuccess()
+                configureFinancePin("5678".toCharArray())
+                setFinanceLockEnabled(enabled = true, unlockCurrentSession = true)
+            }
+
+        val bubbleController = Robolectric.buildActivity(BubbleConversationActivity::class.java, Intent()).create()
+        val bubbleActivity = bubbleController.get()
+        bubbleActivity.vaultAuthSessionManager = Lazy { vaultAuth }
+        bubbleActivity.financeAuthSessionManager = Lazy { financeAuth }
+
+        // Advance near the 5-minute finance timeout, then interact inside the Bubble.
+        nowMillis += 4L * 60_000L
+        bubbleActivity.onUserInteraction()
+
+        // Advance another 4 minutes (8 min total from initial unlock, 4 min since Bubble interaction):
+        // both app and finance sessions must remain unlocked because Bubble refreshed both timers.
+        nowMillis += 4L * 60_000L
+        vaultAuth.checkAppLockAutoLockOnTimeout()
+        financeAuth.checkAutoLockOnTimeout()
+        assertTrue("Vault app session must remain unlocked after bubble interaction", vaultAuth.isAppUnlocked.value)
+        assertTrue("Finance session must remain unlocked after bubble interaction", financeAuth.isFinanceUnlocked.value)
     }
 
     @Test

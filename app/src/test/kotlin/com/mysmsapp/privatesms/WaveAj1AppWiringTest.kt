@@ -137,17 +137,17 @@ class WaveAj1AppWiringTest {
             .commit()
 
         val store = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
-        assertEquals(0, store.currentOtpClipboardAutoClearSeconds())
+        assertEquals(0, store.otpClipboardAutoClearSeconds.value)
 
         store.setOtpClipboardAutoClearSeconds(120)
-        assertEquals(120, store.currentOtpClipboardAutoClearSeconds())
+        assertEquals(120, store.otpClipboardAutoClearSeconds.value)
 
         val reloaded = SharedPreferencesAppSecurityPreferencesStore(context, Dispatchers.Unconfined)
-        assertEquals(120, reloaded.currentOtpClipboardAutoClearSeconds())
+        assertEquals(120, reloaded.otpClipboardAutoClearSeconds.value)
 
         // Negative values clamp safely to 0
         reloaded.setOtpClipboardAutoClearSeconds(-15)
-        assertEquals(0, reloaded.currentOtpClipboardAutoClearSeconds())
+        assertEquals(0, reloaded.otpClipboardAutoClearSeconds.value)
     }
 
     @Test

@@ -7,7 +7,6 @@ import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
-import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.feature.inbox.InboxUnreadBadgeCalculator
 import com.mysmsapp.privatesms.feature.inbox.PREF_UNANSWERED_NUDGES_ENABLED
 import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeEvaluator
@@ -36,11 +35,6 @@ internal data class InboxTabUnreadCounts(
 
     fun countForCustomFolder(folderName: String): Int = byCustomFolderLowercase[folderName.trim().lowercase()] ?: 0
 }
-
-internal data class LatestThreadMessageMeta(
-    val latestMessageId: String,
-    val isOutbound: Boolean,
-)
 
 /**
  * Computes unread conversation counts across all [InboxFilterTab]s and custom folders via
@@ -170,28 +164,6 @@ internal fun observeUnansweredNudgeSuppressionsByThreadKey(
         }.distinctUntilChanged()
         .flowOn(ioDispatcher)
 
-internal fun loadUnansweredNudgeSuppressionsByThreadKey(database: PrivateSmsDatabase): Map<String, UnansweredNudgeSuppression> =
-    runCatching {
-        val db = database.openHelper.readableDatabase
-        buildMap {
-            db
-                .query(
-                    "SELECT metadata_key, metadata_value FROM $APP_METADATA_TABLE " +
-                        "WHERE metadata_key LIKE '$UNANSWERED_NUDGE_STATE_PREFIX%'",
-                ).use { cursor ->
-                    while (cursor.moveToNext()) {
-                        val key = cursor.getString(0)?.trim().orEmpty()
-                        if (!key.startsWith(UNANSWERED_NUDGE_STATE_PREFIX)) continue
-                        val threadKey = key.removePrefix(UNANSWERED_NUDGE_STATE_PREFIX).trim()
-                        val parsed = UnansweredNudgeSuppression.parse(cursor.getString(1)) ?: continue
-                        if (threadKey.isNotEmpty()) {
-                            put(threadKey, parsed)
-                        }
-                    }
-                }
-        }
-    }.getOrDefault(emptyMap())
-
 internal fun isThreadCandidateForUnansweredNudge(
     thread: InboxThreadSummary,
     nowMillis: Long,
@@ -227,53 +199,6 @@ internal fun evaluateInboxUnansweredNudgesFromSummaries(
         }
     }
     return results
-}
-
-internal suspend fun evaluateInboxUnansweredNudges(
-    threads: List<InboxThreadSummary>,
-    nudgesEnabled: Boolean,
-    nowMillis: Long,
-    suppressionsByThreadKey: Map<String, UnansweredNudgeSuppression> = emptyMap(),
-    loadLatestMessage: suspend (InboxThreadSummary) -> LatestThreadMessageMeta?,
-): Map<String, UnansweredNudgeResult> {
-    if (!nudgesEnabled || threads.isEmpty()) return emptyMap()
-    val candidates = threads.filter { isThreadCandidateForUnansweredNudge(it, nowMillis) }
-    if (candidates.isEmpty()) return emptyMap()
-    val results = LinkedHashMap<String, UnansweredNudgeResult>()
-    for (thread in candidates) {
-        val latest = runCatchingNonCancellation { loadLatestMessage(thread) }.getOrNull() ?: continue
-        val suppression = resolveThreadMetadataValue(thread, suppressionsByThreadKey)
-        val nudge =
-            UnansweredNudgeEvaluator.evaluateForThreadSummary(
-                summary = thread,
-                latestMessageId = latest.latestMessageId,
-                isLatestMessageOutbound = latest.isOutbound,
-                nowMillis = nowMillis,
-                nudgesEnabled = true,
-                suppression = suppression,
-            )
-        if (nudge != null) {
-            results[thread.threadKey] = nudge
-        }
-    }
-    return results
-}
-
-internal suspend fun loadLatestThreadMessageMeta(
-    thread: InboxThreadSummary,
-    repository: TelephonyThreadRepository,
-): LatestThreadMessageMeta? {
-    val page =
-        repository.loadMessagesPageForThread(
-            threadId = thread.threadId,
-            fallbackAddress = thread.senderAddress,
-            pageSize = 1,
-        )
-    val latest = page.records.lastOrNull() ?: return null
-    return LatestThreadMessageMeta(
-        latestMessageId = latest.stableMessageId,
-        isOutbound = latest.isOutbound,
-    )
 }
 
 private fun <T> resolveThreadMetadataValue(

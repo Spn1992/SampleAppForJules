@@ -17,6 +17,7 @@ import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.PhishingBanner
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.rules.DeterministicSmartReplyEngine
@@ -335,6 +336,11 @@ interface SmsNotificationDispatcher {
     )
 
     fun cancelThreadNotification(notificationId: Int) = Unit
+
+    fun cancelConversationNotification(
+        threadId: Long? = null,
+        sender: String? = null,
+    ) = Unit
 
     fun cancelAllActiveNotifications() = Unit
 
@@ -1324,11 +1330,152 @@ class AndroidSmsNotificationDispatcher private constructor(
     override fun cancelThreadNotification(notificationId: Int) {
         threadStates.remove(notificationId)
         redactedRepeatContexts.remove(notificationId)
-        resolveRepeatAlertScheduler().cancelRepeat(notificationId)
+        runCatching { resolveRepeatAlertScheduler().cancelRepeat(notificationId) }
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         if (notificationId > 0) {
-            manager.cancel(notificationId)
+            runCatching { manager.cancel(notificationId) }
         }
+        cancelGroupSummaryIfNoChildrenRemaining(manager)
+    }
+
+    override fun cancelConversationNotification(
+        threadId: Long?,
+        sender: String?,
+    ) {
+        val validThreadId = threadId?.takeIf { it > 0L }
+        val trimmedSender = sender?.trim()?.takeIf { it.isNotEmpty() }
+        if (validThreadId == null && trimmedSender == null) return
+        val normalizedSender =
+            trimmedSender?.let { SenderAddressNormalizer.DEFAULT.normalize(it).takeIf(String::isNotEmpty) }
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val idsToCancel =
+            collectConversationNotificationIds(
+                validThreadId = validThreadId,
+                trimmedSender = trimmedSender,
+                normalizedSender = normalizedSender,
+                manager = manager,
+            )
+        for (id in idsToCancel) {
+            threadStates.remove(id)
+            redactedRepeatContexts.remove(id)
+            runCatching { resolveRepeatAlertScheduler().cancelRepeat(id) }
+            if (id > 0 && manager != null) {
+                runCatching { manager.cancel(id) }
+            }
+        }
+        if (manager != null) {
+            cancelGroupSummaryIfNoChildrenRemaining(manager)
+        }
+    }
+
+    private fun collectConversationNotificationIds(
+        validThreadId: Long?,
+        trimmedSender: String?,
+        normalizedSender: String?,
+        manager: NotificationManager?,
+    ): Set<Int> {
+        val ids = LinkedHashSet<Int>()
+        if (validThreadId != null) {
+            ids.add(threadNotificationId(threadId = validThreadId, sender = null))
+        }
+        if (trimmedSender != null) {
+            ids.add(threadNotificationId(threadId = null, sender = trimmedSender))
+        }
+        if (normalizedSender != null && normalizedSender != trimmedSender) {
+            ids.add(threadNotificationId(threadId = null, sender = normalizedSender))
+        }
+        collectTrackedIdsMatchingConversation(
+            validThreadId = validThreadId,
+            trimmedSender = trimmedSender,
+            normalizedSender = normalizedSender,
+            destination = ids,
+        )
+        if (manager != null) {
+            collectActiveShortcutIdsMatchingConversation(
+                validThreadId = validThreadId,
+                trimmedSender = trimmedSender,
+                normalizedSender = normalizedSender,
+                manager = manager,
+                destination = ids,
+            )
+        }
+        return ids
+    }
+
+    private fun collectTrackedIdsMatchingConversation(
+        validThreadId: Long?,
+        trimmedSender: String?,
+        normalizedSender: String?,
+        destination: MutableSet<Int>,
+    ) {
+        for ((id, state) in threadStates.entries) {
+            if (matchesConversationKey(state.threadId, state.sender, validThreadId, trimmedSender, normalizedSender)) {
+                destination.add(id)
+            }
+        }
+        for ((id, repeatContext) in redactedRepeatContexts.entries) {
+            if (
+                matchesConversationKey(
+                    repeatContext.threadId,
+                    repeatContext.sender,
+                    validThreadId,
+                    trimmedSender,
+                    normalizedSender,
+                )
+            ) {
+                destination.add(id)
+            }
+        }
+    }
+
+    private fun matchesConversationKey(
+        candidateThreadId: Long?,
+        candidateSender: String,
+        validThreadId: Long?,
+        trimmedSender: String?,
+        normalizedSender: String?,
+    ): Boolean {
+        if (validThreadId != null && candidateThreadId == validThreadId) return true
+        val candidateTrimmed = candidateSender.trim()
+        if (trimmedSender != null && candidateTrimmed.equals(trimmedSender, ignoreCase = true)) return true
+        if (normalizedSender != null && candidateTrimmed.isNotEmpty()) {
+            val candidateNormalized = SenderAddressNormalizer.DEFAULT.normalize(candidateTrimmed)
+            if (candidateNormalized.isNotEmpty() && candidateNormalized == normalizedSender) return true
+        }
+        return false
+    }
+
+    private fun collectActiveShortcutIdsMatchingConversation(
+        validThreadId: Long?,
+        trimmedSender: String?,
+        normalizedSender: String?,
+        manager: NotificationManager,
+        destination: MutableSet<Int>,
+    ) {
+        val shortcutIds =
+            buildSet {
+                if (validThreadId != null) {
+                    ConversationBubbleSupport.shortcutIdForConversation(validThreadId, null)?.let(::add)
+                }
+                if (trimmedSender != null) {
+                    ConversationBubbleSupport.shortcutIdForConversation(null, trimmedSender)?.let(::add)
+                }
+                if (normalizedSender != null) {
+                    ConversationBubbleSupport.shortcutIdForConversation(null, normalizedSender)?.let(::add)
+                }
+            }
+        if (shortcutIds.isEmpty()) return
+        runCatching {
+            for (sbn in manager.activeNotifications) {
+                val activeShortcutId = sbn.notification.shortcutId
+                if (activeShortcutId != null && activeShortcutId in shortcutIds) {
+                    destination.add(sbn.id)
+                }
+            }
+        }
+    }
+
+    private fun cancelGroupSummaryIfNoChildrenRemaining(manager: NotificationManager) {
         val remainingGroupChildren =
             runCatching {
                 manager.activeNotifications.count { sbn ->
@@ -1337,7 +1484,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 }
             }.getOrDefault(0)
         if (remainingGroupChildren == 0) {
-            manager.cancel(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID)
+            runCatching { manager.cancel(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID) }
         }
     }
 
