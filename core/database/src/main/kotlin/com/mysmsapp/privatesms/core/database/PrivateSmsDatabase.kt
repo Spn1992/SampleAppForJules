@@ -1745,6 +1745,26 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v22 -> v23: Add composite indexes on `message_meta` to eliminate SQLite temp B-tree sorts
+     * for trash-lead queries and serve reminder suppression `NOT EXISTS` lookups from a covering index.
+     */
+    val MIGRATION_22_23: Migration =
+        object : Migration(22, 23) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_message_meta_storage_state_trashed_at_millis_timestamp_millis` " +
+                        "ON `message_meta` (`storage_state`, `trashed_at_millis`, `timestamp_millis`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_message_meta_protocol_provider_message_id_storage_state` " +
+                        "ON `message_meta` (`protocol`, `provider_message_id`, `storage_state`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1768,6 +1788,7 @@ object DatabaseMigrations {
             MIGRATION_19_20,
             MIGRATION_20_21,
             MIGRATION_21_22,
+            MIGRATION_22_23,
         )
 }
 
@@ -1807,7 +1828,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 22,
+    version = 23,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -1944,6 +1944,257 @@ class PrivateSmsDatabaseMigrationTest {
             }
         }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_22_23 creates composite indexes idempotently and eliminates temp B-tree sorts on all four hot queries`() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val dbName = "migration_v22_to_v23_test.db"
+            context.deleteDatabase(dbName)
+
+            val helper =
+                FrameworkSQLiteOpenHelperFactory().create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(dbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(22) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.allMigrations
+                                        .filter { it.endVersion <= 22 }
+                                        .forEach { it.migrate(db) }
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `message_meta` (
+                                            `message_meta_id`, `thread_id`, `address`, `protocol`, `provider_message_id`,
+                                            `storage_state`, `origin_before_trash`, `timestamp_millis`, `is_read`,
+                                            `display_title`, `preview_summary`, `attachment_count`, `mms_photo_count`,
+                                            `trashed_at_millis`, `purge_eligible_at_millis`, `created_at_millis`,
+                                            `updated_at_millis`, `subscription_id`, `sim_slot`
+                                        ) VALUES
+                                            (1, 10, 'AD-BANK-T', 'SMS', 1001, 'TRASH_OWNED', 'PROVIDER_BACKED', 1000, 1, 'Bank Trash', 'Body', 0, 0, 5000, 9000, 1000, 1000, 1, 0),
+                                            (2, 11, '+15550001111', 'SMS', 1002, 'VAULT_OWNED', NULL, 2000, 1, 'Vault Note', 'Secret', 0, 0, NULL, NULL, 2000, 2000, 1, 0)
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.use { v22Db ->
+                // Verify idempotency: running MIGRATION_22_23 twice must succeed cleanly.
+                DatabaseMigrations.MIGRATION_22_23.migrate(v22Db)
+                DatabaseMigrations.MIGRATION_22_23.migrate(v22Db)
+            }
+            helper.close()
+
+            // Re-test full Room migration path from a fresh v22 database as well.
+            context.deleteDatabase(dbName)
+            val freshV22Helper =
+                FrameworkSQLiteOpenHelperFactory().create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(dbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(22) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.allMigrations
+                                        .filter { it.endVersion <= 22 }
+                                        .forEach { it.migrate(db) }
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            freshV22Helper.writableDatabase.close()
+            freshV22Helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, dbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val sqliteDb = migratedDb.openHelper.readableDatabase
+                val indexNames = queryAllIndexNames(sqliteDb)
+                assertTrue(
+                    "Expected index_message_meta_storage_state_trashed_at_millis_timestamp_millis, found: $indexNames",
+                    "index_message_meta_storage_state_trashed_at_millis_timestamp_millis" in indexNames,
+                )
+                assertTrue(
+                    "Expected index_message_meta_protocol_provider_message_id_storage_state, found: $indexNames",
+                    "index_message_meta_protocol_provider_message_id_storage_state" in indexNames,
+                )
+
+                // 1. VaultTrashDao.observeLatestNonVaultTrashLeadCandidates
+                val nonVaultTrashLeadPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        SELECT display_title, protocol, effective_trash_timestamp FROM (
+                            SELECT display_title, protocol, trashed_at_millis AS effective_trash_timestamp
+                            FROM message_meta
+                            WHERE storage_state = 'TRASH_OWNED'
+                              AND trashed_at_millis IS NOT NULL
+                              AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
+                            ORDER BY trashed_at_millis DESC
+                            LIMIT 1
+                        )
+                        UNION ALL
+                        SELECT display_title, protocol, effective_trash_timestamp FROM (
+                            SELECT display_title, protocol, timestamp_millis AS effective_trash_timestamp
+                            FROM message_meta
+                            WHERE storage_state = 'TRASH_OWNED'
+                              AND trashed_at_millis IS NULL
+                              AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
+                            ORDER BY timestamp_millis DESC
+                            LIMIT 1
+                        )
+                        """.trimIndent(),
+                    )
+                assertTrue(
+                    "Expected trash-lead composite index in observeLatestNonVaultTrashLeadCandidates, got: $nonVaultTrashLeadPlan",
+                    nonVaultTrashLeadPlan.contains("index_message_meta_storage_state_trashed_at_millis_timestamp_millis"),
+                )
+                assertFalse(
+                    "Unexpected temp B-tree sort in observeLatestNonVaultTrashLeadCandidates: $nonVaultTrashLeadPlan",
+                    nonVaultTrashLeadPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+                assertFalse(
+                    "Unexpected full table scan in observeLatestNonVaultTrashLeadCandidates: $nonVaultTrashLeadPlan",
+                    Regex("""\bSCAN message_meta\b(?! USING)""").containsMatchIn(nonVaultTrashLeadPlan),
+                )
+
+                // 2. VaultTrashDao.observeLatestTrashLeadCandidates
+                val trashLeadPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        SELECT display_title, protocol, effective_trash_timestamp FROM (
+                            SELECT display_title, protocol, trashed_at_millis AS effective_trash_timestamp
+                            FROM message_meta
+                            WHERE storage_state = 'TRASH_OWNED'
+                              AND trashed_at_millis IS NOT NULL
+                            ORDER BY trashed_at_millis DESC
+                            LIMIT 1
+                        )
+                        UNION ALL
+                        SELECT display_title, protocol, effective_trash_timestamp FROM (
+                            SELECT display_title, protocol, timestamp_millis AS effective_trash_timestamp
+                            FROM message_meta
+                            WHERE storage_state = 'TRASH_OWNED'
+                              AND trashed_at_millis IS NULL
+                            ORDER BY timestamp_millis DESC
+                            LIMIT 1
+                        )
+                        """.trimIndent(),
+                    )
+                assertTrue(
+                    "Expected trash-lead composite index in observeLatestTrashLeadCandidates, got: $trashLeadPlan",
+                    trashLeadPlan.contains("index_message_meta_storage_state_trashed_at_millis_timestamp_millis"),
+                )
+                assertFalse(
+                    "Unexpected temp B-tree sort in observeLatestTrashLeadCandidates: $trashLeadPlan",
+                    trashLeadPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+                assertFalse(
+                    "Unexpected full table scan in observeLatestTrashLeadCandidates: $trashLeadPlan",
+                    Regex("""\bSCAN message_meta\b(?! USING)""").containsMatchIn(trashLeadPlan),
+                )
+
+                // 3. VaultTrashDao.observeAllHiddenMessages (UNION ALL)
+                val allHiddenPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        SELECT * FROM (
+                            SELECT * FROM message_meta
+                            WHERE storage_state = 'VAULT_OWNED'
+                            ORDER BY timestamp_millis DESC
+                        )
+                        UNION ALL
+                        SELECT * FROM (
+                            SELECT * FROM message_meta
+                            WHERE storage_state = 'TRASH_OWNED'
+                            ORDER BY timestamp_millis DESC
+                        )
+                        """.trimIndent(),
+                    )
+                assertTrue(
+                    "Expected index_message_meta_storage_state_timestamp_millis in observeAllHiddenMessages, got: $allHiddenPlan",
+                    allHiddenPlan.contains("index_message_meta_storage_state_timestamp_millis"),
+                )
+                assertFalse(
+                    "Unexpected temp B-tree sort in observeAllHiddenMessages: $allHiddenPlan",
+                    allHiddenPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+                assertFalse(
+                    "Unexpected full table scan in observeAllHiddenMessages: $allHiddenPlan",
+                    Regex("""\bSCAN message_meta\b(?! USING)""").containsMatchIn(allHiddenPlan),
+                )
+
+                // 4. ReminderScheduleDao.getPendingActiveSchedulesWithReminderTypeUnsorted
+                val pendingActivePlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        """
+                        SELECT rs.*, r.reminder_type AS reminder_type
+                        FROM reminder_schedules rs
+                        INNER JOIN reminders r ON r.reminder_id = rs.reminder_id
+                        WHERE r.status = 'ACTIVE'
+                          AND rs.fired_at_epoch_millis IS NULL
+                          AND (
+                            r.source_message_id IS NULL
+                            OR (
+                                NOT EXISTS (
+                                    SELECT 1 FROM suppression_tombstone st
+                                    WHERE st.protocol = 'SMS'
+                                      AND st.suppressed_provider_id = r.source_message_id
+                                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                                )
+                                AND NOT EXISTS (
+                                    SELECT 1 FROM message_meta mm
+                                    WHERE mm.protocol = 'SMS'
+                                      AND mm.provider_message_id = r.source_message_id
+                                      AND mm.storage_state != 'PROVIDER_BACKED'
+                                )
+                            )
+                          )
+                        """.trimIndent(),
+                    )
+                assertTrue(
+                    "Expected covering index lookup on message_meta in getPendingActiveSchedulesWithReminderTypeUnsorted, got: $pendingActivePlan",
+                    pendingActivePlan.contains(
+                        "USING COVERING INDEX index_message_meta_protocol_provider_message_id_storage_state",
+                    ),
+                )
+                assertFalse(
+                    "Unexpected temp B-tree sort in getPendingActiveSchedulesWithReminderTypeUnsorted: $pendingActivePlan",
+                    pendingActivePlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+                assertFalse(
+                    "Unexpected full table scan on message_meta in getPendingActiveSchedulesWithReminderTypeUnsorted: $pendingActivePlan",
+                    Regex("""\bSCAN message_meta\b(?! USING)""").containsMatchIn(pendingActivePlan),
+                )
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(dbName)
+            }
+        }
+
     private fun assertWaveAr1MessageMetaQueryPlans(sqliteDb: SupportSQLiteDatabase) {
         val providerQueries =
             listOf(

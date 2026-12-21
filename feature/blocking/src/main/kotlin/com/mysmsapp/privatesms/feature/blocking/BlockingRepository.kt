@@ -1,11 +1,13 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.database.PassbookDao
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
@@ -136,6 +138,7 @@ class BlockingRepository internal constructor(
     private val scanConfig: QuarantinedScanConfig = QuarantinedScanConfig(),
     private val trustedSenderDao: TrustedSenderDao? = null,
     private val reconcileProviderUri: (suspend (String) -> Unit)? = null,
+    private val database: PrivateSmsDatabase? = null,
 ) {
     private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
     private val restoredOverrideVersion = MutableStateFlow(0L)
@@ -163,6 +166,7 @@ class BlockingRepository internal constructor(
         contactsResolver: ContactsResolver,
         trustedSenderDao: TrustedSenderDao,
         telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
+        database: PrivateSmsDatabase,
     ) : this(
         blockRuleDao = blockRuleDao,
         passbookDao = passbookDao,
@@ -180,6 +184,7 @@ class BlockingRepository internal constructor(
                 includeHiddenCounts = false,
             )
         },
+        database = database,
     )
 
     constructor(
@@ -424,19 +429,6 @@ class BlockingRepository internal constructor(
                     updatedAtEpochMs = nowEpochMillis,
                 )
             }
-        singleMessageOverrideDao?.upsertOverridesInTransaction(overrides)
-
-        val updatedMessages =
-            uniqueItems.mapNotNull { item ->
-                passbookDao?.getSmsById(item.smsId)?.copy(
-                    category = SmsCategory.PERSONAL.name,
-                    updatedAt = nowEpochMillis,
-                )
-            }
-        if (updatedMessages.isNotEmpty()) {
-            passbookDao?.upsertSmsMessages(updatedMessages)
-        }
-
         val senderRuleIdsToDelete = LinkedHashSet<String>()
         val preservedBroadKinds = LinkedHashSet<BlockingRuleKind>()
         for (item in uniqueItems) {
@@ -449,14 +441,44 @@ class BlockingRepository internal constructor(
                 }
             }
         }
-        for (ruleId in senderRuleIdsToDelete) {
-            blockRuleDao.deleteRuleById(ruleId)
+        val smsIds = uniqueItems.map { it.smsId }
+        val ruleIdsToDelete = senderRuleIdsToDelete.toList()
+        val db = database
+        if (db != null) {
+            db.withTransaction {
+                executeRestoreWrites(overrides, smsIds, ruleIdsToDelete, nowEpochMillis)
+            }
+        } else {
+            executeRestoreWrites(overrides, smsIds, ruleIdsToDelete, nowEpochMillis)
         }
         restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
         return BatchRestoreResult(
             restoredCount = uniqueItems.size,
             preservedBroadRuleKinds = preservedBroadKinds,
         )
+    }
+
+    private suspend fun executeRestoreWrites(
+        overrides: List<SingleMessageOverrideEntity>,
+        smsIds: List<String>,
+        ruleIdsToDelete: List<String>,
+        nowEpochMillis: Long,
+    ) {
+        singleMessageOverrideDao?.upsertOverridesInTransaction(overrides)
+        val existingMessages = passbookDao?.getSmsByIds(smsIds).orEmpty()
+        if (existingMessages.isNotEmpty()) {
+            val updatedMessages =
+                existingMessages.map { existing ->
+                    existing.copy(
+                        category = SmsCategory.PERSONAL.name,
+                        updatedAt = nowEpochMillis,
+                    )
+                }
+            passbookDao?.upsertSmsMessages(updatedMessages)
+        }
+        if (ruleIdsToDelete.isNotEmpty()) {
+            blockRuleDao.deleteRulesByIds(ruleIdsToDelete)
+        }
     }
 
     private suspend fun loadRestoredOverrideMessageIds(candidateMessageIds: List<String>): Set<String> {

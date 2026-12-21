@@ -11,6 +11,7 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 @Dao
 @Suppress("TooManyFunctions", "LargeClass")
@@ -173,26 +174,61 @@ interface VaultTrashDao {
 
     @Query(
         """
-        SELECT display_title, protocol
-        FROM message_meta
-        WHERE storage_state = 'TRASH_OWNED'
-          AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
-        ORDER BY COALESCE(trashed_at_millis, timestamp_millis) DESC
-        LIMIT 1
+        SELECT display_title, protocol, effective_trash_timestamp FROM (
+            SELECT display_title, protocol, trashed_at_millis AS effective_trash_timestamp
+            FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND trashed_at_millis IS NOT NULL
+              AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
+            ORDER BY trashed_at_millis DESC
+            LIMIT 1
+        )
+        UNION ALL
+        SELECT display_title, protocol, effective_trash_timestamp FROM (
+            SELECT display_title, protocol, timestamp_millis AS effective_trash_timestamp
+            FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND trashed_at_millis IS NULL
+              AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
+            ORDER BY timestamp_millis DESC
+            LIMIT 1
+        )
         """,
     )
-    fun observeLatestNonVaultTrashLead(): Flow<TrashLeadItemProjection?>
+    fun observeLatestNonVaultTrashLeadCandidates(): Flow<List<TrashLeadCandidateProjection>>
+
+    fun observeLatestNonVaultTrashLead(): Flow<TrashLeadItemProjection?> =
+        observeLatestNonVaultTrashLeadCandidates().map { candidates ->
+            candidates.maxByOrNull { it.effectiveTrashTimestamp }?.toTrashLeadItem()
+        }
 
     @Query(
         """
-        SELECT display_title, protocol
-        FROM message_meta
-        WHERE storage_state = 'TRASH_OWNED'
-        ORDER BY COALESCE(trashed_at_millis, timestamp_millis) DESC
-        LIMIT 1
+        SELECT display_title, protocol, effective_trash_timestamp FROM (
+            SELECT display_title, protocol, trashed_at_millis AS effective_trash_timestamp
+            FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND trashed_at_millis IS NOT NULL
+            ORDER BY trashed_at_millis DESC
+            LIMIT 1
+        )
+        UNION ALL
+        SELECT display_title, protocol, effective_trash_timestamp FROM (
+            SELECT display_title, protocol, timestamp_millis AS effective_trash_timestamp
+            FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+              AND trashed_at_millis IS NULL
+            ORDER BY timestamp_millis DESC
+            LIMIT 1
+        )
         """,
     )
-    fun observeLatestTrashLead(): Flow<TrashLeadItemProjection?>
+    fun observeLatestTrashLeadCandidates(): Flow<List<TrashLeadCandidateProjection>>
+
+    fun observeLatestTrashLead(): Flow<TrashLeadItemProjection?> =
+        observeLatestTrashLeadCandidates().map { candidates ->
+            candidates.maxByOrNull { it.effectiveTrashTimestamp }?.toTrashLeadItem()
+        }
 
     @Query(
         """
@@ -284,9 +320,17 @@ interface VaultTrashDao {
 
     @Query(
         """
-        SELECT * FROM message_meta
-        WHERE storage_state IN ('VAULT_OWNED', 'TRASH_OWNED')
-        ORDER BY timestamp_millis DESC
+        SELECT * FROM (
+            SELECT * FROM message_meta
+            WHERE storage_state = 'VAULT_OWNED'
+            ORDER BY timestamp_millis DESC
+        )
+        UNION ALL
+        SELECT * FROM (
+            SELECT * FROM message_meta
+            WHERE storage_state = 'TRASH_OWNED'
+            ORDER BY timestamp_millis DESC
+        )
         """,
     )
     fun observeAllHiddenMessages(): Flow<List<MessageMetaEntity>>
@@ -880,6 +924,21 @@ data class TrashLeadItemProjection(
     @ColumnInfo(name = "protocol")
     val protocol: MessageProtocol,
 )
+
+data class TrashLeadCandidateProjection(
+    @ColumnInfo(name = "display_title")
+    val displayTitle: String,
+    @ColumnInfo(name = "protocol")
+    val protocol: MessageProtocol,
+    @ColumnInfo(name = "effective_trash_timestamp")
+    val effectiveTrashTimestamp: Long,
+) {
+    fun toTrashLeadItem(): TrashLeadItemProjection =
+        TrashLeadItemProjection(
+            displayTitle = displayTitle,
+            protocol = protocol,
+        )
+}
 
 data class ProviderBackedSyncKeyProjection(
     @ColumnInfo(name = "message_meta_id")

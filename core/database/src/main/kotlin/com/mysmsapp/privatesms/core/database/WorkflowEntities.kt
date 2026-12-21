@@ -81,6 +81,7 @@ data class RecentSearchQueryEntity(
 )
 
 @Dao
+@Suppress("TooManyFunctions")
 interface BlockRuleDao {
     @Query("SELECT * FROM block_rules ORDER BY created_at_epoch_millis DESC")
     fun observeAllRules(): Flow<List<BlockRuleEntity>>
@@ -122,6 +123,21 @@ interface BlockRuleDao {
 
     @Query("DELETE FROM block_rules WHERE rule_id = :ruleId")
     suspend fun deleteRuleById(ruleId: String)
+
+    @Query("DELETE FROM block_rules WHERE rule_id IN (:ruleIds)")
+    suspend fun deleteRulesByIdsChunk(ruleIds: List<String>)
+
+    suspend fun deleteRulesByIds(ruleIds: List<String>) {
+        if (ruleIds.isEmpty()) return
+        val distinctIds = ruleIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
+            deleteRulesByIdsChunk(distinctIds)
+            return
+        }
+        for (chunk in distinctIds.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE)) {
+            deleteRulesByIdsChunk(chunk)
+        }
+    }
 
     @Query("DELETE FROM block_rules WHERE rule_type = :ruleType AND normalized_pattern = :normalizedPattern")
     suspend fun deleteByTypeAndPattern(
@@ -177,3 +193,5 @@ interface RecentSearchQueryDao {
     @Query("DELETE FROM recent_search_queries")
     suspend fun clearAll()
 }
+
+private const val SQLITE_IN_CLAUSE_CHUNK_SIZE = 500

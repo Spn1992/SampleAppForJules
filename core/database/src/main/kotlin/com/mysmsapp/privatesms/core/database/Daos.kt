@@ -264,6 +264,18 @@ interface PassbookDao {
     @Query("SELECT * FROM sms_message_meta WHERE smsId = :smsId LIMIT 1")
     suspend fun getSmsById(smsId: String): SmsMessageMetaEntity?
 
+    @Query("SELECT * FROM sms_message_meta WHERE smsId IN (:smsIds)")
+    suspend fun getSmsByIdsChunk(smsIds: List<String>): List<SmsMessageMetaEntity>
+
+    suspend fun getSmsByIds(smsIds: List<String>): List<SmsMessageMetaEntity> {
+        if (smsIds.isEmpty()) return emptyList()
+        val distinctIds = smsIds.distinct()
+        if (distinctIds.size <= SQLITE_IN_CHUNK_SIZE) {
+            return getSmsByIdsChunk(distinctIds)
+        }
+        return distinctIds.chunked(SQLITE_IN_CHUNK_SIZE).flatMap { chunk -> getSmsByIdsChunk(chunk) }
+    }
+
     @Query("SELECT * FROM sms_message_meta WHERE smsId = :smsId LIMIT 1")
     fun observeSmsById(smsId: String): Flow<SmsMessageMetaEntity?>
 
