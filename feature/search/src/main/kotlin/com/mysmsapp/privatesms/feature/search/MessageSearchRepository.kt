@@ -111,6 +111,9 @@ internal fun normalizeDateBounds(
 data class SearchQueryResults(
     val records: List<MessageMetaRecord>,
     val categoriesByMetaId: Map<Long, SmsCategory> = emptyMap(),
+    val hasMore: Boolean = false,
+    val nextCursorTimestampMillis: Long? = null,
+    val nextCursorMessageMetaId: Long? = null,
 )
 
 /**
@@ -281,6 +284,9 @@ class MessageSearchRepository private constructor(
         filters: SearchFilterCriteria = SearchFilterCriteria(),
         nowMillis: Long = System.currentTimeMillis(),
         pageSize: Int = DEFAULT_SEARCH_PAGE_LIMIT,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        maxScannedPages: Int = MAX_SCANNED_PAGES_PER_SEARCH,
     ): SearchQueryResults {
         val trimmed = rawQuery.trim()
         if (trimmed.isEmpty() && !filters.hasActiveFilters) {
@@ -292,6 +298,7 @@ class MessageSearchRepository private constructor(
         }
 
         val effectivePageSize = pageSize.coerceAtLeast(1)
+        val effectiveMaxScannedPages = maxScannedPages.coerceAtLeast(1)
         val slotBySubId =
             activeSimProvider
                 .getActiveSims()
@@ -303,25 +310,42 @@ class MessageSearchRepository private constructor(
         }
 
         val boundedDao = boundedQueryDao
-        return if (boundedDao != null) {
-            executeBoundedSearch(
-                boundedDao = boundedDao,
-                ftsMatchExpression = ftsMatchExpression,
-                filters = filters,
-                minTimestampMillis = minTimestampMillis,
-                maxTimestampMillis = maxTimestampMillis,
-                slotBySubId = slotBySubId,
-                pageSize = effectivePageSize,
-            )
-        } else {
-            executeUnboundedSearch(
-                ftsMatchExpression = ftsMatchExpression,
-                filters = filters,
-                minTimestampMillis = minTimestampMillis,
-                maxTimestampMillis = maxTimestampMillis,
-                slotBySubId = slotBySubId,
-                pageSize = effectivePageSize,
-            )
+        return when {
+            boundedDao != null && ftsMatchExpression == null && filters.starredOnly ->
+                executeBoundedStarredSearch(
+                    boundedDao = boundedDao,
+                    filters = filters,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    slotBySubId = slotBySubId,
+                    pageSize = effectivePageSize,
+                    cursorTimestampMillis = cursorTimestampMillis,
+                    cursorMessageMetaId = cursorMessageMetaId,
+                )
+            boundedDao != null ->
+                executeBoundedSearch(
+                    boundedDao = boundedDao,
+                    ftsMatchExpression = ftsMatchExpression,
+                    filters = filters,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    slotBySubId = slotBySubId,
+                    pageSize = effectivePageSize,
+                    initialCursorTimestampMillis = cursorTimestampMillis,
+                    initialCursorMessageMetaId = cursorMessageMetaId,
+                    maxScannedPages = effectiveMaxScannedPages,
+                )
+            else ->
+                executeUnboundedSearch(
+                    ftsMatchExpression = ftsMatchExpression,
+                    filters = filters,
+                    minTimestampMillis = minTimestampMillis,
+                    maxTimestampMillis = maxTimestampMillis,
+                    slotBySubId = slotBySubId,
+                    pageSize = effectivePageSize,
+                    cursorTimestampMillis = cursorTimestampMillis,
+                    cursorMessageMetaId = cursorMessageMetaId,
+                )
         }
     }
 
@@ -346,16 +370,12 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         pageSize: Int,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
     ): SearchQueryResults {
         val preloadedStarredIds =
-            if (filters.starredOnly) {
-                starredMessageDao?.getStarredMessageIds()?.toHashSet().orEmpty()
-            } else {
-                emptySet()
-            }
-        if (filters.starredOnly && preloadedStarredIds.isEmpty()) {
-            return SearchQueryResults(emptyList())
-        }
+            if (filters.starredOnly) starredMessageDao?.getStarredMessageIds()?.toHashSet().orEmpty() else emptySet()
+        if (filters.starredOnly && preloadedStarredIds.isEmpty()) return SearchQueryResults(emptyList())
 
         val rawEntities =
             when {
@@ -367,20 +387,16 @@ class MessageSearchRepository private constructor(
             rawEntities
                 .asSequence()
                 .filter { it.storageState == MessageStorageState.PROVIDER_BACKED }
+                .filter { isStrictlyOlderThanCursor(it.timestampMillis, it.messageMetaId, cursorTimestampMillis, cursorMessageMetaId) }
                 .map { it.toDomainModel() }
                 .toList()
-        if (baseResults.isEmpty()) {
-            return SearchQueryResults(emptyList())
-        }
+        if (baseResults.isEmpty()) return SearchQueryResults(emptyList())
 
         val categoriesByMetaId = loadCategoriesByMetaId(baseResults)
         val fullBodiesByMetaId = loadFullBodiesIfNeeded(baseResults, filters)
         val savedStatusByAddress =
-            resolveSavedContactStatusIfNeeded(
-                addresses = baseResults.map { it.address },
-                senderTypeFilter = filters.senderTypeFilter,
-            )
-        val matchedRecords =
+            resolveSavedContactStatusIfNeeded(baseResults.map { it.address }.distinct(), filters.senderTypeFilter)
+        val allMatched =
             baseResults
                 .asSequence()
                 .filter { record ->
@@ -396,13 +412,26 @@ class MessageSearchRepository private constructor(
                         savedStatusByAddress = savedStatusByAddress,
                     )
                 }.map { record -> enrichResolvedSimSlot(record, slotBySubId) }
-                .take(pageSize)
+                .take(pageSize + 1)
                 .toList()
+        return buildPagedResults(allMatched, categoriesByMetaId, pageSize)
+    }
 
+    private fun buildPagedResults(
+        matchedUpToPagePlusOne: List<MessageMetaRecord>,
+        categoriesByMetaId: Map<Long, SmsCategory>,
+        pageSize: Int,
+    ): SearchQueryResults {
+        val hasMore = matchedUpToPagePlusOne.size > pageSize
+        val matchedRecords = if (hasMore) matchedUpToPagePlusOne.take(pageSize) else matchedUpToPagePlusOne
+        val lastRecord = matchedRecords.lastOrNull()
         val matchedIds = matchedRecords.mapTo(HashSet(matchedRecords.size)) { it.messageMetaId }
         return SearchQueryResults(
             records = matchedRecords,
             categoriesByMetaId = categoriesByMetaId.filterKeys { it in matchedIds },
+            hasMore = hasMore,
+            nextCursorTimestampMillis = if (hasMore) lastRecord?.timestampMillis else null,
+            nextCursorMessageMetaId = if (hasMore) lastRecord?.messageMetaId else null,
         )
     }
 
@@ -650,6 +679,44 @@ class MessageSearchRepository private constructor(
             )
         }
 
+    private data class BoundedScanCursorState(
+        var cursorTimestamp: Long?,
+        var cursorMetaId: Long,
+        var hasMore: Boolean = false,
+        var nextCursorTimestamp: Long? = null,
+        var nextCursorMetaId: Long? = null,
+    )
+
+    private fun advanceBoundedScanCursor(
+        rawPage: List<ProviderBackedSearchRow>,
+        lastProcessedIndex: Int,
+        pageSize: Int,
+        collectedSize: Int,
+        scannedPages: Int,
+        maxScannedPages: Int,
+        state: BoundedScanCursorState,
+    ): Boolean {
+        if (lastProcessedIndex in 0 until rawPage.lastIndex) {
+            val stoppedAt = rawPage[lastProcessedIndex].meta
+            state.hasMore = true
+            state.nextCursorTimestamp = stoppedAt.timestampMillis
+            state.nextCursorMetaId = stoppedAt.messageMetaId
+            return false
+        }
+        if (rawPage.size < pageSize) return false
+        val last = rawPage.last().meta
+        if (state.cursorTimestamp == last.timestampMillis && state.cursorMetaId == last.messageMetaId) return false
+        state.cursorTimestamp = last.timestampMillis
+        state.cursorMetaId = last.messageMetaId
+        if (collectedSize >= pageSize || scannedPages >= maxScannedPages) {
+            state.hasMore = true
+            state.nextCursorTimestamp = state.cursorTimestamp
+            state.nextCursorMetaId = state.cursorMetaId
+            return false
+        }
+        return true
+    }
+
     private suspend fun executeBoundedSearch(
         boundedDao: BoundedMessageQueryDao,
         ftsMatchExpression: String?,
@@ -658,64 +725,88 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         pageSize: Int,
+        initialCursorTimestampMillis: Long?,
+        initialCursorMessageMetaId: Long,
+        maxScannedPages: Int,
     ): SearchQueryResults {
-        if (ftsMatchExpression == null && filters.starredOnly) {
-            return executeBoundedStarredSearch(
-                boundedDao = boundedDao,
-                filters = filters,
-                minTimestampMillis = minTimestampMillis,
-                maxTimestampMillis = maxTimestampMillis,
-                slotBySubId = slotBySubId,
-                pageSize = pageSize,
-            )
-        }
         val params = buildBoundedSqlFilterParams(filters, minTimestampMillis, maxTimestampMillis, slotBySubId)
         val useFullBody = requiresFullBody(filters)
         val collected = ArrayList<MessageMetaRecord>(pageSize)
-        var cursorTimestamp: Long? = null
-        var cursorMetaId = Long.MAX_VALUE
+        val savedStatusCache = HashMap<String, Boolean>()
+        val scanState = BoundedScanCursorState(initialCursorTimestampMillis, initialCursorMessageMetaId)
+        var scannedPages = 0
 
-        while (collected.size < pageSize) {
+        while (collected.size < pageSize && scannedPages < maxScannedPages) {
+            scannedPages++
             val rawPage =
                 fetchBoundedSearchPage(
-                    boundedDao = boundedDao,
-                    ftsMatchExpression = ftsMatchExpression,
-                    params = params,
-                    useFullBody = useFullBody,
-                    cursorTimestamp = cursorTimestamp,
-                    cursorMetaId = cursorMetaId,
-                    pageSize = pageSize,
+                    boundedDao,
+                    ftsMatchExpression,
+                    params,
+                    useFullBody,
+                    scanState.cursorTimestamp,
+                    scanState.cursorMetaId,
+                    pageSize,
                 )
             if (rawPage.isEmpty()) break
 
-            val savedStatusByAddress =
-                resolveSavedContactStatusIfNeeded(
-                    addresses = rawPage.map { it.meta.address },
-                    senderTypeFilter = filters.senderTypeFilter,
+            populateUnseenSavedContactStatuses(rawPage, filters.senderTypeFilter, savedStatusCache)
+            val lastProcessedIndex =
+                collectMatchingRows(
+                    rawPage,
+                    filters,
+                    minTimestampMillis,
+                    maxTimestampMillis,
+                    slotBySubId,
+                    savedStatusCache,
+                    pageSize,
+                    collected,
                 )
-            collectMatchingRows(
-                rawPage = rawPage,
-                filters = filters,
-                minTimestampMillis = minTimestampMillis,
-                maxTimestampMillis = maxTimestampMillis,
-                slotBySubId = slotBySubId,
-                savedStatusByAddress = savedStatusByAddress,
-                pageSize = pageSize,
-                collected = collected,
-            )
-
-            if (rawPage.size < pageSize) break
-            val last = rawPage.last().meta
-            if (cursorTimestamp == last.timestampMillis && cursorMetaId == last.messageMetaId) break
-            cursorTimestamp = last.timestampMillis
-            cursorMetaId = last.messageMetaId
+            if (!advanceBoundedScanCursor(
+                    rawPage,
+                    lastProcessedIndex,
+                    pageSize,
+                    collected.size,
+                    scannedPages,
+                    maxScannedPages,
+                    scanState,
+                )
+            ) {
+                break
+            }
         }
 
-        val categoriesByMetaId = loadCategoriesByMetaId(collected)
         return SearchQueryResults(
             records = collected,
-            categoriesByMetaId = categoriesByMetaId,
+            categoriesByMetaId = loadCategoriesByMetaId(collected),
+            hasMore = scanState.hasMore,
+            nextCursorTimestampMillis = scanState.nextCursorTimestamp,
+            nextCursorMessageMetaId = scanState.nextCursorMetaId,
         )
+    }
+
+    private fun populateUnseenSavedContactStatuses(
+        rawPage: List<ProviderBackedSearchRow>,
+        senderTypeFilter: SearchSenderTypeFilter,
+        savedStatusCache: MutableMap<String, Boolean>,
+    ) {
+        if (senderTypeFilter == SearchSenderTypeFilter.ANY) return
+        val unseenAddresses =
+            rawPage
+                .asSequence()
+                .map { it.meta.address }
+                .filter { it !in savedStatusCache }
+                .distinct()
+                .toList()
+        if (unseenAddresses.isEmpty()) return
+        val resolved =
+            resolveSavedContactStatusIfNeeded(
+                addresses = unseenAddresses,
+                senderTypeFilter = senderTypeFilter,
+            )
+        for (address in unseenAddresses) {
+            savedStatusCache[address] = resolved[address] == true
+        }
     }
 
     private suspend fun executeBoundedStarredSearch(
@@ -725,37 +816,36 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         pageSize: Int,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
     ): SearchQueryResults {
-        val starredCanonicalIds =
-            starredMessageDao?.getStarredMessageIds()
-                ?: boundedDao.getStarredCanonicalMessageIds()
-        if (starredCanonicalIds.isEmpty()) {
-            return SearchQueryResults(emptyList())
-        }
-        val starredIdSet = starredCanonicalIds.toHashSet()
+        val starredCanonicalIds = starredMessageDao?.getStarredMessageIds() ?: boundedDao.getStarredCanonicalMessageIds()
+        if (starredCanonicalIds.isEmpty()) return SearchQueryResults(emptyList())
         val (smsIds, mmsIds) = parseCanonicalStarredIds(starredCanonicalIds)
-        if (smsIds.isEmpty() && mmsIds.isEmpty()) {
-            return SearchQueryResults(emptyList())
-        }
+        if (smsIds.isEmpty() && mmsIds.isEmpty()) return SearchQueryResults(emptyList())
 
-        val rows = fetchBoundedStarredRows(boundedDao, smsIds, mmsIds, requiresFullBody(filters))
-        if (rows.isEmpty()) {
-            return SearchQueryResults(emptyList())
-        }
+        val rows =
+            fetchBoundedStarredRows(boundedDao, smsIds, mmsIds, requiresFullBody(filters))
+                .filter {
+                    isStrictlyOlderThanCursor(
+                        it.meta.timestampMillis,
+                        it.meta.messageMetaId,
+                        cursorTimestampMillis,
+                        cursorMessageMetaId,
+                    )
+                }
+        if (rows.isEmpty()) return SearchQueryResults(emptyList())
 
+        val starredIdSet = starredCanonicalIds.toHashSet()
         val domainRecords = rows.map { it.meta.toDomainModel() }
         val categoriesByMetaId = loadCategoriesByMetaId(domainRecords)
         val savedStatusByAddress =
-            resolveSavedContactStatusIfNeeded(
-                addresses = domainRecords.map { it.address },
-                senderTypeFilter = filters.senderTypeFilter,
-            )
+            resolveSavedContactStatusIfNeeded(domainRecords.map { it.address }.distinct(), filters.senderTypeFilter)
 
-        val matchedRecords = ArrayList<MessageMetaRecord>(minOf(rows.size, pageSize))
+        val matchedUpToPagePlusOne = ArrayList<MessageMetaRecord>(minOf(rows.size, pageSize + 1))
         for (index in rows.indices) {
-            val row = rows[index]
             val record = domainRecords[index]
-            val candidateBody = row.searchableBody ?: record.previewSummary
+            val candidateBody = rows[index].searchableBody ?: record.previewSummary
             val matched =
                 matchesAllFilters(
                     record = record,
@@ -769,15 +859,21 @@ class MessageSearchRepository private constructor(
                     savedStatusByAddress = savedStatusByAddress,
                 )
             if (!matched) continue
-            matchedRecords += enrichResolvedSimSlot(record, slotBySubId)
-            if (matchedRecords.size >= pageSize) break
+            matchedUpToPagePlusOne += enrichResolvedSimSlot(record, slotBySubId)
+            if (matchedUpToPagePlusOne.size > pageSize) break
         }
-        val matchedIds = matchedRecords.mapTo(HashSet(matchedRecords.size)) { it.messageMetaId }
-        return SearchQueryResults(
-            records = matchedRecords,
-            categoriesByMetaId = categoriesByMetaId.filterKeys { it in matchedIds },
-        )
+        return buildPagedResults(matchedUpToPagePlusOne, categoriesByMetaId, pageSize)
     }
+
+    private fun isStrictlyOlderThanCursor(
+        timestampMillis: Long,
+        messageMetaId: Long,
+        cursorTimestampMillis: Long?,
+        cursorMessageMetaId: Long,
+    ): Boolean =
+        cursorTimestampMillis == null ||
+            timestampMillis < cursorTimestampMillis ||
+            (timestampMillis == cursorTimestampMillis && messageMetaId < cursorMessageMetaId)
 
     private suspend fun fetchBoundedStarredRows(
         boundedDao: BoundedMessageQueryDao,
@@ -820,8 +916,11 @@ class MessageSearchRepository private constructor(
         savedStatusByAddress: Map<String, Boolean>,
         pageSize: Int,
         collected: MutableList<MessageMetaRecord>,
-    ) {
-        for (row in rawPage) {
+    ): Int {
+        var lastProcessedIndex = -1
+        for (index in rawPage.indices) {
+            lastProcessedIndex = index
+            val row = rawPage[index]
             val entity = row.meta
             if (entity.storageState != MessageStorageState.PROVIDER_BACKED) continue
             val record = entity.toDomainModel()
@@ -840,6 +939,7 @@ class MessageSearchRepository private constructor(
             collected += enrichResolvedSimSlot(record, slotBySubId)
             if (collected.size >= pageSize) break
         }
+        return lastProcessedIndex
     }
 
     private fun resolveSavedContactStatusIfNeeded(
@@ -1085,10 +1185,7 @@ class MessageSearchRepository private constructor(
         return true
     }
 
-    private fun hasAttachment(record: MessageMetaRecord): Boolean =
-        record.protocol == MessageProtocol.MMS ||
-            record.attachmentCount > 0 ||
-            record.mmsPhotoCount > 0
+    private fun hasAttachment(record: MessageMetaRecord): Boolean = record.attachmentCount > 0 || record.mmsPhotoCount > 0
 
     private fun matchesMediaFilter(
         record: MessageMetaRecord,
@@ -1177,24 +1274,25 @@ class MessageSearchRepository private constructor(
         }
     }
 
-    private companion object {
-        const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
-        const val AUDIT_QUERY_CHUNK_SIZE = 500
+    companion object {
         const val DEFAULT_SEARCH_PAGE_LIMIT = 200
-        const val ASCII_MAX_CODE = 128
-        const val MAX_RECENT_QUERIES = 10
-        const val MMS_VIDEO_MARKER = "mms video"
-        const val VIDEO_MIME_PREFIX = "video/"
-        const val SMS_CANONICAL_PREFIX = "sms:"
-        const val MMS_CANONICAL_PREFIX = "mms:"
-        val FTS_WHITESPACE_REGEX = Regex("\\s+")
-        val FTS_DISALLOWED_TOKEN_CHARS_REGEX = Regex("[^\\p{L}\\p{N}_+-]")
-        val VIDEO_FILE_EXTENSION_REGEX = Regex("""(?i)\b\S+\.(?:mp4|mov|mkv|webm|3gp|m4v)\b""")
-        val AMOUNT_REGEX =
+        const val MAX_SCANNED_PAGES_PER_SEARCH = 10
+        private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
+        private const val AUDIT_QUERY_CHUNK_SIZE = 500
+        private const val ASCII_MAX_CODE = 128
+        private const val MAX_RECENT_QUERIES = 10
+        private const val MMS_VIDEO_MARKER = "mms video"
+        private const val VIDEO_MIME_PREFIX = "video/"
+        private const val SMS_CANONICAL_PREFIX = "sms:"
+        private const val MMS_CANONICAL_PREFIX = "mms:"
+        private val FTS_WHITESPACE_REGEX = Regex("\\s+")
+        private val FTS_DISALLOWED_TOKEN_CHARS_REGEX = Regex("[^\\p{L}\\p{N}_+-]")
+        private val VIDEO_FILE_EXTENSION_REGEX = Regex("""(?i)\b\S+\.(?:mp4|mov|mkv|webm|3gp|m4v)\b""")
+        private val AMOUNT_REGEX =
             Regex(
                 pattern = """(?i)(?:₹|rs\.?|inr|\$|€|£)\s*\d[\d,]*(?:\.\d{1,2})?|\b\d[\d,]*(?:\.\d{1,2})?\s*(?:inr|rs\.?|rupees)\b""",
             )
-        val LINK_REGEX =
+        private val LINK_REGEX =
             Regex(
                 pattern =
                     """(?i)\b(?:https?://|www\.)\S+|\b[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.(?:com|in|co\.in|org|net|gov\.in|io|app|me|ly)(?:/\S*)?\b""",

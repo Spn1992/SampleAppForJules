@@ -58,12 +58,14 @@ data class OfflineSearchUiState(
     val isContactsPermissionGranted: Boolean = false,
     val isContactsPermissionPermanentlyDenied: Boolean = false,
     val isLoading: Boolean = false,
+    val isLoadingMore: Boolean = false,
+    val hasMore: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
 )
 
 @HiltViewModel
-@Suppress("TooManyFunctions", "LongParameterList")
+@Suppress("TooManyFunctions", "LongParameterList", "LargeClass")
 class OfflineSearchViewModel(
     private val repository: MessageSearchRepository,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
@@ -100,6 +102,8 @@ class OfflineSearchViewModel(
 
     private var searchJob: Job? = null
     private var pendingRetryAction: (() -> Unit)? = null
+    private var nextCursorTimestampMillis: Long? = null
+    private var nextCursorMessageMetaId: Long? = null
 
     init {
         viewModelScope.launch {
@@ -337,12 +341,16 @@ class OfflineSearchViewModel(
             _uiState.update { it.copy(query = "", errorMessage = null, errorMessageRes = null) }
             scheduleSearch(debounce = false, recordRecent = false)
         } else {
+            nextCursorTimestampMillis = null
+            nextCursorMessageMetaId = null
             _uiState.update {
                 it.copy(
                     query = "",
                     results = emptyList(),
                     categoriesByMetaId = emptyMap(),
                     isLoading = false,
+                    isLoadingMore = false,
+                    hasMore = false,
                     errorMessage = null,
                     errorMessageRes = null,
                 )
@@ -631,11 +639,70 @@ class OfflineSearchViewModel(
         }
     }
 
+    fun loadMoreResults() {
+        val snapshot = _uiState.value
+        if (snapshot.isLoading || snapshot.isLoadingMore || !snapshot.hasMore) return
+        val cursorTs = nextCursorTimestampMillis ?: return
+        val cursorMetaId = nextCursorMessageMetaId ?: Long.MAX_VALUE
+        val trimmed = snapshot.query.trim()
+        if (trimmed.isEmpty() && !snapshot.filters.hasActiveFilters) return
+
+        pendingRetryAction = null
+        _uiState.update { it.copy(isLoadingMore = true, errorMessage = null, errorMessageRes = null) }
+        searchJob?.cancel()
+        searchJob =
+            viewModelScope.launch {
+                val activeFilters = _uiState.value.filters
+                val outcome =
+                    runCatching {
+                        withContext(ioDispatcher) {
+                            repository.searchFilteredInboxMessagesWithMetadata(
+                                rawQuery = trimmed,
+                                filters = activeFilters,
+                                cursorTimestampMillis = cursorTs,
+                                cursorMessageMetaId = cursorMetaId,
+                            )
+                        }
+                    }.onFailure { error -> if (error is CancellationException) throw error }
+                outcome
+                    .onSuccess { found ->
+                        pendingRetryAction = null
+                        nextCursorTimestampMillis = found.nextCursorTimestampMillis
+                        nextCursorMessageMetaId = found.nextCursorMessageMetaId
+                        val canLoadMore = found.hasMore && found.nextCursorTimestampMillis != null
+                        _uiState.update { current ->
+                            val existingIds = current.results.mapTo(HashSet(current.results.size)) { it.messageMetaId }
+                            val appended = found.records.filter { it.messageMetaId !in existingIds }
+                            current.copy(
+                                results = current.results + appended,
+                                categoriesByMetaId = current.categoriesByMetaId + found.categoriesByMetaId,
+                                isLoadingMore = false,
+                                hasMore = canLoadMore,
+                                errorMessage = null,
+                                errorMessageRes = null,
+                            )
+                        }
+                    }.onFailure { error ->
+                        if (error is CancellationException) throw error
+                        pendingRetryAction = { loadMoreResults() }
+                        _uiState.update {
+                            it.copy(
+                                isLoadingMore = false,
+                                errorMessage = SEARCH_ERROR_MESSAGE,
+                                errorMessageRes = R.string.offline_search_error_search,
+                            )
+                        }
+                    }
+            }
+    }
+
     private fun scheduleSearch(
         debounce: Boolean,
         recordRecent: Boolean,
     ) {
         searchJob?.cancel()
+        nextCursorTimestampMillis = null
+        nextCursorMessageMetaId = null
         val snapshot = _uiState.value
         val trimmed = snapshot.query.trim()
         if (trimmed.isEmpty() && !snapshot.filters.hasActiveFilters) {
@@ -643,12 +710,12 @@ class OfflineSearchViewModel(
             return
         }
 
-        _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
+        _uiState.update {
+            it.copy(isLoading = true, isLoadingMore = false, hasMore = false, errorMessage = null, errorMessageRes = null)
+        }
         searchJob =
             viewModelScope.launch {
-                if (debounce && debounceMillis > 0L) {
-                    delay(debounceMillis)
-                }
+                if (debounce && debounceMillis > 0L) delay(debounceMillis)
                 val activeFilters = _uiState.value.filters
                 val outcome =
                     runCatching {
@@ -661,26 +728,15 @@ class OfflineSearchViewModel(
                         }
                     }.onFailure { error -> if (error is CancellationException) throw error }
                 outcome
-                    .onSuccess { found ->
-                        pendingRetryAction = null
-                        val granted = contactsResolver.hasReadContactsPermission()
-                        _uiState.update {
-                            it.copy(
-                                results = found.records,
-                                categoriesByMetaId = found.categoriesByMetaId,
-                                isContactsPermissionGranted = granted,
-                                isContactsPermissionPermanentlyDenied = !granted && it.isContactsPermissionPermanentlyDenied,
-                                isLoading = false,
-                                errorMessage = null,
-                                errorMessageRes = null,
-                            )
-                        }
-                    }.onFailure { error ->
+                    .onSuccess { applyInitialSearchSuccess(it) }
+                    .onFailure { error ->
                         if (error is CancellationException) throw error
                         pendingRetryAction = null
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
+                                isLoadingMore = false,
+                                hasMore = false,
                                 errorMessage = SEARCH_ERROR_MESSAGE,
                                 errorMessageRes = R.string.offline_search_error_search,
                             )
@@ -689,12 +745,37 @@ class OfflineSearchViewModel(
             }
     }
 
+    private fun applyInitialSearchSuccess(found: SearchQueryResults) {
+        pendingRetryAction = null
+        nextCursorTimestampMillis = found.nextCursorTimestampMillis
+        nextCursorMessageMetaId = found.nextCursorMessageMetaId
+        val canLoadMore = found.hasMore && found.nextCursorTimestampMillis != null
+        val granted = contactsResolver.hasReadContactsPermission()
+        _uiState.update {
+            it.copy(
+                results = found.records,
+                categoriesByMetaId = found.categoriesByMetaId,
+                isContactsPermissionGranted = granted,
+                isContactsPermissionPermanentlyDenied = !granted && it.isContactsPermissionPermanentlyDenied,
+                isLoading = false,
+                isLoadingMore = false,
+                hasMore = canLoadMore,
+                errorMessage = null,
+                errorMessageRes = null,
+            )
+        }
+    }
+
     private fun clearSearchResults() {
+        nextCursorTimestampMillis = null
+        nextCursorMessageMetaId = null
         _uiState.update {
             it.copy(
                 results = emptyList(),
                 categoriesByMetaId = emptyMap(),
                 isLoading = false,
+                isLoadingMore = false,
+                hasMore = false,
                 errorMessage = null,
                 errorMessageRes = null,
             )
