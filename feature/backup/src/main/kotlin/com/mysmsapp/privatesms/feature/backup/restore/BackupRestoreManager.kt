@@ -141,6 +141,13 @@ data class VaultTrashBatchRestoreResult(
     val warnings: List<String> = emptyList(),
 )
 
+data class ScheduledSmsBatchRestoreResult(
+    val restoredCount: Int = 0,
+    val attachmentsRestored: Int = 0,
+    val missingAttachments: Int = 0,
+    val warnings: List<String> = emptyList(),
+)
+
 data class RestorableReminderRecord(
     val record: ReminderRecord,
     val sourceMessageId: Long? = null,
@@ -524,6 +531,16 @@ interface SmsRestoreStore {
         records: List<PendingScheduledSmsBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Int = 0
+
+    suspend fun restorePendingScheduledSmsBatch(
+        records: List<PendingScheduledSmsBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
+        blobTable: Map<String, SidecarBlobReference>,
+        blobSource: SidecarBlobSource?,
+    ): ScheduledSmsBatchRestoreResult =
+        ScheduledSmsBatchRestoreResult(
+            restoredCount = restorePendingScheduledSmsBatch(records, resolveThreadIdByNormalizedAddress),
+        )
 
     suspend fun restorePassbookTransactionOverridesBatch(
         overrides: List<PassbookTransactionOverrideBackupRecord>,
@@ -973,9 +990,9 @@ class BackupRestoreManager(
                     contentSelection,
                 )
             }
+            val effectiveMmsBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
             if (contentSelection.includeSms) {
                 flushStreamingSmsBatch(acc, session, conflictPolicy)
-                val effectiveMmsBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
                 flushPendingMmsBatch(acc, scan.blobTable, effectiveMmsBlobSource, streamingMms)
 
                 if (!streamingMms && (acc.mergedMms.isNotEmpty() || acc.existingMmsCount > 0)) {
@@ -997,7 +1014,8 @@ class BackupRestoreManager(
                     incomingFinance = if (contentSelection.includeFinance) acc.incomingFinance else emptyList(),
                     resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
                 )
-            val orgCounts = flushOrganizationRecords(store, acc, session, contentSelection, conflictPolicy)
+            val orgCounts =
+                flushOrganizationRecords(store, acc, session, contentSelection, conflictPolicy, scan.blobTable, effectiveMmsBlobSource)
             val simRemappingReport = evaluateAppliedSimRemapping(acc, scan, contentSelection, targetSimSnapshot)
             logStreamingRestoreCompleted(acc, orgCounts, scan.schemaVersion, simRemappingReport)
             buildStreamingRestoreOutcome(
@@ -1920,15 +1938,18 @@ private fun accumulateRuleRecord(
     }
 }
 
+@Suppress("LongParameterList")
 private suspend fun flushOrganizationRecords(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
     session: SmsRestoreSession,
     contentSelection: RestoreContentSelection = RestoreContentSelection(),
     conflictPolicy: ConflictResolutionPolicy = ConflictResolutionPolicy.KEEP_EXISTING,
+    blobTable: Map<String, SidecarBlobReference> = emptyMap(),
+    blobSource: SidecarBlobSource? = null,
 ): RestoredOrganizationCounts {
     flushImmediateOrganizationBuffers(store, acc)
-    flushRelinkedOrganizationBuffers(store, acc, session)
+    flushRelinkedOrganizationBuffers(store, acc, session, blobTable, blobSource)
     val settingsRestored =
         if ((contentSelection.includeSettings || contentSelection.includeFinance) && acc.incomingSettings.isNotEmpty()) {
             val remappedSettings =
@@ -1990,6 +2011,8 @@ private suspend fun flushRelinkedOrganizationBuffers(
     store: SmsRestoreStore,
     acc: StreamingApplyAccumulator,
     session: SmsRestoreSession,
+    blobTable: Map<String, SidecarBlobReference> = emptyMap(),
+    blobSource: SidecarBlobSource? = null,
 ) {
     acc.threadTriageStatesRestored +=
         flushChunkedOrgBuffer(acc.threadTriageBuffer) { chunk ->
@@ -2003,10 +2026,22 @@ private suspend fun flushRelinkedOrganizationBuffers(
         flushChunkedOrgBuffer(acc.threadCustomizationBuffer) { chunk ->
             store.restoreThreadCustomizationsBatch(chunk, session::resolveThreadIdByNormalizedAddress)
         }
-    acc.pendingScheduledSmsRestored +=
-        flushChunkedOrgBuffer(acc.pendingScheduledSmsBuffer) { chunk ->
-            store.restorePendingScheduledSmsBatch(chunk, session::resolveThreadIdByNormalizedAddress)
+    if (acc.pendingScheduledSmsBuffer.isNotEmpty()) {
+        for (chunk in acc.pendingScheduledSmsBuffer.chunked(ORG_FLUSH_CHUNK_SIZE)) {
+            val result =
+                store.restorePendingScheduledSmsBatch(
+                    records = chunk,
+                    resolveThreadIdByNormalizedAddress = session::resolveThreadIdByNormalizedAddress,
+                    blobTable = blobTable,
+                    blobSource = blobSource,
+                )
+            acc.pendingScheduledSmsRestored += result.restoredCount
+            acc.attachmentsRestored += result.attachmentsRestored
+            acc.missingAttachments += result.missingAttachments
+            acc.warnings.addAll(result.warnings)
         }
+        acc.pendingScheduledSmsBuffer.clear()
+    }
     acc.starredMessagesRestored +=
         flushChunkedOrgBuffer(acc.starredMessageBuffer) { chunk ->
             store.restoreStarredMessagesBatch(chunk, session::resolveSmsProviderIdByFingerprint)

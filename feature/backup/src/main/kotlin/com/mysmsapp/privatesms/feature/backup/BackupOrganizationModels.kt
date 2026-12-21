@@ -285,6 +285,15 @@ data class PendingScheduledSmsPartBackupRecord(
 )
 
 @Serializable
+data class PendingScheduledMmsAttachmentBackupRecord(
+    val sortOrder: Int = 0,
+    val contentType: String,
+    val displayName: String = "",
+    val blobSha256: String? = null,
+    val plaintextByteSize: Long = 0L,
+)
+
+@Serializable
 data class PendingScheduledSmsBackupRecord(
     val scheduleUuid: String,
     val conversationId: Long,
@@ -302,6 +311,11 @@ data class PendingScheduledSmsBackupRecord(
     val normalizedRecipientAddress: String? = null,
     val parts: List<PendingScheduledSmsPartBackupRecord> = emptyList(),
     val recurrenceRule: String? = null,
+    val isMms: Boolean = false,
+    val mmsSubject: String? = null,
+    val groupRecipients: List<String> = emptyList(),
+    val attachmentCount: Int = 0,
+    val attachments: List<PendingScheduledMmsAttachmentBackupRecord> = emptyList(),
 )
 
 data class RestoredOrganizationCounts(

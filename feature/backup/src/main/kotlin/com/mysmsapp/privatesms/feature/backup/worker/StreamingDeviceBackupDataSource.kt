@@ -12,10 +12,14 @@ import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
 import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ScheduledMessageAttachmentEntity
+import com.mysmsapp.privatesms.core.database.ScheduledMessageRecipientsCodec
+import com.mysmsapp.privatesms.core.database.ScheduledMessageWithParts
 import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.database.VaultedThreadEntity
 import com.mysmsapp.privatesms.core.model.ArchivedMmsAddrRecord
 import com.mysmsapp.privatesms.core.model.ArchivedMmsPduRecord
+import com.mysmsapp.privatesms.core.model.EncryptedAttachmentMetadata
 import com.mysmsapp.privatesms.core.model.FinanceTransactionRecord
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsAddressRecord
@@ -52,6 +56,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRec
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsPartBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ReminderLifecycleMetadata
@@ -80,7 +85,15 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import java.io.InputStream
 import java.util.concurrent.ConcurrentLinkedQueue
+
+internal interface ScheduledMmsAttachmentStreamProvider {
+    fun openScheduledMmsAttachmentStream(
+        scheduleUuid: String,
+        sortOrder: Int,
+    ): (() -> InputStream)?
+}
 
 @Suppress("TooManyFunctions", "LongParameterList", "LargeClass")
 internal class StreamingDeviceBackupDataSource(
@@ -91,12 +104,14 @@ internal class StreamingDeviceBackupDataSource(
     override val createdAtEpochMs: Long,
     private val simMetadataProvider: BackupSimMetadataProvider = AndroidBackupSimMetadataProvider(context),
     private val externalPreferencesContributors: Set<BackupExternalPreferencesContributor> = emptySet(),
-) : StreamingBackupDataSource {
+) : StreamingBackupDataSource,
+    ScheduledMmsAttachmentStreamProvider {
     private val openResources = ConcurrentLinkedQueue<AutoCloseable>()
     private val currentBatchSmsCustomFolders = HashMap<Long, String>()
     private val currentBatchSmsThreadIds = HashMap<Long, Long>()
     private val reminderSourceMessageIds = HashMap<String, Long>()
     private val reminderLifecycleMetadataById = HashMap<String, ReminderLifecycleMetadata>()
+    private val scheduledMmsAttachmentOpeners = HashMap<Pair<String, Int>, () -> InputStream>()
     private val addressNormalizer = SenderAddressNormalizer()
     private var cachedHiddenMetasByProtocol: Pair<List<MessageMetaEntity>, List<MessageMetaEntity>>? = null
     private var cachedSettings: Map<String, String>? = null
@@ -162,6 +177,7 @@ internal class StreamingDeviceBackupDataSource(
         currentBatchSmsThreadIds.clear()
         reminderSourceMessageIds.clear()
         reminderLifecycleMetadataById.clear()
+        scheduledMmsAttachmentOpeners.clear()
         cachedSmsAddressByThreadId = null
         cachedMmsAddressByThreadId = null
         cachedNormalizedAddressByThreadId = null
@@ -446,8 +462,14 @@ internal class StreamingDeviceBackupDataSource(
             }
         }
 
+    override fun openScheduledMmsAttachmentStream(
+        scheduleUuid: String,
+        sortOrder: Int,
+    ): (() -> InputStream)? = scheduledMmsAttachmentOpeners[scheduleUuid to sortOrder]
+
     override fun pendingScheduledSms(): Flow<PendingScheduledSmsBackupRecord> =
         flow {
+            scheduledMmsAttachmentOpeners.clear()
             val scheduled =
                 database
                     .scheduledMessageLedgerDao()
@@ -455,44 +477,81 @@ internal class StreamingDeviceBackupDataSource(
                     .first()
             for (withParts in scheduled) {
                 currentCoroutineContext().ensureActive()
-                val entity = withParts.message
-                val normalizedRecipient =
-                    addressNormalizer.normalize(entity.recipientAddress).takeIf { it.isNotEmpty() }
-                emit(
-                    PendingScheduledSmsBackupRecord(
-                        scheduleUuid = entity.scheduleUuid,
-                        conversationId = entity.conversationId,
-                        recipientAddress = entity.recipientAddress,
-                        recipientDisplayName = entity.recipientDisplayName,
-                        bodyText = entity.bodyText,
-                        subId = entity.subId,
-                        simLabel = entity.simLabel,
-                        scheduledForEpochMillis = entity.scheduledForEpochMillis,
-                        exactAlarmGranted = entity.exactAlarmGranted,
-                        state = entity.state,
-                        attemptCount = entity.attemptCount,
-                        createdAtEpochMillis = entity.createdAtEpochMillis,
-                        updatedAtEpochMillis = entity.updatedAtEpochMillis,
-                        normalizedRecipientAddress = normalizedRecipient,
-                        recurrenceRule = entity.recurrenceRule,
-                        parts =
-                            withParts.orderedParts.map { part ->
-                                PendingScheduledSmsPartBackupRecord(
-                                    partIndex = part.partIndex,
-                                    totalParts = part.totalParts,
-                                    charStartOffset = part.charStartOffset,
-                                    charEndOffset = part.charEndOffset,
-                                    state = part.state,
-                                    requestCode = part.requestCode,
-                                    attemptCount = part.attemptCount,
-                                    createdAtEpochMillis = part.createdAtEpochMillis,
-                                    updatedAtEpochMillis = part.updatedAtEpochMillis,
-                                )
-                            },
-                    ),
-                )
+                emit(toPendingScheduledSmsBackupRecord(withParts))
             }
         }
+
+    private fun mapScheduledAttachments(
+        scheduleUuid: String,
+        attachments: List<ScheduledMessageAttachmentEntity>,
+    ): List<PendingScheduledMmsAttachmentBackupRecord> =
+        attachments.map { att ->
+            if (attachmentCrypto != null) {
+                val metadata = att.toEncryptedAttachmentMetadata()
+                scheduledMmsAttachmentOpeners[scheduleUuid to att.sortOrder] = {
+                    attachmentCrypto.openDecryptingInputStream(metadata)
+                }
+            }
+            PendingScheduledMmsAttachmentBackupRecord(
+                sortOrder = att.sortOrder,
+                contentType = att.contentType,
+                displayName = att.displayName,
+                blobSha256 =
+                    att.plaintextSha256
+                        .trim()
+                        .lowercase()
+                        .takeIf { it.isNotEmpty() },
+                plaintextByteSize = att.plaintextByteSize,
+            )
+        }
+
+    private fun toPendingScheduledSmsBackupRecord(withParts: ScheduledMessageWithParts): PendingScheduledSmsBackupRecord {
+        val entity = withParts.message
+        val groupRecipients = ScheduledMessageRecipientsCodec.decode(entity.groupRecipientsJson)
+        val normalizedRecipient =
+            if (groupRecipients.size > 1) {
+                canonicalMmsThreadAddressKey(groupRecipients, addressNormalizer)
+            } else {
+                addressNormalizer.normalize(entity.recipientAddress).takeIf { it.isNotEmpty() }
+            }
+        val attachmentRecords = mapScheduledAttachments(entity.scheduleUuid, withParts.orderedAttachments)
+        return PendingScheduledSmsBackupRecord(
+            scheduleUuid = entity.scheduleUuid,
+            conversationId = entity.conversationId,
+            recipientAddress = entity.recipientAddress,
+            recipientDisplayName = entity.recipientDisplayName,
+            bodyText = entity.bodyText,
+            subId = entity.subId,
+            simLabel = entity.simLabel,
+            scheduledForEpochMillis = entity.scheduledForEpochMillis,
+            exactAlarmGranted = entity.exactAlarmGranted,
+            state = entity.state,
+            attemptCount = entity.attemptCount,
+            createdAtEpochMillis = entity.createdAtEpochMillis,
+            updatedAtEpochMillis = entity.updatedAtEpochMillis,
+            normalizedRecipientAddress = normalizedRecipient,
+            recurrenceRule = entity.recurrenceRule,
+            isMms = entity.isMms,
+            mmsSubject = entity.mmsSubject,
+            groupRecipients = groupRecipients,
+            attachmentCount = entity.attachmentCount,
+            attachments = attachmentRecords,
+            parts =
+                withParts.orderedParts.map { part ->
+                    PendingScheduledSmsPartBackupRecord(
+                        partIndex = part.partIndex,
+                        totalParts = part.totalParts,
+                        charStartOffset = part.charStartOffset,
+                        charEndOffset = part.charEndOffset,
+                        state = part.state,
+                        requestCode = part.requestCode,
+                        attemptCount = part.attemptCount,
+                        createdAtEpochMillis = part.createdAtEpochMillis,
+                        updatedAtEpochMillis = part.updatedAtEpochMillis,
+                    )
+                },
+        )
+    }
 
     override fun reminders(): Flow<ReminderRecord> =
         flow {
@@ -1263,6 +1322,15 @@ private fun VaultedThreadEntity.toVaultedThreadRecord(): VaultedThreadRecord =
         threadId = threadId,
         normalizedAddressKey = normalizedAddressKey,
         lockedAtMillis = lockedAtMillis,
+    )
+
+private fun ScheduledMessageAttachmentEntity.toEncryptedAttachmentMetadata(): EncryptedAttachmentMetadata =
+    EncryptedAttachmentMetadata(
+        relativeFilePath = relativeFilePath,
+        plaintextSha256 = plaintextSha256,
+        ciphertextSha256 = ciphertextSha256,
+        plaintextByteSize = plaintextByteSize,
+        associatedData = associatedData,
     )
 
 private fun SuppressionTombstoneEntity.toSuppressionTombstoneRecord(): SuppressionTombstoneRecord =
