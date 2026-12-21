@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -27,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,11 +35,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
@@ -59,9 +64,11 @@ object AwayModeTestTags {
     const val MESSAGE_RESET_BUTTON = "settings_away_mode_message_reset_button"
     const val EXPIRY_MANUAL = "settings_away_mode_expiry_manual"
     const val EXPIRY_CUSTOM = "settings_away_mode_expiry_custom"
+    const val EXPIRY_ACTIVE_STATUS = "settings_away_mode_expiry_active_status"
     const val EXPIRY_CLEAR_BUTTON = "settings_away_mode_expiry_clear_button"
     const val EXPIRY_CUSTOM_DIALOG = "settings_away_mode_expiry_custom_dialog"
     const val EXPIRY_CUSTOM_INPUT = "settings_away_mode_expiry_custom_input"
+    const val EXPIRY_CUSTOM_ERROR = "settings_away_mode_expiry_custom_error"
     const val EXPIRY_CUSTOM_CONFIRM = "settings_away_mode_expiry_custom_confirm"
     const val EXCLUSION_INPUT = "settings_away_mode_exclusion_input"
     const val EXCLUSION_ADD_BUTTON = "settings_away_mode_exclusion_add_button"
@@ -101,6 +108,28 @@ internal fun SettingsAwayModeCard(
 ) {
     var showCarrierCostDialog by remember { mutableStateOf(false) }
     var showCustomExpiryDialog by remember { mutableStateOf(false) }
+    var selectedExpiryChoice by remember {
+        mutableStateOf<AwayModeExpiryChoice>(
+            if (settings.expiresAtEpochMillis == null) {
+                AwayModeExpiryChoice.Manual
+            } else {
+                AwayModeExpiryChoice.Custom
+            },
+        )
+    }
+    LaunchedEffect(settings.expiresAtEpochMillis) {
+        if (settings.expiresAtEpochMillis == null) {
+            selectedExpiryChoice = AwayModeExpiryChoice.Manual
+        } else if (selectedExpiryChoice is AwayModeExpiryChoice.Manual) {
+            selectedExpiryChoice = AwayModeExpiryChoice.Custom
+        }
+    }
+    val activeExpiryChoice =
+        when {
+            settings.expiresAtEpochMillis == null -> AwayModeExpiryChoice.Manual
+            selectedExpiryChoice is AwayModeExpiryChoice.Manual -> AwayModeExpiryChoice.Custom
+            else -> selectedExpiryChoice
+        }
     val persistedMessage = settings.messageForPreset(settings.activePreset)
     var messageDraft by remember(settings.activePreset, persistedMessage) { mutableStateOf(persistedMessage) }
     var exclusionDraft by remember { mutableStateOf("") }
@@ -166,7 +195,16 @@ internal fun SettingsAwayModeCard(
             HorizontalDivider()
             AwayModeExpirySection(
                 expiresAtEpochMillis = settings.expiresAtEpochMillis,
-                onSetExpiryDurationMinutes = onSetExpiryDurationMinutes,
+                activeExpiryChoice = activeExpiryChoice,
+                onSetExpiryDurationMinutes = { minutes ->
+                    selectedExpiryChoice =
+                        if (minutes == null) {
+                            AwayModeExpiryChoice.Manual
+                        } else {
+                            AwayModeExpiryChoice.Preset(minutes)
+                        }
+                    onSetExpiryDurationMinutes(minutes)
+                },
                 onOpenCustomExpiryDialog = { showCustomExpiryDialog = true },
             )
 
@@ -239,6 +277,7 @@ internal fun SettingsAwayModeCard(
         AwayModeCustomExpiryDialog(
             onConfirmMinutes = { minutes ->
                 showCustomExpiryDialog = false
+                selectedExpiryChoice = AwayModeExpiryChoice.Custom
                 onSetExpiryDurationMinutes(minutes)
             },
             onDismiss = { showCustomExpiryDialog = false },
@@ -328,6 +367,7 @@ private fun AwayModePresetSection(
 @Composable
 private fun AwayModeExpirySection(
     expiresAtEpochMillis: Long?,
+    activeExpiryChoice: AwayModeExpiryChoice,
     onSetExpiryDurationMinutes: (Int?) -> Unit,
     onOpenCustomExpiryDialog: () -> Unit,
 ) {
@@ -350,21 +390,21 @@ private fun AwayModeExpirySection(
         ) {
             SettingsSelectablePill(
                 label = stringResource(R.string.settings_auto_reply_expiry_manual),
-                selected = expiresAtEpochMillis == null,
+                selected = activeExpiryChoice == AwayModeExpiryChoice.Manual,
                 onClick = { onSetExpiryDurationMinutes(null) },
                 modifier = Modifier.testTag(AwayModeTestTags.EXPIRY_MANUAL),
             )
             AwayModeSettings.EXPIRY_DURATION_PRESET_MINUTES.forEach { minutes ->
                 SettingsSelectablePill(
                     label = expiryDurationLabel(minutes),
-                    selected = false,
+                    selected = activeExpiryChoice == AwayModeExpiryChoice.Preset(minutes),
                     onClick = { onSetExpiryDurationMinutes(minutes) },
                     modifier = Modifier.testTag(AwayModeTestTags.expiryDurationOption(minutes)),
                 )
             }
             SettingsSelectablePill(
                 label = stringResource(R.string.settings_auto_reply_expiry_custom),
-                selected = false,
+                selected = activeExpiryChoice == AwayModeExpiryChoice.Custom,
                 onClick = onOpenCustomExpiryDialog,
                 modifier = Modifier.testTag(AwayModeTestTags.EXPIRY_CUSTOM),
             )
@@ -383,7 +423,11 @@ private fun AwayModeExpirySection(
                     text = stringResource(R.string.settings_auto_reply_expiry_active_format, formattedTime),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.weight(1f),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .testTag(AwayModeTestTags.EXPIRY_ACTIVE_STATUS)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                 )
                 TextButton(
                     onClick = { onSetExpiryDurationMinutes(null) },
@@ -579,10 +623,11 @@ private fun AwayModeCarrierCostDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
+        title = stringResource(R.string.settings_auto_reply_cost_dialog_title),
         modifier = Modifier.testTag(AwayModeTestTags.COST_DIALOG),
-        title = { Text(stringResource(R.string.settings_auto_reply_cost_dialog_title)) },
+        scrollableBody = true,
         text = { Text(stringResource(R.string.settings_auto_reply_cost_dialog_body)) },
         confirmButton = {
             Button(
@@ -611,18 +656,35 @@ private fun AwayModeCustomExpiryDialog(
     var rawMinutes by remember { mutableStateOf("60") }
     val parsedMinutes = rawMinutes.trim().toIntOrNull()
     val isValid = parsedMinutes != null && parsedMinutes in MIN_CUSTOM_EXPIRY_MINUTES..MAX_CUSTOM_EXPIRY_MINUTES
+    val errorMessage =
+        if (!isValid) {
+            stringResource(
+                R.string.settings_auto_reply_expiry_custom_minutes_error,
+                MIN_CUSTOM_EXPIRY_MINUTES,
+                MAX_CUSTOM_EXPIRY_MINUTES,
+            )
+        } else {
+            null
+        }
 
-    AlertDialog(
+    PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
-        modifier = Modifier.testTag(AwayModeTestTags.EXPIRY_CUSTOM_DIALOG),
-        title = { Text(stringResource(R.string.settings_auto_reply_expiry_custom_dialog_title)) },
+        title = stringResource(R.string.settings_auto_reply_expiry_custom_dialog_title),
+        modifier =
+            Modifier
+                .padding(horizontal = 24.dp)
+                .testTag(AwayModeTestTags.EXPIRY_CUSTOM_DIALOG),
+        scrollableBody = true,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
         text = {
-            OutlinedTextField(
+            PrivateSmsLabeledTextField(
                 value = rawMinutes,
                 onValueChange = { rawMinutes = it.filter(Char::isDigit).take(5) },
-                label = { Text(stringResource(R.string.settings_auto_reply_expiry_custom_minutes_label)) },
+                label = stringResource(R.string.settings_auto_reply_expiry_custom_minutes_label),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                errorMessage = errorMessage,
+                errorTestTag = AwayModeTestTags.EXPIRY_CUSTOM_ERROR,
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -644,6 +706,16 @@ private fun AwayModeCustomExpiryDialog(
             }
         },
     )
+}
+
+private sealed interface AwayModeExpiryChoice {
+    data object Manual : AwayModeExpiryChoice
+
+    data class Preset(
+        val minutes: Int,
+    ) : AwayModeExpiryChoice
+
+    data object Custom : AwayModeExpiryChoice
 }
 
 @Composable

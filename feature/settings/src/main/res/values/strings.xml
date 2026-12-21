@@ -991,6 +991,7 @@
     <string name="settings_auto_reply_expiry_clear_cta">Clear</string>
     <string name="settings_auto_reply_expiry_custom_dialog_title">Custom auto-expiry</string>
     <string name="settings_auto_reply_expiry_custom_minutes_label">Duration in minutes (5–10080)</string>
+    <string name="settings_auto_reply_expiry_custom_minutes_error">Enter a duration between %1$d and %2$d minutes.</string>
     <string name="settings_auto_reply_expiry_custom_confirm">Set timer</string>
     <string name="settings_auto_reply_audience_header">Who receives auto-replies</string>
     <string name="settings_auto_reply_audience_saved_contacts">Saved contacts only</string>
