@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup.saf
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
+import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import java.io.File
 import java.io.FileInputStream

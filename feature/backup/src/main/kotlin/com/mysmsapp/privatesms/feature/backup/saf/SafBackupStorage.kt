@@ -5,6 +5,7 @@ import android.content.res.Resources
 import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.documentfile.provider.DocumentFile
+import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
@@ -1039,25 +1040,4 @@ internal fun parseBlobShaFromName(fileName: String?): String? {
     if (fileName == null || !fileName.endsWith(SidecarBlobCipher.BLOB_EXTENSION)) return null
     val stem = fileName.removeSuffix(SidecarBlobCipher.BLOB_EXTENSION).lowercase(Locale.ROOT)
     return if (stem.length == 64 && stem.all { it in '0'..'9' || it in 'a'..'f' }) stem else null
-}
-
-internal class CountingOutputStream(
-    out: OutputStream,
-) : FilterOutputStream(out) {
-    var bytesWritten: Long = 0L
-        private set
-
-    override fun write(b: Int) {
-        out.write(b)
-        bytesWritten++
-    }
-
-    override fun write(
-        b: ByteArray,
-        off: Int,
-        len: Int,
-    ) {
-        out.write(b, off, len)
-        bytesWritten += len.toLong()
-    }
 }
