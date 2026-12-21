@@ -81,6 +81,21 @@
     <string name="inbox_export_format_json_subtitle">Machine-readable message archive</string>
     <string name="inbox_export_format_pdf_title">PDF document</string>
     <string name="inbox_export_format_pdf_subtitle">Printable conversation transcript</string>
+    <string name="inbox_export_format_xml_title">XML backup (SMS Backup &amp; Restore)</string>
+    <string name="inbox_export_format_xml_subtitle">Standard XML compatible with Android migration tools</string>
+    <string name="inbox_export_delivery_save_title">Save to device</string>
+    <string name="inbox_export_delivery_save_subtitle">Choose a folder on your device to save the file</string>
+    <string name="inbox_export_delivery_share_title">Share</string>
+    <string name="inbox_export_delivery_share_subtitle">Send directly to email, notes, or another app</string>
+    <string name="inbox_export_vault_share_disabled_notice">External sharing is disabled for Private Vault conversations. Save to device instead.</string>
+    <string name="inbox_export_share_chooser_title">Share conversation transcript</string>
+    <string name="inbox_export_share_preparing_feedback">Preparing %1$s transcript to share…</string>
+    <plurals name="inbox_export_share_success_feedback">
+        <item quantity="one">Prepared 1 message as %2$s to share (OTP codes redacted)</item>
+        <item quantity="other">Prepared %1$d messages as %2$s to share (OTP codes redacted)</item>
+    </plurals>
+    <string name="inbox_export_share_no_app_feedback">No installed app can share this %1$s transcript.</string>
+    <string name="inbox_export_share_failed_feedback">Couldn\'t prepare transcript to share. Please try again.</string>
     <string name="inbox_export_cancel_cta">Cancel</string>
     <plurals name="inbox_export_success_feedback">
         <item quantity="one">Exported 1 message as %2$s (OTP codes redacted)</item>

@@ -1,7 +1,10 @@
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ProviderInfo
 import android.net.Uri
 import android.provider.Telephony
 import androidx.compose.runtime.getValue
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
@@ -37,6 +41,9 @@ import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduFileProvider
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
+import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsStagedFilePruneScheduler
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +59,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
@@ -252,6 +260,11 @@ class WaveG4aGroupRenameAndExportTest {
                         assertTrue(text.startsWith("%PDF-1.4"))
                         assertTrue(text.trimEnd().endsWith("%%EOF"))
                     }
+                    ChatExportFormat.XML -> {
+                        assertTrue(text.contains("<smses"))
+                        assertTrue(text.contains("<sms "))
+                        assertTrue(text.contains("address=\"BankAlert\""))
+                    }
                 }
             }
         }
@@ -304,11 +317,142 @@ class WaveG4aGroupRenameAndExportTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("chat_export_format_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_delivery_group").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_delivery_save").assertIsDisplayed().assertIsSelected()
+        composeRule.onNodeWithTag("export_delivery_share").assertIsDisplayed().assertIsNotSelected()
         composeRule.onNodeWithTag("export_format_option_txt").assertIsDisplayed()
         composeRule.onNodeWithTag("export_format_option_csv").assertIsDisplayed()
         composeRule.onNodeWithTag("export_format_option_json").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_format_option_pdf").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_format_option_pdf").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("export_format_option_xml").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun `Export dialog disables external Share for VAULT_OWNED threads and preserves Save to device`() {
+        val vaultState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144120"),
+                messages = listOf(sampleExportMessage()),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+                isVaultOwnedThread = true,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                ConversationMoveRuleScreen(state = vaultState)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("conversation_overflow_menu_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_more_options").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("conversation_menu_export_chat").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("chat_export_format_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_delivery_group").assertDoesNotExist()
+        composeRule.onNodeWithTag("export_delivery_share").assertDoesNotExist()
+        composeRule.onNodeWithTag("export_vault_share_disabled_notice").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_format_option_xml").assertIsDisplayed()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `PerChatExporter shareTranscript stages FileProvider file, schedules prune, launches ACTION_SEND, handles no app`(): Unit =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val authority = MmsPduFileProvider.authorityFor(context)
+            val providerInfo =
+                ProviderInfo().apply {
+                    this.authority = authority
+                    exported = false
+                    grantUriPermissions = true
+                }
+            Robolectric.buildContentProvider(MmsPduFileProvider::class.java).create(providerInfo)
+
+            val stagingStore = MmsPduStagingStore(context)
+            var pruneScheduled = false
+            val fakeScheduler =
+                object : MmsStagedFilePruneScheduler {
+                    override fun scheduleOrphanPrune(
+                        initialDelayMinutes: Long,
+                        maxAgeMillis: Long,
+                    ) {
+                        pruneScheduled = true
+                    }
+                }
+
+            val messages =
+                listOf(
+                    ExportableChatMessage(
+                        messageId = "m1",
+                        timestampEpochMs = 1_765_000_000_000L,
+                        direction = "INBOUND",
+                        sender = "+919876543210",
+                        category = "PERSONAL",
+                        body = "OTP 778899 & <hello>\u0000",
+                        isOtpLabeled = true,
+                    ),
+                )
+
+            var launchedIntent: Intent? = null
+            val launchResult =
+                PerChatExporter.shareTranscript(
+                    context = context,
+                    conversationTitle = "Alice +919876543210",
+                    messages = messages,
+                    format = ChatExportFormat.XML,
+                    stagingStore = stagingStore,
+                    pruneScheduler = fakeScheduler,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    mainDispatcher = Dispatchers.Unconfined,
+                    activityStarter = { intent -> launchedIntent = intent },
+                )
+
+            assertTrue(launchResult is ChatShareResult.Launched)
+            assertTrue("Expected orphan prune to be scheduled", pruneScheduled)
+
+            val chooser = launchedIntent!!
+            assertEquals(Intent.ACTION_CHOOSER, chooser.action)
+            assertTrue((chooser.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+            @Suppress("DEPRECATION")
+            val sendIntent = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+            assertEquals(Intent.ACTION_SEND, sendIntent.action)
+            assertEquals("application/xml", sendIntent.type)
+            assertTrue((sendIntent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION) != 0)
+            @Suppress("DEPRECATION")
+            val streamUri = sendIntent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
+            assertEquals(streamUri, sendIntent.clipData?.getItemAt(0)?.uri)
+            assertTrue(streamUri.path!!.startsWith("/chat_transcript_export/transcript_"))
+            assertTrue(streamUri.path!!.endsWith(".xml"))
+            assertFalse("Staged path must not leak phone number", streamUri.path!!.contains("9876543210"))
+
+            val stagedXml = context.contentResolver.openInputStream(streamUri)!!.use { it.readBytes().toString(StandardCharsets.UTF_8) }
+            assertFalse("OTP must be redacted in shared transcript", stagedXml.contains("778899"))
+            assertTrue(stagedXml.contains(REDACTED_OTP_PLACEHOLDER))
+            assertFalse("Control char must be stripped", stagedXml.contains('\u0000'))
+
+            // Verify ActivityNotFoundException maps to ChatShareResult.NoTargetApp
+            val noAppResult =
+                PerChatExporter.shareTranscript(
+                    context = context,
+                    conversationTitle = "Alice",
+                    messages = messages,
+                    format = ChatExportFormat.TXT,
+                    stagingStore = stagingStore,
+                    pruneScheduler = fakeScheduler,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    mainDispatcher = Dispatchers.Unconfined,
+                    activityStarter = { throw ActivityNotFoundException("No share target") },
+                )
+            assertEquals(ChatShareResult.NoTargetApp, noAppResult)
+
+            stagingStore.clearAllStagedAndExportedFiles()
+            Unit
+        }
 
     @Test
     fun `PerChatExporter CSV neutralizes spreadsheet formula triggers while preserving OTP redaction`() =

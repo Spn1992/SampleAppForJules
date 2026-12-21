@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.UUID
@@ -30,6 +31,17 @@ data class StagedPduSlot(
  * (`cacheDir/mms_media_export`) for `Intent.ACTION_VIEW` or `Intent.ACTION_SEND` handoff.
  */
 data class ExportedMmsMediaSlot(
+    val slotId: String,
+    val contentUri: Uri,
+    val mimeType: String,
+    val byteLength: Long,
+)
+
+/**
+ * Handle to a temporary single-file chat transcript exported to app-private cache
+ * (`cacheDir/chat_transcript_export`) for `Intent.ACTION_SEND` share handoff.
+ */
+data class ExportedTranscriptSlot(
     val slotId: String,
     val contentUri: Uri,
     val mimeType: String,
@@ -84,6 +96,86 @@ class MmsPduStagingStore(
             throw IOException("Unable to create MMS media export cache directory")
         }
         return dir
+    }
+
+    fun transcriptExportDirectory(): File {
+        val dir = File(context.cacheDir, TRANSCRIPT_EXPORT_SUBDIR)
+        if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
+            throw IOException("Unable to create chat transcript export cache directory")
+        }
+        return dir
+    }
+
+    /**
+     * Streams a chat transcript into an opaque, canonical-confined file inside
+     * `cacheDir/chat_transcript_export/` and returns a single-file `FileProvider` [Uri]
+     * suitable for `Intent.ACTION_SEND` with `FLAG_GRANT_READ_URI_PERMISSION`.
+     *
+     * Security invariants:
+     * - Allows only passive transcript MIME types in [ALLOWED_TRANSCRIPT_EXPORT_MIME_TYPES].
+     * - Uses random 32-hex filenames (`transcript_<32-hex>.<ext>`) with zero PII.
+     * - Enforces [maxBytes] during streaming and deletes partial files on any failure.
+     */
+    suspend fun stageTranscriptExport(
+        mimeType: String,
+        maxBytes: Long = DEFAULT_MAX_TRANSCRIPT_EXPORT_BYTES,
+        writer: suspend (OutputStream) -> Unit,
+    ): ExportedTranscriptSlot {
+        require(maxBytes > 0L) { "maxBytes must be positive" }
+        val normalizedMime = normalizeBaseMimeType(mimeType)
+        val extension =
+            TRANSCRIPT_MIME_EXTENSION_MAP[normalizedMime]
+                ?: throw IllegalArgumentException("Unsupported transcript export MIME type")
+        val slotId = generateSlotId()
+        val targetFile = resolveConfinedTranscriptFile(transcriptExportDirectory(), slotId, extension)
+        try {
+            var totalBytes = 0L
+            FileOutputStream(targetFile).use { fileOut ->
+                val boundedOut =
+                    object : OutputStream() {
+                        override fun write(b: Int) {
+                            totalBytes += 1L
+                            if (totalBytes > maxBytes) {
+                                throw IOException("Chat transcript export exceeds maximum allowed size")
+                            }
+                            fileOut.write(b)
+                        }
+
+                        override fun write(
+                            b: ByteArray,
+                            off: Int,
+                            len: Int,
+                        ) {
+                            if (len <= 0) return
+                            totalBytes += len.toLong()
+                            if (totalBytes > maxBytes) {
+                                throw IOException("Chat transcript export exceeds maximum allowed size")
+                            }
+                            fileOut.write(b, off, len)
+                        }
+
+                        override fun flush() {
+                            fileOut.flush()
+                        }
+                    }
+                writer(boundedOut)
+                boundedOut.flush()
+                fileOut.fd.sync()
+            }
+            if (totalBytes <= 0L) {
+                throw IOException("Chat transcript export was empty")
+            }
+            val contentUri = uriResolver(context, targetFile)
+            return ExportedTranscriptSlot(
+                slotId = slotId,
+                contentUri = contentUri,
+                mimeType = normalizedMime,
+                byteLength = totalBytes,
+            )
+        } catch (t: Throwable) {
+            targetFile.delete()
+            throw t
+        }
     }
 
     /**
@@ -246,18 +338,26 @@ class MmsPduStagingStore(
         require(maxAgeMillis >= 0L) { "maxAgeMillis must be non-negative" }
         val stagingPruned = pruneConfinedDirectory(File(context.cacheDir, STAGING_SUBDIR), maxAgeMillis, nowEpochMs)
         val exportPruned = pruneConfinedDirectory(File(context.cacheDir, MEDIA_EXPORT_SUBDIR), maxAgeMillis, nowEpochMs)
-        return stagingPruned + exportPruned
+        val transcriptPruned =
+            pruneConfinedDirectory(File(context.cacheDir, TRANSCRIPT_EXPORT_SUBDIR), maxAgeMillis, nowEpochMs)
+        return stagingPruned + exportPruned + transcriptPruned
     }
 
     /**
-     * Immediately deletes all staged MMS PDU files and exported MMS media files from app-private
-     * cache regardless of age. Called during full app data erasure.
+     * Immediately deletes all staged MMS PDU files, exported MMS media files, and staged chat
+     * transcript files from app-private cache regardless of age. Called during full app data erasure.
      */
     fun clearAllStagedAndExportedFiles(): Int {
         val stagingCleared = pruneConfinedDirectory(File(context.cacheDir, STAGING_SUBDIR), maxAgeMillis = 0L, nowEpochMs = Long.MAX_VALUE)
         val exportCleared =
             pruneConfinedDirectory(File(context.cacheDir, MEDIA_EXPORT_SUBDIR), maxAgeMillis = 0L, nowEpochMs = Long.MAX_VALUE)
-        return stagingCleared + exportCleared
+        val transcriptCleared =
+            pruneConfinedDirectory(
+                File(context.cacheDir, TRANSCRIPT_EXPORT_SUBDIR),
+                maxAgeMillis = 0L,
+                nowEpochMs = Long.MAX_VALUE,
+            )
+        return stagingCleared + exportCleared + transcriptCleared
     }
 
     internal fun resolveConfinedFile(slotId: String): File {
@@ -273,11 +373,14 @@ class MmsPduStagingStore(
     companion object {
         const val STAGING_SUBDIR: String = "mms_pdu_staging"
         const val MEDIA_EXPORT_SUBDIR: String = "mms_media_export"
+        const val TRANSCRIPT_EXPORT_SUBDIR: String = "chat_transcript_export"
         const val FILE_PREFIX: String = "pdu_"
         const val FILE_SUFFIX: String = ".mms"
         const val MEDIA_EXPORT_PREFIX: String = "media_"
+        const val TRANSCRIPT_EXPORT_PREFIX: String = "transcript_"
         const val DEFAULT_ORPHAN_MAX_AGE_MS: Long = 30L * 60L * 1_000L // 30 minutes
         const val DEFAULT_MAX_MEDIA_EXPORT_BYTES: Long = 50L * 1024L * 1024L // 50 MiB
+        const val DEFAULT_MAX_TRANSCRIPT_EXPORT_BYTES: Long = 25L * 1024L * 1024L // 25 MiB
         private const val STREAM_BUFFER_BYTES: Int = 8_192
         internal val SLOT_ID_REGEX = Regex("^[a-f0-9]{32}$")
         internal val EXTENSION_REGEX = Regex("^\\.[a-z0-9]{2,5}$")
@@ -288,6 +391,12 @@ class MmsPduStagingStore(
          * `application/xhtml+xml`, `image/svg+xml`, and `application/vnd.android.package-archive`.
          */
         val ALLOWED_EXTERNAL_MEDIA_MIME_TYPES: Set<String> = MIME_EXTENSION_MAP.keys
+
+        /**
+         * Explicit allowlist of passive chat transcript MIME types safe to stage and share via
+         * `Intent.ACTION_SEND`. Rejects active types such as `text/html` or `image/svg+xml`.
+         */
+        val ALLOWED_TRANSCRIPT_EXPORT_MIME_TYPES: Set<String> = TRANSCRIPT_MIME_EXTENSION_MAP.keys
 
         /**
          * Strips optional RFC 2045 MIME parameters (anything after `;`), trims whitespace, and
@@ -315,6 +424,30 @@ private fun resolveConfinedExportFile(
     }
     return candidate
 }
+
+private fun resolveConfinedTranscriptFile(
+    exportDir: File,
+    slotId: String,
+    extension: String,
+): File {
+    require(MmsPduStagingStore.SLOT_ID_REGEX.matches(slotId)) { "Invalid transcript export slot identifier" }
+    require(MmsPduStagingStore.EXTENSION_REGEX.matches(extension)) { "Invalid transcript export extension" }
+    val root = exportDir.canonicalFile
+    val candidate = File(root, "${MmsPduStagingStore.TRANSCRIPT_EXPORT_PREFIX}$slotId$extension").canonicalFile
+    if (candidate.parentFile != root) {
+        throw SecurityException("Path traversal rejected in chat transcript export store")
+    }
+    return candidate
+}
+
+private val TRANSCRIPT_MIME_EXTENSION_MAP: Map<String, String> =
+    mapOf(
+        "text/plain" to ".txt",
+        "text/csv" to ".csv",
+        "application/json" to ".json",
+        "application/pdf" to ".pdf",
+        "application/xml" to ".xml",
+    )
 
 private val MIME_EXTENSION_MAP: Map<String, String> =
     mapOf(

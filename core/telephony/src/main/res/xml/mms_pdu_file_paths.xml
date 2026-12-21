@@ -8,4 +8,8 @@
     <cache-path
         name="mms_media_export"
         path="mms_media_export/" />
+    <!-- Ephemeral single-file chat transcript export for external ACTION_SEND share intents -->
+    <cache-path
+        name="chat_transcript_export"
+        path="chat_transcript_export/" />
 </paths>

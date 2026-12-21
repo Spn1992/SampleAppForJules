@@ -302,6 +302,11 @@ class WaveD11PlaintextExportTest {
                         assertTrue(emptyText.startsWith("MySMSApp Plaintext Message Export (OTPs Redacted)"))
                         assertFalse(emptyText.contains("Primary chat msg"))
                     }
+                    PlaintextExportFormat.XML -> {
+                        assertTrue(emptyText.contains("<smses"))
+                        assertFalse(emptyText.contains("<sms "))
+                        assertFalse(emptyText.contains("<mms "))
+                    }
                 }
             }
 

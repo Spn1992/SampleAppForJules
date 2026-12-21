@@ -446,6 +446,7 @@ data class ConversationMoveUiState(
     val showIphoneReactionsAsEmoji: Boolean = true,
     val activeUnansweredNudge: UnansweredNudgeResult? = null,
     val customGroupName: String? = null,
+    val isVaultOwnedThread: Boolean = false,
     val actionBridge: ConversationActionBridge? = null,
 ) {
     val activeSignature: String?
@@ -713,6 +714,9 @@ fun ConversationMoveRuleScreen(
         mutableStateOf(
             if (state.hasMoreOlderMessages) ChatExportScope.FULL_CONVERSATION else ChatExportScope.LOADED_ONLY,
         )
+    }
+    var selectedExportDelivery by remember(state.threadHeader.rawSender, state.isVaultOwnedThread) {
+        mutableStateOf(ChatExportDelivery.SAVE_TO_DEVICE)
     }
     var localGalleryHighlightedMessageId by remember(state.threadHeader.rawSender) { mutableStateOf<String?>(null) }
     var highlightJumpNonce by remember(state.threadHeader.rawSender) { mutableIntStateOf(0) }
@@ -1141,6 +1145,7 @@ fun ConversationMoveRuleScreen(
         }
     val exportEmptyFeedbackText = stringResource(R.string.inbox_export_empty_feedback)
     val exportFailedFeedbackText = stringResource(R.string.inbox_export_failed_feedback)
+    val exportShareFailedFeedbackText = stringResource(R.string.inbox_export_share_failed_feedback)
     val localExportDocumentLauncher =
         rememberLauncherForActivityResult(CreateChatExportDocumentContract()) { targetUri ->
             val format = pendingExportFormat
@@ -2755,16 +2760,87 @@ fun ConversationMoveRuleScreen(
         }
 
         if (showExportFormatDialog) {
+            val allowShare = !state.isVaultOwnedThread
+            val effectiveDelivery =
+                if (allowShare) selectedExportDelivery else ChatExportDelivery.SAVE_TO_DEVICE
             ChatExportFormatDialog(
                 conversationTitle = effectiveHeaderDisplayTitle,
                 messageCount = state.messages.size,
                 hasMoreOlderMessages = state.hasMoreOlderMessages,
                 selectedScope = selectedExportScope,
                 onSelectScope = { selectedExportScope = it },
+                allowShare = allowShare,
+                selectedDelivery = effectiveDelivery,
+                onSelectDelivery = { delivery ->
+                    selectedExportDelivery =
+                        if (allowShare) delivery else ChatExportDelivery.SAVE_TO_DEVICE
+                },
                 onSelectFormat = { format ->
                     showExportFormatDialog = false
                     if (state.messages.isEmpty() && !state.hasMoreOlderMessages) {
                         reportActionFeedback(exportEmptyFeedbackText)
+                    } else if (effectiveDelivery == ChatExportDelivery.SHARE && allowShare) {
+                        val scope = selectedExportScope
+                        val loadFullHistory = state.actionBridge?.onLoadFullExportMessages
+                        val useFullHistory = scope == ChatExportScope.FULL_CONVERSATION && state.hasMoreOlderMessages
+                        reportActionFeedback(
+                            resources.getString(R.string.inbox_export_share_preparing_feedback, format.displayName),
+                        )
+                        coroutineScope.launch {
+                            val exportMessages =
+                                runCatching {
+                                    if (useFullHistory && loadFullHistory != null) {
+                                        loadFullHistory()
+                                    } else {
+                                        buildExportableChatMessages(
+                                            messages = state.messages,
+                                            outboundMetaByMessageId = state.outboundMetaByMessageId,
+                                            senderDisplayNamesByAddress = state.senderDisplayNamesByAddress,
+                                        )
+                                    }
+                                }.getOrNull()
+                            if (exportMessages == null) {
+                                reportActionFeedback(exportShareFailedFeedbackText)
+                                return@launch
+                            }
+                            if (exportMessages.isEmpty()) {
+                                reportActionFeedback(exportEmptyFeedbackText)
+                                return@launch
+                            }
+                            when (
+                                val shareResult =
+                                    PerChatExporter.shareTranscript(
+                                        context = context,
+                                        conversationTitle = effectiveHeaderDisplayTitle,
+                                        messages = exportMessages,
+                                        format = format,
+                                    )
+                            ) {
+                                is ChatShareResult.Launched -> {
+                                    reportActionFeedback(
+                                        resources.getQuantityString(
+                                            R.plurals.inbox_export_share_success_feedback,
+                                            shareResult.exportResult.exportedMessageCount,
+                                            shareResult.exportResult.exportedMessageCount,
+                                            shareResult.exportResult.format.displayName,
+                                        ),
+                                    )
+                                }
+
+                                ChatShareResult.NoTargetApp -> {
+                                    reportActionFeedback(
+                                        resources.getString(
+                                            R.string.inbox_export_share_no_app_feedback,
+                                            format.displayName,
+                                        ),
+                                    )
+                                }
+
+                                ChatShareResult.Failed -> {
+                                    reportActionFeedback(exportShareFailedFeedbackText)
+                                }
+                            }
+                        }
                     } else {
                         pendingExportFormat = format
                         pendingExportScope = selectedExportScope
