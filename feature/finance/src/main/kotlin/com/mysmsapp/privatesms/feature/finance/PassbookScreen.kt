@@ -193,6 +193,8 @@ fun PassbookScreen(
     onToggleRecurringBillFilter: ((String, String?) -> Unit)? = null,
     onSaveTransactionSpendAnnotation: ((String, String, List<String>, Boolean, Long?) -> Unit)? = null,
     onOpenBillReminder: (String) -> Unit = {},
+    onLinkRefund: ((String, String, Long) -> Unit)? = null,
+    onUnlinkRefund: ((String, String) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -327,6 +329,25 @@ fun PassbookScreen(
     val effectiveOnSetAccountNickname: (String, String) -> Unit =
         onSetAccountNickname ?: { accountId, nickname ->
             PassbookLocalMetadataStoreRegistry.getOrCreate(context).setAccountNickname(accountId, nickname)
+        }
+    val effectiveOnLinkRefund: (String, String, Long) -> Unit =
+        onLinkRefund ?: { refundTxnId, debitTxnId, appliedAmountPaise ->
+            PassbookLocalMetadataStoreRegistry
+                .getOrCreate(context)
+                .linkRefund(
+                    refundTransactionId = refundTxnId,
+                    debitTransactionId = debitTxnId,
+                    appliedAmountPaise = appliedAmountPaise,
+                )
+        }
+    val effectiveOnUnlinkRefund: (String, String) -> Unit =
+        onUnlinkRefund ?: { refundTxnId, debitTxnId ->
+            PassbookLocalMetadataStoreRegistry
+                .getOrCreate(context)
+                .unlinkRefund(
+                    refundTransactionId = refundTxnId,
+                    debitTransactionId = debitTxnId,
+                )
         }
     var showBudgetEditor by remember { mutableStateOf(false) }
     var budgetEditorInitialCategoryKey by remember { mutableStateOf<PassbookCategoryKey?>(null) }
@@ -620,6 +641,8 @@ fun PassbookScreen(
                                             categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
                                             merchantCategoryRules = state.merchantCategoryRules,
                                             customCategories = state.customCategories,
+                                            refundLinks = state.refundLinks,
+                                            annotations = state.transactionAnnotations,
                                         )
                                     }
                                 }
@@ -689,6 +712,25 @@ fun PassbookScreen(
             }
         }
     val selectedTxn = remember(summary, state.selectedTransactionId) { state.selectedTransaction }
+    val refundDisplayInfoByTxnId =
+        remember(
+            summary.allTransactions,
+            state.messages,
+            state.refundLinks,
+            state.transactionAnnotations,
+        ) {
+            val excludedIncomeSmsIds =
+                state.messages
+                    .asSequence()
+                    .filter { isRefundOrReversalSmsBody(it.body) }
+                    .mapTo(HashSet()) { it.smsId }
+            PassbookRefundMatchRanker.buildDisplayInfoMap(
+                transactions = summary.allTransactions,
+                refundLinks = state.refundLinks,
+                annotations = state.transactionAnnotations,
+                excludedIncomeSmsIds = excludedIncomeSmsIds,
+            )
+        }
 
     Box(
         modifier =
@@ -1056,6 +1098,7 @@ fun PassbookScreen(
                     categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
                     merchantCategoryRules = effectiveState.merchantCategoryRules,
                     transactionAnnotations = effectiveState.transactionAnnotations,
+                    refundDisplayInfoByTxnId = refundDisplayInfoByTxnId,
                     minAmountPaise = effectiveState.minAmountPaise,
                     maxAmountPaise = effectiveState.maxAmountPaise,
                     hasActiveFilters = effectiveState.hasActiveActivityFilters || localCustomCategoryFilter != null,
@@ -1295,6 +1338,11 @@ fun PassbookScreen(
                 activeMerchantRuleKey = state.merchantCategoryRules[merchantRuleKey],
                 annotation = state.transactionAnnotations[selectedTxn.id],
                 manualCashExpense = selectedManualExpense,
+                allTransactions = summary.allTransactions,
+                refundLinks = state.refundLinks,
+                onLinkRefund = effectiveOnLinkRefund,
+                onUnlinkRefund = effectiveOnUnlinkRefund,
+                onOpenPairedTransaction = { pairedId -> onSelectTransaction(pairedId) },
                 onSelectCategoryKeyOverride = { categoryKey ->
                     if (selectedManualExpense != null) {
                         if (onSetCategoryKeyOverride != null) {
@@ -2131,6 +2179,7 @@ private fun UpcomingAutoPayBanner(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun ActivityTransactionRow(
     txn: FinancialTransaction,
@@ -2139,6 +2188,7 @@ internal fun ActivityTransactionRow(
     categoryOverride: PassbookExpenseCategory? = null,
     customCategoryLabel: String? = null,
     annotation: TransactionAnnotation? = null,
+    refundDisplayInfo: TransactionRefundDisplayInfo? = null,
 ) {
     val subtitle = formatActivityTransactionSubtitle(txn = txn, hideBalances = hideBalances)
 
@@ -2240,6 +2290,12 @@ internal fun ActivityTransactionRow(
                     annotation = annotation,
                     hideBalances = hideBalances,
                 )
+
+                RefundStatusBadge(
+                    txn = txn,
+                    refundDisplayInfo = refundDisplayInfo,
+                    hideBalances = hideBalances,
+                )
             }
 
             Text(
@@ -2308,6 +2364,59 @@ private fun SpendAdjustmentBadge(
 }
 
 @Composable
+private fun RefundStatusBadge(
+    txn: FinancialTransaction,
+    refundDisplayInfo: TransactionRefundDisplayInfo?,
+    hideBalances: Boolean,
+) {
+    val info = refundDisplayInfo ?: return
+    when {
+        info.linkedDebitId != null -> {
+            val pairedMerchant = info.linkedDebitMerchant
+            val label =
+                if (!pairedMerchant.isNullOrBlank()) {
+                    stringResource(R.string.passbook_badge_linked_refund_to, pairedMerchant)
+                } else {
+                    stringResource(R.string.passbook_badge_linked_refund)
+                }
+            StateBadgePill(
+                text = label,
+                backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.testTag("txn_refund_badge_${txn.id}"),
+            )
+        }
+        info.isUnlinkedRefundCredit -> {
+            StateBadgePill(
+                text = stringResource(R.string.passbook_badge_unlinked_refund),
+                backgroundColor = MaterialTheme.colorScheme.tertiaryContainer,
+                textColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                modifier = Modifier.testTag("txn_unlinked_refund_badge_${txn.id}"),
+            )
+        }
+        info.cappedRefundedPaise > 0L -> {
+            val netSpend = info.netDebitSpendPaise ?: 0L
+            val label =
+                if (netSpend == 0L) {
+                    stringResource(R.string.passbook_badge_refunded_full)
+                } else {
+                    stringResource(
+                        R.string.passbook_badge_refunded_partial,
+                        InrCurrencyFormatter.formatMaskedOrValue(info.cappedRefundedPaise, hideBalances),
+                        InrCurrencyFormatter.formatMaskedOrValue(netSpend, hideBalances),
+                    )
+                }
+            StateBadgePill(
+                text = label,
+                backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.testTag("txn_refunded_badge_${txn.id}"),
+            )
+        }
+    }
+}
+
+@Composable
 fun StateBadgePill(
     text: String,
     backgroundColor: Color,
@@ -2346,6 +2455,11 @@ private fun TransactionDetailOverlay(
     activeMerchantRuleKey: PassbookCategoryKey? = null,
     annotation: TransactionAnnotation? = null,
     manualCashExpense: ManualCashExpense? = null,
+    allTransactions: List<FinancialTransaction> = emptyList(),
+    refundLinks: List<RefundLink> = emptyList(),
+    onLinkRefund: (String, String, Long) -> Unit = { _, _, _ -> },
+    onUnlinkRefund: (String, String) -> Unit = { _, _ -> },
+    onOpenPairedTransaction: (String) -> Unit = {},
     onSelectCategoryKeyOverride: (PassbookCategoryKey?) -> Unit,
     onSetMerchantCategoryRule: (String, PassbookCategoryKey?) -> Unit = { _, _ -> },
     onAddCustomCategory: (String) -> PassbookCustomCategoryCreateResult = {
@@ -2776,6 +2890,24 @@ private fun TransactionDetailOverlay(
                 }
             }
 
+            val showRefundSectionAtTop =
+                PassbookRefundMatchRanker.isEligibleRefundCredit(transaction) ||
+                    refundLinks.any {
+                        it.refundTransactionId == transaction.id || it.debitTransactionId == transaction.id
+                    }
+            if (showRefundSectionAtTop) {
+                PassbookRefundLinkingSection(
+                    transaction = transaction,
+                    allTransactions = allTransactions,
+                    refundLinks = refundLinks,
+                    annotation = annotation,
+                    isEffectivelyMasked = isEffectivelyMasked,
+                    onLinkRefund = onLinkRefund,
+                    onUnlinkRefund = onUnlinkRefund,
+                    onOpenPairedTransaction = onOpenPairedTransaction,
+                )
+            }
+
             // Merchant link override
             PrivateSmsLabeledTextField(
                 value = merchantInput,
@@ -2896,6 +3028,19 @@ private fun TransactionDetailOverlay(
                         }
                     },
                     onPersonalShareInputChange = { personalShareInput = it },
+                )
+            }
+
+            if (!showRefundSectionAtTop) {
+                PassbookRefundLinkingSection(
+                    transaction = transaction,
+                    allTransactions = allTransactions,
+                    refundLinks = refundLinks,
+                    annotation = annotation,
+                    isEffectivelyMasked = isEffectivelyMasked,
+                    onLinkRefund = onLinkRefund,
+                    onUnlinkRefund = onUnlinkRefund,
+                    onOpenPairedTransaction = onOpenPairedTransaction,
                 )
             }
 

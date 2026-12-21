@@ -344,4 +344,35 @@
     </plurals>
     <string name="passbook_card_bill_view_action">View bill</string>
     <string name="passbook_card_bill_view_cd">View bill reminder for %1$s</string>
+
+    <!-- Local refund linking & net-spend offset -->
+    <string name="passbook_badge_linked_refund">Linked refund</string>
+    <string name="passbook_badge_linked_refund_to">Linked refund · %1$s</string>
+    <string name="passbook_badge_unlinked_refund">Unlinked refund</string>
+    <string name="passbook_badge_refunded_full">Refunded</string>
+    <string name="passbook_badge_refunded_partial">Refunded %1$s · Net %2$s</string>
+    <string name="passbook_refund_section_title">Refund Linking</string>
+    <string name="passbook_refund_debit_net_summary">Original %1$s · Refunded %2$s · Net %3$s</string>
+    <string name="passbook_refund_linked_header_credit">Linked to original expense</string>
+    <string name="passbook_refund_linked_header_debit">Linked refunds</string>
+    <string name="passbook_refund_applied_amount">Applied %1$s</string>
+    <string name="passbook_refund_view_paired_action">View</string>
+    <string name="passbook_refund_unlink_action">Unlink</string>
+    <string name="passbook_refund_suggestions_header">Suggested matches</string>
+    <string name="passbook_refund_link_action">Link</string>
+    <string name="passbook_refund_picker_open_credit">Choose another expense</string>
+    <string name="passbook_refund_picker_open_debit">Choose a refund credit</string>
+    <string name="passbook_refund_picker_close">Hide transaction list</string>
+    <string name="passbook_refund_picker_search_label">Search eligible transactions</string>
+    <string name="passbook_refund_picker_search_placeholder">Filter by merchant, bank, or last 4…</string>
+    <string name="passbook_refund_picker_search_clear_cd">Clear transaction filter</string>
+    <string name="passbook_refund_picker_empty">No eligible transactions available to link.</string>
+    <string name="passbook_refund_reason_rrn">Exact RRN</string>
+    <string name="passbook_refund_reason_last4">Same account</string>
+    <string name="passbook_refund_reason_merchant">Merchant match</string>
+    <string name="passbook_refund_reason_amount">Exact amount</string>
+    <string name="passbook_refund_reason_partial_amount">Within remaining</string>
+    <string name="passbook_refund_status_linked">Linked refund of %1$s with %2$s.</string>
+    <string name="passbook_refund_status_unlinked">Unlinked refund from %1$s.</string>
+    <string name="passbook_refund_paired_fallback">Paired transaction</string>
 </resources>

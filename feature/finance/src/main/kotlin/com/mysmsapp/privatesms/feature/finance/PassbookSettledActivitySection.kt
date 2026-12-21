@@ -87,6 +87,7 @@ internal fun LazyListScope.settledActivityItems(
         categoryOverrides.mapValues { (_, cat) -> PassbookCategoryKey.of(cat) },
     merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
     transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+    refundDisplayInfoByTxnId: Map<String, TransactionRefundDisplayInfo> = emptyMap(),
     minAmountPaise: Long? = null,
     maxAmountPaise: Long? = null,
     hasActiveFilters: Boolean = selectedAccount != null,
@@ -203,6 +204,7 @@ internal fun LazyListScope.settledActivityItems(
                 categoryOverride = builtInOverride,
                 customCategoryLabel = customLabel,
                 annotation = transactionAnnotations[txn.id],
+                refundDisplayInfo = refundDisplayInfoByTxnId[txn.id],
                 onClick = { onRowClick(txn) },
             )
         }
@@ -606,6 +608,7 @@ private fun SettledActivityEmptyCard(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun SettledActivityRowSurface(
     txn: FinancialTransaction,
@@ -615,6 +618,7 @@ private fun SettledActivityRowSurface(
     categoryOverride: PassbookExpenseCategory? = null,
     customCategoryLabel: String? = null,
     annotation: TransactionAnnotation? = null,
+    refundDisplayInfo: TransactionRefundDisplayInfo? = null,
     onClick: () -> Unit,
 ) {
     val isFirst = index == 0
@@ -662,6 +666,7 @@ private fun SettledActivityRowSurface(
                 categoryOverride = categoryOverride,
                 customCategoryLabel = customCategoryLabel,
                 annotation = annotation,
+                refundDisplayInfo = refundDisplayInfo,
                 onClick = onClick,
             )
         }

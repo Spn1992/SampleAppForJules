@@ -27,7 +27,7 @@ enum class PassbookCsvExportScope(
  */
 object PassbookCsvExporter {
     const val CSV_HEADER =
-        "occurred_at_utc,merchant,category,direction,amount_inr,institution,account_kind,account_last4,payment_rail,state,rrn"
+        "occurred_at_utc,merchant,category,direction,amount_inr,linked_refund_inr,net_spend_inr,institution,account_kind,account_last4,payment_rail,state,rrn"
 
     @Suppress("LongParameterList")
     fun writeTransactionsToStream(
@@ -37,7 +37,11 @@ object PassbookCsvExporter {
         categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
         merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
         customCategories: List<PassbookCustomCategory> = emptyList(),
+        refundLinks: List<RefundLink> = emptyList(),
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
     ): Int {
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(refundLinks)
+        val refundLinkByCreditId = refundLinks.associateBy { it.refundTransactionId }
         BufferedWriter(OutputStreamWriter(outputStream, StandardCharsets.UTF_8)).use { writer ->
             writer.write(CSV_HEADER)
             writer.write("\r\n")
@@ -49,6 +53,9 @@ object PassbookCsvExporter {
                         categoryKeyOverrides = categoryKeyOverrides,
                         merchantCategoryRules = merchantCategoryRules,
                         customCategories = customCategories,
+                        refundTotalsByDebitId = refundTotalsByDebitId,
+                        refundLinkByCreditId = refundLinkByCreditId,
+                        annotations = annotations,
                     ),
                 )
                 writer.write("\r\n")
@@ -58,12 +65,16 @@ object PassbookCsvExporter {
         return transactions.size
     }
 
+    @Suppress("LongParameterList")
     internal fun formatTransactionRow(
         txn: FinancialTransaction,
         categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
         categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
         merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
         customCategories: List<PassbookCustomCategory> = emptyList(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        refundLinkByCreditId: Map<String, RefundLink> = emptyMap(),
+        annotations: Map<String, TransactionAnnotation> = emptyMap(),
     ): String {
         val occurredAtUtc = Instant.ofEpochMilli(txn.occurredAtEpochMillis).toString()
         val merchant = AccountMaskValidator.redactAccountRuns(txn.merchantDisplayName)
@@ -80,6 +91,16 @@ object PassbookCsvExporter {
         val category = resolvePassbookCategory(resolvedKey, customCategories).label
         val direction = txn.direction.name
         val amountInr = formatPaiseAsDecimalRupees(txn.amountPaise)
+        val rawDebitRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L
+        val linkedRefundPaise =
+            if (txn.countsTowardMonthlySpend) {
+                rawDebitRefundPaise.coerceIn(0L, txn.amountPaise.coerceAtLeast(0L))
+            } else {
+                refundLinkByCreditId[txn.id]?.appliedAmountPaise ?: 0L
+            }
+        val netSpendPaise = effectiveSpendPaise(txn, annotations[txn.id], rawDebitRefundPaise)
+        val linkedRefundInr = formatPaiseAsDecimalRupees(linkedRefundPaise)
+        val netSpendInr = formatPaiseAsDecimalRupees(netSpendPaise)
         val institution = AccountMaskValidator.redactAccountRuns(txn.institution)
         val accountKind = txn.accountKind.name
         val maskedLast4 = "····${AccountMaskValidator.requireMaskedLast4(txn.last4)}"
@@ -93,6 +114,8 @@ object PassbookCsvExporter {
             category,
             direction,
             amountInr,
+            linkedRefundInr,
+            netSpendInr,
             institution,
             accountKind,
             maskedLast4,
