@@ -57,6 +57,7 @@ import com.mysmsapp.privatesms.feature.backup.SimSubscriptionRemapper
 import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
+import com.mysmsapp.privatesms.feature.backup.SuspendRestoreTransactionRunner
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.export.SmsBackupRestoreXmlImporter
@@ -218,6 +219,12 @@ interface SmsRestoreStore {
     fun beginRestoreSession() = Unit
 
     fun endRestoreSession() = Unit
+
+    /**
+     * Executes Pass 2 restore persistence inside a reversible database transaction so a midway I/O
+     * error, coroutine cancellation, or ciphertext tamper never leaves SQLCipher partially restored.
+     */
+    suspend fun <T> runInRestoreTransaction(block: suspend () -> T): T = block()
 
     fun openSmsRestoreSession(): SmsRestoreSession {
         beginRestoreSession()
@@ -1258,7 +1265,7 @@ class BackupRestoreManager(
         val scan = preparedRestore.scanResult
         val streamingMms = store.supportsStreamingMmsPersistence()
         val targetSims = loadTargetSimSubscriptions()
-        return preparedRestore.executePass2Suspend { verifiedStream, metadata ->
+        return preparedRestore.executePass2Suspend(transactionRunner = store.asTransactionRunner()) { verifiedStream, metadata ->
             val existingMms = if (streamingMms || !contentSelection.includeSms) emptyList() else store.currentMmsMessages()
             val acc = StreamingApplyAccumulator(existingMms, SMS_MERGE_BATCH_SIZE, targetSims)
             BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
@@ -1798,9 +1805,7 @@ private fun accumulateSimpleStreamingRecord(
             if (record.simSubscriptions.isNotEmpty()) {
                 acc.configureSimRemapper(record.simSubscriptions)
             }
-            if (contentSelection.includeSettings && record.settings.isNotEmpty()) {
-                acc.incomingSettings.putAll(BackupSettingsAllowlist.filterAllowed(record.settings))
-            }
+            accumulateHeaderSettings(record.settings, acc, contentSelection)
             true
         }
         is NdjsonArchiveRecord.Rule -> {
@@ -1837,6 +1842,30 @@ private fun accumulateSimpleStreamingRecord(
         }
         else -> false
     }
+
+private fun SmsRestoreStore.asTransactionRunner(): SuspendRestoreTransactionRunner =
+    object : SuspendRestoreTransactionRunner {
+        override suspend fun <T> runInTransaction(block: suspend () -> T): T = runInRestoreTransaction(block)
+    }
+
+private fun accumulateHeaderSettings(
+    settings: Map<String, String>,
+    acc: StreamingApplyAccumulator,
+    contentSelection: RestoreContentSelection,
+) {
+    if (settings.isEmpty() || (!contentSelection.includeSettings && !contentSelection.includeFinance)) return
+    val filtered =
+        BackupSettingsAllowlist
+            .filterAllowed(settings)
+            .filterKeys { key ->
+                if (key in BackupSettingsAllowlist.PASSBOOK_METADATA_KEYS) {
+                    contentSelection.includeFinance
+                } else {
+                    contentSelection.includeSettings
+                }
+            }
+    acc.incomingSettings.putAll(filtered)
+}
 
 private fun bufferSecondaryOrganizationRecord(
     record: NdjsonArchiveRecord,
@@ -2162,7 +2191,7 @@ private suspend fun flushOrganizationRecords(
     flushImmediateOrganizationBuffers(store, acc)
     flushRelinkedOrganizationBuffers(store, acc, session)
     val settingsRestored =
-        if (contentSelection.includeSettings && acc.incomingSettings.isNotEmpty()) {
+        if ((contentSelection.includeSettings || contentSelection.includeFinance) && acc.incomingSettings.isNotEmpty()) {
             val remappedSettings =
                 BackupSettingsAllowlist.filterAllowed(
                     acc.simRemapper.remapSettings(acc.incomingSettings),
