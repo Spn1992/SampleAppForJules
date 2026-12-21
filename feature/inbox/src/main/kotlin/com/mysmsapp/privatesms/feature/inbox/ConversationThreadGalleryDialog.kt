@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.inbox
 
 import android.content.Context
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -41,7 +40,6 @@ import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -384,7 +382,6 @@ internal object ThreadGalleryExtractor {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Suppress("LongParameterList", "CyclomaticComplexMethod")
 internal fun ConversationThreadGalleryDialog(
@@ -930,7 +927,6 @@ private fun ThreadGalleryMediaTab(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 @Suppress("LongParameterList")
 private fun ThreadGalleryMediaTile(
@@ -1248,7 +1244,6 @@ private fun ThreadGalleryLinksTab(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ThreadGalleryFilesTab(
     items: List<ThreadGalleryFileItem>,
@@ -1296,7 +1291,6 @@ private fun ThreadGalleryFilesTab(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 @Suppress("LongParameterList")
 internal fun ThreadGalleryFileItemCard(

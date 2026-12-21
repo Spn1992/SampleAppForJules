@@ -33,7 +33,6 @@ import com.mysmsapp.privatesms.core.designsystem.R
  * with UTC epoch-day conversion, 48dp minimum action heights, configurable labels, and
  * optional dialog/confirm/dismiss test tags.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MySmsDatePickerModal(
     initialEpochDay: Long,
