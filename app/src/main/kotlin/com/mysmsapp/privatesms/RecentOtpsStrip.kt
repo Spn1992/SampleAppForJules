@@ -52,7 +52,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.OtpCodeExtractor
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
@@ -373,29 +373,28 @@ private fun OtpExpiryOptionsRow(
     selectedMinutes: Int,
     onSelectMinutes: (Int) -> Unit,
 ) {
-    LazyRow(
+    PrivateSmsSingleSelectChipRow(
+        items = SUPPORTED_OTP_EXPIRY_MINUTES,
+        key = { it },
         contentPadding = PaddingValues(horizontal = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.testTag(RecentOtpsTestTags.EXPIRY_OPTIONS_ROW),
-    ) {
-        items(SUPPORTED_OTP_EXPIRY_MINUTES, key = { it }) { optionMinutes ->
-            val optionCd = stringResource(R.string.recent_otps_window_option_cd, optionMinutes)
-            PrivateSmsFilterChip(
-                selected = optionMinutes == selectedMinutes,
-                onClick = { onSelectMinutes(optionMinutes) },
-                label = {
-                    Text(
-                        text = stringResource(R.string.recent_otps_window_option_minutes, optionMinutes),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                },
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = optionCd }
-                        .testTag(RecentOtpsTestTags.expiryOption(optionMinutes)),
-            )
-        }
+    ) { optionMinutes ->
+        val optionCd = stringResource(R.string.recent_otps_window_option_cd, optionMinutes)
+        Chip(
+            selected = optionMinutes == selectedMinutes,
+            onClick = { onSelectMinutes(optionMinutes) },
+            label = {
+                Text(
+                    text = stringResource(R.string.recent_otps_window_option_minutes, optionMinutes),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            },
+            modifier =
+                Modifier
+                    .semantics { contentDescription = optionCd }
+                    .testTag(RecentOtpsTestTags.expiryOption(optionMinutes)),
+        )
     }
 }
 

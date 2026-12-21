@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -42,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipRowLayout
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipRow
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -373,22 +374,17 @@ private fun AllMessagesDualSimFilterRow(
     isDarkTheme: Boolean,
     onSelectSim: (Int?) -> Unit,
 ) {
-    FlowRow(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("all_messages_sim_filter_row"),
+    PrivateSmsSingleSelectChipRow(
+        layout = PrivateSmsChipRowLayout.Flow,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.testTag("all_messages_sim_filter_row"),
     ) {
-        FilterChip(
+        Chip(
             selected = selectedSimSubscriptionId == null,
             onClick = { onSelectSim(null) },
             label = { Text(stringResource(R.string.inbox_all_messages_sim_filter_all)) },
-            modifier =
-                Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("all_messages_sim_filter_all"),
+            modifier = Modifier.testTag("all_messages_sim_filter_all"),
         )
         availableSims.forEach { sim ->
             val simColors =
@@ -400,7 +396,7 @@ private fun AllMessagesDualSimFilterRow(
                         surfaceColor = surfaceColor,
                     )
             val isSelected = selectedSimSubscriptionId == sim.subscriptionId
-            FilterChip(
+            Chip(
                 selected = isSelected,
                 onClick = { onSelectSim(if (isSelected) null else sim.subscriptionId) },
                 label = { Text(sim.chipLabel) },
@@ -408,6 +404,7 @@ private fun AllMessagesDualSimFilterRow(
                     FilterChipDefaults.filterChipColors(
                         selectedContainerColor = simColors.containerColor,
                         selectedLabelColor = simColors.contentColor,
+                        selectedLeadingIconColor = simColors.contentColor,
                     ),
                 border =
                     FilterChipDefaults.filterChipBorder(
@@ -415,11 +412,10 @@ private fun AllMessagesDualSimFilterRow(
                         selected = isSelected,
                         borderColor = simColors.borderColor,
                         selectedBorderColor = simColors.contentColor,
+                        borderWidth = 1.dp,
+                        selectedBorderWidth = 1.5.dp,
                     ),
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("all_messages_sim_filter_${sim.subscriptionId}"),
+                modifier = Modifier.testTag("all_messages_sim_filter_${sim.subscriptionId}"),
             )
         }
     }
