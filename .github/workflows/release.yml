@@ -12,7 +12,7 @@ on:
         type: string
         default: ""
       prerelease:
-        description: "Mark the GitHub Release as a pre-release"
+        description: "Mark the GitHub Release as a pre-release (semver pre-release tags vX.Y.Z-* are automatically marked as pre-releases)"
         required: false
         type: boolean
         default: false
@@ -31,6 +31,7 @@ jobs:
     outputs:
       release_tag: ${{ steps.validate-version.outputs.release_tag }}
       version_name: ${{ steps.validate-version.outputs.version_name }}
+      is_prerelease: ${{ steps.validate-version.outputs.is_prerelease }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,6 +47,7 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GITHUB_SHA: ${{ github.sha }}
           INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
@@ -102,10 +104,16 @@ jobs:
             fi
           fi
 
-          echo "Verified release tag '$RELEASE_TAG' matches gradle.properties versionName='$VERSION_NAME'."
+          IS_PRERELEASE="false"
+          if [ "$INPUT_PRERELEASE" = "true" ] || printf '%s' "$RELEASE_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$'; then
+            IS_PRERELEASE="true"
+          fi
+
+          echo "Verified release tag '$RELEASE_TAG' matches gradle.properties versionName='$VERSION_NAME' (is_prerelease=$IS_PRERELEASE)."
           {
             echo "release_tag=$RELEASE_TAG"
             echo "version_name=$VERSION_NAME"
+            echo "is_prerelease=$IS_PRERELEASE"
           } >> "$GITHUB_OUTPUT"
 
       - name: Install verified security scanners and run secrets scan (gitleaks)
@@ -465,7 +473,7 @@ jobs:
           VERSION_NAME: ${{ needs.verify-quick-and-version.outputs.version_name }}
           CERT_SHA256_COLON: ${{ needs.sign-and-package.outputs.cert_sha256_colon }}
           CERT_SHA256_HEX: ${{ needs.sign-and-package.outputs.cert_sha256_hex }}
-          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          IS_PRERELEASE: ${{ needs.verify-quick-and-version.outputs.is_prerelease }}
         run: |
           set -euo pipefail
           VIEW_ERR_FILE="$RUNNER_TEMP/gh-release-view.err"
@@ -549,8 +557,8 @@ jobs:
               RELEASE_ARGS+=(--target "$TARGET_SHA")
             fi
 
-            if [ "$INPUT_PRERELEASE" = "true" ]; then
-              RELEASE_ARGS+=(--prerelease)
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              RELEASE_ARGS+=(--prerelease --latest=false)
             fi
 
             gh release create "${RELEASE_ARGS[@]}"
@@ -562,8 +570,8 @@ jobs:
               --notes-file "$NOTES_FILE"
             )
 
-            if [ "$INPUT_PRERELEASE" = "true" ]; then
-              EDIT_ARGS+=(--prerelease)
+            if [ "$IS_PRERELEASE" = "true" ]; then
+              EDIT_ARGS+=(--prerelease --latest=false)
             else
               EDIT_ARGS+=(--prerelease=false)
             fi
@@ -590,6 +598,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.verify-quick-and-version.outputs.release_tag }}
+          IS_PRERELEASE: ${{ needs.verify-quick-and-version.outputs.is_prerelease }}
         run: |
           set -euo pipefail
-          gh release edit "$RELEASE_TAG" --draft=false --repo "$REPO"
+          PROMOTE_ARGS=(
+            "$RELEASE_TAG"
+            --draft=false
+            --repo "$REPO"
+          )
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            PROMOTE_ARGS+=(--prerelease --latest=false)
+          else
+            PROMOTE_ARGS+=(--prerelease=false)
+          fi
+          gh release edit "${PROMOTE_ARGS[@]}"
