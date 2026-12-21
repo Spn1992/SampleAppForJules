@@ -8,16 +8,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -27,7 +24,6 @@ import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,9 +58,10 @@ class SelectableActionCardTest {
         contentNode
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
-            .assertIsNotSelected()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
             .assertIsOff()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+        contentNode.fetchSemanticsNode().assertVoiceLabelAndToggleSemantics()
         assertEquals("Select invoice", contentNode.fetchSemanticsNode().config[SemanticsActions.OnClick].label)
 
         val toggleableNodes =
@@ -77,9 +74,10 @@ class SelectableActionCardTest {
         contentNode.performClick()
         composeRule.waitForIdle()
         contentNode
-            .assertIsSelected()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
             .assertIsOn()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        contentNode.fetchSemanticsNode().assertVoiceLabelAndToggleSemantics()
         assertEquals(0, actionClicks)
 
         composeRule.onNodeWithTag("card_sibling_action").assertHeightIsAtLeast(48.dp).performClick()
@@ -138,8 +136,12 @@ class SelectableActionCardTest {
         composeRule
             .onNodeWithTag("recycle_card_content")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
-            .assertIsSelected()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
             .assertIsOn()
+        composeRule
+            .onNodeWithTag("recycle_card_content")
+            .fetchSemanticsNode()
+            .assertVoiceLabelAndToggleSemantics()
     }
 
     private fun setSelectionModeCardContent(
@@ -178,27 +180,11 @@ class SelectableActionCardTest {
     }
 
     private fun assertNoNestedInteractiveNodes() {
-        checkNoNestedInteractiveNodes(composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode())
-        checkNoNestedInteractiveNodes(composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
-    }
-
-    private fun checkNoNestedInteractiveNodes(root: SemanticsNode) {
-        fun SemanticsNode.isInteractive(): Boolean = SemanticsActions.OnClick in config || SemanticsProperties.ToggleableState in config
-
-        fun walk(
-            node: SemanticsNode,
-            interactiveAncestor: SemanticsNode?,
-        ) {
-            val currentIsInteractive = node.isInteractive()
-            if (currentIsInteractive && interactiveAncestor != null) {
-                fail(
-                    "Nested interactive semantics node ${node.config} found inside ancestor ${interactiveAncestor.config}",
-                )
-            }
-            val nextAncestor = if (currentIsInteractive) node else interactiveAncestor
-            node.children.forEach { child -> walk(child, nextAncestor) }
-        }
-
-        walk(root, interactiveAncestor = null)
+        val mergedRoot = composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode()
+        val unmergedRoot = composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode()
+        mergedRoot.assertNoNestedInteractiveNodes()
+        unmergedRoot.assertNoNestedInteractiveNodes()
+        mergedRoot.assertClickableNodesHaveRole()
+        unmergedRoot.assertClickableNodesHaveRole()
     }
 }
