@@ -159,11 +159,11 @@ internal class TelephonyDraftStore(
         val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
         val typeIdx = cursor.getColumnIndex(Telephony.Sms.TYPE)
         while (cursor.moveToNext()) {
-            if (cursor.intOrDefault(typeIdx, -1) != Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
-            val rowThreadId = cursor.longOrDefault(threadIdx, 0L)
-            val rowAddress = cursor.stringOrEmpty(addrIdx).trim()
+            if (cursor.getIntOrDefault(typeIdx, -1) != Telephony.Sms.MESSAGE_TYPE_DRAFT) continue
+            val rowThreadId = cursor.getLongOrDefault(threadIdx, 0L)
+            val rowAddress = cursor.getStringOrEmpty(addrIdx).trim()
             if (!matchesDraftTarget(rowThreadId, rowAddress, threadId, normalizedFallback)) continue
-            val body = cursor.stringOrEmpty(bodyIdx)
+            val body = cursor.getStringOrEmpty(bodyIdx)
             if (body.isNotBlank()) return body
         }
         return null
@@ -183,16 +183,3 @@ internal class TelephonyDraftStore(
             )
     }
 }
-
-private fun Cursor.intOrDefault(
-    columnIndex: Int,
-    fallback: Int,
-): Int = if (columnIndex >= 0 && !isNull(columnIndex)) getInt(columnIndex) else fallback
-
-private fun Cursor.longOrDefault(
-    columnIndex: Int,
-    fallback: Long,
-): Long = if (columnIndex >= 0 && !isNull(columnIndex)) getLong(columnIndex) else fallback
-
-private fun Cursor.stringOrEmpty(columnIndex: Int): String =
-    if (columnIndex >= 0 && !isNull(columnIndex)) getString(columnIndex).orEmpty() else ""

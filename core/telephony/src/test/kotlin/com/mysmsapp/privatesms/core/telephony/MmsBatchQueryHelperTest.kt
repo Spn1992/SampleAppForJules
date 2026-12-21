@@ -59,10 +59,10 @@ class MmsBatchQueryHelperTest {
                         ) { cursor, idSet ->
                             var sawRow = false
                             while (cursor.moveToNext()) {
-                                val mmsId = cursor.getMmsLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
+                                val mmsId = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
                                 if (mmsId !in idSet) continue
                                 sawRow = true
-                                resolved[mmsId] = cursor.getMmsStringOrEmpty(Telephony.Mms.Addr.ADDRESS)
+                                resolved[mmsId] = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS)
                             }
                             sawRow && chunk.all { it in resolved }
                         }

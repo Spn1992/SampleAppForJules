@@ -100,9 +100,9 @@ private fun collectMatchingMmsIds(
     matchingIds: MutableSet<Long>,
 ) {
     while (cursor.moveToNext()) {
-        val rowAddr = cursor.getMmsStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
+        val rowAddr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
         if (!rowAddr.equals(address, ignoreCase = true)) continue
-        val mmsId = cursor.getMmsLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
+        val mmsId = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
         if (mmsId > 0L) {
             matchingIds += mmsId
         }
@@ -130,8 +130,8 @@ private fun queryLatestThreadIdForMmsIds(
                     "${Telephony.Mms.DATE} DESC",
                 )?.use { cursor ->
                     while (cursor.moveToNext()) {
-                        val mmsId = cursor.getMmsLongOrDefault(BaseColumns._ID, -1L)
-                        val tid = cursor.getMmsLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
+                        val mmsId = cursor.getLongOrDefault(BaseColumns._ID, -1L)
+                        val tid = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
                         if (mmsId !in idSet || tid <= 0L) continue
                         val date = cursor.readMmsDate().value
                         if (bestThreadId == null || date > bestDate) {
@@ -160,8 +160,8 @@ private fun resolveThreadIdFromMmsFallback(
                 "${Telephony.Mms.DATE} DESC",
             )?.use { cursor ->
                 while (cursor.moveToNext()) {
-                    val mmsId = cursor.getMmsLongOrDefault(BaseColumns._ID, 0L)
-                    val tid = cursor.getMmsLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
+                    val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
+                    val tid = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
                     if (mmsId <= 0L || tid <= 0L) continue
                     if (singleAddrLookup(mmsId).equals(address, ignoreCase = true)) {
                         return@use tid
@@ -170,24 +170,3 @@ private fun resolveThreadIdFromMmsFallback(
                 null
             }
     }.getOrNull()
-
-internal fun Cursor.getMmsLongOrDefault(
-    columnName: String,
-    defaultValue: Long,
-): Long {
-    val idx = getColumnIndex(columnName)
-    return if (idx >= 0 && !isNull(idx)) getLong(idx) else defaultValue
-}
-
-internal fun Cursor.getMmsIntOrDefault(
-    columnName: String,
-    defaultValue: Int,
-): Int {
-    val idx = getColumnIndex(columnName)
-    return if (idx >= 0 && !isNull(idx)) getInt(idx) else defaultValue
-}
-
-internal fun Cursor.getMmsStringOrEmpty(columnName: String): String {
-    val idx = getColumnIndex(columnName)
-    return if (idx >= 0 && !isNull(idx)) getString(idx).orEmpty() else ""
-}

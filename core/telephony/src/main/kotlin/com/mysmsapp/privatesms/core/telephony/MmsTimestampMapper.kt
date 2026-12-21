@@ -16,14 +16,14 @@ data class NormalizedMessageTimestamps(
  * Reads and normalizes `Telephony.Mms.DATE` from a `content://mms` [Cursor].
  * Returns [EpochMillis.ZERO] when the column is absent or `NULL`.
  */
-fun Cursor.readMmsDate(columnName: String = Telephony.Mms.DATE): EpochMillis = EpochMillis.fromMmsProvider(readLongOrZero(columnName))
+fun Cursor.readMmsDate(columnName: String = Telephony.Mms.DATE): EpochMillis = EpochMillis.fromMmsProvider(getLongOrDefault(columnName, 0L))
 
 /**
  * Reads and normalizes `Telephony.Mms.DATE_SENT` from a `content://mms` [Cursor].
  * Preserves [EpochMillis.ZERO] (`0L`) when `DATE_SENT` is `0L`, `NULL`, or absent.
  */
 fun Cursor.readMmsDateSent(columnName: String = Telephony.Mms.DATE_SENT): EpochMillis =
-    EpochMillis.fromMmsProvider(readLongOrZero(columnName))
+    EpochMillis.fromMmsProvider(getLongOrDefault(columnName, 0L))
 
 /**
  * Reads both `Telephony.Mms.DATE` and `Telephony.Mms.DATE_SENT` as normalized [EpochMillis].
@@ -37,13 +37,13 @@ fun Cursor.readMmsTimestamps(): NormalizedMessageTimestamps =
 /**
  * Reads `Telephony.Sms.DATE` from a `content://sms` [Cursor] as [EpochMillis] without scaling.
  */
-fun Cursor.readSmsDate(columnName: String = Telephony.Sms.DATE): EpochMillis = EpochMillis.fromSmsProvider(readLongOrZero(columnName))
+fun Cursor.readSmsDate(columnName: String = Telephony.Sms.DATE): EpochMillis = EpochMillis.fromSmsProvider(getLongOrDefault(columnName, 0L))
 
 /**
  * Reads `Telephony.Sms.DATE_SENT` from a `content://sms` [Cursor] as [EpochMillis] without scaling.
  */
 fun Cursor.readSmsDateSent(columnName: String = Telephony.Sms.DATE_SENT): EpochMillis =
-    EpochMillis.fromSmsProvider(readLongOrZero(columnName))
+    EpochMillis.fromSmsProvider(getLongOrDefault(columnName, 0L))
 
 /**
  * Reads both `Telephony.Sms.DATE` and `Telephony.Sms.DATE_SENT` as [EpochMillis].
@@ -76,14 +76,6 @@ fun ContentValues.putMmsDateSent(dateSent: EpochMillis) {
 fun ContentValues.putSmsTimestamps(timestamps: NormalizedMessageTimestamps) {
     put(Telephony.Sms.DATE, timestamps.date.value)
     put(Telephony.Sms.DATE_SENT, timestamps.dateSent.value)
-}
-
-private fun Cursor.readLongOrZero(columnName: String): Long {
-    val index = getColumnIndex(columnName)
-    if (index < 0 || isNull(index)) {
-        return 0L
-    }
-    return getLong(index)
 }
 
 /**

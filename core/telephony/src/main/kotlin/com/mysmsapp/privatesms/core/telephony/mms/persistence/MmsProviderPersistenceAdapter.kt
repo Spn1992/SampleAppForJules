@@ -4,7 +4,6 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
-import android.database.Cursor
 import android.provider.BaseColumns
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -14,6 +13,10 @@ import com.mysmsapp.privatesms.core.telephony.MmsUris
 import com.mysmsapp.privatesms.core.telephony.NormalizedMessageTimestamps
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonyCustodyContract
+import com.mysmsapp.privatesms.core.telephony.getIntOrDefault
+import com.mysmsapp.privatesms.core.telephony.getIntOrNull
+import com.mysmsapp.privatesms.core.telephony.getLongOrDefault
+import com.mysmsapp.privatesms.core.telephony.getStringOrNull
 import com.mysmsapp.privatesms.core.telephony.mms.codec.DeliveryIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsAddress
 import com.mysmsapp.privatesms.core.telephony.mms.codec.MmsCharset
@@ -613,29 +616,6 @@ class AndroidMmsProviderPersistenceAdapter
                     "Blocked Telephony.Mms access while onboarding is incomplete or ROLE_SMS is not held",
                 )
             }
-        }
-
-        private fun Cursor.getStringOrNull(column: String): String? {
-            val idx = getColumnIndex(column)
-            return if (idx >= 0 && !isNull(idx)) getString(idx) else null
-        }
-
-        private fun Cursor.getIntOrNull(column: String): Int? {
-            val idx = getColumnIndex(column)
-            return if (idx >= 0 && !isNull(idx)) getInt(idx) else null
-        }
-
-        private fun Cursor.getIntOrDefault(
-            column: String,
-            default: Int,
-        ): Int = getIntOrNull(column) ?: default
-
-        private fun Cursor.getLongOrDefault(
-            column: String,
-            default: Long,
-        ): Long {
-            val idx = getColumnIndex(column)
-            return if (idx >= 0 && !isNull(idx)) getLong(idx) else default
         }
 
         companion object {

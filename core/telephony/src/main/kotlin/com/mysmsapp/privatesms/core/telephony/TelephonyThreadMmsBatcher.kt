@@ -221,9 +221,9 @@ internal class TelephonyThreadMmsBatcher(
                     null,
                 )?.use { cursor ->
                     while (cursor.moveToNext()) {
-                        val addr = cursor.getMmsStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
+                        val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
                         if (addr.isEmpty() || addr.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) continue
-                        when (cursor.getMmsIntOrDefault(Telephony.Mms.Addr.TYPE, 0)) {
+                        when (cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)) {
                             MMS_ADDR_TYPE_FROM -> if (fromAddress == null) fromAddress = addr
                             MMS_ADDR_TYPE_TO,
                             MMS_ADDR_TYPE_CC,
@@ -257,12 +257,12 @@ internal class TelephonyThreadMmsBatcher(
                     "${Telephony.Mms.Part.SEQ} ASC",
                 )?.use { cursor ->
                     while (cursor.moveToNext()) {
-                        val partId = cursor.getMmsLongOrDefault(BaseColumns._ID, 0L)
+                        val partId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
                         val contentType =
-                            cursor.getMmsStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE).trim().lowercase(Locale.ROOT)
+                            cursor.getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE).trim().lowercase(Locale.ROOT)
                         if (contentType.isEmpty() || contentType == MMS_MIME_SMIL) continue
                         if (contentType == MMS_MIME_TEXT_PLAIN) {
-                            val txt = cursor.getMmsStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
+                            val txt = cursor.getStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
                             if (txt.isNotEmpty()) textSegments += txt
                         } else if (partId > 0L) {
                             attachments +=

@@ -684,10 +684,10 @@ class AndroidTelephonyThreadRepository(
             return null
         }
         if (normalizedAddressKeyFilter != null) {
-            val rowAddress = cursor.getMmsStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+            val rowAddress = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
             if (normalizeAddressForMatch(rowAddress) != normalizedAddressKeyFilter) return null
         }
-        val body = cursor.getMmsStringOrEmpty(Telephony.Sms.BODY)
+        val body = cursor.getStringOrEmpty(Telephony.Sms.BODY)
         if (!body.contains(trimmedQuery, ignoreCase = true)) return null
         return ThreadSearchMatchRecord(
             stableMessageId = "sms:$providerId",
@@ -1796,7 +1796,7 @@ class AndroidTelephonyThreadRepository(
                                 if (id !in idSet) continue
                                 val addr =
                                     cursor
-                                        .getMmsStringOrEmpty(Telephony.CanonicalAddressesColumns.ADDRESS)
+                                        .getStringOrEmpty(Telephony.CanonicalAddressesColumns.ADDRESS)
                                         .trim()
                                 if (addr.isNotEmpty()) {
                                     addressesById[id] = addr
@@ -1824,7 +1824,7 @@ class AndroidTelephonyThreadRepository(
                     while (cursor.moveToNext()) {
                         val rowTid = cursor.getLongOrDefault(BaseColumns._ID, -1L)
                         if (rowTid != threadId) continue
-                        val rawIds = cursor.getMmsStringOrEmpty(Telephony.ThreadsColumns.RECIPIENT_IDS).trim()
+                        val rawIds = cursor.getStringOrEmpty(Telephony.ThreadsColumns.RECIPIENT_IDS).trim()
                         if (rawIds.isNotEmpty()) {
                             return@use rawIds
                                 .split(Regex("\\s+"))
@@ -2019,7 +2019,7 @@ class AndroidTelephonyThreadRepository(
         if (rowType == Telephony.Sms.MESSAGE_TYPE_DRAFT) return null
 
         val rowThreadId = cursor.getLongOrDefault(Telephony.Sms.THREAD_ID, 0L)
-        val rowAddress = cursor.getMmsStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+        val rowAddress = cursor.getStringOrEmpty(Telephony.Sms.ADDRESS).trim()
         val matchesThread =
             when {
                 threadIdFilter > 0L -> rowThreadId == threadIdFilter
@@ -2034,7 +2034,7 @@ class AndroidTelephonyThreadRepository(
             providerId = providerId,
             threadId = rowThreadId,
             address = rowAddress,
-            body = cursor.getMmsStringOrEmpty(Telephony.Sms.BODY),
+            body = cursor.getStringOrEmpty(Telephony.Sms.BODY),
             timestampEpochMs = effectiveDate,
             smsType = rowType,
             subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1),
@@ -2121,22 +2121,6 @@ class AndroidTelephonyThreadRepository(
             override val providerId: Long get() = header.mmsId
             override val isMms: Boolean get() = true
         }
-    }
-
-    private fun Cursor.getLongOrDefault(
-        columnName: String,
-        defaultValue: Long,
-    ): Long {
-        val idx = getColumnIndex(columnName)
-        return if (idx >= 0 && !isNull(idx)) getLong(idx) else defaultValue
-    }
-
-    private fun Cursor.getIntOrDefault(
-        columnName: String,
-        defaultValue: Int,
-    ): Int {
-        val idx = getColumnIndex(columnName)
-        return if (idx >= 0 && !isNull(idx)) getInt(idx) else defaultValue
     }
 
     companion object {
