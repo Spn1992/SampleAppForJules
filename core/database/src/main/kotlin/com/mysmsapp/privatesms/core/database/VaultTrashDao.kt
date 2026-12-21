@@ -537,6 +537,25 @@ interface VaultTrashDao {
     )
     suspend fun findTombstoneByUri(uri: String): SuppressionTombstoneEntity?
 
+    @Query(
+        """
+        SELECT * FROM suppression_tombstone
+        WHERE suppressed_provider_uri IN (:uris)
+        """,
+    )
+    suspend fun findTombstonesByUrisChunk(uris: List<String>): List<SuppressionTombstoneEntity>
+
+    suspend fun findTombstonesByUris(uris: List<String>): List<SuppressionTombstoneEntity> {
+        if (uris.isEmpty()) return emptyList()
+        val distinctUris = uris.distinct()
+        if (distinctUris.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
+            return findTombstonesByUrisChunk(distinctUris)
+        }
+        return distinctUris.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE).flatMap { chunk ->
+            findTombstonesByUrisChunk(chunk)
+        }
+    }
+
     @Query("SELECT * FROM suppression_tombstone")
     suspend fun getAllSuppressionTombstones(): List<SuppressionTombstoneEntity>
 

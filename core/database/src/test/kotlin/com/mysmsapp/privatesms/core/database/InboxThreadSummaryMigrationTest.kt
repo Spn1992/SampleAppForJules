@@ -293,4 +293,132 @@ class InboxThreadSummaryMigrationTest {
                 context.deleteDatabase(v18DbName)
             }
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `MIGRATION_23_24 creates unread_count composite index without data loss and serves narrow unread projection`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val v23DbName = "migration_v23_to_v24_test.db"
+            context.deleteDatabase(v23DbName)
+
+            val factory = FrameworkSQLiteOpenHelperFactory()
+            val helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v23DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(23) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.allMigrations
+                                        .filter { it.endVersion <= 23 }
+                                        .forEach { it.migrate(db) }
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `inbox_thread_summaries` (
+                                            `thread_key`, `thread_id`, `latest_message_row_id`, `latest_message_is_mms`,
+                                            `sender_address`, `snippet`, `timestamp_epoch_ms`, `latest_message_is_read`,
+                                            `sub_id`, `mms_download_state`, `unread_count`, `is_otp`,
+                                            `has_autopay_notice`, `category`, `updated_at_epoch_ms`,
+                                            `custom_folder_name`, `latest_message_is_outbound`
+                                        ) VALUES
+                                            ('thread:1', 1, 101, 0, '+15550000001', 'Read thread', 1765500000000, 1, 1, 'NOT_APPLICABLE', 0, 0, 0, 'PERSONAL', 1765500000000, NULL, 0),
+                                            ('thread:2', 2, 102, 0, '+15550000002', 'Older unread', 1765500001000, 0, 1, 'NOT_APPLICABLE', 1, 0, 0, 'PERSONAL', 1765500001000, NULL, 0),
+                                            ('thread:3', 3, 103, 1, '+15550000003', 'Newer unread MMS', 1765500002000, 0, 1, 'DOWNLOADED', 3, 0, 0, 'PERSONAL', 1765500002000, NULL, 0),
+                                            ('thread:4', 4, 104, 0, '   ', 'Blank sender unread', 1765500003000, 0, 1, 'NOT_APPLICABLE', 2, 0, 0, 'PERSONAL', 1765500003000, NULL, 0)
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            helper.writableDatabase.use { v23Db ->
+                DatabaseMigrations.MIGRATION_23_24.migrate(v23Db)
+                DatabaseMigrations.MIGRATION_23_24.migrate(v23Db)
+            }
+            helper.close()
+
+            context.deleteDatabase(v23DbName)
+            val freshV23Helper =
+                factory.create(
+                    SupportSQLiteOpenHelper.Configuration
+                        .builder(context)
+                        .name(v23DbName)
+                        .callback(
+                            object : SupportSQLiteOpenHelper.Callback(23) {
+                                override fun onCreate(db: SupportSQLiteDatabase) {
+                                    DatabaseMigrations.allMigrations
+                                        .filter { it.endVersion <= 23 }
+                                        .forEach { it.migrate(db) }
+                                    db.execSQL(
+                                        """
+                                        INSERT INTO `inbox_thread_summaries` (
+                                            `thread_key`, `thread_id`, `latest_message_row_id`, `latest_message_is_mms`,
+                                            `sender_address`, `snippet`, `timestamp_epoch_ms`, `latest_message_is_read`,
+                                            `sub_id`, `mms_download_state`, `unread_count`, `is_otp`,
+                                            `has_autopay_notice`, `category`, `updated_at_epoch_ms`,
+                                            `custom_folder_name`, `latest_message_is_outbound`
+                                        ) VALUES
+                                            ('thread:1', 1, 101, 0, '+15550000001', 'Read thread', 1765500000000, 1, 1, 'NOT_APPLICABLE', 0, 0, 0, 'PERSONAL', 1765500000000, NULL, 0),
+                                            ('thread:2', 2, 102, 0, '+15550000002', 'Older unread', 1765500001000, 0, 1, 'NOT_APPLICABLE', 1, 0, 0, 'PERSONAL', 1765500001000, NULL, 0),
+                                            ('thread:3', 3, 103, 1, '+15550000003', 'Newer unread MMS', 1765500002000, 0, 1, 'DOWNLOADED', 3, 0, 0, 'PERSONAL', 1765500002000, NULL, 0),
+                                            ('thread:4', 4, 104, 0, '   ', 'Blank sender unread', 1765500003000, 0, 1, 'NOT_APPLICABLE', 2, 0, 0, 'PERSONAL', 1765500003000, NULL, 0)
+                                        """.trimIndent(),
+                                    )
+                                }
+
+                                override fun onUpgrade(
+                                    db: SupportSQLiteDatabase,
+                                    oldVersion: Int,
+                                    newVersion: Int,
+                                ) = Unit
+                            },
+                        ).build(),
+                )
+            freshV23Helper.writableDatabase.close()
+            freshV23Helper.close()
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v23DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+            try {
+                val indexNames = mutableSetOf<String>()
+                migratedDb.openHelper.readableDatabase
+                    .query("PRAGMA index_list(`inbox_thread_summaries`)")
+                    .use { cursor ->
+                        val nameIdx = cursor.getColumnIndex("name")
+                        while (cursor.moveToNext()) {
+                            if (nameIdx >= 0) indexNames += cursor.getString(nameIdx)
+                        }
+                    }
+                assertTrue(
+                    "Expected index_inbox_thread_summaries_unread_count_timestamp_epoch_ms, found: $indexNames",
+                    "index_inbox_thread_summaries_unread_count_timestamp_epoch_ms" in indexNames,
+                )
+
+                assertEquals(4, migratedDb.inboxThreadSummaryDao().countAll())
+                val unread = migratedDb.inboxThreadSummaryDao().getUnreadSummaries()
+                assertEquals(listOf("thread:3", "thread:2"), unread.map { it.threadKey })
+                assertEquals(listOf(3L, 2L), unread.map { it.threadId })
+                assertEquals(listOf(103L, 102L), unread.map { it.latestMessageRowId })
+                assertEquals(listOf(true, false), unread.map { it.latestMessageIsMms })
+                assertEquals(listOf(3, 1), unread.map { it.unreadCount })
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(v23DbName)
+            }
+        }
 }

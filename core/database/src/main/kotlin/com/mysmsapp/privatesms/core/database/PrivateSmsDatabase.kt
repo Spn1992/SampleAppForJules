@@ -1765,6 +1765,21 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v23 -> v24: Add composite index on `inbox_thread_summaries (unread_count, timestamp_epoch_ms)`
+     * to support indexed unread-only widget projection queries without full-table scans.
+     */
+    val MIGRATION_23_24: Migration =
+        object : Migration(23, 24) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_inbox_thread_summaries_unread_count_timestamp_epoch_ms` " +
+                        "ON `inbox_thread_summaries` (`unread_count`, `timestamp_epoch_ms`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1789,6 +1804,7 @@ object DatabaseMigrations {
             MIGRATION_20_21,
             MIGRATION_21_22,
             MIGRATION_22_23,
+            MIGRATION_23_24,
         )
 }
 
@@ -1828,7 +1844,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 23,
+    version = 24,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)
@@ -1870,7 +1886,9 @@ abstract class PrivateSmsDatabase : RoomDatabase() {
 
     abstract fun threadTriageStateDao(): ThreadTriageStateDao
 
-    abstract fun inboxThreadSummaryDao(): InboxThreadSummaryDao
+    internal abstract fun roomInboxThreadSummaryDao(): RoomInboxThreadSummaryDao
+
+    open fun inboxThreadSummaryDao(): InboxThreadSummaryDao = roomInboxThreadSummaryDao()
 
     internal abstract fun roomExtractedOfferDao(): RoomExtractedOfferDao
 

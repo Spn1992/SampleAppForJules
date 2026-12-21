@@ -20,6 +20,7 @@ import androidx.room.Upsert
         Index(value = ["timestamp_epoch_ms"]),
         Index(value = ["category"]),
         Index(value = ["custom_folder_name"]),
+        Index(value = ["unread_count", "timestamp_epoch_ms"]),
     ],
 )
 data class InboxThreadSummaryEntity(
@@ -60,10 +61,50 @@ data class InboxThreadSummaryEntity(
     val latestMessageIsOutbound: Boolean? = null,
 )
 
+/**
+ * Narrow 8-column unread thread projection for `InboxUnreadWidgetState`, avoiding
+ * full-table `SELECT *` scans over read conversations and unused columns.
+ */
+data class UnreadInboxThreadSummaryProjection(
+    @ColumnInfo(name = "thread_key")
+    val threadKey: String,
+    @ColumnInfo(name = "thread_id")
+    val threadId: Long,
+    @ColumnInfo(name = "latest_message_row_id")
+    val latestMessageRowId: Long,
+    @ColumnInfo(name = "latest_message_is_mms")
+    val latestMessageIsMms: Boolean,
+    @ColumnInfo(name = "sender_address")
+    val senderAddress: String,
+    @ColumnInfo(name = "snippet")
+    val snippet: String,
+    @ColumnInfo(name = "timestamp_epoch_ms")
+    val timestampEpochMs: Long,
+    @ColumnInfo(name = "unread_count")
+    val unreadCount: Int,
+)
+
 @Dao
 interface InboxThreadSummaryDao {
     @Query("SELECT * FROM inbox_thread_summaries ORDER BY timestamp_epoch_ms DESC")
     suspend fun getAll(): List<InboxThreadSummaryEntity>
+
+    suspend fun getUnreadSummaries(): List<UnreadInboxThreadSummaryProjection> =
+        getAll()
+            .filter { it.unreadCount > 0 && it.senderAddress.isNotBlank() }
+            .sortedByDescending { it.timestampEpochMs }
+            .map { entity ->
+                UnreadInboxThreadSummaryProjection(
+                    threadKey = entity.threadKey,
+                    threadId = entity.threadId,
+                    latestMessageRowId = entity.latestMessageRowId,
+                    latestMessageIsMms = entity.latestMessageIsMms,
+                    senderAddress = entity.senderAddress,
+                    snippet = entity.snippet,
+                    timestampEpochMs = entity.timestampEpochMs,
+                    unreadCount = entity.unreadCount,
+                )
+            }
 
     @Query("SELECT COUNT(*) FROM inbox_thread_summaries")
     suspend fun countAll(): Int
@@ -125,4 +166,27 @@ interface InboxThreadSummaryDao {
     companion object {
         private const val BATCH_CHUNK_SIZE = 250
     }
+}
+
+@Dao
+@Suppress("OptionalAbstractKeyword")
+internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
+    @Query(
+        """
+        SELECT
+            thread_key,
+            thread_id,
+            latest_message_row_id,
+            latest_message_is_mms,
+            sender_address,
+            snippet,
+            timestamp_epoch_ms,
+            unread_count
+        FROM inbox_thread_summaries
+        WHERE unread_count > 0
+          AND TRIM(sender_address) != ''
+        ORDER BY timestamp_epoch_ms DESC
+        """,
+    )
+    abstract override suspend fun getUnreadSummaries(): List<UnreadInboxThreadSummaryProjection>
 }
