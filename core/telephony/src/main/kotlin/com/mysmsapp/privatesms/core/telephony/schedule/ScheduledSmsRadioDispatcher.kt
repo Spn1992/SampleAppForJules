@@ -421,6 +421,7 @@ class ScheduledSmsRadioDispatcher(
         }
     }
 
+    @Suppress("LongParameterList")
     suspend fun scheduleMessage(
         scheduleUuid: String = UUID.randomUUID().toString(),
         conversationId: Long,
@@ -431,9 +432,11 @@ class ScheduledSmsRadioDispatcher(
         simLabel: String? = null,
         scheduledForEpochMillis: Long,
         nowEpochMillis: Long = System.currentTimeMillis(),
+        recurrenceRule: String? = null,
     ): ScheduledMessageWithParts =
         withContext(ioDispatcher) {
             val canonicalUuid = UUID.fromString(scheduleUuid).toString().lowercase()
+            val normalizedRecurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
             val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
             val dao = ledgerDaoProvider.get()
             val existingBundle = dao.getWithParts(canonicalUuid)
@@ -461,12 +464,7 @@ class ScheduledSmsRadioDispatcher(
                 )
             val hasQueuedParts = parts.any { it.state == ScheduledMessagePartState.QUEUED.name }
             val messageState =
-                if (hasQueuedParts) {
-                    ScheduledMessageState.SCHEDULED.name
-                } else {
-                    ScheduledMessageState.SENT.name
-                }
-
+                if (hasQueuedParts) ScheduledMessageState.SCHEDULED.name else ScheduledMessageState.SENT.name
             val message =
                 ScheduledMessageEntity(
                     scheduleUuid = canonicalUuid,
@@ -483,15 +481,10 @@ class ScheduledSmsRadioDispatcher(
                     providerMessageUri = existing?.providerMessageUri,
                     createdAtEpochMillis = existing?.createdAtEpochMillis ?: nowEpochMillis,
                     updatedAtEpochMillis = nowEpochMillis,
+                    recurrenceRule = normalizedRecurrenceRule,
                 )
-
             dao.replaceScheduledMessageWithParts(message, parts)
-            syncDirectBootTrigger(
-                canonicalUuid = canonicalUuid,
-                scheduledForEpochMillis = scheduledForEpochMillis,
-                hasQueuedParts = hasQueuedParts,
-                nowEpochMillis = nowEpochMillis,
-            )
+            syncDirectBootTrigger(canonicalUuid, scheduledForEpochMillis, hasQueuedParts, nowEpochMillis)
             ScheduledMessageWithParts(message = message, parts = parts)
         }
 
@@ -599,6 +592,8 @@ class ScheduledSmsRadioDispatcher(
         updateSubId: Boolean = false,
         simLabel: String? = null,
         nowEpochMillis: Long = System.currentTimeMillis(),
+        recurrenceRule: String? = null,
+        updateRecurrenceRule: Boolean = false,
     ): ScheduledMessageWithParts? =
         withContext(ioDispatcher) {
             require(scheduledForEpochMillis > nowEpochMillis) {
@@ -622,6 +617,12 @@ class ScheduledSmsRadioDispatcher(
                 val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
                 val resolvedSubId = if (updateSubId) subId else existing.message.subId
                 val resolvedSimLabel = if (updateSubId) simLabel else (simLabel ?: existing.message.simLabel)
+                val resolvedRecurrenceRule =
+                    if (updateRecurrenceRule) {
+                        ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+                    } else {
+                        existing.message.recurrenceRule
+                    }
 
                 val hasImmutableParts = hasImmutableParts(existing.orderedParts)
 
@@ -638,6 +639,7 @@ class ScheduledSmsRadioDispatcher(
                             exactAlarmGranted = exactGranted,
                             state = ScheduledMessageState.SCHEDULED.name,
                             updatedAtEpochMillis = nowEpochMillis,
+                            recurrenceRule = resolvedRecurrenceRule,
                         )
                     updatedParts =
                         existing.orderedParts.map { part ->
@@ -672,6 +674,7 @@ class ScheduledSmsRadioDispatcher(
                             exactAlarmGranted = exactGranted,
                             state = ScheduledMessageState.SCHEDULED.name,
                             updatedAtEpochMillis = nowEpochMillis,
+                            recurrenceRule = resolvedRecurrenceRule,
                         )
                     updatedParts =
                         slices.map { slice ->
@@ -1113,6 +1116,13 @@ class ScheduledSmsRadioDispatcher(
                 state = aggregate.name,
                 updatedAtEpochMillis = nowEpochMillis,
             )
+            if (aggregate == ScheduledMessageState.SENT) {
+                enqueueNextRecurringOccurrenceLocked(
+                    dao = dao,
+                    completedMessage = current.message,
+                    nowEpochMillis = nowEpochMillis,
+                )
+            }
             notifyAggregateStateOutcome(
                 canonicalUuid = canonicalUuid,
                 message = current.message,
@@ -1122,6 +1132,58 @@ class ScheduledSmsRadioDispatcher(
             )
         }
         return aggregate
+    }
+
+    private suspend fun enqueueNextRecurringOccurrenceLocked(
+        dao: ScheduledMessageLedgerDao,
+        completedMessage: ScheduledMessageEntity,
+        nowEpochMillis: Long,
+    ) {
+        val normalizedRule =
+            ReminderRecurrenceCalculator.normalizeSupportedRule(completedMessage.recurrenceRule) ?: return
+        val nextEpochMillis =
+            ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
+                baseEpochMillis = completedMessage.scheduledForEpochMillis,
+                recurrenceRule = normalizedRule,
+                nowEpochMillis = nowEpochMillis,
+            ) ?: return
+        val nextUuid = deriveNextOccurrenceUuid(completedMessage.scheduleUuid, nextEpochMillis)
+        if (dao.getWithParts(nextUuid) != null) {
+            return
+        }
+        val nextParts =
+            buildScheduledParts(
+                canonicalUuid = nextUuid,
+                bodyText = completedMessage.bodyText,
+                existingSentPartsByIndex = emptyMap(),
+                nowEpochMillis = nowEpochMillis,
+            )
+        val exactGranted = exactAlarmCapability.canScheduleExactAlarms()
+        val nextMessage =
+            ScheduledMessageEntity(
+                scheduleUuid = nextUuid,
+                conversationId = completedMessage.conversationId,
+                recipientAddress = completedMessage.recipientAddress,
+                recipientDisplayName = completedMessage.recipientDisplayName,
+                bodyText = completedMessage.bodyText,
+                subId = completedMessage.subId,
+                simLabel = completedMessage.simLabel,
+                scheduledForEpochMillis = nextEpochMillis,
+                exactAlarmGranted = exactGranted,
+                state = ScheduledMessageState.SCHEDULED.name,
+                attemptCount = 0,
+                providerMessageUri = null,
+                createdAtEpochMillis = nowEpochMillis,
+                updatedAtEpochMillis = nowEpochMillis,
+                recurrenceRule = normalizedRule,
+            )
+        dao.insertScheduledMessageWithParts(nextMessage, nextParts)
+        syncDirectBootTrigger(
+            canonicalUuid = nextUuid,
+            scheduledForEpochMillis = nextEpochMillis,
+            hasQueuedParts = nextParts.isNotEmpty(),
+            nowEpochMillis = nowEpochMillis,
+        )
     }
 
     private fun notifyAggregateStateOutcome(
@@ -1334,6 +1396,16 @@ class ScheduledSmsRadioDispatcher(
 
     companion object {
         const val FAILURE_REASON_INACTIVE_SIM = "Selected SIM is no longer active"
+
+        fun deriveNextOccurrenceUuid(
+            completedScheduleUuid: String,
+            nextEpochMillis: Long,
+        ): String =
+            UUID
+                .nameUUIDFromBytes(
+                    "recurring_sms:${completedScheduleUuid.lowercase()}:$nextEpochMillis".toByteArray(Charsets.UTF_8),
+                ).toString()
+                .lowercase()
 
         fun describeRadioResultCode(resultCode: Int): String =
             when (resultCode) {

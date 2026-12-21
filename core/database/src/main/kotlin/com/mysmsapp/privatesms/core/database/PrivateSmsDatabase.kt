@@ -1849,6 +1849,30 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v27 -> v28: Add nullable `recurrence_rule` column to `scheduled_messages` to persist
+     * canonical RFC 5545 repeat rules for recurring scheduled SMS without data loss.
+     */
+    val MIGRATION_27_28: Migration =
+        object : Migration(27, 28) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`scheduled_messages`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("recurrence_rule" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `recurrence_rule` TEXT",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1877,6 +1901,7 @@ object DatabaseMigrations {
             MIGRATION_24_25,
             MIGRATION_25_26,
             MIGRATION_26_27,
+            MIGRATION_27_28,
         )
 }
 
@@ -1916,7 +1941,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 27,
+    version = 28,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

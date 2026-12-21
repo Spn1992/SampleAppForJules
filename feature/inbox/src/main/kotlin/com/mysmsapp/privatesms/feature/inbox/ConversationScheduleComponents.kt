@@ -70,6 +70,7 @@ data class InlineScheduledMessageUiModel(
     val scheduledForEpochMillis: Long,
     val simLabel: String? = null,
     val exactAlarmGranted: Boolean = true,
+    val recurrenceRule: String? = null,
 )
 
 internal val InboxScheduleSendTestTags =
@@ -97,6 +98,8 @@ internal fun InboxScheduleSendModalSheet(
     onCancelClick: () -> Unit,
     modalTestTag: String = "conversation_schedule_scrim",
     testTags: ScheduleSendSheetTestTags = InboxScheduleSendTestTags,
+    selectedRecurrenceRule: String? = null,
+    onSelectRecurrenceRule: (String?) -> Unit = {},
 ) {
     ScheduleSendModalBottomSheet(
         selectedPreset = selectedPreset,
@@ -111,6 +114,8 @@ internal fun InboxScheduleSendModalSheet(
         validationError = validationError,
         testTags = testTags,
         modalTestTag = modalTestTag,
+        selectedRecurrenceRule = selectedRecurrenceRule,
+        onSelectRecurrenceRule = onSelectRecurrenceRule,
     )
 }
 

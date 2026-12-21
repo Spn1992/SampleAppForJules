@@ -77,4 +77,15 @@
     <string name="scheduler_edit_discard_body">Your unsaved edits to this scheduled message will be lost if you leave now.</string>
     <string name="scheduler_edit_discard_confirm_cta">Discard</string>
     <string name="scheduler_edit_discard_keep_cta">Keep editing</string>
+    <string name="scheduler_recurrence_badge_daily">Repeats daily</string>
+    <string name="scheduler_recurrence_badge_weekly">Repeats weekly</string>
+    <string name="scheduler_recurrence_badge_monthly">Repeats monthly</string>
+    <string name="scheduler_recurrence_badge_yearly">Repeats yearly</string>
+    <string name="scheduler_recurrence_badge_every_n_months">Repeats every %1$d months</string>
+    <string name="scheduler_sheet_edit_repeat_label">Repeat</string>
+    <string name="scheduler_sheet_edit_repeat_never">Never</string>
+    <string name="scheduler_sheet_edit_repeat_daily">Daily</string>
+    <string name="scheduler_sheet_edit_repeat_weekly">Weekly</string>
+    <string name="scheduler_sheet_edit_repeat_monthly">Monthly</string>
+    <string name="scheduler_sheet_edit_repeat_yearly">Yearly</string>
 </resources>

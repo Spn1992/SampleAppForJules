@@ -92,6 +92,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordina
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
+import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
 import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThresholdResolver
@@ -883,6 +884,7 @@ class LiveConversationViewModel(
                                     scheduledForEpochMillis = msg.scheduledForEpochMillis,
                                     simLabel = msg.simLabel,
                                     exactAlarmGranted = msg.exactAlarmGranted,
+                                    recurrenceRule = msg.recurrenceRule,
                                 )
                             }.toList()
                     }.flowOn(ioDispatcher)
@@ -2382,7 +2384,16 @@ class LiveConversationViewModel(
         }
     }
 
+    private val _selectedScheduleRecurrenceRule = MutableStateFlow<String?>(null)
+    val selectedScheduleRecurrenceRule: StateFlow<String?> = _selectedScheduleRecurrenceRule.asStateFlow()
+
+    fun onSelectScheduleRecurrenceRule(recurrenceRule: String?) {
+        _selectedScheduleRecurrenceRule.value =
+            ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+    }
+
     fun onDismissScheduleSheet() {
+        _selectedScheduleRecurrenceRule.value = null
         _uiState.update {
             it.copy(
                 showScheduleSheet = false,
@@ -2462,6 +2473,8 @@ class LiveConversationViewModel(
         updatedBody: String,
         updatedEpochMillis: Long,
         nowEpochMillis: Long = System.currentTimeMillis(),
+        recurrenceRule: String? = null,
+        updateRecurrenceRule: Boolean = false,
     ) {
         val trimmedBody = updatedBody.trim()
         if (trimmedBody.isEmpty()) return
@@ -2493,6 +2506,8 @@ class LiveConversationViewModel(
                                 scheduledForEpochMillis = updatedEpochMillis,
                                 bodyText = effectiveBody,
                                 nowEpochMillis = nowEpochMillis,
+                                recurrenceRule = recurrenceRule,
+                                updateRecurrenceRule = updateRecurrenceRule,
                             )
                         }
                     }
@@ -2709,6 +2724,7 @@ class LiveConversationViewModel(
             } else {
                 signedScheduledBody
             }
+        val selectedRecurrenceRule = _selectedScheduleRecurrenceRule.value
         viewModelScope.launch {
             val outcome =
                 runCatching {
@@ -2722,11 +2738,13 @@ class LiveConversationViewModel(
                             simLabel = simLabel,
                             scheduledForEpochMillis = targetEpochMillis,
                             nowEpochMillis = nowEpochMillis,
+                            recurrenceRule = selectedRecurrenceRule,
                         )
                     }
                 }
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
             if (outcome.isSuccess) {
+                _selectedScheduleRecurrenceRule.value = null
                 val formatted = ScheduleSendTimeCalculator.formatDateTime(targetEpochMillis)
                 _replyDraftState.value = ConversationReplyDraftState()
                 _uiState.update {
