@@ -357,7 +357,9 @@ class VaultAndRecycleBinLoadingStatesTest {
 
         composeRule.onNodeWithTag("recycle_bin_list").performScrollToNode(hasTestTag("trash_item_42"))
         composeRule.onNodeWithTag("trash_item_42").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_list").performScrollToNode(hasTestTag("restore_inbox_btn_42"))
         composeRule.onNodeWithTag("restore_inbox_btn_42").assertIsDisplayed()
+        composeRule.onNodeWithTag("recycle_bin_list").performScrollToNode(hasTestTag("restore_vault_btn_42"))
         composeRule.onNodeWithTag("restore_vault_btn_42").assertIsDisplayed()
     }
 }
