@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.core.notifications
 
 import android.Manifest
@@ -8,7 +10,12 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
+import com.mysmsapp.privatesms.core.security.FinancePinKeyPolicy
+import com.mysmsapp.privatesms.core.security.FinancePinRecord
+import com.mysmsapp.privatesms.core.security.FinancePinStore
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -22,6 +29,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -333,5 +344,286 @@ class BudgetAlertNotificationHelperTest {
                 NotificationActionContract.DESTINATION_PASSBOOK,
                 savedIntent.getStringExtra(NotificationActionContract.EXTRA_NOTIFICATION_DESTINATION),
             )
+        }
+
+    @Test
+    fun `finance lock enabled and locked redacts budget alert even when whole app lock is disabled`() =
+        runTest {
+            val financeAuth =
+                FinanceAuthSessionManager().apply {
+                    setFinanceLockEnabled(enabled = true, unlockCurrentSession = false)
+                    lockSession()
+                }
+            assertTrue(financeAuth.isFinanceLocked())
+            val helper =
+                BudgetAlertNotificationHelper(
+                    context = app,
+                    vaultAuthSessionManager = unlockedVaultManager(),
+                    previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS),
+                    financeAuthSessionManager = financeAuth,
+                )
+            val posted =
+                helper.postBudgetAlertNotification(
+                    BudgetAlertNotificationPayload(
+                        scopeKey = "CATEGORY:FOOD_AND_DINING",
+                        yearMonth = "2026-12",
+                        scopeLabel = "Food & Dining",
+                        isExceeded = true,
+                        utilizationPercent = 110,
+                        spentPaise = 550_000L,
+                        limitPaise = 500_000L,
+                        overspentPaise = 50_000L,
+                    ),
+                )
+            assertTrue(posted)
+            val notification = shadowOf(notificationManager).allNotifications.single()
+            val title =
+                notification.extras
+                    .getCharSequence(Notification.EXTRA_TITLE)
+                    ?.toString()
+                    .orEmpty()
+            val body =
+                notification.extras
+                    .getCharSequence(Notification.EXTRA_TEXT)
+                    ?.toString()
+                    .orEmpty()
+            assertEquals("Budget alert", title)
+            assertFalse("Expected category omitted from redacted title: $title", title.contains("Food"))
+            assertFalse("Expected spent amount omitted from redacted body: $body", body.contains("5,500"))
+            assertFalse("Expected limit amount omitted from redacted body: $body", body.contains("5,000"))
+            assertFalse("Expected overspent amount omitted from redacted body: $body", body.contains("500"))
+            assertFalse("Expected rupee symbol omitted from redacted body: $body", body.contains("₹"))
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `unhydrated finance auth state fails closed and resolves to unredacted once hydrated disabled`() =
+        runTest {
+            val readStarted = CountDownLatch(1)
+            val allowRead = CountDownLatch(1)
+            val executor = Executors.newSingleThreadExecutor()
+            try {
+                val delayedStore =
+                    object : FinancePinStore {
+                        override val policy: FinancePinKeyPolicy = FinancePinKeyPolicy()
+
+                        override fun read(): FinancePinRecord {
+                            readStarted.countDown()
+                            assertTrue(allowRead.await(5, TimeUnit.SECONDS))
+                            return FinancePinRecord(financeLockEnabled = false)
+                        }
+
+                        override fun write(record: FinancePinRecord) = Unit
+
+                        override fun clear() = Unit
+                    }
+                val financeAuth =
+                    FinanceAuthSessionManager(
+                        pinStore = delayedStore,
+                        pbkdf2Iterations = 10_000,
+                        ioDispatcher = executor.asCoroutineDispatcher(),
+                    )
+                assertTrue(readStarted.await(5, TimeUnit.SECONDS))
+                assertFalse(financeAuth.isAuthStateHydrated.value)
+                assertTrue(financeAuth.isFinanceLocked())
+
+                val helper =
+                    BudgetAlertNotificationHelper(
+                        context = app,
+                        vaultAuthSessionManager = unlockedVaultManager(),
+                        previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.HIDE_OTP_CODES),
+                        financeAuthSessionManager = financeAuth,
+                    )
+                val payload =
+                    BudgetAlertNotificationPayload(
+                        scopeKey = "CATEGORY:FOOD_AND_DINING",
+                        yearMonth = "2026-12",
+                        scopeLabel = "Food & Dining",
+                        isExceeded = true,
+                        utilizationPercent = 110,
+                        spentPaise = 550_000L,
+                        limitPaise = 500_000L,
+                        overspentPaise = 50_000L,
+                    )
+
+                assertTrue(helper.postBudgetAlertNotification(payload))
+                val redacted = shadowOf(notificationManager).allNotifications.single()
+                val redactedTitle =
+                    redacted.extras
+                        .getCharSequence(Notification.EXTRA_TITLE)
+                        ?.toString()
+                        .orEmpty()
+                val redactedBody =
+                    redacted.extras
+                        .getCharSequence(Notification.EXTRA_TEXT)
+                        ?.toString()
+                        .orEmpty()
+                assertEquals("Budget alert", redactedTitle)
+                assertFalse(redactedBody.contains("₹"))
+
+                allowRead.countDown()
+                financeAuth.awaitHydration()
+                assertTrue(financeAuth.isAuthStateHydrated.value)
+                assertFalse(financeAuth.isFinanceLocked())
+
+                assertTrue(helper.postBudgetAlertNotification(payload))
+                val unredacted = shadowOf(notificationManager).allNotifications.single()
+                val unredactedTitle =
+                    unredacted.extras
+                        .getCharSequence(Notification.EXTRA_TITLE)
+                        ?.toString()
+                        .orEmpty()
+                val unredactedBody =
+                    unredacted.extras
+                        .getCharSequence(Notification.EXTRA_TEXT)
+                        ?.toString()
+                        .orEmpty()
+                assertTrue("Expected category in unredacted title: $unredactedTitle", unredactedTitle.contains("Food & Dining"))
+                assertTrue("Expected spent amount in unredacted body: $unredactedBody", unredactedBody.contains("5,500"))
+            } finally {
+                allowRead.countDown()
+                executor.shutdownNow()
+            }
+        }
+
+    @Test
+    fun `finance pin storage read error fails closed to redacted budget alert`() =
+        runTest {
+            val failingStore =
+                object : FinancePinStore {
+                    override val policy: FinancePinKeyPolicy = FinancePinKeyPolicy()
+
+                    override fun read(): FinancePinRecord = throw IOException("Simulated unreadable FinancePinStore")
+
+                    override fun write(record: FinancePinRecord) = Unit
+
+                    override fun clear() = Unit
+                }
+            val financeAuth =
+                FinanceAuthSessionManager(
+                    pinStore = failingStore,
+                    pbkdf2Iterations = 10_000,
+                )
+            financeAuth.awaitHydration()
+            assertTrue(financeAuth.hasPinStorageReadError.value)
+            assertTrue(financeAuth.isFinanceLocked())
+
+            val helper =
+                BudgetAlertNotificationHelper(
+                    context = app,
+                    vaultAuthSessionManager = unlockedVaultManager(),
+                    previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.SHOW_FULL_PREVIEWS),
+                    financeAuthSessionManager = financeAuth,
+                )
+            val posted =
+                helper.postBudgetAlertNotification(
+                    BudgetAlertNotificationPayload(
+                        scopeKey = "CATEGORY:UTILITIES",
+                        yearMonth = "2026-12",
+                        scopeLabel = "Utilities",
+                        isExceeded = false,
+                        utilizationPercent = 88,
+                        spentPaise = 440_000L,
+                        limitPaise = 500_000L,
+                        overspentPaise = 0L,
+                    ),
+                )
+            assertTrue(posted)
+            val notification = shadowOf(notificationManager).allNotifications.single()
+            val title =
+                notification.extras
+                    .getCharSequence(Notification.EXTRA_TITLE)
+                    ?.toString()
+                    .orEmpty()
+            val body =
+                notification.extras
+                    .getCharSequence(Notification.EXTRA_TEXT)
+                    ?.toString()
+                    .orEmpty()
+            assertEquals("Budget alert", title)
+            assertFalse(title.contains("Utilities"))
+            assertFalse(body.contains("4,400"))
+            assertFalse(body.contains("₹"))
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `cancelActiveBudgetAlertNotifications cancels budget alerts while preserving unrelated channel notifications`() =
+        runTest {
+            val vaultAuth = unlockedVaultManager()
+            val financeAuth =
+                FinanceAuthSessionManager().apply {
+                    setFinanceLockEnabled(enabled = false)
+                }
+            val helper =
+                BudgetAlertNotificationHelper(
+                    context = app,
+                    vaultAuthSessionManager = vaultAuth,
+                    previewPreferencesStore = fakePreviewStore(NotificationPreviewPrivacyMode.HIDE_OTP_CODES),
+                    financeAuthSessionManager = financeAuth,
+                )
+            val dispatcher = AndroidSmsNotificationDispatcher(app, vaultAuth)
+
+            assertTrue(
+                helper.postBudgetAlertNotification(
+                    BudgetAlertNotificationPayload(
+                        scopeKey = "CATEGORY:FOOD_AND_DINING",
+                        yearMonth = "2026-12",
+                        scopeLabel = "Food & Dining",
+                        isExceeded = true,
+                        utilizationPercent = 110,
+                        spentPaise = 550_000L,
+                        limitPaise = 500_000L,
+                        overspentPaise = 50_000L,
+                    ),
+                ),
+            )
+            val unrelatedNotification =
+                NotificationCompat
+                    .Builder(app, NotificationChannelRouter.CHANNEL_PERSONAL)
+                    .setSmallIcon(android.R.drawable.stat_notify_chat)
+                    .setContentTitle("Personal message")
+                    .setContentText("Hello")
+                    .build()
+            notificationManager.notify(99_001, unrelatedNotification)
+            assertEquals(2, notificationManager.activeNotifications.size)
+
+            dispatcher.cancelActiveBudgetAlertNotifications()
+            assertEquals(1, notificationManager.activeNotifications.size)
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_PERSONAL,
+                notificationManager.activeNotifications
+                    .single()
+                    .notification.channelId,
+            )
+
+            // Re-post and confirm helper.cancelActiveBudgetAlertNotifications() also cancels budget alerts.
+            val overallPayload =
+                BudgetAlertNotificationPayload(
+                    scopeKey = "OVERALL",
+                    yearMonth = "2026-12",
+                    scopeLabel = null,
+                    isExceeded = false,
+                    utilizationPercent = 85,
+                    spentPaise = 850_000L,
+                    limitPaise = 1_000_000L,
+                    overspentPaise = 0L,
+                )
+            assertTrue(helper.postBudgetAlertNotification(overallPayload))
+            assertEquals(2, notificationManager.activeNotifications.size)
+            helper.cancelActiveBudgetAlertNotifications()
+            assertEquals(1, notificationManager.activeNotifications.size)
+            assertEquals(
+                NotificationChannelRouter.CHANNEL_PERSONAL,
+                notificationManager.activeNotifications
+                    .single()
+                    .notification.channelId,
+            )
+
+            // Re-post and confirm cancelAllActiveNotifications also clears CHANNEL_BUDGET_ALERTS.
+            assertTrue(helper.postBudgetAlertNotification(overallPayload))
+            assertEquals(2, notificationManager.activeNotifications.size)
+            dispatcher.cancelAllActiveNotifications()
+            assertEquals(0, notificationManager.activeNotifications.size)
         }
 }

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -34,7 +35,8 @@ data class BudgetAlertNotificationPayload(
  * Privacy invariants:
  * - Always sets `NotificationCompat.VISIBILITY_PRIVATE` with a generic redacted `publicVersion`
  *   that omits rupee amounts and category labels on the lock screen.
- * - Fails closed when Whole-App Lock is active (`VaultAuthSessionManager.isWholeAppLocked()`)
+ * - Fails closed when Whole-App Lock is active (`VaultAuthSessionManager.isWholeAppLocked()`),
+ *   when Finance Lock is active (`FinanceAuthSessionManager.isFinanceLocked()`),
  *   or when `NotificationPreviewPrivacyMode` is `HIDE_SENDER_AND_CONTENT`.
  * - Never logs rupee amounts, category names, merchant names, account digits, or SMS bodies.
  */
@@ -42,16 +44,19 @@ data class BudgetAlertNotificationPayload(
 class BudgetAlertNotificationHelper private constructor(
     private val context: Context,
     private val vaultAuthSessionManagerProvider: (() -> VaultAuthSessionManager?)?,
+    private val financeAuthSessionManagerProvider: (() -> FinanceAuthSessionManager?)?,
     private val previewPreferencesStoreProvider: (() -> NotificationPreviewPreferencesStore?)?,
 ) {
     @Inject
     constructor(
         @ApplicationContext context: Context,
         vaultAuthSessionManager: Lazy<VaultAuthSessionManager>,
+        financeAuthSessionManager: Lazy<FinanceAuthSessionManager>,
         previewPreferencesStore: Lazy<NotificationPreviewPreferencesStore>,
     ) : this(
         context = context,
         vaultAuthSessionManagerProvider = { vaultAuthSessionManager.get() },
+        financeAuthSessionManagerProvider = { financeAuthSessionManager.get() },
         previewPreferencesStoreProvider = { previewPreferencesStore.get() },
     )
 
@@ -59,9 +64,11 @@ class BudgetAlertNotificationHelper private constructor(
         context: Context,
         vaultAuthSessionManager: VaultAuthSessionManager? = null,
         previewPreferencesStore: NotificationPreviewPreferencesStore? = null,
+        financeAuthSessionManager: FinanceAuthSessionManager? = null,
     ) : this(
         context = context,
         vaultAuthSessionManagerProvider = vaultAuthSessionManager?.let { manager -> { manager } },
+        financeAuthSessionManagerProvider = financeAuthSessionManager?.let { manager -> { manager } },
         previewPreferencesStoreProvider = previewPreferencesStore?.let { store -> { store } },
     )
 
@@ -72,8 +79,19 @@ class BudgetAlertNotificationHelper private constructor(
                 onFailure = { true },
             )
 
+    private val isFinanceLocked: Boolean
+        get() =
+            runCatching { financeAuthSessionManagerProvider?.invoke() }.fold(
+                onSuccess = { manager -> manager?.isFinanceLocked() == true },
+                onFailure = { true },
+            )
+
     fun ensureChannelsRegistered() {
         NotificationChannelSupport.ensureChannelsRegistered(context)
+    }
+
+    fun cancelActiveBudgetAlertNotifications() {
+        cancelActiveBudgetAlertNotifications(context)
     }
 
     suspend fun postBudgetAlertNotification(payload: BudgetAlertNotificationPayload): Boolean {
@@ -87,7 +105,9 @@ class BudgetAlertNotificationHelper private constructor(
                 stores = null,
             )
         val shouldRedact =
-            isWholeAppLocked || previewMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+            isWholeAppLocked ||
+                isFinanceLocked ||
+                previewMode == NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
 
         val redactedTitle = context.getString(R.string.notification_budget_alert_redacted_title)
         val redactedBody = context.getString(R.string.notification_budget_alert_redacted_body)
@@ -202,6 +222,19 @@ class BudgetAlertNotificationHelper private constructor(
             val hash = "$yearMonth:$scopeKey".hashCode()
             val positiveMod = abs(hash.toLong() % NOTIFICATION_ID_SPAN).toInt()
             return NOTIFICATION_ID_BASE + positiveMod
+        }
+
+        fun cancelActiveBudgetAlertNotifications(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            val activeBudgetIds =
+                runCatching {
+                    manager.activeNotifications
+                        .filter { sbn -> sbn.notification.channelId == NotificationChannelRouter.CHANNEL_BUDGET_ALERTS }
+                        .map { it.id }
+                }.getOrDefault(emptyList())
+            for (id in activeBudgetIds) {
+                manager.cancel(id)
+            }
         }
     }
 }
