@@ -712,6 +712,11 @@ class PassbookMultiStateLedgerTest {
                     timestampEpochMillis = SamplePassbookCorpus.istEpochMillis(2026, 12, 1, 9, 0),
                 ),
             )
+        val novMonthEndRef = SamplePassbookCorpus.istEpochMillis(2026, 11, 30, 22, 0)
+        val novCurrentSummary =
+            engine.processCorpus(messages, referenceTimeEpochMillis = novMonthEndRef, monthLabelOverride = null)
+        assertEquals(listOf("NOV30-NOTICE-DEC01"), novCurrentSummary.openUpcomingMandates.map { it.sourceSmsId })
+
         val refTime = SamplePassbookCorpus.istEpochMillis(2026, 12, 1, 12, 0)
 
         val novSummary = engine.processCorpus(messages, referenceTimeEpochMillis = refTime, monthLabelOverride = "Nov 2026")

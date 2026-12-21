@@ -870,17 +870,20 @@ open class PassbookLedgerEngine(
             } else {
                 System.currentTimeMillis()
             }
+        val referenceYearMonth = SmsDateFormatter.yearMonthOf(targetReferenceTime)
         val targetYearMonth =
             monthLabelOverride?.let(SmsDateFormatter::parseMonthYearOrNull)
-                ?: SmsDateFormatter.yearMonthOf(targetReferenceTime)
+                ?: referenceYearMonth
+        val isCurrentReferenceMonth = targetYearMonth == referenceYearMonth
         val (monthStartInclusive, nextMonthStartExclusive) = SmsDateFormatter.monthEpochBounds(targetYearMonth)
 
         val summaryAcc = SummaryPassAccumulator()
         for (row in descendingVisibleRows) {
             val inTargetMonth = row.occurredAtEpochMillis in monthStartInclusive until nextMonthStartExclusive
-            val mandateInTargetMonth =
+            val scheduledInTargetMonth =
                 (row.scheduledDebitEpochMillis ?: row.occurredAtEpochMillis) in
                     monthStartInclusive until nextMonthStartExclusive
+            val mandateInTargetMonth = scheduledInTargetMonth || (isCurrentReferenceMonth && inTargetMonth)
             summaryAcc.recordRow(row, inTargetMonth, mandateInTargetMonth, ::toSmartReminderItem)
         }
 
