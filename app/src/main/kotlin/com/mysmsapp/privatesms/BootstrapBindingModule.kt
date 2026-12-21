@@ -4,11 +4,13 @@ import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.domain.BootstrapMetadata
 import com.mysmsapp.privatesms.domain.BootstrapRepository
+import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupTransportPolicy
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -54,4 +56,9 @@ abstract class BootstrapBindingModule {
     @Binds
     @Singleton
     abstract fun bindOtpExpiryPreferencesStore(impl: SharedPreferencesOtpExpiryPreferencesStore): OtpExpiryPreferencesStore
+
+    @Binds
+    @IntoSet
+    @Singleton
+    abstract fun bindThemePreferenceBackupContributor(impl: ThemePreferenceBackupContributor): BackupExternalPreferencesContributor
 }
