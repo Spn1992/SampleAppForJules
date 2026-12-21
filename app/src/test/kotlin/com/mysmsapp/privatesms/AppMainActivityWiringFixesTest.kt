@@ -31,11 +31,17 @@ import com.mysmsapp.privatesms.feature.settings.ChatFontSizeOption
 import com.mysmsapp.privatesms.feature.settings.SettingsTestTags
 import com.mysmsapp.privatesms.feature.settings.WholeAppFlagSecurePreferencesStore
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -45,7 +51,10 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.File
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -320,6 +329,77 @@ class AppMainActivityWiringFixesTest {
                 ),
             )
         }
+
+    @Test
+    fun lazyIoFlow_resolvesProviderOnInjectedIoDispatcherNotCollectorThread() =
+        runBlocking {
+            val workerName = "test-lazy-io-worker"
+            val ioDispatcher =
+                Executors
+                    .newSingleThreadExecutor { runnable -> Thread(runnable, workerName) }
+                    .asCoroutineDispatcher()
+            try {
+                val collectorThread = Thread.currentThread()
+                val providerThread = AtomicReference<Thread?>(null)
+                val providerThreadName = AtomicReference<String?>(null)
+                val upstream = MutableStateFlow("initial")
+
+                val lazyFlow =
+                    lazyIoFlow(ioDispatcher = ioDispatcher) {
+                        providerThread.set(Thread.currentThread())
+                        providerThreadName.set(Thread.currentThread().name)
+                        upstream
+                    }
+
+                val initialCollected = CompletableDeferred<Unit>()
+                val collected = mutableListOf<String>()
+                val collectJob =
+                    launch {
+                        lazyFlow
+                            .take(2)
+                            .collect { value ->
+                                collected += value
+                                if (value == "initial") {
+                                    initialCollected.complete(Unit)
+                                }
+                            }
+                    }
+
+                initialCollected.await()
+                upstream.value = "updated"
+                collectJob.join()
+
+                val actualThreadName = providerThreadName.get().orEmpty()
+                assertTrue(
+                    "Expected provider to run on $workerName, but ran on $actualThreadName",
+                    actualThreadName.startsWith(workerName),
+                )
+                assertNotEquals(collectorThread, providerThread.get())
+                assertEquals(listOf("initial", "updated"), collected)
+            } finally {
+                ioDispatcher.close()
+            }
+        }
+
+    @Test
+    fun mainActivity_inboxLazyDatabaseFlowsDispatchOntoIo() {
+        val mainActivityFile =
+            listOf(
+                File("src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt"),
+                File("app/src/main/kotlin/com/mysmsapp/privatesms/MainActivity.kt"),
+            ).firstOrNull(File::exists)
+        assertTrue("MainActivity.kt must exist", mainActivityFile != null)
+        val source = mainActivityFile!!.readText()
+
+        assertFalse(
+            "MainActivity.kt must not resolve Hilt Lazy flows via raw flow { emitAll(...) } on main thread",
+            source.contains("flow { emitAll("),
+        )
+        assertTrue(source.contains("lazyIoFlow { swipeGesturePreferencesStore.get().observePreferences() }"))
+        assertTrue(source.contains("settingsExperiencePreferencesStore.get().observePreferences()"))
+        assertTrue(source.contains("lazyIoFlow { defaultInboxTabPreferencesStore.get().observeDefaultTab() }"))
+        assertTrue(source.contains("customFolderDao.get().observeAllFolders()"))
+    }
 
     private fun sampleThread(
         threadKey: String,

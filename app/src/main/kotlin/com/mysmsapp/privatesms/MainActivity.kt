@@ -274,8 +274,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1293,17 +1291,15 @@ class MainActivity : FragmentActivity() {
                                     }
                                     val swipePrefsFlow =
                                         remember {
-                                            flow { emitAll(swipeGesturePreferencesStore.get().observePreferences()) }
+                                            lazyIoFlow { swipeGesturePreferencesStore.get().observePreferences() }
                                         }
                                     val swipePrefs by swipePrefsFlow.collectAsStateWithLifecycle(
                                         initialValue = SwipeGesturePreferences(),
                                     )
                                     val experiencePrefsFlow =
                                         remember {
-                                            flow {
-                                                emitAll(
-                                                    settingsExperiencePreferencesStore.get().observePreferences(),
-                                                )
+                                            lazyIoFlow {
+                                                settingsExperiencePreferencesStore.get().observePreferences()
                                             }
                                         }
                                     val experiencePrefs by experiencePrefsFlow.collectAsStateWithLifecycle(
@@ -1336,19 +1332,17 @@ class MainActivity : FragmentActivity() {
                                     }
                                     val defaultInboxTabFlow =
                                         remember {
-                                            flow { emitAll(defaultInboxTabPreferencesStore.get().observeDefaultTab()) }
+                                            lazyIoFlow { defaultInboxTabPreferencesStore.get().observeDefaultTab() }
                                         }
                                     val defaultInboxTab by defaultInboxTabFlow.collectAsStateWithLifecycle(
                                         initialValue = InboxFilterTab.ALL_MESSAGES,
                                     )
                                     val customFoldersFlow =
                                         remember {
-                                            flow {
-                                                emitAll(
-                                                    customFolderDao.get().observeAllFolders().map { folders ->
-                                                        folders.map { it.displayName }
-                                                    },
-                                                )
+                                            lazyIoFlow {
+                                                customFolderDao.get().observeAllFolders().map { folders ->
+                                                    folders.map { it.displayName }
+                                                }
                                             }
                                         }
                                     val customFolders by customFoldersFlow.collectAsStateWithLifecycle(
