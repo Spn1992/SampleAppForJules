@@ -52,6 +52,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -218,7 +219,7 @@ class WaveAj1SettingsWiringTest {
             viewModel.onSelectOtpClipboardAutoClearSeconds(60)
             advanceUntilIdle()
             assertEquals(60, viewModel.uiState.value.otpClipboardAutoClearSeconds)
-            assertEquals(60, otpAutoClearStore.getDelaySeconds())
+            assertEquals(60, otpAutoClearStore.observeDelaySeconds().first())
 
             // 3. Global & per-SIM SMS signatures persist under canonical SmsSignatureResolver keys
             viewModel.onSaveGlobalSmsSignature("  -- Global Sig  ")

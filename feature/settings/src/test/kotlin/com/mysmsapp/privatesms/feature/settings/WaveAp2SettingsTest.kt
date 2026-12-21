@@ -185,21 +185,23 @@ class WaveAp2SettingsTest {
     @Test
     fun `KeywordSortingRulesStore migrates legacy metadata JSON into Room and supports toggle CRUD`() =
         runBlocking {
-            val legacyRules =
-                listOf(
-                    SavedKeywordRuleSummary(
-                        ruleId = "kw-legacy",
-                        keyword = "receipt",
-                        matchStrategy = KeywordRuleMatchStrategy.WHOLE_WORD,
-                        destinationCategory = SmsCategory.TRANSACTIONS,
-                        customFolderName = "Bills",
-                        isEnabled = true,
-                    ),
-                )
+            val legacyRulesJson =
+                """
+                [
+                  {
+                    "ruleId": "kw-legacy",
+                    "keyword": "receipt",
+                    "matchStrategy": "WHOLE_WORD",
+                    "destinationCategory": "TRANSACTIONS",
+                    "customFolderName": "Bills",
+                    "isEnabled": true
+                  }
+                ]
+                """.trimIndent()
             database.appMetadataDao().upsert(
                 AppMetadataEntity(
                     metadataKey = KeywordSortingRulesStore.KEY_KEYWORD_SORTING_RULES,
-                    metadataValue = KeywordSortingRulesStore.encodeRules(legacyRules),
+                    metadataValue = legacyRulesJson,
                     createdAtEpochMillis = 500L,
                     updatedAtEpochMillis = 600L,
                 ),

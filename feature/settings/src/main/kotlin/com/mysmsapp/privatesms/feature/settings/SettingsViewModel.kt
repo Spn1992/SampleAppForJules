@@ -1186,10 +1186,6 @@ class SettingsViewModel private constructor(
         }
     }
 
-    fun onEraseAllAppManagedDataConfirmed() {
-        onRequestEraseAllAppManagedData(isBiometricAvailable = false)
-    }
-
     fun verifyPinForDataErasure(pin: CharArray): Boolean {
         val vaultManager = vaultAuthSessionManager
         val financeManager = financeAuthSessionManager

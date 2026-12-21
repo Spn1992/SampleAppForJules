@@ -28,27 +28,12 @@ class OtpClipboardAutoClearPreferencesStore
                     normalizeDelaySeconds(entity?.metadataValue?.toIntOrNull())
                 }.distinctUntilChanged()
 
-        fun observeExplicitDelaySeconds(): Flow<Int?> =
-            appMetadataDao
-                .observeByKey(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
-                .map { entity ->
-                    entity?.metadataValue?.toIntOrNull()?.let(::normalizeDelaySeconds)
-                }.distinctUntilChanged()
-
         suspend fun getExplicitDelaySeconds(): Int? =
             appMetadataDao
                 .getByKey(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
                 ?.metadataValue
                 ?.toIntOrNull()
                 ?.let(::normalizeDelaySeconds)
-
-        suspend fun getDelaySeconds(): Int =
-            normalizeDelaySeconds(
-                appMetadataDao
-                    .getByKey(KEY_OTP_CLIPBOARD_AUTO_CLEAR_SECONDS)
-                    ?.metadataValue
-                    ?.toIntOrNull(),
-            )
 
         suspend fun setDelaySeconds(
             seconds: Int,
