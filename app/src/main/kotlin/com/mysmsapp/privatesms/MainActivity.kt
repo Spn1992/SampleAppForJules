@@ -3018,6 +3018,11 @@ class MainActivity : FragmentActivity() {
                                                 referenceCode = request.referenceCode,
                                             )
                                         },
+                                        onCancelExpiryReminder = { reminderId ->
+                                            directBootScheduleCoordinator.dismissReminder(
+                                                reminderId = reminderId,
+                                            )
+                                        },
                                     )
                                 }
                             }

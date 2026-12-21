@@ -45,7 +45,12 @@ enum class OfferFilterTab(
     EXPIRING_SOON("Expiring Soon", R.string.offers_filter_expiring_soon),
     SAVED("Saved", R.string.offers_filter_saved),
     USED("Used", R.string.offers_filter_used),
+    EXPIRED("Expired", R.string.offers_filter_expired),
 }
+
+data class ExpiredOffersClearedEvent(
+    val clearedOfferIds: List<String>,
+)
 
 enum class UndoableOfferAction {
     MARKED_USED,
@@ -122,6 +127,8 @@ data class OffersUiState(
     val expiringSoonCount: Int = 0,
     val savedCount: Int = 0,
     val usedCount: Int = 0,
+    val expiredCount: Int = 0,
+    val autoRemindBookmarkedOffers: Boolean = true,
     val selectedOffer: OfferCardItem? = null,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
@@ -160,6 +167,10 @@ class OffersViewModel
         private val mapper: OffersStateMapper = OffersUiStateMapper,
         private val bookmarkStore: OfferBookmarkStore = InMemoryOfferBookmarkStore(),
         private val resources: Resources? = null,
+        initialAutoRemindBookmarkedOffers: Boolean = true,
+        private val persistAutoRemindBookmarkedOffers: (Boolean) -> Unit = {},
+        onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)? = null,
+        onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)? = null,
     ) : ViewModel() {
         @Inject
         constructor(
@@ -175,6 +186,8 @@ class OffersViewModel
             mapper = OffersUiStateMapper,
             bookmarkStore = bookmarkStore,
             resources = context.resources,
+            initialAutoRemindBookmarkedOffers = readAutoRemindPreference(context),
+            persistAutoRemindBookmarkedOffers = { enabled -> writeAutoRemindPreference(context, enabled) },
         )
 
         private data class FailedStatusMutation(
@@ -210,6 +223,17 @@ class OffersViewModel
                 override val message: String,
                 val failedMutation: FailedBookmarkMutation,
                 @StringRes override val messageRes: Int = R.string.offers_error_bookmark,
+            ) : OffersErrorState
+
+            data class BulkClearFailure(
+                override val message: String,
+                @StringRes override val messageRes: Int = R.string.offers_error_mutation,
+            ) : OffersErrorState
+
+            data class BulkRestoreFailure(
+                override val message: String,
+                val failedOfferIds: List<String>,
+                @StringRes override val messageRes: Int = R.string.offers_error_mutation,
             ) : OffersErrorState
         }
 
@@ -262,7 +286,17 @@ class OffersViewModel
         private val clockTickFlow = MutableStateFlow(clockMillis())
         private val errorFlow = MutableStateFlow<OffersErrorState?>(null)
         private val loadRetryTrigger = MutableStateFlow(0)
+        private val autoRemindBookmarkedOffersFlow = MutableStateFlow(initialAutoRemindBookmarkedOffers)
         private val eventsChannel = Channel<OffersUiEvent>(Channel.BUFFERED)
+        private val expiredClearEventsChannel = Channel<ExpiredOffersClearedEvent>(Channel.BUFFERED)
+
+        @Volatile
+        private var scheduleExpiryReminderCallback: (suspend (OfferExpiryReminderRequest) -> Unit)? =
+            onScheduleExpiryReminder
+
+        @Volatile
+        private var cancelExpiryReminderCallback: (suspend (reminderId: String) -> Unit)? =
+            onCancelExpiryReminder
 
         @Volatile
         private var latestStatusByOfferId: Map<String, String> = emptyMap()
@@ -271,9 +305,13 @@ class OffersViewModel
         private var latestExpiryByOfferId: Map<String, Long?> = emptyMap()
 
         @Volatile
+        private var latestCardItemsById: Map<String, OfferCardItem> = emptyMap()
+
+        @Volatile
         private var isStreamFailed: Boolean = false
 
         val events: Flow<OffersUiEvent> = eventsChannel.receiveAsFlow()
+        val expiredClearEvents: Flow<ExpiredOffersClearedEvent> = expiredClearEventsChannel.receiveAsFlow()
 
         private val clockRefreshTickerFlow: Flow<Long> =
             flow {
@@ -330,18 +368,24 @@ class OffersViewModel
                 when (streamState) {
                     OffersStreamState.Loading -> MappedOffersStreamState.Loading
                     OffersStreamState.Failed -> MappedOffersStreamState.Failed
-                    is OffersStreamState.Loaded ->
-                        MappedOffersStreamState.Loaded(
-                            snapshot =
-                                withContext(computationDispatcher) {
-                                    mapper.mapEntities(
-                                        entities = streamState.entities,
-                                        nowMillis = nowMillis,
-                                        zoneId = zoneId(),
-                                        resources = resources,
-                                    )
-                                },
-                        )
+                    is OffersStreamState.Loaded -> {
+                        val snapshot =
+                            withContext(computationDispatcher) {
+                                mapper.mapEntities(
+                                    entities = streamState.entities,
+                                    nowMillis = nowMillis,
+                                    zoneId = zoneId(),
+                                    resources = resources,
+                                )
+                            }
+                        latestCardItemsById =
+                            buildMap {
+                                snapshot.activeItems.forEach { put(it.offerId, it) }
+                                snapshot.usedItems.forEach { put(it.offerId, it) }
+                                snapshot.expiredItems.forEach { put(it.offerId, it) }
+                            }
+                        MappedOffersStreamState.Loaded(snapshot = snapshot)
+                    }
                 }
             }.distinctUntilChanged()
 
@@ -403,12 +447,15 @@ class OffersViewModel
                 filteredOffersFlow,
                 selectedOfferIdFlow,
                 errorFlow,
-            ) { filteredState, selectedOfferId, errorState ->
+                autoRemindBookmarkedOffersFlow,
+            ) { filteredState, selectedOfferId, errorState, autoRemindEnabled ->
                 val errorMessage = errorState?.message
                 val errorMessageRes = errorState?.messageRes
                 val canRetryLastMutation =
                     errorState is OffersErrorState.MutationFailure ||
-                        errorState is OffersErrorState.BookmarkMutationFailure
+                        errorState is OffersErrorState.BookmarkMutationFailure ||
+                        errorState is OffersErrorState.BulkClearFailure ||
+                        errorState is OffersErrorState.BulkRestoreFailure
                 when (filteredState) {
                     is FilteredOffersStreamState.Loading ->
                         OffersUiState(
@@ -417,6 +464,7 @@ class OffersViewModel
                             selectedFilter = filteredState.selectedFilter,
                             selectedBrand = filteredState.selectedBrand,
                             selectedCategory = filteredState.selectedCategory,
+                            autoRemindBookmarkedOffers = autoRemindEnabled,
                             errorMessage = errorMessage,
                             errorMessageRes = errorMessageRes,
                             canRetryLastMutation = canRetryLastMutation,
@@ -430,6 +478,7 @@ class OffersViewModel
                             selectedFilter = filteredState.selectedFilter,
                             selectedBrand = filteredState.selectedBrand,
                             selectedCategory = filteredState.selectedCategory,
+                            autoRemindBookmarkedOffers = autoRemindEnabled,
                             errorMessage = errorMessage,
                             errorMessageRes = errorMessageRes,
                             canRetryLastMutation = canRetryLastMutation,
@@ -460,6 +509,8 @@ class OffersViewModel
                             expiringSoonCount = filtered.snapshot.expiringSoonCount,
                             savedCount = filtered.savedCount,
                             usedCount = filtered.snapshot.usedCount,
+                            expiredCount = filtered.snapshot.expiredCount,
+                            autoRemindBookmarkedOffers = autoRemindEnabled,
                             selectedOffer = selectedOffer,
                             errorMessage = errorMessage,
                             errorMessageRes = errorMessageRes,
@@ -501,13 +552,29 @@ class OffersViewModel
             selectedCategoryFlow.value = null
         }
 
+        fun attachReminderBridge(
+            onScheduleExpiryReminder: (suspend (OfferExpiryReminderRequest) -> Unit)?,
+            onCancelExpiryReminder: (suspend (reminderId: String) -> Unit)?,
+        ) {
+            scheduleExpiryReminderCallback = onScheduleExpiryReminder
+            cancelExpiryReminderCallback = onCancelExpiryReminder
+        }
+
+        fun setAutoRemindBookmarkedOffers(enabled: Boolean) {
+            autoRemindBookmarkedOffersFlow.value = enabled
+            runCatching { persistAutoRemindBookmarkedOffers(enabled) }
+        }
+
         fun toggleBookmark(offerId: String) {
             viewModelScope.launch {
                 runCatching {
                     bookmarkStore.toggleBookmark(offerId)
                 }.onSuccess { nowBookmarked ->
                     errorFlow.value = null
-                    if (!nowBookmarked) {
+                    if (nowBookmarked) {
+                        scheduleAutoReminderIfEligible(offerId = offerId)
+                    } else {
+                        cancelReminderSafely(offerId = offerId)
                         eventsChannel.trySend(
                             OffersUiEvent.ShowBookmarkRemovedUndoSnackbar(offerId = offerId),
                         )
@@ -581,6 +648,58 @@ class OffersViewModel
             updateOfferStatus(offerId = offerId, targetStatus = previousStatus)
         }
 
+        fun clearExpiredOffers() {
+            viewModelScope.launch {
+                val nowMillis = clockMillis()
+                runCatching {
+                    extractedOfferDao.dismissExpiredActiveOffersReturningIds(
+                        nowMillis = nowMillis,
+                        updatedAtEpochMillis = nowMillis,
+                    )
+                }.onSuccess { clearedIds ->
+                    errorFlow.value = null
+                    if (clearedIds.isNotEmpty()) {
+                        if (selectedOfferIdFlow.value in clearedIds) {
+                            selectedOfferIdFlow.value = null
+                        }
+                        clearedIds.forEach { clearedId ->
+                            cancelReminderSafely(offerId = clearedId)
+                        }
+                        expiredClearEventsChannel.trySend(
+                            ExpiredOffersClearedEvent(clearedOfferIds = clearedIds),
+                        )
+                    }
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value =
+                        OffersErrorState.BulkClearFailure(
+                            message = resources?.getString(R.string.offers_error_mutation) ?: MUTATION_ERROR_MESSAGE,
+                        )
+                }
+            }
+        }
+
+        fun undoClearExpiredOffers(offerIds: List<String>) {
+            if (offerIds.isEmpty()) return
+            viewModelScope.launch {
+                runCatching {
+                    extractedOfferDao.restoreDismissedOffers(
+                        offerIds = offerIds,
+                        updatedAtEpochMillis = clockMillis(),
+                    )
+                }.onSuccess {
+                    errorFlow.value = null
+                }.onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                    errorFlow.value =
+                        OffersErrorState.BulkRestoreFailure(
+                            message = resources?.getString(R.string.offers_error_mutation) ?: MUTATION_ERROR_MESSAGE,
+                            failedOfferIds = offerIds,
+                        )
+                }
+            }
+        }
+
         fun clearError() {
             errorFlow.value = null
         }
@@ -615,6 +734,10 @@ class OffersViewModel
                     }
                 }
 
+                is OffersErrorState.BulkClearFailure -> clearExpiredOffers()
+
+                is OffersErrorState.BulkRestoreFailure -> undoClearExpiredOffers(currentError.failedOfferIds)
+
                 null -> {
                     if (isStreamFailed) {
                         isStreamFailed = false
@@ -633,6 +756,11 @@ class OffersViewModel
                     bookmarkStore.setBookmarked(offerId = offerId, bookmarked = bookmarked)
                 }.onSuccess {
                     errorFlow.value = null
+                    if (bookmarked) {
+                        scheduleAutoReminderIfEligible(offerId = offerId)
+                    } else {
+                        cancelReminderSafely(offerId = offerId)
+                    }
                 }.onFailure { throwable ->
                     if (throwable is CancellationException) throw throwable
                     errorFlow.value =
@@ -663,6 +791,17 @@ class OffersViewModel
                     )
                 }.onSuccess {
                     errorFlow.value = null
+                    when (targetStatus) {
+                        ExtractedOfferStatus.USED,
+                        ExtractedOfferStatus.DISMISSED,
+                        -> cancelReminderSafely(offerId = offerId)
+
+                        ExtractedOfferStatus.ACTIVE -> {
+                            if (offerId in bookmarkStore.bookmarkedOfferIds.value) {
+                                scheduleAutoReminderIfEligible(offerId = offerId, forceActive = true)
+                            }
+                        }
+                    }
                     if (undoAction != null && previousStatus != null) {
                         eventsChannel.trySend(
                             OffersUiEvent.ShowStatusUndoSnackbar(
@@ -689,6 +828,57 @@ class OffersViewModel
             }
         }
 
+        private suspend fun scheduleAutoReminderIfEligible(
+            offerId: String,
+            forceActive: Boolean = false,
+        ) {
+            val scheduler = scheduleExpiryReminderCallback ?: return
+            if (!autoRemindBookmarkedOffersFlow.value) return
+            val nowMillis = clockMillis()
+            val candidateOffer =
+                resolveOfferCardForReminder(offerId = offerId, nowMillis = nowMillis)
+                    ?.let { offer -> if (forceActive) offer.copy(isUsed = false) else offer }
+                    ?: return
+            val request =
+                OfferShareAndReminderHelper.buildAutoBookmarkExpiryReminderRequest(
+                    offer = candidateOffer,
+                    autoRemindEnabled = autoRemindBookmarkedOffersFlow.value,
+                    nowEpochMillis = nowMillis,
+                ) ?: return
+            runCatching {
+                scheduler(request)
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }
+        }
+
+        private suspend fun resolveOfferCardForReminder(
+            offerId: String,
+            nowMillis: Long,
+        ): OfferCardItem? {
+            latestCardItemsById[offerId]?.let { return it }
+            val entity =
+                runCatching { extractedOfferDao.getById(offerId) }
+                    .getOrNull() ?: return null
+            return mapper
+                .mapEntities(
+                    entities = listOf(entity),
+                    nowMillis = nowMillis,
+                    zoneId = zoneId(),
+                    resources = resources,
+                ).findById(offerId)
+        }
+
+        private suspend fun cancelReminderSafely(offerId: String) {
+            val canceller = cancelExpiryReminderCallback ?: return
+            val reminderId = OfferShareAndReminderHelper.deterministicReminderUuid(offerId)
+            runCatching {
+                canceller(reminderId)
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }
+        }
+
         companion object {
             const val EXPIRING_TONIGHT_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_TONIGHT_WINDOW_MILLIS
             const val EXPIRING_SOON_WINDOW_MILLIS = OffersUiStateMapper.EXPIRING_SOON_WINDOW_MILLIS
@@ -697,5 +887,27 @@ class OffersViewModel
             private const val LOAD_ERROR_MESSAGE = "Unable to load saved offers right now."
             private const val MUTATION_ERROR_MESSAGE = "Could not update offer status."
             private const val BOOKMARK_ERROR_MESSAGE = "Could not update saved offer."
+            private const val OFFERS_PREFS_NAME = "private_sms_offers_prefs"
+            private const val KEY_AUTO_REMIND_BOOKMARKED_OFFERS = "auto_remind_bookmarked_offers"
+
+            private fun readAutoRemindPreference(context: Context): Boolean =
+                runCatching {
+                    context
+                        .getSharedPreferences(OFFERS_PREFS_NAME, Context.MODE_PRIVATE)
+                        .getBoolean(KEY_AUTO_REMIND_BOOKMARKED_OFFERS, true)
+                }.getOrDefault(true)
+
+            private fun writeAutoRemindPreference(
+                context: Context,
+                enabled: Boolean,
+            ) {
+                runCatching {
+                    context
+                        .getSharedPreferences(OFFERS_PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putBoolean(KEY_AUTO_REMIND_BOOKMARKED_OFFERS, enabled)
+                        .apply()
+                }
+            }
         }
     }

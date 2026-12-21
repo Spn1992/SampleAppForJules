@@ -184,7 +184,7 @@ class ExtractedOffersPipelineTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `observeVisibleOffers excludes dismissed and expired active offers while preserving used and null-expiry offers`() =
+    fun `observeVisibleOffers excludes dismissed offers and orders live and used offers ahead of expired active offers`() =
         runTest {
             val smsIds = listOf("sms:v1", "sms:v2", "sms:v3", "sms:v4", "sms:v5")
             database.passbookDao().upsertSmsMessages(
@@ -214,11 +214,63 @@ class ExtractedOffersPipelineTest {
 
             val visible = dao.observeVisibleOffers(nowMillis = anchorMillis, limit = 10).first()
             assertEquals(
-                listOf("off-used-expired", "off-active-future", "off-active-null-expiry"),
+                listOf("off-used-expired", "off-active-future", "off-active-expired", "off-active-null-expiry"),
                 visible.map { it.offerId },
             )
             val limited = dao.observeVisibleOffers(nowMillis = anchorMillis, limit = 2).first()
             assertEquals(listOf("off-used-expired", "off-active-future"), limited.map { it.offerId })
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `dismissExpiredActiveOffersReturningIds and restoreDismissedOffers preserve source SMS and pre-dismissed rows`() =
+        runTest {
+            val smsIds = listOf("sms:b1", "sms:b2", "sms:b3", "sms:b4", "sms:b5", "sms:b6")
+            seedPromoSmsRows(smsIds)
+            val dao = database.extractedOfferDao()
+            dao.upsertAll(
+                listOf(
+                    sampleOffer("off-bulk-active", "sms:b1", "swiggy", anchorMillis + 10_000L, ExtractedOfferStatus.ACTIVE),
+                    sampleOffer("off-bulk-exp-1", "sms:b2", "zomato", anchorMillis - 10_000L, ExtractedOfferStatus.ACTIVE),
+                    sampleOffer("off-bulk-exp-2", "sms:b3", "myntra", anchorMillis, ExtractedOfferStatus.ACTIVE),
+                    sampleOffer("off-bulk-pre-dismissed", "sms:b4", "ajio", anchorMillis - 5_000L, ExtractedOfferStatus.DISMISSED),
+                    sampleOffer("off-bulk-used-exp", "sms:b5", "flipkart", anchorMillis - 2_000L, ExtractedOfferStatus.USED),
+                    sampleOffer("off-bulk-null-exp", "sms:b6", "amazon", null, ExtractedOfferStatus.ACTIVE),
+                ),
+            )
+
+            val clearedIds =
+                dao.dismissExpiredActiveOffersReturningIds(
+                    nowMillis = anchorMillis,
+                    updatedAtEpochMillis = anchorMillis + 1_000L,
+                )
+            assertEquals(setOf("off-bulk-exp-1", "off-bulk-exp-2"), clearedIds.toSet())
+            assertEquals(ExtractedOfferStatus.DISMISSED, dao.getById("off-bulk-exp-1")?.status)
+            assertEquals(ExtractedOfferStatus.DISMISSED, dao.getById("off-bulk-exp-2")?.status)
+            assertEquals(ExtractedOfferStatus.ACTIVE, dao.getById("off-bulk-active")?.status)
+            assertEquals(ExtractedOfferStatus.ACTIVE, dao.getById("off-bulk-null-exp")?.status)
+            assertEquals(ExtractedOfferStatus.USED, dao.getById("off-bulk-used-exp")?.status)
+            assertEquals(ExtractedOfferStatus.DISMISSED, dao.getById("off-bulk-pre-dismissed")?.status)
+
+            // Golden Message Safety: all source SMS metadata rows remain untouched
+            val remainingSmsIds =
+                database
+                    .passbookDao()
+                    .getAllMessagesSnapshot()
+                    .map { it.smsId }
+                    .toSet()
+            assertTrue(smsIds.all { it in remainingSmsIds })
+
+            // Bulk restore brings back ONLY the cleared expired rows, not previously dismissed rows
+            val restoredCount =
+                dao.restoreDismissedOffers(
+                    offerIds = clearedIds,
+                    updatedAtEpochMillis = anchorMillis + 2_000L,
+                )
+            assertEquals(2, restoredCount)
+            assertEquals(ExtractedOfferStatus.ACTIVE, dao.getById("off-bulk-exp-1")?.status)
+            assertEquals(ExtractedOfferStatus.ACTIVE, dao.getById("off-bulk-exp-2")?.status)
+            assertEquals(ExtractedOfferStatus.DISMISSED, dao.getById("off-bulk-pre-dismissed")?.status)
         }
 
     @Test
