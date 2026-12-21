@@ -564,6 +564,7 @@ internal fun SettingsAutoDeleteCard(
     onSelectSpamRetention: (FolderRetentionWindow) -> Unit,
     onRunCleanupNow: () -> Unit,
     modifier: Modifier = Modifier,
+    onToggleKeepUnreadRetention: (Boolean) -> Unit = {},
     showTitle: Boolean = true,
 ) {
     var showRunCleanupConfirm by remember { mutableStateOf(false) }
@@ -593,6 +594,14 @@ internal fun SettingsAutoDeleteCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_auto_delete_keep_unread_label),
+                subtitle = stringResource(R.string.settings_auto_delete_keep_unread_subtitle),
+                checked = preferences.keepUnread,
+                onCheckedChange = onToggleKeepUnreadRetention,
+                modifier = Modifier.testTag(SettingsTestTags.SETTINGS_AUTO_DELETE_KEEP_UNREAD_SWITCH),
+            )
 
             RetentionSelectorRow(
                 title = stringResource(R.string.settings_auto_delete_otp_label),

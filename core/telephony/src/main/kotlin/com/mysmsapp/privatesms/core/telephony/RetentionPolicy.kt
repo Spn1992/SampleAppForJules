@@ -34,17 +34,24 @@ object RetentionPolicy {
     /**
      * Evaluates whether a message is eligible for automatic retention cleanup:
      * - Starred messages are **never** auto-deleted (`SPEC.md` Sections 4.4 and 4.9).
+     * - Unread messages (`!isRead`) are protected when [keepUnread] is enabled.
      * - Disabled retention (`retentionWindowMillis <= 0L`) never deletes messages.
      * - Unpopulated/non-positive timestamps (`<= 0L`) are never auto-deleted to uphold the Golden
      *   Rule (`SPEC.md` Section 4: never silently lose a message due to malformed metadata).
      */
+    @Suppress("LongParameterList")
     fun isEligibleForCleanup(
         messageTimestamp: EpochMillis,
         now: EpochMillis,
         retentionWindowMillis: Long,
         isStarred: Boolean = false,
+        isRead: Boolean = true,
+        keepUnread: Boolean = true,
     ): Boolean {
         if (isStarred || !messageTimestamp.isPresent) {
+            return false
+        }
+        if (keepUnread && !isRead) {
             return false
         }
         val cutoff = computeCutoff(now, retentionWindowMillis) ?: return false

@@ -131,11 +131,13 @@ class WaveBDatabaseAndStoresTest {
                 assertEquals(FolderRetentionWindow.OFF, initial.promotions)
                 assertEquals(FolderRetentionWindow.OFF, initial.blocked)
                 assertEquals(FolderRetentionWindow.OFF, initial.spam)
+                assertTrue("keepUnread must default to true", initial.keepUnread)
 
                 retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_3)
                 retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_30)
                 retentionStore.setBlockedRetention(FolderRetentionWindow.DAYS_7)
                 retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_365)
+                retentionStore.setKeepUnread(false)
 
                 val updated = retentionStore.observePreferences().first()
                 assertTrue(updated.hasAnyEnabled)
@@ -143,6 +145,15 @@ class WaveBDatabaseAndStoresTest {
                 assertEquals(FolderRetentionWindow.DAYS_30, updated.promotions)
                 assertEquals(FolderRetentionWindow.DAYS_7, updated.blocked)
                 assertEquals(FolderRetentionWindow.DAYS_365, updated.spam)
+                assertFalse(updated.keepUnread)
+
+                // Corrupted value must safely fall back to true so unread SMS are never swept silently
+                db.appMetadataDao().upsertValue(
+                    key = RetentionPreferencesStore.KEY_RETENTION_KEEP_UNREAD,
+                    value = "corrupted-boolean",
+                    nowMillis = 5_000L,
+                )
+                assertTrue(retentionStore.getPreferences().keepUnread)
             } finally {
                 db.close()
             }

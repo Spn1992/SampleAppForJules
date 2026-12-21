@@ -6,6 +6,8 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -199,6 +202,15 @@ class WaveBSettingsUiAndViewModelTest {
                     .scrollToSettingsTag(SettingsTestTags.SETTINGS_AUTO_DELETE_CARD)
                     .assertIsDisplayed()
                 composeRule
+                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_AUTO_DELETE_KEEP_UNREAD_SWITCH)
+                    .assertIsDisplayed()
+                    .assertIsOn()
+                    .performClick()
+                composeRule.waitForIdle()
+                composeRule
+                    .scrollToSettingsTag(SettingsTestTags.SETTINGS_AUTO_DELETE_KEEP_UNREAD_SWITCH)
+                    .assertIsOff()
+                composeRule
                     .scrollToSettingsTag(SettingsTestTags.otpRetentionOption(OtpRetentionWindow.DAYS_7))
                     .assertHeightIsAtLeast(48.dp)
                     .performClick()
@@ -217,6 +229,7 @@ class WaveBSettingsUiAndViewModelTest {
                 val persistedRetention = retentionStore.getPreferences()
                 assertEquals(OtpRetentionWindow.DAYS_7, persistedRetention.otp)
                 assertEquals(FolderRetentionWindow.DAYS_30, persistedRetention.promotions)
+                assertFalse(persistedRetention.keepUnread)
                 assertEquals(1, cleanupTriggers.get())
 
                 // 4. Smart Sorting & Rules sub-screen expands by default and deletes saved rule + custom folder

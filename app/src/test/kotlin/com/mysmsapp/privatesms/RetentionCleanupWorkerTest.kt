@@ -304,6 +304,7 @@ class RetentionCleanupWorkerTest {
         ageDays: Int?,
         category: SmsCategory = SmsCategory.TRANSACTIONS,
         labelsCsv: String = "",
+        isRead: Boolean = true,
     ): Long {
         val ts = if (ageDays == null) 0L else nowMillis - ageDays * RetentionPolicy.MILLIS_PER_DAY
         provider.smsRows[providerId] =
@@ -315,8 +316,8 @@ class RetentionCleanupWorkerTest {
                 dateMillis = ts,
                 dateSentMillis = ts,
                 smsType = 1,
-                read = true,
-                seen = true,
+                read = isRead,
+                seen = isRead,
                 status = -1,
                 locked = false,
                 subId = 1,
@@ -331,7 +332,7 @@ class RetentionCleanupWorkerTest {
                     providerMessageId = providerId,
                     storageState = MessageStorageState.PROVIDER_BACKED,
                     timestampMillis = ts,
-                    isRead = true,
+                    isRead = isRead,
                     displayTitle = address,
                     previewSummary = body,
                     createdAtMillis = nowMillis,
@@ -436,6 +437,59 @@ class RetentionCleanupWorkerTest {
             assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(trustedSpamId)!!.storageState)
             assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(overriddenSpamId)!!.storageState)
             assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(genuineSpamId)!!.storageState)
+        }
+
+    @Test
+    fun `spares expired unread messages when keepUnread is true and sweeps them when keepUnread is false`() =
+        runTest {
+            retentionStore.setOtpRetention(OtpRetentionWindow.DAYS_1)
+            retentionStore.setPromotionsRetention(FolderRetentionWindow.DAYS_7)
+
+            val unreadOtpId =
+                seedSms(
+                    providerId = 61L,
+                    address = "AD-HDFCBK-S",
+                    body = "OTP 111222",
+                    ageDays = 3,
+                    labelsCsv = MessageLabel.OTP.name,
+                    isRead = false,
+                )
+            val readOtpId =
+                seedSms(
+                    providerId = 62L,
+                    address = "AD-HDFCBK-S",
+                    body = "OTP 333444",
+                    ageDays = 3,
+                    labelsCsv = MessageLabel.OTP.name,
+                    isRead = true,
+                )
+            val unreadPromoId =
+                seedSms(
+                    providerId = 63L,
+                    address = "VM-SALE-P",
+                    body = "Flash sale 50% off",
+                    ageDays = 14,
+                    category = SmsCategory.PROMOTIONS,
+                    isRead = false,
+                )
+
+            val coordinator = buildCoordinator(roleHeld = { true })
+
+            // Default keepUnread = true: only read expired OTP moves to Trash; unread rows are spared
+            val firstReport = coordinator.runCleanup()
+            assertEquals(1, firstReport.movedToTrashCount)
+            assertEquals(2, firstReport.skippedUnreadCount)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(readOtpId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(unreadOtpId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(unreadPromoId)!!.storageState)
+
+            // Opting out (keepUnread = false): remaining expired unread rows move to Trash
+            retentionStore.setKeepUnread(false)
+            val secondReport = coordinator.runCleanup()
+            assertEquals(2, secondReport.movedToTrashCount)
+            assertEquals(0, secondReport.skippedUnreadCount)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unreadOtpId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(unreadPromoId)!!.storageState)
         }
 
     private class FakeProviderGateway : TelephonyProviderGateway {

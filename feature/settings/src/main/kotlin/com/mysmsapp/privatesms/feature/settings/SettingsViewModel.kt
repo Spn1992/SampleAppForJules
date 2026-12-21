@@ -2157,6 +2157,25 @@ class SettingsViewModel private constructor(
         }
     }
 
+    fun onToggleKeepUnreadRetention(keepUnread: Boolean) {
+        _uiState.update {
+            it.copy(
+                retentionPreferences = it.retentionPreferences.copy(keepUnread = keepUnread),
+                snackbarEvent =
+                    newSnackbarEvent(
+                        if (keepUnread) {
+                            context.getString(R.string.settings_status_retention_keep_unread_enabled)
+                        } else {
+                            context.getString(R.string.settings_status_retention_keep_unread_disabled)
+                        },
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            retentionPreferencesStore?.setKeepUnread(keepUnread)
+        }
+    }
+
     fun onRunRetentionCleanupNow() {
         retentionCleanupTrigger?.enqueueImmediateCleanup()
         _uiState.update {

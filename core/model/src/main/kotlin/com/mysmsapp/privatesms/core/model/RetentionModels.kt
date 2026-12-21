@@ -63,13 +63,14 @@ enum class FolderRetentionWindow(
 
 /**
  * Persisted auto-delete retention windows across all four eligible inbox buckets.
- * All buckets default to OFF and spare starred and `VAULT_OWNED` messages.
+ * All buckets default to OFF and spare starred, `VAULT_OWNED`, and (by default) unread messages.
  */
 data class RetentionPreferences(
     val otp: OtpRetentionWindow = OtpRetentionWindow.OFF,
     val promotions: FolderRetentionWindow = FolderRetentionWindow.OFF,
     val blocked: FolderRetentionWindow = FolderRetentionWindow.OFF,
     val spam: FolderRetentionWindow = FolderRetentionWindow.OFF,
+    val keepUnread: Boolean = true,
 ) {
     val hasAnyEnabled: Boolean
         get() =

@@ -134,6 +134,7 @@ object SettingsTestTags {
     const val SETTINGS_HELP_SHARE_DIAGNOSTICS_BUTTON = "settings_help_share_diagnostics_button"
     const val SETTINGS_HELP_DIALOG = "settings_help_dialog"
     const val SETTINGS_AUTO_DELETE_CARD = "settings_auto_delete_card"
+    const val SETTINGS_AUTO_DELETE_KEEP_UNREAD_SWITCH = "settings_auto_delete_keep_unread_switch"
     const val SETTINGS_AUTO_DELETE_RUN_NOW_BUTTON = "settings_auto_delete_run_now_button"
     const val SETTINGS_AUTO_DELETE_RUN_NOW_CONFIRM_DIALOG = "settings_auto_delete_run_now_confirm_dialog"
     const val SETTINGS_AUTO_DELETE_RUN_NOW_CONFIRM_BUTTON = "settings_auto_delete_run_now_confirm_button"
@@ -607,6 +608,7 @@ fun SettingsRoute(
             onSelectPromotionsRetention = viewModel::onSelectPromotionsRetention,
             onSelectBlockedRetention = viewModel::onSelectBlockedRetention,
             onSelectSpamRetention = viewModel::onSelectSpamRetention,
+            onToggleKeepUnreadRetention = viewModel::onToggleKeepUnreadRetention,
             onRunRetentionCleanupNow = viewModel::onRunRetentionCleanupNow,
             onDeleteMoveRule = viewModel::onDeleteMoveRule,
             onDeleteCustomFolder = viewModel::onDeleteCustomFolder,
@@ -751,6 +753,7 @@ fun SettingsScreen(
     onSelectPromotionsRetention: (FolderRetentionWindow) -> Unit = {},
     onSelectBlockedRetention: (FolderRetentionWindow) -> Unit = {},
     onSelectSpamRetention: (FolderRetentionWindow) -> Unit = {},
+    onToggleKeepUnreadRetention: (Boolean) -> Unit = {},
     onRunRetentionCleanupNow: () -> Unit = {},
     onDeleteMoveRule: (String) -> Unit = {},
     onDeleteCustomFolder: (folderId: String, folderName: String) -> Unit = { _, _ -> },
@@ -1360,6 +1363,7 @@ fun SettingsScreen(
                             onSelectBlockedRetention = onSelectBlockedRetention,
                             onSelectSpamRetention = onSelectSpamRetention,
                             onRunCleanupNow = onRunRetentionCleanupNow,
+                            onToggleKeepUnreadRetention = onToggleKeepUnreadRetention,
                             showTitle = false,
                         )
                     }

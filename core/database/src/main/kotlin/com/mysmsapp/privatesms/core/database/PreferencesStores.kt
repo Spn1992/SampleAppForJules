@@ -68,11 +68,18 @@ class RetentionPreferencesStore
 
         private fun parsePreferences(entities: List<AppMetadataEntity>): RetentionPreferences {
             val valuesByKey = entities.associateBy({ it.metadataKey }, { it.metadataValue })
+            val keepUnread =
+                valuesByKey[KEY_RETENTION_KEEP_UNREAD]
+                    ?.trim()
+                    ?.lowercase()
+                    ?.toBooleanStrictOrNull()
+                    ?: true
             return RetentionPreferences(
                 otp = OtpRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_OTP]),
                 promotions = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_PROMOTIONS]),
                 blocked = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_BLOCKED]),
                 spam = FolderRetentionWindow.fromStorageValue(valuesByKey[KEY_RETENTION_SPAM]),
+                keepUnread = keepUnread,
             )
         }
 
@@ -112,17 +119,28 @@ class RetentionPreferencesStore
             nowMillis = nowMillis,
         )
 
+        suspend fun setKeepUnread(
+            keepUnread: Boolean,
+            nowMillis: Long = System.currentTimeMillis(),
+        ) = appMetadataDao.upsertValue(
+            key = KEY_RETENTION_KEEP_UNREAD,
+            value = keepUnread.toString(),
+            nowMillis = nowMillis,
+        )
+
         companion object {
             const val KEY_RETENTION_OTP = "retention_otp_window"
             const val KEY_RETENTION_PROMOTIONS = "retention_promotions_window"
             const val KEY_RETENTION_BLOCKED = "retention_blocked_window"
             const val KEY_RETENTION_SPAM = "retention_spam_window"
+            const val KEY_RETENTION_KEEP_UNREAD = "retention_keep_unread"
             private val ALL_KEYS =
                 listOf(
                     KEY_RETENTION_OTP,
                     KEY_RETENTION_PROMOTIONS,
                     KEY_RETENTION_BLOCKED,
                     KEY_RETENTION_SPAM,
+                    KEY_RETENTION_KEEP_UNREAD,
                 )
         }
     }

@@ -116,6 +116,58 @@ class EpochMillisAndRetentionTest {
     }
 
     @Test
+    fun `isEligibleForCleanup protects unread messages when keepUnread is enabled`() {
+        val now = EpochMillis(1_796_485_331_000L)
+        val expiredTimestamp = EpochMillis.fromMmsProvider(1_793_800_000L)
+        val thirtyDaysMillis = 30L * RetentionPolicy.MILLIS_PER_DAY
+
+        // Unread expired message is protected by default (keepUnread = true)
+        assertFalse(
+            RetentionPolicy.isEligibleForCleanup(
+                messageTimestamp = expiredTimestamp,
+                now = now,
+                retentionWindowMillis = thirtyDaysMillis,
+                isRead = false,
+                keepUnread = true,
+            ),
+        )
+
+        // Read expired message remains eligible when keepUnread = true
+        assertTrue(
+            RetentionPolicy.isEligibleForCleanup(
+                messageTimestamp = expiredTimestamp,
+                now = now,
+                retentionWindowMillis = thirtyDaysMillis,
+                isRead = true,
+                keepUnread = true,
+            ),
+        )
+
+        // Unread expired message is eligible when user opts out (keepUnread = false)
+        assertTrue(
+            RetentionPolicy.isEligibleForCleanup(
+                messageTimestamp = expiredTimestamp,
+                now = now,
+                retentionWindowMillis = thirtyDaysMillis,
+                isRead = false,
+                keepUnread = false,
+            ),
+        )
+
+        // Starred unread message is still protected even when keepUnread = false
+        assertFalse(
+            RetentionPolicy.isEligibleForCleanup(
+                messageTimestamp = expiredTimestamp,
+                now = now,
+                retentionWindowMillis = thirtyDaysMillis,
+                isStarred = true,
+                isRead = false,
+                keepUnread = false,
+            ),
+        )
+    }
+
+    @Test
     fun `INBOX_DESCENDING_COMPARATOR orders mixed SMS and normalized MMS chronologically`() {
         val olderSms = "sms-1" to EpochMillis.fromSmsProvider(1_796_485_100_500L)
         val middleMms = "mms-2" to EpochMillis.fromMmsProvider(1_796_485_200L)

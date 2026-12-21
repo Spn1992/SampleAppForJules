@@ -218,7 +218,9 @@
     <string name="settings_notifications_channel_row_cd">%1$s. Status: %2$s</string>
 
     <string name="settings_auto_delete_title">Auto-Delete &amp; Cleanup</string>
-    <string name="settings_auto_delete_subtitle">Automatically move older messages to the 30-day Recycle Bin. Starred and Private Vault messages are never auto-deleted.</string>
+    <string name="settings_auto_delete_subtitle">Automatically move older messages to the 30-day Recycle Bin. Unread (when enabled), Starred, and Private Vault messages are never auto-deleted.</string>
+    <string name="settings_auto_delete_keep_unread_label">Keep unread messages</string>
+    <string name="settings_auto_delete_keep_unread_subtitle">Skip unread messages during automatic cleanup so you don\'t miss anything important.</string>
     <string name="settings_auto_delete_otp_label">One-Time Passwords (OTP)</string>
     <string name="settings_auto_delete_promotions_label">Promotions</string>
     <string name="settings_auto_delete_blocked_label">Blocked</string>
@@ -668,6 +670,8 @@
     <string name="settings_status_promotions_auto_delete_set_format">Promotions auto-delete set to %1$s.</string>
     <string name="settings_status_blocked_auto_delete_set_format">Blocked messages auto-delete set to %1$s.</string>
     <string name="settings_status_spam_auto_delete_set_format">Spam auto-delete set to %1$s.</string>
+    <string name="settings_status_retention_keep_unread_enabled">Unread messages will be kept during auto-delete cleanup.</string>
+    <string name="settings_status_retention_keep_unread_disabled">Unread messages can now be included in auto-delete cleanup.</string>
     <string name="settings_status_retention_cleanup_scheduled">Cleanup scheduled. Expired messages will move to the 30-day Recycle Bin.</string>
     <string name="settings_status_move_rule_deleted">Saved move rule deleted.</string>
     <string name="settings_status_move_rule_updated">Saved move rule updated.</string>
