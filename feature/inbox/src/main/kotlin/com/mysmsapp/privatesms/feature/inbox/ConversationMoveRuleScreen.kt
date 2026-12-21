@@ -360,6 +360,8 @@ class ConversationActionBridge(
     val onFlushDelayedSendOnExit: (() -> Unit)? = null,
     val onDeleteGalleryParts: (suspend (List<ThreadMmsPart>) -> GalleryPartDeleteResult)? = null,
     val onContinueThreadSearch: (() -> Unit)? = null,
+    val onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
+    val onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)? = null,
 )
 
 data class ConversationMoveUiState(
@@ -408,6 +410,7 @@ data class ConversationMoveUiState(
     val showScheduleSheet: Boolean = false,
     val canScheduleExactAlarms: Boolean = true,
     val selectedSchedulePreset: ScheduleSendPreset = ScheduleSendPreset.TOMORROW_MORNING,
+    val selectedScheduleRecurrenceRule: String? = null,
     val customScheduledEpochMillis: Long? = null,
     val scheduleValidationError: String? = null,
     val scheduleConfirmationMessage: String? = null,
@@ -646,7 +649,9 @@ fun ConversationMoveRuleScreen(
     onScheduleRemindMe: ((EvaluatedSmsMessage?, RemindMePreset) -> Unit)? = null,
     onEmptySpam: (() -> Unit)? = null,
     onSetCustomScheduleEpochMillis: ((Long) -> Unit)? = null,
+    onSelectScheduleRecurrenceRule: ((String?) -> Unit)? = null,
     onEditScheduledMessage: ((String, String, Long) -> Unit)? = null,
+    onEditScheduledMessageWithRecurrence: ((String, String, Long, String?, Boolean) -> Unit)? = null,
     onSendScheduledMessageNow: ((String) -> Unit)? = null,
     onCancelScheduledMessage: ((String) -> Unit)? = null,
     onToggleMuteChat: ((Boolean) -> Unit)? = null,
@@ -968,7 +973,12 @@ fun ConversationMoveRuleScreen(
     val resolvedOnEmptySpam = onEmptySpam ?: bridge?.onEmptySpam
     val resolvedOnSetCustomScheduleEpochMillis =
         onSetCustomScheduleEpochMillis ?: bridge?.onSetCustomScheduleEpochMillis
+    val resolvedOnSelectScheduleRecurrenceRule =
+        onSelectScheduleRecurrenceRule ?: bridge?.onSelectScheduleRecurrenceRule
     val resolvedOnEditScheduledMessage = onEditScheduledMessage ?: bridge?.onEditScheduledMessage
+    val resolvedOnEditScheduledMessageWithRecurrence =
+        onEditScheduledMessageWithRecurrence
+            ?: if (onEditScheduledMessage == null) bridge?.onEditScheduledMessageWithRecurrence else null
     val resolvedOnSendScheduledMessageNow = onSendScheduledMessageNow ?: bridge?.onSendScheduledMessageNow
     val resolvedOnCancelScheduledMessage = onCancelScheduledMessage ?: bridge?.onCancelScheduledMessage
     val resolvedOnOpenSystemNotificationSettings =
@@ -1821,6 +1831,19 @@ fun ConversationMoveRuleScreen(
                     updatedEpochMillis,
                 )
             },
+            onConfirmEditWithRecurrence =
+                resolvedOnEditScheduledMessageWithRecurrence?.let { editWithRecurrence ->
+                    { updatedBody, updatedEpochMillis, recurrenceRule, updateRecurrenceRule ->
+                        editingScheduledMessage = null
+                        editWithRecurrence(
+                            targetScheduled.scheduleUuid,
+                            updatedBody,
+                            updatedEpochMillis,
+                            recurrenceRule,
+                            updateRecurrenceRule,
+                        )
+                    }
+                },
             onDismiss = { editingScheduledMessage = null },
         )
     }
@@ -2634,6 +2657,8 @@ fun ConversationMoveRuleScreen(
                 onConfirmClick = onConfirmScheduleReply,
                 onCancelClick = onDismissScheduleSheet,
                 modalTestTag = "conversation_schedule_scrim",
+                selectedRecurrenceRule = state.selectedScheduleRecurrenceRule,
+                onSelectRecurrenceRule = resolvedOnSelectScheduleRecurrenceRule ?: {},
             )
         } else {
             ConversationModalSheetOverlay(

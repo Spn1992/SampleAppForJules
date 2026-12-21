@@ -1051,14 +1051,15 @@ private fun ScheduleSendPresetRowLabel(
 }
 
 @Composable
-private fun ScheduleSendRecurrenceSelector(
+fun ScheduleSendRecurrenceSelector(
     selectedOption: ScheduleSendRecurrenceOption,
     onSelectOption: (ScheduleSendRecurrenceOption) -> Unit,
-    testTags: ScheduleSendSheetTestTags,
+    modifier: Modifier = Modifier,
+    testTags: ScheduleSendSheetTestTags = ScheduleSendSheetTestTags.Default,
 ) {
     val selectedSuffix = stringResource(R.string.schedule_send_preset_selected_suffix)
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(

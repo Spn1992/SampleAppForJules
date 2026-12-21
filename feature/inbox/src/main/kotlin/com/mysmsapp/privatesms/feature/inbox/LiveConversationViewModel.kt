@@ -202,6 +202,16 @@ class LiveConversationViewModel(
     private val mmsPartDeleter: (suspend (Uri) -> Int)? = null,
     private val trustedSenderDao: TrustedSenderDao? = null,
     private val threadSearchDebounceMs: Long = DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
+    private val updateScheduledMessageWithRecurrenceAction: (
+        suspend (
+            scheduleUuid: String,
+            scheduledForEpochMillis: Long,
+            bodyText: String,
+            nowEpochMillis: Long,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
+        ) -> ScheduledMessageWithParts?
+    )? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -324,6 +334,16 @@ class LiveConversationViewModel(
             onFlushDelayedSendOnExit = { flushPendingDelayedSendOnExit() },
             onDeleteGalleryParts = { parts -> deleteSelectedGalleryMmsParts(parts) },
             onContinueThreadSearch = { continueThreadSearchHistory() },
+            onSelectScheduleRecurrenceRule = { recurrenceRule -> onSelectScheduleRecurrenceRule(recurrenceRule) },
+            onEditScheduledMessageWithRecurrence = { uuid, body, epochMillis, recurrenceRule, updateRecurrenceRule ->
+                onEditScheduledMessage(
+                    scheduleUuid = uuid,
+                    updatedBody = body,
+                    updatedEpochMillis = epochMillis,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                )
+            },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -2390,8 +2410,9 @@ class LiveConversationViewModel(
     val selectedScheduleRecurrenceRule: StateFlow<String?> = _selectedScheduleRecurrenceRule.asStateFlow()
 
     fun onSelectScheduleRecurrenceRule(recurrenceRule: String?) {
-        _selectedScheduleRecurrenceRule.value =
-            ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+        val normalized = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+        _selectedScheduleRecurrenceRule.value = normalized
+        _uiState.update { it.copy(selectedScheduleRecurrenceRule = normalized) }
     }
 
     fun onDismissScheduleSheet() {
@@ -2399,6 +2420,7 @@ class LiveConversationViewModel(
         _uiState.update {
             it.copy(
                 showScheduleSheet = false,
+                selectedScheduleRecurrenceRule = null,
                 scheduleValidationError = null,
             )
         }
@@ -2484,9 +2506,10 @@ class LiveConversationViewModel(
             postScheduleStatusError(R.string.inbox_schedule_future_time_error, "Choose a future date and time")
             return
         }
+        val customRecurrenceUpdater = updateScheduledMessageWithRecurrenceAction
         val customUpdater = updateScheduledMessageAction
         val dispatcher = scheduledSmsRadioDispatcher
-        if (customUpdater == null && dispatcher == null) {
+        if (customRecurrenceUpdater == null && customUpdater == null && dispatcher == null) {
             postScheduleStatusError(R.string.inbox_schedule_unavailable, "Message scheduling isn't available right now.")
             return
         }
@@ -2500,18 +2523,14 @@ class LiveConversationViewModel(
             val outcome =
                 runCatching {
                     withContext(ioDispatcher) {
-                        if (customUpdater != null) {
-                            customUpdater(scheduleUuid, updatedEpochMillis, effectiveBody, nowEpochMillis)
-                        } else {
-                            dispatcher!!.updateScheduledMessage(
-                                scheduleUuid = scheduleUuid,
-                                scheduledForEpochMillis = updatedEpochMillis,
-                                bodyText = effectiveBody,
-                                nowEpochMillis = nowEpochMillis,
-                                recurrenceRule = recurrenceRule,
-                                updateRecurrenceRule = updateRecurrenceRule,
-                            )
-                        }
+                        dispatchScheduledMessageUpdate(
+                            scheduleUuid = scheduleUuid,
+                            updatedEpochMillis = updatedEpochMillis,
+                            effectiveBody = effectiveBody,
+                            nowEpochMillis = nowEpochMillis,
+                            recurrenceRule = recurrenceRule,
+                            updateRecurrenceRule = updateRecurrenceRule,
+                        )
                     }
                 }
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
@@ -2532,6 +2551,43 @@ class LiveConversationViewModel(
             }
         }
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun dispatchScheduledMessageUpdate(
+        scheduleUuid: String,
+        updatedEpochMillis: Long,
+        effectiveBody: String,
+        nowEpochMillis: Long,
+        recurrenceRule: String?,
+        updateRecurrenceRule: Boolean,
+    ): ScheduledMessageWithParts? =
+        when {
+            updateScheduledMessageWithRecurrenceAction != null ->
+                updateScheduledMessageWithRecurrenceAction.invoke(
+                    scheduleUuid,
+                    updatedEpochMillis,
+                    effectiveBody,
+                    nowEpochMillis,
+                    recurrenceRule,
+                    updateRecurrenceRule,
+                )
+            updateScheduledMessageAction != null ->
+                updateScheduledMessageAction.invoke(
+                    scheduleUuid,
+                    updatedEpochMillis,
+                    effectiveBody,
+                    nowEpochMillis,
+                )
+            else ->
+                scheduledSmsRadioDispatcher!!.updateScheduledMessage(
+                    scheduleUuid = scheduleUuid,
+                    scheduledForEpochMillis = updatedEpochMillis,
+                    bodyText = effectiveBody,
+                    nowEpochMillis = nowEpochMillis,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                )
+        }
 
     fun onSendScheduledMessageNow(
         scheduleUuid: String,
@@ -2654,9 +2710,11 @@ class LiveConversationViewModel(
         }
         val dispatcher = scheduledSmsRadioDispatcher
         if (dispatcher == null) {
+            _selectedScheduleRecurrenceRule.value = null
             _uiState.update {
                 it.copy(
                     showScheduleSheet = false,
+                    selectedScheduleRecurrenceRule = null,
                     mmsStatusMessage =
                         resolveText(
                             R.string.inbox_schedule_unavailable,
@@ -2771,6 +2829,7 @@ class LiveConversationViewModel(
                         pendingAttachments = emptyList(),
                         isSubjectFieldVisible = false,
                         isDraftSaved = false,
+                        selectedScheduleRecurrenceRule = null,
                         scheduleConfirmationMessage =
                             if (isMmsSchedule) {
                                 resolveText(
