@@ -319,17 +319,17 @@ class RemindersViewModel(
             ?.distinctUntilChanged()
             ?: flowOf(true)
 
-    private val vaultedThreadsFlow: Flow<List<VaultedThreadEntity>> =
+    private val vaultedThreadsFlow: Flow<List<VaultedThreadEntity>?> =
         ledgerDao
             .observeAllVaultedThreads()
-            .map { fromLedger ->
+            .map<List<VaultedThreadEntity>, List<VaultedThreadEntity>?> { fromLedger ->
                 vaultTrashDao?.let { dao ->
                     runCatching { dao.getAllVaultedThreads() }.getOrDefault(fromLedger)
                 } ?: fromLedger
             }.distinctUntilChanged()
             .catch { throwable ->
                 if (throwable is CancellationException) throw throwable
-                emit(emptyList())
+                emit(null)
             }
 
     private val mappedAttentionMessagesFlow =
@@ -341,13 +341,17 @@ class RemindersViewModel(
         ) { messages, _, isVaultLocked, vaultedThreads ->
             lastObservedContactsPermission =
                 runCatching { contactsResolver.hasReadContactsPermission() }.getOrDefault(false)
-            mapNeedsAttentionMessages(
-                messages = messages,
-                contactsResolver = contactsResolver,
-                contactDisplayNameCache = contactDisplayNameCache,
-                vaultedThreads = if (isVaultLocked) vaultedThreads else emptyList(),
-                isVaultLocked = isVaultLocked,
-            )
+            if (isVaultLocked && vaultedThreads == null) {
+                emptyList()
+            } else {
+                mapNeedsAttentionMessages(
+                    messages = messages,
+                    contactsResolver = contactsResolver,
+                    contactDisplayNameCache = contactDisplayNameCache,
+                    vaultedThreads = if (isVaultLocked) vaultedThreads.orEmpty() else emptyList(),
+                    isVaultLocked = isVaultLocked,
+                )
+            }
         }.distinctUntilChanged()
             .flowOn(dispatcherProvider.io)
 

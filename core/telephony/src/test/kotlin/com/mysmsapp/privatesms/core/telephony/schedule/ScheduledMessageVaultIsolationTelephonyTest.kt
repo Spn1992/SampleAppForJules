@@ -346,6 +346,150 @@ class ScheduledMessageVaultIsolationTelephonyTest {
             }
         }
 
+    @Test
+    fun cancelScheduledMessagesForVaultedConversations_dismissesPreviouslyPostedOutcomeAlerts() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val bundle =
+                dispatcher.scheduleMessage(
+                    conversationId = 42L,
+                    recipientAddress = "+15550100123",
+                    recipientDisplayName = "Secret Contact",
+                    bodyText = "Vaulted scheduled SMS",
+                    scheduledForEpochMillis = now + 3_600_000L,
+                    nowEpochMillis = now,
+                )
+            val scheduleUuid = bundle.message.scheduleUuid
+
+            val notificationHelper = ScheduleNotificationHelper(context)
+            assertTrue(
+                "Pre-existing outcome alert should be posted before vaulting",
+                notificationHelper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = scheduleUuid,
+                    succeeded = false,
+                    summaryText = "Delivery failed",
+                    isVaultedConversation = false,
+                ),
+            )
+            assertFalse(
+                "Pre-existing outcome alert should be visible before vaulting",
+                shadowOf(notificationManager).allNotifications.isEmpty(),
+            )
+
+            val cancelledCount =
+                dispatcher.cancelScheduledMessagesForVaultedConversations(
+                    threadIds = listOf(42L),
+                    normalizedAddresses = listOf("+15550100123"),
+                    nowEpochMillis = now + 1_000L,
+                )
+            assertEquals(1, cancelledCount)
+            assertTrue(
+                "Cancelling vaulted scheduled messages must dismiss existing outcome alert notifications",
+                shadowOf(notificationManager).allNotifications.isEmpty(),
+            )
+        }
+
+    @Test
+    fun submitClaimedMmsLocked_cleansUpStagedAttachmentsRowAndNotificationWhenVaultedMidDispatch() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val loader =
+                object : MmsAttachmentUriLoader {
+                    override fun inspectUri(uri: Uri): DraftMmsAttachment? = null
+
+                    override fun readAttachmentInput(uri: Uri): MmsAttachmentInput =
+                        MmsAttachmentInput(
+                            contentType = "image/png",
+                            bytes = "SECRET-RACE-MMS".encodeToByteArray(),
+                            filename = "race.png",
+                        )
+                }
+            val mmsBundle =
+                dispatcher.scheduleMmsMessage(
+                    conversationId = 42L,
+                    recipientAddresses = listOf("+15550100123"),
+                    recipientDisplayName = "Secret Contact",
+                    bodyText = "Vaulted mid-dispatch MMS",
+                    attachments = listOf(DraftMmsAttachment("content://picker/race", "image/png", "race.png", 15L)),
+                    attachmentUriLoader = loader,
+                    scheduledForEpochMillis = now - 1_000L,
+                    nowEpochMillis = now - 60_000L,
+                )
+            val scheduleUuid = mmsBundle.message.scheduleUuid
+            val stagedFile = File(filesRoot, mmsBundle.orderedAttachments.single().relativeFilePath)
+            assertTrue("Staged MMS attachment must exist before dispatch", stagedFile.exists())
+
+            val notificationHelper = ScheduleNotificationHelper(context)
+            assertTrue(
+                notificationHelper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = scheduleUuid,
+                    succeeded = false,
+                    summaryText = "Previous alert",
+                    isVaultedConversation = false,
+                ),
+            )
+            assertFalse(shadowOf(notificationManager).allNotifications.isEmpty())
+
+            // Simulate conversation being vaulted between dispatchDueMessageLocked and submitClaimedMmsLocked.
+            val vaultLookupCalls = AtomicInteger(0)
+            val realVaultDao = database.vaultTrashDao()
+            val racingVaultDao =
+                java.lang.reflect.Proxy.newProxyInstance(
+                    com.mysmsapp.privatesms.core.database.VaultTrashDao::class.java.classLoader,
+                    arrayOf(com.mysmsapp.privatesms.core.database.VaultTrashDao::class.java),
+                ) { _, method, args ->
+                    if (method.name == "getAllVaultedThreads") {
+                        if (vaultLookupCalls.getAndIncrement() == 0) {
+                            emptyList<VaultedThreadEntity>()
+                        } else {
+                            listOf(
+                                VaultedThreadEntity(
+                                    threadId = 42L,
+                                    normalizedAddressKey = "+15550100123",
+                                    lockedAtMillis = now,
+                                ),
+                            )
+                        }
+                    } else {
+                        method.invoke(realVaultDao, *(args ?: emptyArray()))
+                    }
+                } as com.mysmsapp.privatesms.core.database.VaultTrashDao
+
+            val racingDispatcher =
+                ScheduledSmsRadioDispatcher(
+                    context = context,
+                    ledgerDaoProvider = Provider { database.scheduledMessageLedgerDao() },
+                    directBootIndexStore = directBootIndexStore,
+                    notificationHelper = notificationHelper,
+                    exactAlarmCapability =
+                        object : ExactAlarmCapability {
+                            override fun canScheduleExactAlarms(): Boolean = true
+
+                            override fun createRequestExactAlarmIntent(): Intent = Intent("android.settings.TEST")
+                        },
+                    smsRadioTransport = createCountingSmsTransport(),
+                    providerStore = TelephonySmsProviderStore(context, createNoOpInboxSorter()),
+                    smsRoleController = createGrantedRoleController(),
+                    coordinatorProvider = Provider { coordinator },
+                    ioDispatcher = Dispatchers.Unconfined,
+                    mmsTransportCoordinatorProvider = Provider { createCountingMmsTransport() },
+                    scheduledMmsAttachmentStore = attachmentStore,
+                    vaultTrashDaoProvider = Provider { racingVaultDao },
+                )
+
+            assertFalse(racingDispatcher.dispatchDueMessage(scheduleUuid))
+            assertEquals("Vaulted MMS must never invoke MMS transport", 0, mmsSentCount.get())
+            assertNull(
+                "Claimed vaulted MMS row must be deleted instead of left in SENDING",
+                database.scheduledMessageLedgerDao().getWithParts(scheduleUuid),
+            )
+            assertFalse("Staged MMS attachment file must be deleted on vaulted abort", stagedFile.exists())
+            assertTrue(
+                "Pre-existing outcome alert notification must be dismissed on vaulted abort",
+                shadowOf(notificationManager).allNotifications.isEmpty(),
+            )
+        }
+
     private suspend fun seedScheduledMessage(
         scheduleUuid: String,
         conversationId: Long,

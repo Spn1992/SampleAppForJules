@@ -277,6 +277,97 @@ class SchedulerViewModelVaultIsolationTest {
             assertTrue("Canceled public scheduled message should be deleted from ledger", publicAfter == null)
         }
 
+    @Test
+    fun lockedVault_failsClosedWhenVaultedThreadsFlowThrows() =
+        runTest {
+            val now = System.currentTimeMillis()
+            insertScheduled(
+                scheduleUuid = "ambiguous-when-vault-rules-fail",
+                conversationId = 42L,
+                recipientAddress = "+15550100123",
+                groupRecipientsJson = null,
+                state = ScheduledMessageState.SCHEDULED,
+                now = now,
+            )
+
+            val realDao = database.scheduledMessageLedgerDao()
+            val failingVaultRulesDao =
+                java.lang.reflect.Proxy.newProxyInstance(
+                    ScheduledMessageLedgerDao::class.java.classLoader,
+                    arrayOf(ScheduledMessageLedgerDao::class.java),
+                ) { _, method, args ->
+                    if (method.name == "observeAllVaultedThreads") {
+                        kotlinx.coroutines.flow.flow<List<VaultedThreadEntity>> {
+                            error("Simulated vault rules query failure")
+                        }
+                    } else {
+                        method.invoke(realDao, *(args ?: emptyArray()))
+                    }
+                } as ScheduledMessageLedgerDao
+
+            val vaultAuth = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+            val viewModel = buildViewModel(ledgerDao = failingVaultRulesDao, vaultAuthSessionManager = vaultAuth)
+
+            val state =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { !it.isLoading }
+                }
+
+            assertTrue("Scheduler must fail closed with empty scheduledItems on vault rule error", state.scheduledItems.isEmpty())
+            assertTrue("Scheduler must fail closed with empty needsAttentionItems on vault rule error", state.needsAttentionItems.isEmpty())
+            assertTrue("Scheduler must fail closed with empty sentItems on vault rule error", state.sentItems.isEmpty())
+        }
+
+    @Test
+    fun onEditScheduledMessage_surfacesErrorBannerAndFailsClosedWhenVaultCheckThrows() =
+        runTest {
+            val now = System.currentTimeMillis()
+            val scheduleUuid = "77777777-7777-4777-8777-777777777777"
+            insertScheduled(
+                scheduleUuid = scheduleUuid,
+                conversationId = 42L,
+                recipientAddress = "+15550100123",
+                groupRecipientsJson = null,
+                state = ScheduledMessageState.SCHEDULED,
+                now = now,
+            )
+
+            val realDao = database.scheduledMessageLedgerDao()
+            val failingGetWithPartsDao =
+                java.lang.reflect.Proxy.newProxyInstance(
+                    ScheduledMessageLedgerDao::class.java.classLoader,
+                    arrayOf(ScheduledMessageLedgerDao::class.java),
+                ) { _, method, args ->
+                    if (method.name == "getWithParts") {
+                        error("Simulated DB exception during vault check")
+                    } else {
+                        method.invoke(realDao, *(args ?: emptyArray()))
+                    }
+                } as ScheduledMessageLedgerDao
+
+            val vaultAuth = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+            val viewModel = buildViewModel(ledgerDao = failingGetWithPartsDao, vaultAuthSessionManager = vaultAuth)
+
+            val originalBefore = realDao.getWithParts(scheduleUuid)!!.message
+            viewModel.onEditScheduledMessage(
+                scheduleUuid = scheduleUuid,
+                scheduledForEpochMillis = now + 7_200_000L,
+                bodyText = "Should not be applied",
+            )
+
+            val stateWithError =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { it.errorMessage != null }
+                }
+            assertEquals(
+                appContext.getString(R.string.scheduler_error_update),
+                stateWithError.errorMessage,
+            )
+            val after = realDao.getWithParts(scheduleUuid)!!.message
+            assertEquals(originalBefore.bodyText, after.bodyText)
+            assertEquals(originalBefore.scheduledForEpochMillis, after.scheduledForEpochMillis)
+        }
+
     private fun buildViewModel(
         ledgerDao: ScheduledMessageLedgerDao = database.scheduledMessageLedgerDao(),
         vaultAuthSessionManager: VaultAuthSessionManager,

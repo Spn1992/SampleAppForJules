@@ -187,17 +187,17 @@ class SchedulerViewModel(
             ?.distinctUntilChanged()
             ?: flowOf(true)
 
-    private val vaultedThreadsFlow: Flow<List<VaultedThreadEntity>> =
+    private val vaultedThreadsFlow: Flow<List<VaultedThreadEntity>?> =
         ledgerDao
             .observeAllVaultedThreads()
-            .map { fromLedger ->
+            .map<List<VaultedThreadEntity>, List<VaultedThreadEntity>?> { fromLedger ->
                 vaultTrashDao?.let { dao ->
                     runCatching { dao.getAllVaultedThreads() }.getOrDefault(fromLedger)
                 } ?: fromLedger
             }.distinctUntilChanged()
             .catch { throwable ->
                 if (throwable is CancellationException) throw throwable
-                emit(emptyList())
+                emit(null)
             }
 
     private val baseUiStateFlow: Flow<SchedulerUiState> =
@@ -217,13 +217,15 @@ class SchedulerViewModel(
                     is ObservedMessagesState.Error -> Triple(streamState.previousMessages, false, true)
                 }
             val messages =
-                if (isVaultLocked && rawMessages.isNotEmpty()) {
-                    ScheduledMessageVaultMatcher.filterNonVaulted(
-                        messages = rawMessages,
-                        vaultedThreads = vaultedThreads,
-                    )
-                } else {
-                    rawMessages
+                when {
+                    !isVaultLocked -> rawMessages
+                    vaultedThreads == null -> emptyList()
+                    rawMessages.isEmpty() -> rawMessages
+                    else ->
+                        ScheduledMessageVaultMatcher.filterNonVaulted(
+                            messages = rawMessages,
+                            vaultedThreads = vaultedThreads,
+                        )
                 }
             buildSchedulerUiState(
                 allMessages = messages,
@@ -374,7 +376,20 @@ class SchedulerViewModel(
             )
         }
         viewModelScope.launch {
-            if (isVaultLocked() && isScheduleUuidVaulted(scheduleUuid)) {
+            val isVaulted =
+                runCatching {
+                    isVaultLocked() && isScheduleUuidVaulted(scheduleUuid)
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    lastFailedAction = retryAction
+                    errorMessageState.value =
+                        SchedulerErrorBannerState(
+                            fallbackMessage = appContext.getString(R.string.scheduler_error_update),
+                            messageRes = R.string.scheduler_error_update,
+                        )
+                    return@launch
+                }
+            if (isVaulted) {
                 return@launch
             }
             val result =

@@ -1318,6 +1318,12 @@ class ScheduledSmsRadioDispatcher(
                     scheduleUuid = bundle.message.scheduleUuid,
                     nowEpochMillis = nowEpochMillis,
                 )
+                notificationHelper.postScheduledSmsOutcomeAlert(
+                    scheduleUuid = bundle.message.scheduleUuid,
+                    succeeded = false,
+                    summaryText = "",
+                    isVaultedConversation = true,
+                )
             }
             targets.size
         }
@@ -1515,6 +1521,14 @@ class ScheduledSmsRadioDispatcher(
     ): Boolean {
         if (isMessageVaulted(dao, current.message)) {
             suppressVaultedDispatchTriggerLocked(canonicalUuid, nowEpochMillis)
+            scheduledMmsAttachmentStore?.deleteStagedAttachments(current.orderedAttachments)
+            dao.deleteScheduledMessage(canonicalUuid)
+            notificationHelper.postScheduledSmsOutcomeAlert(
+                scheduleUuid = canonicalUuid,
+                succeeded = false,
+                summaryText = "",
+                isVaultedConversation = true,
+            )
             return false
         }
         val coordinator = mmsTransportCoordinatorProvider?.get()

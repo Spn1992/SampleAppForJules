@@ -963,7 +963,23 @@ interface ScheduledMessageLedgerDao {
 
     suspend fun getMessageWithParts(scheduleUuid: String): ScheduledMessageWithParts? = getWithParts(scheduleUuid)
 
-    @Query("SELECT * FROM scheduled_messages WHERE state = 'SCHEDULED' ORDER BY scheduled_for_epoch_millis ASC")
+    @Query(
+        """
+        SELECT * FROM scheduled_messages
+        WHERE state = 'SCHEDULED'
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE scheduled_messages.conversation_id > 0
+              AND vtr.thread_id = scheduled_messages.conversation_id
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM vaulted_thread_rule vtr
+            WHERE vtr.normalized_address_key != ''
+              AND vtr.normalized_address_key = scheduled_messages.recipient_address
+          )
+        ORDER BY scheduled_for_epoch_millis ASC
+        """,
+    )
     suspend fun getPendingScheduledMessages(): List<ScheduledMessageEntity>
 
     @Query(

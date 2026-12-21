@@ -214,10 +214,59 @@ class RemindersViewModelVaultIsolationTest {
             assertEquals(0, after.attemptCount)
         }
 
-    private fun buildViewModel(vaultAuthSessionManager: VaultAuthSessionManager): RemindersViewModel =
+    @Test
+    fun lockedVault_failsClosedWhenVaultedThreadsFlowThrows() =
+        runTest {
+            val now = System.currentTimeMillis()
+            insertAttentionMessage(
+                scheduleUuid = "ambiguous-attention-when-vault-rules-fail",
+                conversationId = 42L,
+                recipientAddress = "+15550100123",
+                groupRecipientsJson = null,
+                state = ScheduledMessageState.NEEDS_ATTENTION,
+                now = now,
+            )
+
+            val realDao = database.scheduledMessageLedgerDao()
+            val failingVaultRulesDao =
+                java.lang.reflect.Proxy.newProxyInstance(
+                    com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao::class.java.classLoader,
+                    arrayOf(com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao::class.java),
+                ) { _, method, args ->
+                    if (method.name == "observeAllVaultedThreads") {
+                        kotlinx.coroutines.flow.flow<List<VaultedThreadEntity>> {
+                            error("Simulated vault rules query failure")
+                        }
+                    } else {
+                        method.invoke(realDao, *(args ?: emptyArray()))
+                    }
+                } as com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+
+            val vaultAuth = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+            val viewModel =
+                buildViewModel(
+                    ledgerDao = failingVaultRulesDao,
+                    vaultAuthSessionManager = vaultAuth,
+                )
+
+            val uiState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { !it.isLoading }
+                }
+            assertEquals(
+                "Reminders must fail closed with empty needsAttentionMessages when vault rules query fails",
+                emptyList<String>(),
+                uiState.needsAttentionMessages.map { it.scheduleUuid },
+            )
+        }
+
+    private fun buildViewModel(
+        ledgerDao: com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao = database.scheduledMessageLedgerDao(),
+        vaultAuthSessionManager: VaultAuthSessionManager,
+    ): RemindersViewModel =
         RemindersViewModel(
             reminderDao = database.reminderScheduleDao(),
-            ledgerDao = database.scheduledMessageLedgerDao(),
+            ledgerDao = ledgerDao,
             passbookDao = database.passbookDao(),
             coordinator = coordinator,
             radioDispatcher = radioDispatcher,
