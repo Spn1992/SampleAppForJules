@@ -119,6 +119,7 @@
     <string name="schedule_retry_one_failed_part">Retry 1 Failed Part</string>
     <string name="schedule_retry_multiple_failed_parts_format">Retry %1$d Failed Parts</string>
     <string name="schedule_retry_remaining_parts">Retry Remaining Parts</string>
+    <string name="schedule_retrying_failed_parts_cta">Retrying failed parts…</string>
 
     <!-- MySmsBottomNavBar -->
     <string name="bottom_nav_messages">Messages</string>
