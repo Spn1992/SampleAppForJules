@@ -100,10 +100,18 @@ class TelephonyErasureAndLocalizationTest {
 
         val report = TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)
 
-        assertEquals(5, report.clearedPreferenceStores)
+        assertEquals(4, report.clearedPreferenceStores)
         assertTrue(report.deletedStagedAndExportedFiles >= 1)
         assertEquals(0L, reconcilerStore.getLastSmsId())
         assertTrue(failurePrefs.all.isEmpty())
+        assertTrue(
+            context
+                .getSharedPreferences(
+                    SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME,
+                    Context.MODE_PRIVATE,
+                ).all
+                .isEmpty(),
+        )
         assertFalse(stagingStore.exists(slot.slotId))
     }
 

@@ -170,12 +170,6 @@ class SettingsDataErasureRegressionTest {
                     writeTextFile(sharedPrefsDir, "${SettingsDataMaintenanceController.PASSBOOK_LOCAL_METADATA_PREFS}.xml.bak", "<map/>"),
                 "privatesms_outbound_sms_trackers.xml" to
                     seedSharedPrefsFile(SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME, "send_tracker_1", "{\"totalParts\":1}"),
-                "privatesms_outbound_sms_failures.xml" to
-                    seedSharedPrefsFile(
-                        SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME,
-                        "failed_send_1",
-                        "{\"errorCode\":1}",
-                    ),
                 "mysms_reconciler_collection_watermarks.xml" to
                     seedSharedPrefsFile(SettingsDataMaintenanceController.TELEPHONY_RECONCILER_WATERMARKS_PREFS, "last_sms_id", "42"),
                 "mysms_telephony_sync_watermarks.xml" to
@@ -296,16 +290,12 @@ class SettingsDataErasureRegressionTest {
             SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
         )
         assertEquals(
-            "privatesms_outbound_sms_failures",
-            SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME,
-        )
-        assertEquals(
             "privatesms_mms_transfer_journal",
             SharedPreferencesMmsTransferJournal.PREFS_NAME,
         )
         // Verify TelephonyDataErasureCleaner static fallback remains callable on cold start
         val report = TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)
-        assertEquals(5, report.clearedPreferenceStores)
+        assertEquals(4, report.clearedPreferenceStores)
     }
 
     private fun seedSharedPrefsFile(

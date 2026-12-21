@@ -48,13 +48,17 @@ class TelephonyDataErasureCleaner
         }
 
         companion object {
-            private val TELEPHONY_PREFS_NAMES =
+            // Each entry represents a logical telephony preference store; OutboundSmsTrackerStore
+            // persists both active trackers (PREFS_NAME) and failure details (FAILURE_PREFS_NAME).
+            private val TELEPHONY_PREFS_STORES: List<List<String>> =
                 listOf(
-                    SharedPreferencesReconcilerWatermarkStore.PREFS_NAME,
-                    SharedPreferencesTelephonySyncWatermarkStore.PREFS_NAME,
-                    SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
-                    SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME,
-                    SharedPreferencesMmsTransferJournal.PREFS_NAME,
+                    listOf(SharedPreferencesReconcilerWatermarkStore.PREFS_NAME),
+                    listOf(SharedPreferencesTelephonySyncWatermarkStore.PREFS_NAME),
+                    listOf(
+                        SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
+                        SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME,
+                    ),
+                    listOf(SharedPreferencesMmsTransferJournal.PREFS_NAME),
                 )
 
             fun wipePersistedTelephonyState(context: Context): TelephonyDataErasureReport {
@@ -73,16 +77,25 @@ class TelephonyDataErasureCleaner
 
             private fun wipeTelephonySharedPreferences(context: Context): Int {
                 var clearedCount = 0
-                for (prefsName in TELEPHONY_PREFS_NAMES) {
-                    val succeeded =
-                        runCatching {
-                            context
-                                .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-                                .edit()
-                                .clear()
-                                .commit()
-                        }.getOrDefault(false)
-                    if (succeeded) {
+                for (storePrefsNames in TELEPHONY_PREFS_STORES) {
+                    var allSucceeded = true
+                    for (prefsName in storePrefsNames) {
+                        val succeeded =
+                            runCatching {
+                                context
+                                    .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+                                    .edit()
+                                    .clear()
+                                    .commit()
+                            }.getOrDefault(false)
+                        if (prefsName == SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME) {
+                            runCatching { context.deleteSharedPreferences(prefsName) }
+                        }
+                        if (!succeeded) {
+                            allSucceeded = false
+                        }
+                    }
+                    if (allSucceeded) {
                         clearedCount += 1
                     }
                 }
