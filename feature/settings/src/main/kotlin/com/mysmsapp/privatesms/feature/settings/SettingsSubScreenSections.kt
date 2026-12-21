@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +26,66 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OemSkin
+
+internal fun settingsSubScreenItemKeys(
+    subScreen: SettingsSubScreen,
+    uiState: SettingsUiState,
+): List<String> =
+    when (subScreen) {
+        SettingsSubScreen.MESSAGING_APPEARANCE ->
+            buildList {
+                add("msg_default_sms")
+                if (!uiState.isSmsRoleHeld && uiState.showRestrictedUnlockGuide) {
+                    add("msg_restricted_unlock")
+                }
+                add("msg_appearance")
+                add("msg_swipe_gestures")
+                add("msg_default_tab")
+                add("msg_inbox_experience")
+                add("msg_delivery_reports")
+                add("msg_simple_characters")
+                add("msg_long_sms_to_mms")
+                add("msg_sms_send_delay")
+                add("msg_mms_auto_download")
+                add("msg_drilldown_sms_signatures")
+                add("msg_drilldown_quick_replies")
+            }
+
+        SettingsSubScreen.NOTIFICATIONS_PRIVACY ->
+            buildList {
+                add("np_notifications")
+                add("np_battery_exemption")
+                if (!uiState.isContactsGranted) {
+                    add("np_contacts")
+                }
+                if (uiState.rootTamperStatus.isRiskDetected && !uiState.isRootWarningDismissed) {
+                    add("np_root_warning")
+                }
+                add("np_flag_secure")
+                add("np_otp_clipboard")
+            }
+
+        SettingsSubScreen.ADVANCED_MAINTENANCE ->
+            listOf(
+                "advanced_db_encryption",
+                "advanced_data_management",
+            )
+
+        SettingsSubScreen.ABOUT_SUPPORT ->
+            listOf(
+                "about_legal",
+                "about_diagnostics",
+                "about_help_support",
+            )
+
+        SettingsSubScreen.HUB,
+        SettingsSubScreen.BACKUP_STORAGE,
+        SettingsSubScreen.SMS_SIGNATURES,
+        SettingsSubScreen.QUICK_REPLIES,
+        SettingsSubScreen.AUTO_DELETE_CLEANUP,
+        SettingsSubScreen.SMART_SORTING_RULES,
+        -> emptyList()
+    }
 
 @Suppress("LongParameterList")
 internal fun LazyListScope.messagingAppearanceSubScreenItems(

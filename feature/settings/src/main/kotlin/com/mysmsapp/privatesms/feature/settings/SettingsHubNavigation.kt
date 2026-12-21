@@ -211,6 +211,7 @@ internal data class SettingsSearchResultItem(
     val categoryTitle: String,
     val targetSubScreen: SettingsSubScreen,
     val directAction: (() -> Unit)? = null,
+    val targetItemKey: String? = null,
 )
 
 @Composable
@@ -236,6 +237,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_default_sms_active_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_default_sms",
                 ),
             )
         }
@@ -246,6 +248,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_appearance_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_appearance",
                 ),
             )
         }
@@ -256,6 +259,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_swipe_gestures_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_swipe_gestures",
                 ),
             )
         }
@@ -266,6 +270,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_default_tab_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_default_tab",
                 ),
             )
         }
@@ -276,6 +281,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_inbox_experience_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_inbox_experience",
                 ),
             )
         }
@@ -286,6 +292,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_delivery_reports_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_delivery_reports",
                 ),
             )
         }
@@ -296,6 +303,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_simple_characters_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_simple_characters",
                 ),
             )
         }
@@ -306,6 +314,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_long_sms_to_mms_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_long_sms_to_mms",
                 ),
             )
         }
@@ -316,6 +325,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_sms_send_delay_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_sms_send_delay",
                 ),
             )
         }
@@ -326,6 +336,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_mms_card_title),
                     categoryTitle = messagingCat,
                     targetSubScreen = SettingsSubScreen.MESSAGING_APPEARANCE,
+                    targetItemKey = "msg_mms_auto_download",
                 ),
             )
         }
@@ -356,6 +367,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_notifications_title),
                     categoryTitle = notificationsCat,
                     targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                    targetItemKey = "np_notifications",
                 ),
             )
         }
@@ -366,6 +378,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_battery_exemption_title),
                     categoryTitle = notificationsCat,
                     targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                    targetItemKey = "np_battery_exemption",
                 ),
             )
         }
@@ -376,6 +389,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_contacts_title),
                     categoryTitle = notificationsCat,
                     targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                    targetItemKey = "np_contacts",
                 ),
             )
         }
@@ -386,6 +400,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_root_warning_title),
                     categoryTitle = notificationsCat,
                     targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                    targetItemKey = "np_root_warning",
                 ),
             )
         }
@@ -396,6 +411,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_whole_app_flag_secure_title),
                     categoryTitle = notificationsCat,
                     targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                    targetItemKey = "np_flag_secure",
                 ),
             )
         }
@@ -406,6 +422,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_otp_clipboard_title),
                     categoryTitle = notificationsCat,
                     targetSubScreen = SettingsSubScreen.NOTIFICATIONS_PRIVACY,
+                    targetItemKey = "np_otp_clipboard",
                 ),
             )
         }
@@ -480,6 +497,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_db_encryption_title),
                     categoryTitle = advancedCat,
                     targetSubScreen = SettingsSubScreen.ADVANCED_MAINTENANCE,
+                    targetItemKey = "advanced_db_encryption",
                 ),
             )
         }
@@ -490,6 +508,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_data_management_title),
                     categoryTitle = advancedCat,
                     targetSubScreen = SettingsSubScreen.ADVANCED_MAINTENANCE,
+                    targetItemKey = "advanced_data_management",
                 ),
             )
         }
@@ -500,6 +519,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_about_legal_title),
                     categoryTitle = aboutCat,
                     targetSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
+                    targetItemKey = "about_legal",
                 ),
             )
         }
@@ -510,6 +530,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_summary_title),
                     categoryTitle = aboutCat,
                     targetSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
+                    targetItemKey = "about_diagnostics",
                 ),
             )
         }
@@ -520,6 +541,7 @@ internal fun buildSettingsSearchResults(
                     title = stringResource(R.string.settings_help_title),
                     categoryTitle = aboutCat,
                     targetSubScreen = SettingsSubScreen.ABOUT_SUPPORT,
+                    targetItemKey = "about_help_support",
                 ),
             )
         }
