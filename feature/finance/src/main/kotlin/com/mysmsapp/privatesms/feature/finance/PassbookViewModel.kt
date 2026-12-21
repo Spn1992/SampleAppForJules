@@ -1679,25 +1679,10 @@ class PassbookViewModel(
         }
     }
 
-    fun clearMerchantFilter() {
-        _uiState.update { current ->
-            current.copy(
-                selectedMerchantKey = null,
-                selectedMerchantLabel = null,
-            )
-        }
-    }
-
     fun toggleTrendMonthFilter(yearMonth: YearMonth) {
         _uiState.update { current ->
             val next = if (current.selectedTrendYearMonth == yearMonth) null else yearMonth
             current.copy(selectedTrendYearMonth = next)
-        }
-    }
-
-    fun clearTrendMonthFilter() {
-        _uiState.update { current ->
-            current.copy(selectedTrendYearMonth = null)
         }
     }
 
@@ -1717,15 +1702,6 @@ class PassbookViewModel(
                     selectedRecurringMerchantLabel = merchantLabel?.takeIf { it.isNotBlank() } ?: merchantKey,
                 )
             }
-        }
-    }
-
-    fun clearRecurringBillFilter() {
-        _uiState.update { current ->
-            current.copy(
-                selectedRecurringMerchantKey = null,
-                selectedRecurringMerchantLabel = null,
-            )
         }
     }
 
@@ -2078,15 +2054,6 @@ class PassbookViewModel(
             )
         }
         return true
-    }
-
-    fun clearAmountRangeFilter() {
-        _uiState.update { current ->
-            current.copy(
-                minAmountPaise = null,
-                maxAmountPaise = null,
-            )
-        }
     }
 
     fun previousMonth() {

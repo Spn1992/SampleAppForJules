@@ -138,8 +138,6 @@
     <string name="passbook_cash_category_label">Category</string>
     <string name="passbook_cash_category_auto">Auto</string>
     <string name="passbook_cash_date_label">Date</string>
-    <string name="passbook_cash_date_placeholder">e.g. 18-11-2026</string>
-    <string name="passbook_cash_date_error">Enter a valid date (e.g. 18-11-2026).</string>
     <string name="passbook_cash_pick_date_button">Pick date</string>
     <string name="passbook_cash_date_picker_ok">OK</string>
     <string name="passbook_cash_date_button_cd">Expense date %1$s. Tap to pick date.</string>
@@ -179,7 +177,6 @@
         <item quantity="one">%1$d hidden account excluded · Manage</item>
         <item quantity="other">%1$d hidden accounts excluded · Manage</item>
     </plurals>
-    <string name="passbook_accounts_all_hidden_title">All accounts are hidden</string>
     <string name="passbook_accounts_manage_title">Manage Accounts</string>
     <string name="passbook_accounts_manage_subtitle">Hidden accounts are excluded from Passbook cards, Net Spend, budgets, and activity.</string>
     <string name="passbook_accounts_hide_action">Hide</string>
@@ -231,11 +228,18 @@
     <string name="passbook_detail_sms_hidden_placeholder">Source SMS hidden while balances are hidden.</string>
     <string name="passbook_detail_sms_show_preview">Show SMS preview</string>
     <string name="passbook_detail_sms_hide_preview">Hide SMS preview</string>
-    <string name="passbook_cash_privacy_reveal">Reveal</string>
-    <string name="passbook_cash_privacy_hide">Hide</string>
     <string name="passbook_cash_privacy_reveal_cd">Reveal saved cash expense amount</string>
     <string name="passbook_cash_privacy_hide_cd">Hide saved cash expense amount</string>
     <string name="passbook_cash_privacy_preserved_hint">Saved amount hidden. Leave blank to keep existing amount.</string>
+    <string name="passbook_budget_privacy_reveal_cd">Reveal hidden limit</string>
+    <string name="passbook_budget_privacy_hide_cd">Hide saved limit</string>
+    <string name="passbook_budget_privacy_preserved_hint">Saved limit hidden. Leave blank to keep existing limit.</string>
+    <string name="passbook_amount_filter_min_privacy_reveal_cd">Reveal hidden minimum amount</string>
+    <string name="passbook_amount_filter_min_privacy_hide_cd">Hide minimum amount</string>
+    <string name="passbook_amount_filter_min_privacy_hint">Saved minimum hidden. Leave blank to keep existing bound.</string>
+    <string name="passbook_amount_filter_max_privacy_reveal_cd">Reveal hidden maximum amount</string>
+    <string name="passbook_amount_filter_max_privacy_hide_cd">Hide maximum amount</string>
+    <string name="passbook_amount_filter_max_privacy_hint">Saved maximum hidden. Leave blank to keep existing bound.</string>
 
     <!-- Custom expense categories & automatic merchant rules -->
     <string name="passbook_custom_category_add_chip">+ Custom category</string>

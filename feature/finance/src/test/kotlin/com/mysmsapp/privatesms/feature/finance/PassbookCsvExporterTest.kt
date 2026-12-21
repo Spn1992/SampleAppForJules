@@ -96,14 +96,18 @@ class PassbookCsvExporterTest {
                 direction = TransactionDirection.DEBIT,
             )
 
-        val defaultCsv = PassbookCsvExporter.formatTransactionsToCsv(listOf(txn))
+        val defaultOut = ByteArrayOutputStream()
+        PassbookCsvExporter.writeTransactionsToStream(listOf(txn), defaultOut)
+        val defaultCsv = defaultOut.toString(StandardCharsets.UTF_8.name())
         assertTrue("Expected automatic Other category without override", defaultCsv.contains(",Other,"))
 
-        val overriddenCsv =
-            PassbookCsvExporter.formatTransactionsToCsv(
-                transactions = listOf(txn),
-                categoryOverrides = mapOf(txn.id to PassbookExpenseCategory.FOOD_AND_DINING),
-            )
+        val overriddenOut = ByteArrayOutputStream()
+        PassbookCsvExporter.writeTransactionsToStream(
+            transactions = listOf(txn),
+            outputStream = overriddenOut,
+            categoryOverrides = mapOf(txn.id to PassbookExpenseCategory.FOOD_AND_DINING),
+        )
+        val overriddenCsv = overriddenOut.toString(StandardCharsets.UTF_8.name())
         assertTrue("Expected overridden Food & Dining category", overriddenCsv.contains(",Food & Dining,"))
         assertFalse("Automatic category must not be emitted when overridden", overriddenCsv.contains(",Other,"))
     }

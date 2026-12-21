@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -50,7 +49,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
@@ -59,7 +57,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressInd
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 
@@ -70,6 +67,8 @@ object PassbookBudgetTestTags {
     const val BUDGET_EDITOR_DIALOG = "passbook_budget_editor_dialog"
     const val BUDGET_AMOUNT_INPUT = "passbook_budget_amount_input"
     const val BUDGET_AMOUNT_ERROR = "passbook_budget_amount_error"
+    const val BUDGET_AMOUNT_REVEAL_BUTTON = "passbook_budget_amount_reveal_button"
+    const val BUDGET_AMOUNT_PRIVACY_HINT = "passbook_budget_amount_privacy_hint"
     const val BUDGET_MONTH_ONLY_CHECKBOX = "passbook_budget_month_only_checkbox"
     const val BUDGET_SAVE_BUTTON = "passbook_budget_save_button"
     const val BUDGET_CANCEL_BUTTON = "passbook_budget_cancel_button"
@@ -480,17 +479,14 @@ internal fun PassbookBudgetEditorDialog(
         mutableStateOf(initialMonthOnly)
     }
     val currentConfig = if (monthOnly) existingMonthOverride else existingRecurring
-    val initialAmountText =
-        remember(selectedScopeKey, monthOnly, currentConfig, hideBalances) {
-            if (hideBalances) {
-                ""
-            } else {
-                currentConfig?.let { PassbookBudgetCalculator.formatPaiseForInput(it.limitPaise) }.orEmpty()
-            }
-        }
-    var amountText by remember(selectedScopeKey, monthOnly, currentConfig, hideBalances) {
-        mutableStateOf(initialAmountText)
-    }
+    val effectiveSavedConfig = currentConfig ?: existingMonthOverride ?: existingRecurring
+    val amountState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = effectiveSavedConfig?.limitPaise,
+            hideBalances = hideBalances,
+            selectedScopeKey,
+            monthOnly,
+        )
     var showAmountError by remember(selectedScopeKey, monthOnly) { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
@@ -498,7 +494,7 @@ internal fun PassbookBudgetEditorDialog(
     val hasUnsavedChanges =
         selectedCategoryKey != initialCategoryKey ||
             monthOnly != initialMonthOnly ||
-            amountText.trim() != initialAmountText.trim()
+            amountState.isDirty
 
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
@@ -575,27 +571,25 @@ internal fun PassbookBudgetEditorDialog(
                 }
             }
 
-            PrivateSmsLabeledTextField(
-                value = amountText,
-                onValueChange = { next ->
-                    amountText = next
-                    showAmountError = false
-                },
+            PassbookPrivacyAmountField(
+                state = amountState,
                 label = stringResource(R.string.passbook_budget_dialog_amount_label),
                 placeholder = stringResource(R.string.passbook_budget_dialog_amount_placeholder),
+                privacyHint = stringResource(R.string.passbook_budget_privacy_preserved_hint),
+                revealContentDescription = stringResource(R.string.passbook_budget_privacy_reveal_cd),
+                hideContentDescription = stringResource(R.string.passbook_budget_privacy_hide_cd),
                 errorMessage =
                     if (showAmountError) {
                         stringResource(R.string.passbook_budget_dialog_amount_error)
                     } else {
                         null
                     },
+                onUserValueChange = { showAmountError = false },
+                inputTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT,
                 errorTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_ERROR,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT),
+                revealButtonTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_REVEAL_BUTTON,
+                hintTestTag = PassbookBudgetTestTags.BUDGET_AMOUNT_PRIVACY_HINT,
+                modifier = Modifier.fillMaxWidth(),
             )
 
             if (monthLabel.isNotBlank() && activeYearMonth.isNotBlank()) {
@@ -658,7 +652,7 @@ internal fun PassbookBudgetEditorDialog(
                 }
                 Button(
                     onClick = {
-                        val paise = PassbookBudgetCalculator.parseRupeeInputToPaise(amountText)
+                        val paise = amountState.resolveRequiredPaise()
                         if (paise == null) {
                             showAmountError = true
                         } else {

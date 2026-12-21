@@ -91,15 +91,6 @@ internal object PassbookDateFormatters {
             .atZone(zoneId)
             .format(cashDateFormatter(locale))
 
-    fun localDateOf(
-        epochMillis: Long,
-        zoneId: ZoneId = INDIA_ZONE,
-    ): LocalDate =
-        Instant
-            .ofEpochMilli(epochMillis)
-            .atZone(zoneId)
-            .toLocalDate()
-
     fun formatLocalDate(
         date: LocalDate,
         locale: Locale = Locale.getDefault(),
