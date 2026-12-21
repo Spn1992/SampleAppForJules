@@ -29,6 +29,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -124,6 +125,103 @@ class WaveAw3SettingsRulesAndMetadataTest {
             viewModel.onDeleteCustomFolder("folder-1", "Tax Receipts")
             advanceUntilIdle()
             assertTrue(store.getRules().isEmpty())
+        }
+
+    @Test
+    fun `SettingsViewModel onRenameCustomFolder rejects colliding folder rename without overwriting other folder`() =
+        runTest(testDispatcher) {
+            val store = KeywordSortingRulesStore(database.appMetadataDao(), database.keywordSortingRuleDao())
+            database.customFolderDao().upsertFolder(
+                CustomFolderEntity(
+                    folderId = "folder-bills",
+                    displayName = "bills",
+                    normalizedName = "bills",
+                    createdAtEpochMillis = 1_000L,
+                    updatedAtEpochMillis = 1_000L,
+                ),
+            )
+            database.customFolderDao().upsertFolder(
+                CustomFolderEntity(
+                    folderId = "folder-travel",
+                    displayName = "Travel",
+                    normalizedName = "travel",
+                    createdAtEpochMillis = 1_000L,
+                    updatedAtEpochMillis = 1_000L,
+                ),
+            )
+            store.upsertRule(
+                SavedKeywordRuleSummary(
+                    ruleId = "kw-bills",
+                    keyword = "electricity",
+                    matchStrategy = KeywordRuleMatchStrategy.CONTAINS,
+                    destinationCategory = SmsCategory.PERSONAL,
+                    customFolderName = "bills",
+                ),
+                nowMillis = 1_000L,
+            )
+
+            val viewModel = createViewModel(store)
+            advanceUntilIdle()
+
+            viewModel.onRenameCustomFolder("bills", "TRAVEL")
+            advanceUntilIdle()
+
+            val folders = database.customFolderDao().getAllFolders()
+            assertEquals(2, folders.size)
+            assertEquals("bills", folders.first { it.folderId == "folder-bills" }.displayName)
+            assertEquals("Travel", folders.first { it.folderId == "folder-travel" }.displayName)
+            assertEquals("bills", store.getRules().single().customFolderName)
+            assertEquals(
+                context.getString(R.string.settings_status_folder_duplicate_format, "TRAVEL"),
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
+        }
+
+    @Test
+    fun `SettingsViewModel onRenameCustomFolder allows case-only folder rename and skips missing folder`() =
+        runTest(testDispatcher) {
+            val store = KeywordSortingRulesStore(database.appMetadataDao(), database.keywordSortingRuleDao())
+            database.customFolderDao().upsertFolder(
+                CustomFolderEntity(
+                    folderId = "folder-bills",
+                    displayName = "bills",
+                    normalizedName = "bills",
+                    createdAtEpochMillis = 1_000L,
+                    updatedAtEpochMillis = 1_000L,
+                ),
+            )
+            store.upsertRule(
+                SavedKeywordRuleSummary(
+                    ruleId = "kw-bills",
+                    keyword = "electricity",
+                    matchStrategy = KeywordRuleMatchStrategy.CONTAINS,
+                    destinationCategory = SmsCategory.PERSONAL,
+                    customFolderName = "bills",
+                ),
+                nowMillis = 1_000L,
+            )
+
+            val viewModel = createViewModel(store)
+            advanceUntilIdle()
+
+            viewModel.onRenameCustomFolder("nonexistent", "Other")
+            advanceUntilIdle()
+            assertNull(viewModel.uiState.value.snackbarEvent)
+
+            viewModel.onRenameCustomFolder("bills", "Bills")
+            advanceUntilIdle()
+
+            val renamedFolder = database.customFolderDao().getAllFolders().single()
+            assertEquals("folder-bills", renamedFolder.folderId)
+            assertEquals("Bills", renamedFolder.displayName)
+            assertEquals("bills", renamedFolder.normalizedName)
+            assertEquals("Bills", store.getRules().single().customFolderName)
+            assertEquals(
+                context.getString(R.string.settings_status_folder_renamed_format, "Bills"),
+                viewModel.uiState.value.snackbarEvent
+                    ?.message,
+            )
         }
 
     @Test

@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.SqlCipherLegacyDatabaseOpener
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ContactSummary
@@ -182,6 +183,16 @@ class SettingsDataErasureRegressionTest {
                     seedSharedPrefsFile(SettingsDataMaintenanceController.TELEPHONY_SYNC_WATERMARKS_PREFS, "last_sms_id", "84"),
                 "privatesms_mms_transfer_journal.xml" to
                     seedSharedPrefsFile(SharedPreferencesMmsTransferJournal.PREFS_NAME, "transfer_1", "{\"slotId\":\"abc\"}"),
+                "privatesms_app_security_prefs.xml" to
+                    seedSharedPrefsFile(SettingsDataMaintenanceController.APP_SECURITY_PREFS, "app_lock_enabled", "true"),
+                "privatesms_otp_expiry_prefs.xml" to
+                    seedSharedPrefsFile(SettingsDataMaintenanceController.OTP_EXPIRY_PREFS, "otp_auto_delete_enabled", "true"),
+                "rupeevault_key_envelope.xml" to
+                    seedSharedPrefsFile(
+                        SqlCipherLegacyDatabaseOpener.LEGACY_RUPEEVAULT_PREFS,
+                        "wrapped_db_secret",
+                        "ciphertext",
+                    ),
                 "private_sms_offer_bookmarks.txt" to
                     writeTextFile(context.filesDir, SettingsDataMaintenanceController.OFFER_BOOKMARKS_FILE_NAME, "offer-1\noffer-2"),
                 "private_sms_offer_bookmarks.txt.tmp" to
@@ -302,6 +313,18 @@ class SettingsDataErasureRegressionTest {
         assertEquals(
             "privatesms_mms_transfer_journal",
             SharedPreferencesMmsTransferJournal.PREFS_NAME,
+        )
+        assertEquals(
+            "privatesms_app_security_prefs",
+            SettingsDataMaintenanceController.APP_SECURITY_PREFS,
+        )
+        assertEquals(
+            "privatesms_otp_expiry_prefs",
+            SettingsDataMaintenanceController.OTP_EXPIRY_PREFS,
+        )
+        assertEquals(
+            "rupeevault_key_envelope",
+            SqlCipherLegacyDatabaseOpener.LEGACY_RUPEEVAULT_PREFS,
         )
         // Verify TelephonyDataErasureCleaner static fallback remains callable on cold start
         val report = TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)

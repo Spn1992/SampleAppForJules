@@ -113,6 +113,7 @@ internal fun CreateCustomFolderDialog(
 @Composable
 internal fun RenameCustomFolderDialog(
     folder: CustomFolderSummary,
+    customFolders: List<CustomFolderSummary>,
     onDismiss: () -> Unit,
     onRename: (oldName: String, newName: String) -> Unit,
 ) {
@@ -120,6 +121,7 @@ internal fun RenameCustomFolderDialog(
     var validationError by remember(folder.folderId) { mutableStateOf<String?>(null) }
     var showDiscardConfirm by remember(folder.folderId) { mutableStateOf(false) }
     val renameEmptyError = stringResource(R.string.settings_smart_sorting_rename_empty_error)
+    val duplicateError = stringResource(R.string.settings_smart_sorting_create_folder_duplicate_error)
     val hasUnsavedChanges = input != folder.displayName
     val requestDismiss: () -> Unit = {
         if (hasUnsavedChanges) {
@@ -160,7 +162,16 @@ internal fun RenameCustomFolderDialog(
                         validationError = renameEmptyError
                         return@TextButton
                     }
-                    if (!trimmed.equals(folder.displayName, ignoreCase = true)) {
+                    val hasDuplicate =
+                        customFolders.any { existing ->
+                            existing.folderId != folder.folderId &&
+                                existing.displayName.trim().equals(trimmed, ignoreCase = true)
+                        }
+                    if (hasDuplicate) {
+                        validationError = duplicateError
+                        return@TextButton
+                    }
+                    if (trimmed != folder.displayName) {
                         onRename(folder.displayName, trimmed)
                     }
                     onDismiss()

@@ -5,13 +5,21 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -317,12 +325,67 @@ class WaveAm1SettingsTest {
 
         composeRule.onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_INPUT).performTextInput("x")
         composeRule.onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_SAVE_BUTTON).performClick()
-        composeRule.onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_VALIDATION_ERROR).assertIsDisplayed()
+        val expectedError =
+            ApplicationProvider
+                .getApplicationContext<Context>()
+                .getString(R.string.settings_keyword_rule_min_length_error)
+        composeRule
+            .onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_VALIDATION_ERROR, useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        composeRule.onAllNodesWithText(expectedError, useUnmergedTree = true).assertCountEquals(1)
+        composeRule
+            .onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_INPUT)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Error, expectedError))
         assertEquals(null, savedKeyword)
 
         composeRule.onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_INPUT).performTextInput("yz")
         composeRule.onNodeWithTag(SettingsWaveAm1TestTags.KEYWORD_RULE_SAVE_BUTTON).performClick()
         assertEquals("xyz", savedKeyword)
+    }
+
+    @Test
+    fun `SettingsSmartSortingCard rename dialog rejects duplicate folder and allows case-only rename`() {
+        val renamedCalls = mutableListOf<Pair<String, String>>()
+        val folders =
+            listOf(
+                CustomFolderSummary(folderId = "f1", displayName = "bills"),
+                CustomFolderSummary(folderId = "f2", displayName = "Travel"),
+            )
+        composeRule.setContent {
+            MySmsTheme {
+                SettingsSmartSortingCard(
+                    savedMoveRules = emptyList(),
+                    customFolders = folders,
+                    onDeleteMoveRule = {},
+                    onDeleteCustomFolder = { _, _ -> },
+                    onRenameCustomFolder = { oldName, newName -> renamedCalls += oldName to newName },
+                    onResortAllMessages = {},
+                    initialExpanded = true,
+                )
+            }
+        }
+
+        val duplicateError =
+            ApplicationProvider
+                .getApplicationContext<Context>()
+                .getString(R.string.settings_smart_sorting_create_folder_duplicate_error)
+
+        composeRule.onNodeWithTag(SettingsTestTags.renameFolderButton("f1")).performClick()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_INPUT).performTextInput("TRAVEL")
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_CONFIRM_BUTTON).performClick()
+
+        composeRule.onNodeWithText(duplicateError).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_INPUT).assertIsDisplayed()
+        assertTrue(renamedCalls.isEmpty())
+
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_INPUT).performTextClearance()
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_INPUT).performTextInput("Bills")
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_CONFIRM_BUTTON).performClick()
+
+        composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_RENAME_FOLDER_INPUT).assertDoesNotExist()
+        assertEquals(listOf("bills" to "Bills"), renamedCalls)
     }
 
     @Test

@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.DatabaseMigrations
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
+import com.mysmsapp.privatesms.core.database.SqlCipherLegacyDatabaseOpener
 import com.mysmsapp.privatesms.core.logging.AppLogger
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.KeystoreBackupCredentialStore
@@ -384,6 +385,14 @@ class SettingsDataMaintenanceController internal constructor(
         const val OFFER_BOOKMARKS_FILE_NAME = "private_sms_offer_bookmarks.txt"
         const val OFFER_BOOKMARKS_TEMP_FILE_NAME = "private_sms_offer_bookmarks.txt.tmp"
 
+        // Mirrors SharedPreferencesAppSecurityPreferencesStore.PREFS_NAME in :app
+        // so cold-start erasure deletes app security preferences without adding a module dependency.
+        const val APP_SECURITY_PREFS = "privatesms_app_security_prefs"
+
+        // Mirrors SharedPreferencesOtpExpiryPreferencesStore.PREFS_NAME in :app
+        // so cold-start erasure deletes OTP expiry preferences without adding a module dependency.
+        const val OTP_EXPIRY_PREFS = "privatesms_otp_expiry_prefs"
+
         private val PERSISTED_PREFS_TO_DELETE =
             listOf(
                 LEGACY_PASSBOOK_CATEGORY_OVERRIDES_PREFS,
@@ -395,6 +404,9 @@ class SettingsDataMaintenanceController internal constructor(
                 SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
                 SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME,
                 SharedPreferencesMmsTransferJournal.PREFS_NAME,
+                APP_SECURITY_PREFS,
+                OTP_EXPIRY_PREFS,
+                SqlCipherLegacyDatabaseOpener.LEGACY_RUPEEVAULT_PREFS,
             )
 
         internal fun computeDirectoryBytes(dir: File?): Long {

@@ -34,10 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -271,31 +269,19 @@ internal fun KeywordRuleEditorSheet(
                 },
                 label = stringResource(R.string.settings_keyword_rule_input_label),
                 placeholder = stringResource(R.string.settings_keyword_rule_input_placeholder),
-                isError = showValidationError,
-                supportingText =
+                errorMessage =
                     if (showValidationError) {
                         stringResource(R.string.settings_keyword_rule_min_length_error)
                     } else {
                         null
                     },
+                errorTestTag = SettingsWaveAm1TestTags.KEYWORD_RULE_VALIDATION_ERROR,
                 singleLine = true,
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_INPUT),
             )
-
-            if (showValidationError) {
-                Text(
-                    text = stringResource(R.string.settings_keyword_rule_min_length_error),
-                    modifier =
-                        Modifier
-                            .testTag(SettingsWaveAm1TestTags.KEYWORD_RULE_VALIDATION_ERROR)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
 
             KeywordMatchModeSelector(
                 selectedStrategy = selectedStrategy,
