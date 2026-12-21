@@ -274,9 +274,18 @@ object PassbookAnalyticsCalculator {
         periodBounds: Pair<Long, Long>? = null,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     ): PassbookSpendTrendComparison {
+        val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
         val (totalsByMonth, countsByMonth) =
-            aggregateMonthlySpend(settledActivity, selectedAccountId, periodBounds, annotations, refundTotalsByDebitId)
+            aggregateMonthlySpend(
+                settledActivity = settledActivity,
+                selectedAccountId = selectedAccountId,
+                periodBounds = periodBounds,
+                annotations = annotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                financialMonthStartDay = normalizedStartDay,
+            )
         if (totalsByMonth.isEmpty()) {
             return PassbookSpendTrendComparison()
         }
@@ -287,7 +296,7 @@ object PassbookAnalyticsCalculator {
 
         val points =
             windowMonths.map { ym ->
-                val monthStart = SmsDateFormatter.monthEpochBounds(ym).first
+                val monthStart = SmsDateFormatter.financialCycleEpochBounds(ym, normalizedStartDay).first
                 PassbookMonthlySpendTrendPoint(
                     yearMonth = ym,
                     monthLabel = PassbookDateFormatters.formatMonthYear(monthStart),
@@ -329,6 +338,7 @@ object PassbookAnalyticsCalculator {
         excludedIncomeSmsIds: Set<String>,
         refundTotalsByDebitId: Map<String, Long>,
         linkedRefundTransactionIds: Set<String>,
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     ): LinkedHashMap<YearMonth, CashflowMonthTotals> {
         val totalsByMonth = LinkedHashMap<YearMonth, CashflowMonthTotals>()
         for (txn in settledActivity) {
@@ -337,7 +347,7 @@ object PassbookAnalyticsCalculator {
                 continue
             }
             if (selectedAccountId != null && txn.accountId != selectedAccountId) continue
-            val ym = SmsDateFormatter.yearMonthOf(txn.occurredAtEpochMillis)
+            val ym = SmsDateFormatter.financialCycleYearMonthOf(txn.occurredAtEpochMillis, financialMonthStartDay)
             if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds, linkedRefundTransactionIds)) {
                 val bucket = totalsByMonth.getOrPut(ym) { CashflowMonthTotals() }
                 bucket.incomePaise += txn.amountPaise
@@ -365,7 +375,9 @@ object PassbookAnalyticsCalculator {
         excludedIncomeSmsIds: Set<String> = emptySet(),
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
         linkedRefundTransactionIds: Set<String> = emptySet(),
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     ): PassbookCashflowTrendSummary {
+        val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay)
         val totalsByMonth =
             accumulateCashflowByMonth(
                 settledActivity = settledActivity,
@@ -375,6 +387,7 @@ object PassbookAnalyticsCalculator {
                 excludedIncomeSmsIds = excludedIncomeSmsIds,
                 refundTotalsByDebitId = refundTotalsByDebitId,
                 linkedRefundTransactionIds = linkedRefundTransactionIds,
+                financialMonthStartDay = normalizedStartDay,
             )
         if (totalsByMonth.isEmpty()) return PassbookCashflowTrendSummary()
 
@@ -386,7 +399,7 @@ object PassbookAnalyticsCalculator {
         var totalSpend = 0L
         val points =
             windowMonths.map { ym ->
-                val monthStart = SmsDateFormatter.monthEpochBounds(ym).first
+                val monthStart = SmsDateFormatter.financialCycleEpochBounds(ym, normalizedStartDay).first
                 val bucket = totalsByMonth[ym]
                 val income = bucket?.incomePaise ?: 0L
                 val spend = bucket?.spendPaise ?: 0L
@@ -420,9 +433,16 @@ object PassbookAnalyticsCalculator {
         maxItems: Int = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     ): PassbookRecurringBillsSummary {
         val monthsByMerchant =
-            collectMerchantMonthSpread(summary.settledActivity, selectedAccountId, annotations, refundTotalsByDebitId)
+            collectMerchantMonthSpread(
+                settledActivity = summary.settledActivity,
+                selectedAccountId = selectedAccountId,
+                annotations = annotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                financialMonthStartDay = financialMonthStartDay,
+            )
         val itemsByMerchant = LinkedHashMap<String, PassbookRecurringBillItem>()
 
         collectPaidRecurringBills(
@@ -469,6 +489,7 @@ object PassbookAnalyticsCalculator {
         selectedAccountId: String?,
         annotations: Map<String, TransactionAnnotation>,
         refundTotalsByDebitId: Map<String, Long>,
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     ): Map<String, Set<YearMonth>> {
         val spread = LinkedHashMap<String, MutableSet<YearMonth>>()
         settledActivity.forEach { txn ->
@@ -484,7 +505,9 @@ object PassbookAnalyticsCalculator {
                 return@forEach
             }
             val key = resolveMerchantKey(txn)
-            spread.getOrPut(key) { LinkedHashSet() }.add(SmsDateFormatter.yearMonthOf(txn.occurredAtEpochMillis))
+            spread
+                .getOrPut(key) { LinkedHashSet() }
+                .add(SmsDateFormatter.financialCycleYearMonthOf(txn.occurredAtEpochMillis, financialMonthStartDay))
         }
         return spread
     }
@@ -586,12 +609,14 @@ object PassbookAnalyticsCalculator {
     private fun resolveMerchantKey(txn: FinancialTransaction): String =
         txn.merchantNormalized.trim().ifEmpty { resolveMerchantDisplay(txn).lowercase(Locale.ROOT) }
 
+    @Suppress("LongParameterList")
     private fun aggregateMonthlySpend(
         settledActivity: List<FinancialTransaction>,
         selectedAccountId: String?,
         periodBounds: Pair<Long, Long>? = null,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
     ): Pair<Map<YearMonth, Long>, Map<YearMonth, Int>> {
         val totalsByMonth = LinkedHashMap<YearMonth, Long>()
         val countsByMonth = LinkedHashMap<YearMonth, Int>()
@@ -605,7 +630,7 @@ object PassbookAnalyticsCalculator {
                     refundTotalsByDebitId = refundTotalsByDebitId,
                 )
             if (effectiveSpend <= 0L) return@forEach
-            val ym = SmsDateFormatter.yearMonthOf(txn.occurredAtEpochMillis)
+            val ym = SmsDateFormatter.financialCycleYearMonthOf(txn.occurredAtEpochMillis, financialMonthStartDay)
             totalsByMonth[ym] = (totalsByMonth[ym] ?: 0L) + effectiveSpend
             countsByMonth[ym] = (countsByMonth[ym] ?: 0) + 1
         }
