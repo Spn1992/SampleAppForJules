@@ -324,6 +324,8 @@ class LiveConversationViewModel(
             onFlushDelayedSendOnExit = { flushPendingDelayedSendOnExit() },
             onDeleteGalleryParts = { parts -> deleteSelectedGalleryMmsParts(parts) },
             onContinueThreadSearch = { continueThreadSearchHistory() },
+            onSetQuotedReply = { target -> onSetQuotedReply(target) },
+            onClearQuotedReply = { onClearQuotedReply() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -3361,6 +3363,14 @@ class LiveConversationViewModel(
     private fun currentActiveSubject(snapshot: ConversationMoveUiState): String =
         _replyDraftState.value.subject.ifEmpty { snapshot.replySubject }
 
+    fun onSetQuotedReply(target: QuotedReplyTarget) {
+        _uiState.update { it.copy(activeQuotedReply = target) }
+    }
+
+    fun onClearQuotedReply() {
+        _uiState.update { it.copy(activeQuotedReply = null) }
+    }
+
     private fun isLongSmsAutoMmsReply(
         snapshot: ConversationMoveUiState,
         draft: String,
@@ -3371,17 +3381,14 @@ class LiveConversationViewModel(
         if (blockedByOtherMmsOrOverride || normalizedSubject != null) {
             return false
         }
-        val signedBody =
-            SmsSignatureResolver.applySignatureToBody(
-                body = draft,
-                activeSignature = snapshot.activeSignature,
-            )
         val smsCandidate =
-            if (snapshot.simpleCharactersEnabled) {
-                SmsSimpleCharacterTransliterator.transliterate(signedBody)
-            } else {
-                signedBody
-            }
+            SmsInlineQuoteSupport.composeOutboundReplyBody(
+                draft = draft,
+                quotedReplyTarget = snapshot.activeQuotedReply,
+                activeSignature = snapshot.activeSignature,
+                simpleCharactersEnabled = snapshot.simpleCharactersEnabled,
+                isMms = false,
+            )
         return snapshot.smsToMmsThreshold.exceedsThreshold(smsCandidate)
     }
 
@@ -3680,18 +3687,14 @@ class LiveConversationViewModel(
         snapshot: ConversationMoveUiState,
         draft: String,
         isMms: Boolean,
-    ): String {
-        val signedBody =
-            SmsSignatureResolver.applySignatureToBody(
-                body = draft,
-                activeSignature = snapshot.activeSignature,
-            )
-        return if (snapshot.simpleCharactersEnabled && !isMms) {
-            SmsSimpleCharacterTransliterator.transliterate(signedBody)
-        } else {
-            signedBody
-        }
-    }
+    ): String =
+        SmsInlineQuoteSupport.composeOutboundReplyBody(
+            draft = draft,
+            quotedReplyTarget = snapshot.activeQuotedReply,
+            activeSignature = snapshot.activeSignature,
+            simpleCharactersEnabled = snapshot.simpleCharactersEnabled,
+            isMms = isMms,
+        )
 
     private fun sendSmsReply(
         recipient: String,
@@ -3757,6 +3760,7 @@ class LiveConversationViewModel(
                     if (current.replyDraft == draft || current.replyDraft.isEmpty()) {
                         current.copy(
                             replyDraft = "",
+                            activeQuotedReply = null,
                             isDraftSaved = false,
                             forceSmsForLongDraft = false,
                             mmsStatusMessage = null,
@@ -3764,6 +3768,7 @@ class LiveConversationViewModel(
                         )
                     } else {
                         current.copy(
+                            activeQuotedReply = null,
                             forceSmsForLongDraft = false,
                             mmsStatusMessage = null,
                             canRetryReplySend = false,
@@ -4043,6 +4048,7 @@ class LiveConversationViewModel(
             it.copy(
                 replyDraft = "",
                 replySubject = "",
+                activeQuotedReply = null,
                 isSubjectFieldVisible = false,
                 forceSmsForLongDraft = false,
                 isDraftSaved = false,

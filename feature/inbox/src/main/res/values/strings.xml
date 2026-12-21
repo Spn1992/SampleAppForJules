@@ -290,6 +290,7 @@
     <string name="inbox_clipboard_label_link">Link</string>
     <string name="inbox_clipboard_label_sms">SMS message</string>
     <string name="inbox_clipboard_label_phone">Phone number</string>
+    <string name="inbox_action_bar_reply">Reply</string>
     <string name="inbox_action_bar_copy">Copy</string>
     <string name="inbox_action_bar_select_text">Select text</string>
     <string name="inbox_action_bar_forward">Forward</string>
@@ -297,6 +298,14 @@
     <string name="inbox_action_bar_delete">Delete</string>
     <string name="inbox_action_bar_move_to">Move to</string>
     <string name="inbox_action_bar_info">Info</string>
+    <string name="inbox_a11y_reply_message">Reply</string>
+    <string name="inbox_quote_replying_to_format">Replying to %1$s</string>
+    <string name="inbox_quote_sender_you">You</string>
+    <string name="inbox_quote_dismiss_cd">Cancel quoted reply</string>
+    <string name="inbox_quote_attachment_fallback">Attachment</string>
+    <string name="inbox_quote_message_fallback">Message</string>
+    <string name="inbox_quote_jump_to_original_cd">Quoted message: %1$s. Double tap to jump to original message.</string>
+    <string name="inbox_quote_card_cd">Quoted message: %1$s</string>
     <string name="inbox_move_rule_scope_similar_title">Only similar messages from %1$s</string>
     <string name="inbox_move_rule_scope_all_non_otp_title">All non-OTP messages from %1$s</string>
     <string name="inbox_move_rule_scope_all_non_otp_subtitle">Moves promos &amp; general updates. Protects OTPs and debit alerts.</string>
