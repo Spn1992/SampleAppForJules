@@ -38,7 +38,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -59,40 +58,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.flow.collectLatest
-
-private const val UNDO_SNACKBAR_BASE_TIMEOUT_MS: Long = 10_000L
-
-internal fun resolveUndoSnackbarDuration(recommendedTimeoutMillis: Long?): SnackbarDuration =
-    if (recommendedTimeoutMillis != null && recommendedTimeoutMillis > UNDO_SNACKBAR_BASE_TIMEOUT_MS) {
-        SnackbarDuration.Indefinite
-    } else {
-        SnackbarDuration.Long
-    }
-
-internal suspend fun showUndoSnackbar(
-    snackbarHostState: SnackbarHostState,
-    accessibilityManager: AccessibilityManager?,
-    message: String,
-    actionLabel: String,
-): SnackbarResult {
-    val recommendedTimeoutMillis =
-        accessibilityManager?.calculateRecommendedTimeoutMillis(
-            originalTimeoutMillis = UNDO_SNACKBAR_BASE_TIMEOUT_MS,
-            containsIcons = false,
-            containsText = true,
-            containsControls = true,
-        )
-    val undoDuration = resolveUndoSnackbarDuration(recommendedTimeoutMillis)
-    return snackbarHostState.showSnackbar(
-        message = message,
-        actionLabel = actionLabel,
-        withDismissAction = true,
-        duration = undoDuration,
-    )
-}
 
 internal sealed interface OfflineSearchResultsState {
     data object Idle : OfflineSearchResultsState
@@ -148,7 +117,7 @@ fun OfflineSearchRoute(
                 }
                 is OfflineSearchUiEvent.PresetDeleted -> {
                     val result =
-                        showUndoSnackbar(
+                        showAccessibleActionSnackbar(
                             snackbarHostState = snackbarHostState,
                             accessibilityManager = accessibilityManager,
                             message =
@@ -164,7 +133,7 @@ fun OfflineSearchRoute(
                 }
                 is OfflineSearchUiEvent.RecentQueriesCleared -> {
                     val result =
-                        showUndoSnackbar(
+                        showAccessibleActionSnackbar(
                             snackbarHostState = snackbarHostState,
                             accessibilityManager = accessibilityManager,
                             message = resources.getString(R.string.offline_search_recents_cleared_snackbar),
@@ -176,7 +145,9 @@ fun OfflineSearchRoute(
                 }
                 is OfflineSearchUiEvent.PersistenceError -> {
                     val result =
-                        snackbarHostState.showSnackbar(
+                        showAccessibleActionSnackbar(
+                            snackbarHostState = snackbarHostState,
+                            accessibilityManager = accessibilityManager,
                             message = resources.getString(event.messageRes),
                             actionLabel =
                                 if (event.canRetry) {
@@ -184,7 +155,6 @@ fun OfflineSearchRoute(
                                 } else {
                                     null
                                 },
-                            duration = SnackbarDuration.Long,
                         )
                     if (result == SnackbarResult.ActionPerformed && event.canRetry) {
                         viewModel.retrySearch()

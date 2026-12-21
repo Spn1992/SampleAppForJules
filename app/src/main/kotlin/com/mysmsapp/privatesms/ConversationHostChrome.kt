@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -25,11 +24,13 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
@@ -81,6 +82,7 @@ internal enum class TrashUndoDismissMode {
  * message IDs on `Undo` (with `Retry` fallback if restore fails), preventing duplicate Bubble trash
  * transitions while an undo snackbar is active, and parameterizing post-trash host dismissal.
  */
+@Suppress("LongParameterList")
 internal class TrashUndoCoordinator(
     private val snackbarHostState: SnackbarHostState,
     private val scope: CoroutineScope,
@@ -88,6 +90,7 @@ internal class TrashUndoCoordinator(
     private val restoreTrashedMetaIds: suspend (List<Long>) -> Boolean,
     private val dismissMode: TrashUndoDismissMode = TrashUndoDismissMode.DISMISS_IMMEDIATELY,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val accessibilityManager: AccessibilityManager? = null,
 ) {
     private val isTrashFlowActive = AtomicBoolean(false)
 
@@ -150,10 +153,11 @@ internal class TrashUndoCoordinator(
     ): Boolean {
         snackbarHostState.currentSnackbarData?.dismiss()
         val result =
-            snackbarHostState.showSnackbar(
+            showAccessibleActionSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
                 message = messages.movedToRecycleBin,
                 actionLabel = if (movedIds.isNotEmpty()) messages.undoAction else null,
-                duration = SnackbarDuration.Long,
             )
         if (result != SnackbarResult.ActionPerformed || movedIds.isEmpty()) {
             return false
@@ -164,10 +168,11 @@ internal class TrashUndoCoordinator(
             return true
         }
         val retryResult =
-            snackbarHostState.showSnackbar(
+            showAccessibleActionSnackbar(
+                snackbarHostState = snackbarHostState,
+                accessibilityManager = accessibilityManager,
                 message = messages.restoreFailed,
                 actionLabel = messages.retryAction,
-                duration = SnackbarDuration.Long,
             )
         if (retryResult == SnackbarResult.ActionPerformed) {
             val retryRestored = attemptRestore(movedIds)

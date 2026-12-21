@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.util.Consumer
 import androidx.fragment.app.FragmentActivity
@@ -447,14 +448,16 @@ internal fun BubbleConversationContent(
     val coroutineScope = rememberCoroutineScope()
     val trashSnackbarHostState = remember { SnackbarHostState() }
     val trashUndoMessages = remember(context) { context.trashUndoMessages() }
+    val accessibilityManager = LocalAccessibilityManager.current
     val trashUndoCoordinator =
-        remember(trashSnackbarHostState, coroutineScope, trashUndoMessages, actions) {
+        remember(trashSnackbarHostState, coroutineScope, trashUndoMessages, actions, accessibilityManager) {
             TrashUndoCoordinator(
                 snackbarHostState = trashSnackbarHostState,
                 scope = coroutineScope,
                 messages = trashUndoMessages,
                 restoreTrashedMetaIds = actions.onRestoreTrashedMetaIds,
                 dismissMode = TrashUndoDismissMode.DISMISS_AFTER_SNACKBAR_WITHOUT_UNDO,
+                accessibilityManager = accessibilityManager,
             )
         }
     var roleRefreshTrigger by remember { mutableIntStateOf(0) }

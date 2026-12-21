@@ -8,7 +8,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -17,13 +19,20 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import com.mysmsapp.privatesms.core.designsystem.component.resolveAccessibleActionSnackbarDuration
+import com.mysmsapp.privatesms.core.designsystem.component.showAccessibleActionSnackbar
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,11 +50,11 @@ class WaveJm1SearchAccessibilityFixesTest {
 
     @Test
     fun resolveUndoSnackbarDuration_usesLongByDefaultAndIndefiniteWhenAssistiveTimeoutExtended() {
-        assertEquals(SnackbarDuration.Long, resolveUndoSnackbarDuration(null))
-        assertEquals(SnackbarDuration.Long, resolveUndoSnackbarDuration(4_000L))
-        assertEquals(SnackbarDuration.Long, resolveUndoSnackbarDuration(10_000L))
-        assertEquals(SnackbarDuration.Indefinite, resolveUndoSnackbarDuration(30_000L))
-        assertEquals(SnackbarDuration.Indefinite, resolveUndoSnackbarDuration(Long.MAX_VALUE))
+        assertEquals(SnackbarDuration.Long, resolveAccessibleActionSnackbarDuration(null))
+        assertEquals(SnackbarDuration.Long, resolveAccessibleActionSnackbarDuration(4_000L))
+        assertEquals(SnackbarDuration.Long, resolveAccessibleActionSnackbarDuration(10_000L))
+        assertEquals(SnackbarDuration.Indefinite, resolveAccessibleActionSnackbarDuration(30_000L))
+        assertEquals(SnackbarDuration.Indefinite, resolveAccessibleActionSnackbarDuration(Long.MAX_VALUE))
     }
 
     @Test
@@ -58,7 +67,7 @@ class WaveJm1SearchAccessibilityFixesTest {
                 SnackbarHost(hostState = hostState)
             }
             LaunchedEffect(hostState) {
-                showUndoSnackbar(
+                showAccessibleActionSnackbar(
                     snackbarHostState = hostState,
                     accessibilityManager = null,
                     message = "Deleted saved search \"Bills\".",
@@ -80,6 +89,71 @@ class WaveJm1SearchAccessibilityFixesTest {
         composeRule.waitForIdle()
         assertNotNull("Undo snackbar must remain visible beyond 4 seconds", hostState.currentSnackbarData)
         composeRule.onNodeWithText("Undo").assertIsDisplayed()
+    }
+
+    @Test
+    fun persistenceErrorSnackbar_withExtendedAssistiveTimeout_usesIndefiniteDurationAndDismissAction() {
+        lateinit var hostState: SnackbarHostState
+        lateinit var scope: CoroutineScope
+        val extendedAccessibilityManager =
+            object : AccessibilityManager {
+                override fun calculateRecommendedTimeoutMillis(
+                    originalTimeoutMillis: Long,
+                    containsIcons: Boolean,
+                    containsText: Boolean,
+                    containsControls: Boolean,
+                ): Long = 30_000L
+            }
+        composeRule.mainClock.autoAdvance = false
+
+        composeRule.setContent {
+            hostState = remember { SnackbarHostState() }
+            scope = rememberCoroutineScope()
+            MySmsTheme {
+                SnackbarHost(hostState = hostState)
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+
+        scope.launch {
+            showAccessibleActionSnackbar(
+                snackbarHostState = hostState,
+                accessibilityManager = extendedAccessibilityManager,
+                message = "Could not update saved search.",
+                actionLabel = "Retry",
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+
+        val retryVisuals = hostState.currentSnackbarData?.visuals
+        assertNotNull("Expected retryable error snackbar to be active", retryVisuals)
+        assertEquals(SnackbarDuration.Indefinite, retryVisuals?.duration)
+        assertTrue(retryVisuals?.withDismissAction == true)
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Dismiss").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+        assertNull(hostState.currentSnackbarData)
+
+        scope.launch {
+            showAccessibleActionSnackbar(
+                snackbarHostState = hostState,
+                accessibilityManager = extendedAccessibilityManager,
+                message = "Could not save search settings.",
+                actionLabel = null,
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+
+        val nonRetryVisuals = hostState.currentSnackbarData?.visuals
+        assertNotNull("Expected non-retryable error snackbar to be active", nonRetryVisuals)
+        assertEquals(SnackbarDuration.Indefinite, nonRetryVisuals?.duration)
+        assertTrue(nonRetryVisuals?.withDismissAction == true)
+        assertNull(nonRetryVisuals?.actionLabel)
+        composeRule.onNodeWithContentDescription("Dismiss").assertIsDisplayed()
     }
 
     private fun assertFiltersTriggerSemantics(expectedVisibleLabel: String) {
