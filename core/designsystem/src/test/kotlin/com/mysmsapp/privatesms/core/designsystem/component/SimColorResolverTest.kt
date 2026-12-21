@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.DarkColors
 import com.mysmsapp.privatesms.core.designsystem.theme.LightColors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -141,6 +142,61 @@ class SimColorResolverTest {
                 isDarkTheme = false,
             )
         assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun `parseSimSlotNumber and parseSimSlotIndex parse valid labels and reject invalid inputs`() {
+        assertEquals(1, SimColorResolver.parseSimSlotNumber("SIM 1"))
+        assertEquals(2, SimColorResolver.parseSimSlotNumber("  sim 2 · Jio  "))
+        assertEquals(0, SimColorResolver.parseSimSlotIndex("SIM 1"))
+        assertEquals(1, SimColorResolver.parseSimSlotIndex("  sim 2 · Jio  "))
+        assertNull(SimColorResolver.parseSimSlotNumber("SIM 0"))
+        assertNull(SimColorResolver.parseSimSlotIndex("SIM 0"))
+        assertNull(SimColorResolver.parseSimSlotNumber("Work"))
+        assertNull(SimColorResolver.parseSimSlotIndex(""))
+    }
+
+    @Test
+    fun `resolveGuardedIconTint rejects negative subscription IDs and zero tints`() {
+        val tints = mapOf(-1 to 0xFFFF0000.toInt(), 1 to 0, 2 to 0xFF1565C0.toInt())
+        assertNull(SimColorResolver.resolveGuardedIconTint(subscriptionId = -1, subscriptionTints = tints, fallbackIconTint = 0))
+        assertEquals(
+            0xFF00695C.toInt(),
+            SimColorResolver.resolveGuardedIconTint(subscriptionId = -1, subscriptionTints = tints, fallbackIconTint = 0xFF00695C.toInt()),
+        )
+        assertEquals(
+            0xFF00695C.toInt(),
+            SimColorResolver.resolveGuardedIconTint(subscriptionId = 1, subscriptionTints = tints, fallbackIconTint = 0xFF00695C.toInt()),
+        )
+        assertEquals(
+            0xFF1565C0.toInt(),
+            SimColorResolver.resolveGuardedIconTint(subscriptionId = 2, subscriptionTints = tints, fallbackIconTint = 0xFF00695C.toInt()),
+        )
+    }
+
+    @Test
+    fun `resolveColorsForBadgeLabel disambiguates colliding OEM tints and falls back to parsed slot`() {
+        val collidingTint = 0xFF1976D2.toInt()
+        val options =
+            listOf(
+                SimSelectorOption(subscriptionId = 1, chipLabel = "SIM 1 · Airtel", iconTint = collidingTint, slotIndex = 0),
+                SimSelectorOption(subscriptionId = 2, chipLabel = "SIM 2 · Jio", iconTint = collidingTint, slotIndex = 1),
+            )
+        for ((themeName, surface, isDark) in themeSurfaces) {
+            val expectedMap = SimColorResolver.resolveColorsForOptions(options, surface, isDark)
+            val sim1Badge = SimColorResolver.resolveColorsForBadgeLabel("SIM 1", options, surface, isDark)
+            val sim2Badge = SimColorResolver.resolveColorsForBadgeLabel("SIM 2 · Jio", options, surface, isDark)
+            assertEquals("$themeName SIM 1 badge", expectedMap[1], sim1Badge)
+            assertEquals("$themeName SIM 2 badge", expectedMap[2], sim2Badge)
+            assertNotEquals(sim1Badge!!.containerColor, sim2Badge!!.containerColor)
+            assertAccessible("$themeName badge SIM 1", sim1Badge, surface)
+            assertAccessible("$themeName badge SIM 2", sim2Badge, surface)
+
+            val slotOnlyBadge = SimColorResolver.resolveColorsForBadgeLabel("SIM 3", emptyList(), surface, isDark)
+            assertEquals(SimColorResolver.resolveColors(null, 2, surface, isDark), slotOnlyBadge)
+            assertNull(SimColorResolver.resolveColorsForBadgeLabel("Unknown", options, surface, isDark))
+            assertNull(SimColorResolver.resolveColorsForBadgeLabel("   ", options, surface, isDark))
+        }
     }
 
     private fun assertAccessible(

@@ -9,6 +9,7 @@ import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -26,6 +27,7 @@ data class ActiveSimSlot(
     val iconTintArgb: Int? = null,
     val countryIso: String? = null,
     val isEmbedded: Boolean = false,
+    val iccId: String? = null,
 ) {
     val slotNumber: Int
         get() = (simSlotIndex + 1).coerceAtLeast(1)
@@ -159,6 +161,32 @@ interface ActiveSimProvider {
     }
 
     companion object {
+        /**
+         * Reads a snapshot map of active `subscriptionId -> iconTint` ARGB values when
+         * `READ_PHONE_STATE` is granted, guarding `subscriptionId >= 0` and `iconTint != 0` and
+         * preserving coroutine [CancellationException] propagation.
+         */
+        @SuppressLint("MissingPermission")
+        fun readSubscriptionTintMap(context: Context): Map<Int, Int> {
+            val hasPermission =
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
+                    PackageManager.PERMISSION_GRANTED
+            if (!hasPermission) return emptyMap()
+            return runCatching {
+                val manager = context.getSystemService(SubscriptionManager::class.java) ?: return emptyMap()
+                val list = manager.activeSubscriptionInfoList.orEmpty()
+                val result = LinkedHashMap<Int, Int>(list.size)
+                for (info in list) {
+                    if (info.subscriptionId >= 0 && info.iconTint != 0) {
+                        result[info.subscriptionId] = info.iconTint
+                    }
+                }
+                result
+            }.onFailure { throwable ->
+                if (throwable is CancellationException) throw throwable
+            }.getOrDefault(emptyMap())
+        }
+
         fun normalizePhoneKey(address: String): String {
             val trimmed = address.trim()
             if (trimmed.isEmpty()) return ""
@@ -258,6 +286,11 @@ class AndroidActiveSimProvider
                                 } else {
                                     false
                                 },
+                            iccId =
+                                runCatching { info.iccId }
+                                    .getOrNull()
+                                    ?.trim()
+                                    ?.takeIf { it.isNotEmpty() },
                         )
                     }
             }.getOrDefault(emptyList())

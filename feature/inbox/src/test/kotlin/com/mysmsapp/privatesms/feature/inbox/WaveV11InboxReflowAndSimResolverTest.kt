@@ -415,4 +415,92 @@ class WaveV11InboxReflowAndSimResolverTest {
         assertEquals(0xFF00796B.toInt(), options[0].iconTint)
         assertEquals(0xFF3949AB.toInt(), options[1].iconTint)
     }
+
+    @Test
+    fun inboxSimColorResolver_guardsNegativeSubscriptionIdAndZeroTint() {
+        val negativeSubSim =
+            ActiveSimSlot(
+                subscriptionId = -1,
+                simSlotIndex = 0,
+                carrierName = "Carrier",
+                displayName = "SIM 1",
+                iconTintArgb = 0,
+            )
+        val guardedOptions =
+            InboxSimColorResolver.toSelectorOptions(
+                availableSims = listOf(negativeSubSim),
+                subscriptionTints = mapOf(-1 to 0xFFFF0000.toInt()),
+            )
+        assertNull(guardedOptions.single().iconTint)
+        val lightSurface = Color(0xFFFCFBF8)
+        assertEquals(
+            SimColorResolver.resolveColors(
+                iconTint = null,
+                slotIndex = 0,
+                surfaceColor = lightSurface,
+                isDarkTheme = false,
+            ),
+            InboxSimColorResolver.resolveColorsForSim(
+                sim = negativeSubSim,
+                subscriptionTints = mapOf(-1 to 0xFFFF0000.toInt()),
+                surfaceColor = lightSurface,
+                isDarkTheme = false,
+            ),
+        )
+    }
+
+    @Test
+    fun inboxSimColorResolver_disambiguatesCollidingOemTintsIdenticallyToSimColorResolverAcrossThemes() {
+        val collidingTint = 0xFF1976D2.toInt()
+        val sim1 =
+            ActiveSimSlot(
+                subscriptionId = 1,
+                simSlotIndex = 0,
+                carrierName = "Airtel",
+                displayName = "Airtel",
+                iconTintArgb = collidingTint,
+            )
+        val sim2 =
+            ActiveSimSlot(
+                subscriptionId = 2,
+                simSlotIndex = 1,
+                carrierName = "Jio",
+                displayName = "Jio",
+                iconTintArgb = collidingTint,
+            )
+        val sims = listOf(sim1, sim2)
+        val themeSurfaces =
+            listOf(
+                Triple("Light", Color(0xFFFCFBF8), false),
+                Triple("Dark", Color(0xFF121413), true),
+                Triple("AMOLED", Color(0xFF000000), true),
+            )
+        for ((themeName, surface, isDark) in themeSurfaces) {
+            val expected =
+                SimColorResolver.resolveColorsForOptions(
+                    options = InboxSimColorResolver.toSelectorOptions(sims),
+                    surfaceColor = surface,
+                    isDarkTheme = isDark,
+                )
+            val resolved =
+                InboxSimColorResolver.resolveColorsForSims(
+                    availableSims = sims,
+                    surfaceColor = surface,
+                    isDarkTheme = isDark,
+                )
+            assertEquals("$themeName: InboxSimColorResolver must match SimColorResolver", expected, resolved)
+            val sim1Colors = requireNotNull(resolved[1])
+            val sim2Colors = requireNotNull(resolved[2])
+            assertTrue("$themeName: colliding SIMs must have distinct containers", sim1Colors.containerColor != sim2Colors.containerColor)
+            assertTrue(
+                "$themeName SIM 1 text contrast >= 4.5",
+                SimColorResolver.contrastRatio(sim1Colors.contentColor, sim1Colors.containerColor) >=
+                    SimColorResolver.MIN_TEXT_CONTRAST_RATIO,
+            )
+            assertTrue(
+                "$themeName SIM 2 border contrast >= 3.0",
+                SimColorResolver.contrastRatio(sim2Colors.borderColor, surface) >= SimColorResolver.MIN_BORDER_CONTRAST_RATIO,
+            )
+        }
+    }
 }

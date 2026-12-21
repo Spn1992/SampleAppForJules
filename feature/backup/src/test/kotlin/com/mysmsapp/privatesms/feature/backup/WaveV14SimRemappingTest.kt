@@ -17,6 +17,8 @@ import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
 import com.mysmsapp.privatesms.core.security.Argon2idConfig
 import com.mysmsapp.privatesms.core.security.BackupUnlockCredential
 import com.mysmsapp.privatesms.core.security.RecoveryKey
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.feature.backup.drive.NoOpDriveSyncClient
 import com.mysmsapp.privatesms.feature.backup.drive.PendingDriveOAuthRequest
 import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
@@ -141,6 +143,75 @@ class WaveV14SimRemappingTest {
         assertEquals(11, remapper.remapSubscriptionId(11))
         val settings = mapOf("sms_signature_sim_11" to "Sent from SIM 1", "theme" to "dark")
         assertEquals(settings, remapper.remapSettings(settings))
+    }
+
+    @Test
+    fun androidBackupSimMetadataProvider_delegatesToActiveSimProviderAndPreservesIccIdAndPermissionState() {
+        val fakeSlots =
+            listOf(
+                ActiveSimSlot(
+                    subscriptionId = 11,
+                    simSlotIndex = 0,
+                    carrierName = "Jio",
+                    displayName = "Jio 5G",
+                    isDefaultSms = true,
+                    countryIso = "IN",
+                    isEmbedded = false,
+                    iccId = "8991000000000000001",
+                ),
+                ActiveSimSlot(
+                    subscriptionId = 22,
+                    simSlotIndex = 1,
+                    carrierName = "Airtel",
+                    displayName = "Airtel eSIM",
+                    isDefaultSms = false,
+                    countryIso = "IN",
+                    isEmbedded = true,
+                    iccId = null,
+                ),
+            )
+        val grantedProvider =
+            AndroidBackupSimMetadataProvider(
+                object : ActiveSimProvider {
+                    override fun hasReadPhoneStatePermission(): Boolean = true
+
+                    override fun getActiveSims(): List<ActiveSimSlot> = fakeSlots
+
+                    override fun getDefaultSmsSubscriptionId(): Int = 11
+                },
+            )
+        val snapshot = grantedProvider.loadActiveSimSubscriptionsSnapshot()
+        assertTrue(snapshot.hasPhoneStatePermission)
+        assertEquals(2, snapshot.activeSims.size)
+        assertEquals(
+            SimSubscriptionBackupRecord(
+                subscriptionId = 11,
+                simSlotIndex = 0,
+                carrierName = "Jio",
+                displayName = "Jio 5G",
+                iccId = "8991000000000000001",
+                countryIso = "IN",
+                isEmbedded = false,
+                isDefaultSms = true,
+            ),
+            snapshot.activeSims[0],
+        )
+        assertNull(snapshot.activeSims[1].iccId)
+        assertTrue(snapshot.activeSims[1].isEmbedded)
+
+        val deniedProvider =
+            AndroidBackupSimMetadataProvider(
+                object : ActiveSimProvider {
+                    override fun hasReadPhoneStatePermission(): Boolean = false
+
+                    override fun getActiveSims(): List<ActiveSimSlot> = fakeSlots
+
+                    override fun getDefaultSmsSubscriptionId(): Int = 11
+                },
+            )
+        val deniedSnapshot = deniedProvider.loadActiveSimSubscriptionsSnapshot()
+        assertEquals(false, deniedSnapshot.hasPhoneStatePermission)
+        assertTrue(deniedSnapshot.activeSims.isEmpty())
     }
 
     @Test

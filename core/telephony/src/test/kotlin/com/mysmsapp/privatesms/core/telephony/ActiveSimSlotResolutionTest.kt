@@ -2,9 +2,13 @@ package com.mysmsapp.privatesms.core.telephony
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.telephony.SubscriptionInfo
 import android.telephony.SubscriptionManager
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -145,6 +149,103 @@ class ActiveSimSlotResolutionTest {
         assertEquals("SIM 1 · Jio", androidProvider.resolveSimBadgeLabel(22, includeCarrier = true))
         assertEquals("SIM 2 · Airtel", androidProvider.resolveSimBadgeLabel(11, includeCarrier = true))
         assertNull(androidProvider.resolveSimBadgeLabel(99))
+    }
+
+    @Test
+    fun `AndroidActiveSimProvider populates trimmed optional iccId for backup mapping`() {
+        val simWithIccId: SubscriptionInfo =
+            ShadowSubscriptionManager.SubscriptionInfoBuilder
+                .newBuilder()
+                .setId(22)
+                .setSimSlotIndex(0)
+                .setCarrierName("Jio")
+                .setDisplayName("Jio")
+                .setIccId("  8991000000000000001  ")
+                .buildSubscriptionInfo()
+        val simWithBlankIccId: SubscriptionInfo =
+            ShadowSubscriptionManager.SubscriptionInfoBuilder
+                .newBuilder()
+                .setId(11)
+                .setSimSlotIndex(1)
+                .setCarrierName("Airtel")
+                .setDisplayName("Airtel")
+                .setIccId("   ")
+                .buildSubscriptionInfo()
+
+        shadowOf(subscriptionManager).setActiveSubscriptionInfos(simWithBlankIccId, simWithIccId)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE)
+
+        val activeSims = androidProvider.getActiveSims()
+        assertEquals(2, activeSims.size)
+        assertEquals("8991000000000000001", activeSims[0].iccId)
+        assertNull(activeSims[1].iccId)
+    }
+
+    @Test
+    fun `ActiveSimProvider readSubscriptionTintMap guards permission filters invalid entries and propagates CancellationException`() {
+        val deniedContext =
+            object : ContextWrapper(app) {
+                override fun checkPermission(
+                    permission: String,
+                    pid: Int,
+                    uid: Int,
+                ): Int = PackageManager.PERMISSION_DENIED
+            }
+        assertEquals(emptyMap<Int, Int>(), ActiveSimProvider.readSubscriptionTintMap(deniedContext))
+
+        val cancellingContext =
+            object : ContextWrapper(app) {
+                override fun checkPermission(
+                    permission: String,
+                    pid: Int,
+                    uid: Int,
+                ): Int =
+                    if (permission == Manifest.permission.READ_PHONE_STATE) {
+                        PackageManager.PERMISSION_GRANTED
+                    } else {
+                        super.checkPermission(permission, pid, uid)
+                    }
+
+                override fun getSystemService(name: String): Any? {
+                    if (name == Context.TELEPHONY_SUBSCRIPTION_SERVICE) {
+                        throw CancellationException("coroutine cancelled")
+                    }
+                    return super.getSystemService(name)
+                }
+            }
+        var caughtCancellation = false
+        try {
+            ActiveSimProvider.readSubscriptionTintMap(cancellingContext)
+        } catch (_: CancellationException) {
+            caughtCancellation = true
+        }
+        assertTrue("CancellationException must propagate from readSubscriptionTintMap", caughtCancellation)
+
+        val validInfo =
+            ShadowSubscriptionManager.SubscriptionInfoBuilder
+                .newBuilder()
+                .setId(11)
+                .setIconTint(0xFF00796B.toInt())
+                .buildSubscriptionInfo()
+        val zeroTintInfo =
+            ShadowSubscriptionManager.SubscriptionInfoBuilder
+                .newBuilder()
+                .setId(12)
+                .setIconTint(0)
+                .buildSubscriptionInfo()
+        val negativeIdInfo =
+            ShadowSubscriptionManager.SubscriptionInfoBuilder
+                .newBuilder()
+                .setId(-1)
+                .setIconTint(0xFF3949AB.toInt())
+                .buildSubscriptionInfo()
+        shadowOf(subscriptionManager).setActiveSubscriptionInfos(validInfo, zeroTintInfo, negativeIdInfo)
+        shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE)
+
+        assertEquals(
+            mapOf(11 to 0xFF00796B.toInt()),
+            ActiveSimProvider.readSubscriptionTintMap(app),
+        )
     }
 
     @Test
