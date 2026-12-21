@@ -78,7 +78,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
-import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleStatusBanners
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -126,6 +125,8 @@ sealed interface SchedulerStatusMessage {
 
     data object ChooseFutureTime : SchedulerStatusMessage
 
+    data object RetryingFailedParts : SchedulerStatusMessage
+
     data class UpdatedFor(
         val formattedTime: String,
     ) : SchedulerStatusMessage
@@ -169,6 +170,7 @@ data class SchedulerUiState(
     val statusMessageDisplay: SchedulerStatusMessage? = null,
     @StringRes val errorMessageRes: Int? = null,
     val hasLoadError: Boolean = false,
+    val retryingScheduleUuids: Set<String> = emptySet(),
 ) {
     companion object {
         /**
@@ -675,7 +677,7 @@ fun SchedulerScreen(
                     onAllowExactTimingClick = onAllowExactTimingClick,
                 )
 
-                scheduleNeedsAttentionSection(
+                schedulerNeedsAttentionSection(
                     items = state.needsAttentionItems,
                     headerTitle = needsAttentionHeader,
                     keys =
@@ -683,6 +685,7 @@ fun SchedulerScreen(
                             headerKey = "needs_attention_header",
                             itemKeyPrefix = "needs_attention_",
                         ),
+                    retryingScheduleUuids = state.retryingScheduleUuids,
                     onRetryFailedPartsClick = onRetryFailedPartsClick,
                     onEditOrCancelClick = { uuid ->
                         onEditOrCancelClick?.invoke(uuid)
@@ -840,6 +843,7 @@ internal fun resolveSchedulerStatusMessage(
         null -> fallback
         SchedulerStatusMessage.Cancelled -> stringResource(R.string.scheduler_status_cancelled)
         SchedulerStatusMessage.ChooseFutureTime -> stringResource(R.string.scheduler_status_choose_future_time)
+        SchedulerStatusMessage.RetryingFailedParts -> stringResource(R.string.scheduler_status_retrying_failed_parts)
         is SchedulerStatusMessage.UpdatedFor ->
             stringResource(R.string.scheduler_status_updated_format, display.formattedTime)
     }
@@ -872,17 +876,28 @@ private fun ScheduledQueueCard(
     modifier: Modifier = Modifier,
 ) {
     val resolvedTimingSubtitle = resolveScheduledTimingSubtitle(item)
+    val trimmedSimBadge = item.simBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
     val manageDescription =
         stringResource(
             R.string.scheduler_queue_card_manage_cd_format,
             item.recipientTitle,
         )
-    val cardContentDescription =
+    val baseCardContentDescription =
         stringResource(
             R.string.scheduler_content_description_pair_format,
             manageDescription,
             resolvedTimingSubtitle,
         )
+    val cardContentDescription =
+        if (trimmedSimBadge != null) {
+            stringResource(
+                R.string.scheduler_content_description_pair_format,
+                baseCardContentDescription,
+                trimmedSimBadge,
+            )
+        } else {
+            baseCardContentDescription
+        }
     val cardModifier =
         modifier
             .fillMaxWidth()
@@ -955,11 +970,25 @@ private fun ScheduledQueueCardContent(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text(
-                    text = item.recipientTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                val trimmedSimBadge = item.simBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = item.recipientTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (trimmedSimBadge != null) {
+                        SchedulerSimBadgePill(
+                            label = trimmedSimBadge,
+                            modifier = Modifier.testTag("scheduled_sim_badge_${item.scheduleUuid}"),
+                        )
+                    }
+                }
                 Text(
                     text = resolveScheduledTimingSubtitle(item),
                     style = MaterialTheme.typography.bodySmall,

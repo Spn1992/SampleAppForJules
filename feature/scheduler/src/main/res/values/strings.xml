@@ -17,6 +17,7 @@
     <string name="scheduler_sheet_edit_partial_warning">Already sent parts (%1$d) will not be sent again.</string>
     <string name="scheduler_sheet_edit_save_cta">Save changes</string>
     <string name="scheduler_sheet_edit_back_cta">Back</string>
+    <string name="scheduler_sheet_edit_cancel_cta">Cancel</string>
     <string name="scheduler_cancel_confirm_title">Cancel scheduled message?</string>
     <string name="scheduler_cancel_confirm_body_format">Stop sending this scheduled message to %1$s? Queued parts will not be delivered.</string>
     <string name="scheduler_cancel_confirm_cta">Cancel message</string>
@@ -61,6 +62,8 @@
     <string name="scheduler_error_update">Unable to update scheduled SMS.</string>
     <string name="scheduler_status_cancelled">Scheduled SMS cancelled.</string>
     <string name="scheduler_status_choose_future_time">Choose a future date and time.</string>
+    <string name="scheduler_status_retrying_failed_parts">Retrying failed SMS parts…</string>
+    <string name="scheduler_retrying_failed_parts_cta">Retrying failed parts…</string>
     <string name="scheduler_status_updated_format">Updated scheduled SMS for %1$s.</string>
     <string name="scheduler_timing_sending_format">%1$s · Sending now</string>
     <string name="scheduler_timing_approximate_format">%1$s · Approximate window (±10 min)</string>

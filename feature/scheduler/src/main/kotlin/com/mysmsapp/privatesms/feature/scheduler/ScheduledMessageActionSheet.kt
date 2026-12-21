@@ -335,6 +335,7 @@ fun ScheduledMessageActionSheet(
                 val showBodyError = !isBodyLocked && (bodyDirty || submitAttempted) && draftBody.isBlank()
                 ActionSheetEditContent(
                     target = target,
+                    openDirectlyInEditMode = openDirectlyInEditMode,
                     isBodyLocked = isBodyLocked,
                     draftBody = draftBody,
                     showBodyError = showBodyError,
@@ -705,6 +706,7 @@ private fun ActionSheetMainContent(
 @Suppress("LongParameterList")
 private fun ActionSheetEditContent(
     target: ScheduledMessageActionSheetTarget,
+    openDirectlyInEditMode: Boolean,
     isBodyLocked: Boolean,
     draftBody: String,
     showBodyError: Boolean,
@@ -829,6 +831,14 @@ private fun ActionSheetEditContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val secondaryActionLabel =
+                stringResource(
+                    if (openDirectlyInEditMode) {
+                        R.string.scheduler_sheet_edit_cancel_cta
+                    } else {
+                        R.string.scheduler_sheet_edit_back_cta
+                    },
+                )
             OutlinedButton(
                 onClick = onBack,
                 shape = CircleShape,
@@ -838,7 +848,7 @@ private fun ActionSheetEditContent(
                         .heightIn(min = 48.dp)
                         .testTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON),
             ) {
-                Text(text = stringResource(R.string.scheduler_sheet_edit_back_cta))
+                Text(text = secondaryActionLabel)
             }
             Button(
                 onClick = onSave,

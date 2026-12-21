@@ -5,6 +5,7 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -82,7 +83,11 @@ class WaveU9SchedulerEditDiscardGuardTest {
 
         // Open edit mode, then go back cleanly -> returns to actions immediately without prompt
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_ROW).performClick()
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performScrollTo().performClick()
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON)
+            .performScrollTo()
+            .assertTextEquals("Back")
+            .performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_DIALOG).assertDoesNotExist()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_ROW).assertIsDisplayed()
         assertEquals(0, dismissCount)
@@ -129,8 +134,12 @@ class WaveU9SchedulerEditDiscardGuardTest {
             }
         }
 
-        // Clean dismiss closes immediately
-        composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON).performScrollTo().performClick()
+        // Clean dismiss closes immediately and displays "Cancel" instead of "Back"
+        composeRule
+            .onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_BACK_BUTTON)
+            .performScrollTo()
+            .assertTextEquals("Cancel")
+            .performClick()
         composeRule.onNodeWithTag(ScheduledMessageActionSheetTestTags.EDIT_DISCARD_DIALOG).assertDoesNotExist()
         assertEquals(1, dismissCount)
 

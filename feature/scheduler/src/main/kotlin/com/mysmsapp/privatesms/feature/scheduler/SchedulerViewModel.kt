@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -87,8 +88,15 @@ class SchedulerViewModel
             val statusDisplay: SchedulerStatusMessage? = null,
         )
 
+        private data class SchedulerActionOverlayState(
+            val statusMessage: SchedulerStatusBannerState? = null,
+            val errorMessage: SchedulerErrorBannerState? = null,
+            val retryingScheduleUuids: Set<String> = emptySet(),
+        )
+
         private val transientStatusMessage = MutableStateFlow<SchedulerStatusBannerState?>(null)
         private val errorMessageState = MutableStateFlow<SchedulerErrorBannerState?>(null)
+        private val retryingScheduleUuids = MutableStateFlow<Set<String>>(emptySet())
         private val streamRetryTrigger = MutableStateFlow(0)
         private val simRefreshTrigger = MutableStateFlow(0)
         private val contactsRefreshTrigger = MutableStateFlow(0)
@@ -171,23 +179,36 @@ class SchedulerViewModel
             }.distinctUntilChanged()
                 .flowOn(dispatcherProvider.io)
 
+        private val actionOverlayFlow: Flow<SchedulerActionOverlayState> =
+            combine(
+                transientStatusMessage,
+                errorMessageState,
+                retryingScheduleUuids,
+            ) { statusMsg, errorMsg, retryingUuids ->
+                SchedulerActionOverlayState(
+                    statusMessage = statusMsg,
+                    errorMessage = errorMsg,
+                    retryingScheduleUuids = retryingUuids,
+                )
+            }
+
         val uiState: StateFlow<SchedulerUiState> =
             combine(
                 baseUiStateFlow,
                 coordinator.armedDirectBootCount,
                 activeSimsFlow,
-                transientStatusMessage,
-                errorMessageState,
-            ) { baseState, armedCount, availableSims, statusMsg, errorMsg ->
+                actionOverlayFlow,
+            ) { baseState, armedCount, availableSims, overlay ->
                 syncContactsPermissionIfChanged()
                 baseState.copy(
                     armedDirectBootCount = armedCount,
                     availableSims = availableSims,
-                    statusMessage = statusMsg?.fallbackMessage,
-                    statusMessageDisplay = statusMsg?.statusDisplay,
-                    errorMessage = errorMsg?.fallbackMessage,
-                    errorMessageRes = errorMsg?.messageRes,
-                    canRetryError = (errorMsg != null && lastFailedAction != null) || baseState.hasLoadError,
+                    statusMessage = overlay.statusMessage?.fallbackMessage,
+                    statusMessageDisplay = overlay.statusMessage?.statusDisplay,
+                    errorMessage = overlay.errorMessage?.fallbackMessage,
+                    errorMessageRes = overlay.errorMessage?.messageRes,
+                    canRetryError = (overlay.errorMessage != null && lastFailedAction != null) || baseState.hasLoadError,
+                    retryingScheduleUuids = overlay.retryingScheduleUuids,
                 )
             }.distinctUntilChanged()
                 .stateIn(
@@ -213,11 +234,29 @@ class SchedulerViewModel
         }
 
         fun onRetryFailedParts(scheduleUuid: String) {
+            var added = false
+            retryingScheduleUuids.update { current ->
+                if (scheduleUuid in current) {
+                    current
+                } else {
+                    added = true
+                    current + scheduleUuid
+                }
+            }
+            if (!added) return
             runAction(
                 errorMessageRes = R.string.scheduler_error_retry_parts,
                 retry = { onRetryFailedParts(scheduleUuid) },
+                onFinally = {
+                    retryingScheduleUuids.update { it - scheduleUuid }
+                },
             ) {
                 radioDispatcher.retryFailedParts(scheduleUuid)
+                transientStatusMessage.value =
+                    SchedulerStatusBannerState(
+                        fallbackMessage = appContext.getString(R.string.scheduler_status_retrying_failed_parts),
+                        statusDisplay = SchedulerStatusMessage.RetryingFailedParts,
+                    )
             }
         }
 
@@ -377,26 +416,35 @@ class SchedulerViewModel
         private fun runAction(
             @StringRes errorMessageRes: Int,
             retry: () -> Unit,
+            onFinally: () -> Unit = {},
             block: suspend () -> Unit,
         ) {
-            viewModelScope.launch {
-                runCatching { block() }
-                    .onSuccess {
-                        if (!streamLoadFailed) {
-                            lastFailedAction = null
-                        }
-                        if (errorMessageState.value?.isStreamLoadError != true) {
-                            errorMessageState.value = null
-                        }
-                    }.onFailure { error ->
-                        if (error is CancellationException) throw error
-                        lastFailedAction = retry
-                        errorMessageState.value =
-                            SchedulerErrorBannerState(
-                                fallbackMessage = appContext.getString(errorMessageRes),
-                                messageRes = errorMessageRes,
-                            )
+            val job =
+                viewModelScope.launch {
+                    try {
+                        runCatching { block() }
+                            .onSuccess {
+                                if (!streamLoadFailed) {
+                                    lastFailedAction = null
+                                }
+                                if (errorMessageState.value?.isStreamLoadError != true) {
+                                    errorMessageState.value = null
+                                }
+                            }.onFailure { error ->
+                                if (error is CancellationException) throw error
+                                lastFailedAction = retry
+                                errorMessageState.value =
+                                    SchedulerErrorBannerState(
+                                        fallbackMessage = appContext.getString(errorMessageRes),
+                                        messageRes = errorMessageRes,
+                                    )
+                            }
+                    } finally {
+                        onFinally()
                     }
+                }
+            if (job.isCancelled) {
+                onFinally()
             }
         }
     }
