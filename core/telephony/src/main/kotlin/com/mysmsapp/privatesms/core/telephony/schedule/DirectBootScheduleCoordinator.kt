@@ -1598,48 +1598,116 @@ class DirectBootScheduleCoordinator(
                 UUID.fromString(scheduleUuid).toString().lowercase()
             }.getOrNull() ?: return@withContext
 
-        if (!userUnlockedChecker.isUserUnlocked()) {
-            val entries = runCatching { directBootIndexStore.readEntries() }.getOrElse { emptyList() }
-            val matched =
-                entries.firstOrNull {
-                    it.itemType == itemType && it.scheduleUuid.equals(canonicalUuid, ignoreCase = true)
-                } ?: DirectBootTriggerEntry(
-                    scheduleUuid = canonicalUuid,
-                    triggerEpochMillis = nowEpochMillis,
+        reconcileMutex.withLock {
+            if (!userUnlockedChecker.isUserUnlocked()) {
+                handleLockedAlarmTrigger(
                     itemType = itemType,
-                )
-            if (!matched.firedWhileLocked) {
-                notificationHelper.postPreUnlockRedactedAlert(matched)
-                directBootIndexStore.markFiredWhileLocked(
-                    itemType = itemType,
-                    scheduleUuid = canonicalUuid,
+                    canonicalUuid = canonicalUuid,
                     nowEpochMillis = nowEpochMillis,
                 )
+                return@withLock
             }
-            return@withContext
-        }
 
-        // Unlocked path: hydrate full reminder notification or dispatch scheduled SMS
-        fallbackWorkScheduler.cancelInexactFallbackWork("${itemType.name}:$canonicalUuid")
-        when (itemType) {
-            DirectBootItemType.TRAVEL_REMINDER,
-            DirectBootItemType.BILL_REMINDER,
-            DirectBootItemType.CUSTOM_REMINDER,
-            -> {
-                fireAndHydrateUnlockedReminder(
-                    scheduleId = canonicalUuid,
-                    firedInDirectBoot = false,
+            // Unlocked path: hydrate full reminder notification or dispatch scheduled SMS
+            when (itemType) {
+                DirectBootItemType.TRAVEL_REMINDER,
+                DirectBootItemType.BILL_REMINDER,
+                DirectBootItemType.CUSTOM_REMINDER,
+                -> {
+                    val outcome =
+                        fireAndHydrateUnlockedReminder(
+                            scheduleId = canonicalUuid,
+                            firedInDirectBoot = false,
+                            nowEpochMillis = nowEpochMillis,
+                        )
+                    handleUnlockedReminderTriggerOutcome(
+                        outcome = outcome,
+                        itemType = itemType,
+                        canonicalUuid = canonicalUuid,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+
+                DirectBootItemType.SCHEDULED_SMS -> {
+                    fallbackWorkScheduler.cancelInexactFallbackWork("${itemType.name}:$canonicalUuid")
+                    radioDispatcherProvider.get().dispatchDueMessage(
+                        scheduleUuid = canonicalUuid,
+                        nowEpochMillis = nowEpochMillis,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun handleLockedAlarmTrigger(
+        itemType: DirectBootItemType,
+        canonicalUuid: String,
+        nowEpochMillis: Long,
+    ) {
+        val entries = runCatching { directBootIndexStore.readEntries() }.getOrElse { emptyList() }
+        val matched =
+            entries.firstOrNull {
+                it.itemType == itemType && it.scheduleUuid.equals(canonicalUuid, ignoreCase = true)
+            } ?: DirectBootTriggerEntry(
+                scheduleUuid = canonicalUuid,
+                triggerEpochMillis = nowEpochMillis,
+                itemType = itemType,
+            )
+        if (!matched.firedWhileLocked) {
+            notificationHelper.postPreUnlockRedactedAlert(matched)
+            directBootIndexStore.markFiredWhileLocked(
+                itemType = itemType,
+                scheduleUuid = canonicalUuid,
+                nowEpochMillis = nowEpochMillis,
+            )
+        }
+    }
+
+    private fun handleUnlockedReminderTriggerOutcome(
+        outcome: ReminderTriggerOutcome,
+        itemType: DirectBootItemType,
+        canonicalUuid: String,
+        nowEpochMillis: Long,
+    ) {
+        val workKey = "${itemType.name}:$canonicalUuid"
+        when (outcome) {
+            is ReminderTriggerOutcome.NotDueYet -> {
+                val entry =
+                    DirectBootTriggerEntry(
+                        scheduleUuid = canonicalUuid,
+                        triggerEpochMillis = outcome.effectiveTriggerEpochMillis,
+                        itemType = itemType,
+                    )
+                val armedCount = directBootIndexStore.upsertEntry(entry, nowEpochMillis)
+                val exactAllowed = refreshExactAlarmCapabilityState()
+                armSingleTrigger(
+                    entry = entry,
+                    exactAllowed = exactAllowed,
+                    isUnlocked = true,
                     nowEpochMillis = nowEpochMillis,
                 )
+                _armedDirectBootCount.value = armedCount
+            }
+
+            ReminderTriggerOutcome.Fired -> {
+                fallbackWorkScheduler.cancelInexactFallbackWork(workKey)
                 val remainingCount = directBootIndexStore.removeEntry(itemType, canonicalUuid, nowEpochMillis)
                 _armedDirectBootCount.value = remainingCount
             }
 
-            DirectBootItemType.SCHEDULED_SMS -> {
-                radioDispatcherProvider.get().dispatchDueMessage(
-                    scheduleUuid = canonicalUuid,
-                    nowEpochMillis = nowEpochMillis,
-                )
+            ReminderTriggerOutcome.Ineligible -> {
+                val alarmManager = context.getSystemService(AlarmManager::class.java)
+                val pendingIntent =
+                    AlarmTriggerIntentFactory.createAlarmPendingIntent(
+                        context = context,
+                        itemType = itemType,
+                        scheduleUuid = canonicalUuid,
+                    )
+                runCatching { alarmManager?.cancel(pendingIntent) }
+                runCatching { pendingIntent.cancel() }
+                fallbackWorkScheduler.cancelInexactFallbackWork(workKey)
+                val remainingCount = directBootIndexStore.removeEntry(itemType, canonicalUuid, nowEpochMillis)
+                _armedDirectBootCount.value = remainingCount
             }
         }
     }
@@ -1891,21 +1959,38 @@ class DirectBootScheduleCoordinator(
         }
     }
 
+    private sealed interface ReminderTriggerOutcome {
+        data object Fired : ReminderTriggerOutcome
+
+        data class NotDueYet(
+            val effectiveTriggerEpochMillis: Long,
+        ) : ReminderTriggerOutcome
+
+        data object Ineligible : ReminderTriggerOutcome
+    }
+
     private suspend fun fireAndHydrateUnlockedReminder(
         scheduleId: String,
         firedInDirectBoot: Boolean,
         nowEpochMillis: Long,
-    ) {
+    ): ReminderTriggerOutcome {
         val reminderDao = reminderDaoProvider.get()
         val schedule = reminderDao.getScheduleById(scheduleId)
         if (schedule == null) {
             notificationHelper.cancelReminderNotifications(listOf(scheduleId))
-            return
+            return ReminderTriggerOutcome.Ineligible
         }
         val reminder = reminderDao.getReminderWithSchedules(schedule.reminderId)?.reminder
-        if (reminder == null) {
+        if (reminder == null || reminder.status != ReminderStatus.ACTIVE.name) {
             notificationHelper.cancelReminderNotifications(listOf(schedule.scheduleId))
-            return
+            return ReminderTriggerOutcome.Ineligible
+        }
+        if (schedule.firedAtEpochMillis != null) {
+            return ReminderTriggerOutcome.Ineligible
+        }
+        val effectiveTrigger = schedule.snoozedUntilMillis ?: schedule.triggerEpochMillis
+        if (!firedInDirectBoot && effectiveTrigger > nowEpochMillis) {
+            return ReminderTriggerOutcome.NotDueYet(effectiveTriggerEpochMillis = effectiveTrigger)
         }
         val reminderType =
             runCatching { ReminderType.valueOf(reminder.reminderType) }
@@ -1937,6 +2022,7 @@ class DirectBootScheduleCoordinator(
             subtitle = subtitle,
             reminderId = reminder.reminderId,
         )
+        return ReminderTriggerOutcome.Fired
     }
 
     private fun armSingleTrigger(
