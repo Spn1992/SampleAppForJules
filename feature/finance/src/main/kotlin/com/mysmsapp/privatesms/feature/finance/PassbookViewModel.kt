@@ -133,6 +133,7 @@ class PassbookDerivedCache {
         val summary: MonthlyPassbookSummary,
         val periodScope: PassbookPeriodScope,
         val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+        val refundLinks: List<RefundLink> = emptyList(),
     )
 
     private data class CategoryCacheEntry(
@@ -178,6 +179,7 @@ class PassbookDerivedCache {
         val merchantCategoryRules: Map<String, PassbookCategoryKey>,
         val customCategories: List<PassbookCustomCategory>,
         val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+        val refundLinks: List<RefundLink> = emptyList(),
     )
 
     private data class CategoryTotalsResult(
@@ -196,6 +198,7 @@ class PassbookDerivedCache {
         val customCategories: List<PassbookCustomCategory>,
         val budgetConfigs: List<PassbookBudgetConfig>,
         val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+        val refundLinks: List<RefundLink> = emptyList(),
     )
 
     private data class BudgetSummaryResult(
@@ -297,6 +300,7 @@ class PassbookDerivedCache {
                 summary = state.summary,
                 periodScope = state.periodScope,
                 transactionAnnotations = state.transactionAnnotations,
+                refundLinks = state.refundLinks,
             )
         cachedPeriodTotals?.takeIf { it.key == key }?.let { return it }
         val excludedIncomeSmsIds =
@@ -304,15 +308,18 @@ class PassbookDerivedCache {
                 .asSequence()
                 .filter { isRefundOrReversalSmsBody(it.body) }
                 .mapTo(HashSet()) { it.smsId }
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
         val hasSpendModifyingAnnotations =
             state.transactionAnnotations.values.any { it.excludedFromSpend || it.personalSharePaise != null }
-        if (state.periodScope is PassbookPeriodScope.Month && !hasSpendModifyingAnnotations) {
+        val hasRefundLinks = refundTotalsByDebitId.isNotEmpty()
+        if (state.periodScope is PassbookPeriodScope.Month && !hasSpendModifyingAnnotations && !hasRefundLinks) {
             val bounds = activePeriodBounds(state)
             var computedIncome = 0L
             var computedIncomeCount = 0
             for (txn in state.summary.settledActivity) {
                 if (bounds != null && txn.occurredAtEpochMillis !in bounds.first until bounds.second) continue
-                if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds)) {
+                if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds, linkedRefundCreditIds)) {
                     computedIncome += txn.amountPaise
                     computedIncomeCount += 1
                 }
@@ -349,12 +356,13 @@ class PassbookDerivedCache {
                 excludedTransfers += txn.amountPaise
                 continue
             }
-            if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds)) {
+            if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds, linkedRefundCreditIds)) {
                 totalIncome += txn.amountPaise
                 incomeCount += 1
                 continue
             }
-            val effectiveSpend = effectiveSpendPaise(txn, state.transactionAnnotations[txn.id])
+            val effectiveSpend =
+                effectiveSpendPaise(txn, state.transactionAnnotations[txn.id], refundTotalsByDebitId[txn.id] ?: 0L)
             if (effectiveSpend <= 0L) continue
             netSpend += effectiveSpend
             expenseCount += 1
@@ -548,9 +556,11 @@ class PassbookDerivedCache {
                 merchantCategoryRules = state.merchantCategoryRules,
                 customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
+                refundLinks = state.refundLinks,
             )
         cachedCategoryTotals?.takeIf { it.key == key }?.let { return it }
         val periodBounds = activePeriodBounds(state)
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
         val totalsByKey = LinkedHashMap<PassbookCategoryKey, Long>()
         val totalsBuiltIn = LinkedHashMap<PassbookExpenseCategory, Long>()
         state.summary.settledActivity.forEach { txn ->
@@ -560,7 +570,8 @@ class PassbookDerivedCache {
             if (!inPeriod) return@forEach
             val matchesAccount = state.selectedAccountId == null || txn.accountId == state.selectedAccountId
             if (!matchesAccount) return@forEach
-            val effectiveSpend = effectiveSpendPaise(txn, state.transactionAnnotations[txn.id])
+            val effectiveSpend =
+                effectiveSpendPaise(txn, state.transactionAnnotations[txn.id], refundTotalsByDebitId[txn.id] ?: 0L)
             if (effectiveSpend <= 0L) return@forEach
             val resolved =
                 categorizeResolved(
@@ -604,6 +615,7 @@ class PassbookDerivedCache {
                 customCategories = state.customCategories,
                 budgetConfigs = state.budgetConfigs,
                 transactionAnnotations = state.transactionAnnotations,
+                refundLinks = state.refundLinks,
             )
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
         val computed =
@@ -632,10 +644,13 @@ class PassbookDerivedCache {
                 merchantCategoryRules = state.merchantCategoryRules,
                 customCategories = state.customCategories,
                 transactionAnnotations = state.transactionAnnotations,
+                refundLinks = state.refundLinks,
             )
         cachedAnalytics?.takeIf { it.key == key }?.let { return it }
         val meta = monthMetadata(state.summary)
         val periodBounds = activePeriodBounds(state)
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
         val resolvedCategorizer: (FinancialTransaction) -> PassbookResolvedCategory = { txn ->
             categorizeResolved(
                 summary = state.summary,
@@ -653,6 +668,7 @@ class PassbookDerivedCache {
                     selectedYearMonth = meta.selectedYearMonth,
                     selectedAccountId = state.selectedAccountId,
                     annotations = state.transactionAnnotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
                 )
             } else {
                 PassbookAnalyticsCalculator.computeSpendTrend(
@@ -662,6 +678,7 @@ class PassbookDerivedCache {
                     maxMonths = PassbookSpendTrendComparison.MAX_ANNUAL_TREND_MONTHS,
                     periodBounds = periodBounds,
                     annotations = state.transactionAnnotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
                 )
             }
         val excludedIncomeSmsIds =
@@ -677,6 +694,8 @@ class PassbookDerivedCache {
                     selectedAccountId = state.selectedAccountId,
                     annotations = state.transactionAnnotations,
                     excludedIncomeSmsIds = excludedIncomeSmsIds,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                    linkedRefundTransactionIds = linkedRefundCreditIds,
                 )
             } else {
                 PassbookAnalyticsCalculator.computeCashflowTrend(
@@ -687,6 +706,8 @@ class PassbookDerivedCache {
                     periodBounds = periodBounds,
                     annotations = state.transactionAnnotations,
                     excludedIncomeSmsIds = excludedIncomeSmsIds,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                    linkedRefundTransactionIds = linkedRefundCreditIds,
                 )
             }
         val computed =
@@ -699,6 +720,7 @@ class PassbookDerivedCache {
                         selectedAccountId = state.selectedAccountId,
                         categorizer = resolvedCategorizer,
                         annotations = state.transactionAnnotations,
+                        refundTotalsByDebitId = refundTotalsByDebitId,
                     ),
                 topMerchantSpends =
                     PassbookAnalyticsCalculator.computeTopMerchants(
@@ -706,6 +728,7 @@ class PassbookDerivedCache {
                         periodBounds = periodBounds,
                         selectedAccountId = state.selectedAccountId,
                         annotations = state.transactionAnnotations,
+                        refundTotalsByDebitId = refundTotalsByDebitId,
                     ),
                 spendTrendComparison = trendComparison,
                 recurringBillsSummary =
@@ -715,6 +738,7 @@ class PassbookDerivedCache {
                         selectedAccountId = state.selectedAccountId,
                         categorizer = resolvedCategorizer,
                         annotations = state.transactionAnnotations,
+                        refundTotalsByDebitId = refundTotalsByDebitId,
                     ),
                 cashflowTrendSummary = cashflowTrend,
             )
@@ -949,6 +973,7 @@ data class PassbookUiState(
     val budgetConfigs: List<PassbookBudgetConfig> = emptyList(),
     val manualCashExpenses: List<ManualCashExpense> = emptyList(),
     val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+    val refundLinks: List<RefundLink> = emptyList(),
     val hiddenAccountIds: Set<String> = emptySet(),
     val hiddenAccounts: List<FinancialAccountRef> = emptyList(),
     val accountNicknames: Map<String, String> = emptyMap(),
@@ -1309,6 +1334,7 @@ class PassbookViewModel(
                     budgetConfigs = budgetStore.budgets.value,
                     manualCashExpenses = initialManualExpenses,
                     transactionAnnotations = localMetadataStore.annotations.value,
+                    refundLinks = localMetadataStore.refundLinks.value,
                     hiddenAccountIds = initialHiddenAccountIds,
                     hiddenAccounts = hiddenAccounts,
                     accountNicknames = localMetadataStore.accountNicknames.value,
@@ -1448,6 +1474,13 @@ class PassbookViewModel(
             localMetadataStore.accountNicknames.collect { nicknames ->
                 _uiState.update { current ->
                     if (current.accountNicknames == nicknames) current else current.copy(accountNicknames = nicknames)
+                }
+            }
+        }
+        viewModelScope.launch {
+            localMetadataStore.refundLinks.collect { refundLinks ->
+                _uiState.update { current ->
+                    if (current.refundLinks == refundLinks) current else current.copy(refundLinks = refundLinks)
                 }
             }
         }
@@ -1932,6 +1965,28 @@ class PassbookViewModel(
         localMetadataStore.setAccountNickname(accountId = accountId, nickname = nickname)
     }
 
+    fun linkRefund(
+        refundTransactionId: String,
+        debitTransactionId: String,
+        appliedAmountPaise: Long,
+    ) {
+        localMetadataStore.linkRefund(
+            refundTransactionId = refundTransactionId,
+            debitTransactionId = debitTransactionId,
+            appliedAmountPaise = appliedAmountPaise,
+        )
+    }
+
+    fun unlinkRefund(
+        refundTransactionId: String,
+        debitTransactionId: String,
+    ) {
+        localMetadataStore.unlinkRefund(
+            refundTransactionId = refundTransactionId,
+            debitTransactionId = debitTransactionId,
+        )
+    }
+
     fun clearActivityFilters() {
         _uiState.update { current ->
             current.copy(
@@ -2363,6 +2418,8 @@ class PassbookViewModel(
         val categoryKeyOverrides = snapshot.effectiveCategoryKeyOverrides
         val merchantCategoryRules = snapshot.merchantCategoryRules
         val customCategories = snapshot.customCategories
+        val refundLinks = snapshot.refundLinks
+        val annotations = snapshot.transactionAnnotations
         _uiState.update {
             it.copy(
                 showExportCsvDialog = false,
@@ -2387,6 +2444,8 @@ class PassbookViewModel(
                                 categoryKeyOverrides = categoryKeyOverrides,
                                 merchantCategoryRules = merchantCategoryRules,
                                 customCategories = customCategories,
+                                refundLinks = refundLinks,
+                                annotations = annotations,
                             )
                         }
                     }

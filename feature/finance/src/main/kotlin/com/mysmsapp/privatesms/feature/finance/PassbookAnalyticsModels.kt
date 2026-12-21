@@ -154,12 +154,14 @@ data class PassbookRecurringBillsSummary(
 object PassbookAnalyticsCalculator {
     const val DEFAULT_MAX_TOP_MERCHANTS: Int = 5
 
+    @Suppress("LongParameterList")
     fun computeCategoryBreakdownByKey(
         settledActivity: List<FinancialTransaction>,
         periodBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
     ): List<PassbookCategorySpendBreakdownItem> {
         val amountsByKey = LinkedHashMap<PassbookCategoryKey, Long>()
         val countsByKey = LinkedHashMap<PassbookCategoryKey, Int>()
@@ -167,7 +169,14 @@ object PassbookAnalyticsCalculator {
         var totalSpendPaise = 0L
 
         settledActivity.forEach { txn ->
-            val effectiveSpend = resolveEffectivePeriodSpend(txn, periodBounds, selectedAccountId, annotations)
+            val effectiveSpend =
+                resolveEffectivePeriodSpend(
+                    txn = txn,
+                    periodBounds = periodBounds,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                )
             if (effectiveSpend <= 0L) return@forEach
             val resolved = categorizer(txn)
             amountsByKey[resolved.key] = (amountsByKey[resolved.key] ?: 0L) + effectiveSpend
@@ -198,12 +207,14 @@ object PassbookAnalyticsCalculator {
             ).toList()
     }
 
+    @Suppress("LongParameterList")
     fun computeTopMerchants(
         settledActivity: List<FinancialTransaction>,
         periodBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         maxMerchants: Int = DEFAULT_MAX_TOP_MERCHANTS,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
     ): List<PassbookTopMerchantSpendItem> {
         val amountsByKey = LinkedHashMap<String, Long>()
         val countsByKey = LinkedHashMap<String, Int>()
@@ -211,7 +222,14 @@ object PassbookAnalyticsCalculator {
         var totalSpendPaise = 0L
 
         settledActivity.forEach { txn ->
-            val effectiveSpend = resolveEffectivePeriodSpend(txn, periodBounds, selectedAccountId, annotations)
+            val effectiveSpend =
+                resolveEffectivePeriodSpend(
+                    txn = txn,
+                    periodBounds = periodBounds,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                )
             if (effectiveSpend <= 0L) return@forEach
             val display =
                 txn.merchantDisplayName
@@ -255,9 +273,10 @@ object PassbookAnalyticsCalculator {
         maxMonths: Int = PassbookSpendTrendComparison.MAX_TREND_MONTHS,
         periodBounds: Pair<Long, Long>? = null,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
     ): PassbookSpendTrendComparison {
         val (totalsByMonth, countsByMonth) =
-            aggregateMonthlySpend(settledActivity, selectedAccountId, periodBounds, annotations)
+            aggregateMonthlySpend(settledActivity, selectedAccountId, periodBounds, annotations, refundTotalsByDebitId)
         if (totalsByMonth.isEmpty()) {
             return PassbookSpendTrendComparison()
         }
@@ -301,12 +320,15 @@ object PassbookAnalyticsCalculator {
         var spendCount: Int = 0,
     )
 
+    @Suppress("LongParameterList")
     private fun accumulateCashflowByMonth(
         settledActivity: List<FinancialTransaction>,
         selectedAccountId: String?,
         periodBounds: Pair<Long, Long>?,
         annotations: Map<String, TransactionAnnotation>,
         excludedIncomeSmsIds: Set<String>,
+        refundTotalsByDebitId: Map<String, Long>,
+        linkedRefundTransactionIds: Set<String>,
     ): LinkedHashMap<YearMonth, CashflowMonthTotals> {
         val totalsByMonth = LinkedHashMap<YearMonth, CashflowMonthTotals>()
         for (txn in settledActivity) {
@@ -315,13 +337,13 @@ object PassbookAnalyticsCalculator {
             }
             if (selectedAccountId != null && txn.accountId != selectedAccountId) continue
             val ym = SmsDateFormatter.yearMonthOf(txn.occurredAtEpochMillis)
-            if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds)) {
+            if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds, linkedRefundTransactionIds)) {
                 val bucket = totalsByMonth.getOrPut(ym) { CashflowMonthTotals() }
                 bucket.incomePaise += txn.amountPaise
                 bucket.incomeCount += 1
                 continue
             }
-            val effectiveSpend = effectiveSpendPaise(txn, annotations[txn.id])
+            val effectiveSpend = effectiveSpendPaise(txn, annotations[txn.id], refundTotalsByDebitId[txn.id] ?: 0L)
             if (effectiveSpend > 0L) {
                 val bucket = totalsByMonth.getOrPut(ym) { CashflowMonthTotals() }
                 bucket.spendPaise += effectiveSpend
@@ -340,6 +362,8 @@ object PassbookAnalyticsCalculator {
         periodBounds: Pair<Long, Long>? = null,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
         excludedIncomeSmsIds: Set<String> = emptySet(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
+        linkedRefundTransactionIds: Set<String> = emptySet(),
     ): PassbookCashflowTrendSummary {
         val totalsByMonth =
             accumulateCashflowByMonth(
@@ -348,6 +372,8 @@ object PassbookAnalyticsCalculator {
                 periodBounds = periodBounds,
                 annotations = annotations,
                 excludedIncomeSmsIds = excludedIncomeSmsIds,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                linkedRefundTransactionIds = linkedRefundTransactionIds,
             )
         if (totalsByMonth.isEmpty()) return PassbookCashflowTrendSummary()
 
@@ -392,8 +418,10 @@ object PassbookAnalyticsCalculator {
         categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
         maxItems: Int = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
     ): PassbookRecurringBillsSummary {
-        val monthsByMerchant = collectMerchantMonthSpread(summary.settledActivity, selectedAccountId, annotations)
+        val monthsByMerchant =
+            collectMerchantMonthSpread(summary.settledActivity, selectedAccountId, annotations, refundTotalsByDebitId)
         val itemsByMerchant = LinkedHashMap<String, PassbookRecurringBillItem>()
 
         collectPaidRecurringBills(
@@ -403,6 +431,7 @@ object PassbookAnalyticsCalculator {
             monthsByMerchant = monthsByMerchant,
             categorizer = categorizer,
             annotations = annotations,
+            refundTotalsByDebitId = refundTotalsByDebitId,
             sink = itemsByMerchant,
         )
         collectUpcomingRecurringMandates(
@@ -438,12 +467,19 @@ object PassbookAnalyticsCalculator {
         settledActivity: List<FinancialTransaction>,
         selectedAccountId: String?,
         annotations: Map<String, TransactionAnnotation>,
+        refundTotalsByDebitId: Map<String, Long>,
     ): Map<String, Set<YearMonth>> {
         val spread = LinkedHashMap<String, MutableSet<YearMonth>>()
         settledActivity.forEach { txn ->
-            if (resolveEffectivePeriodSpend(txn, periodBounds = null, selectedAccountId = selectedAccountId, annotations = annotations) <=
-                0L
-            ) {
+            val spend =
+                resolveEffectivePeriodSpend(
+                    txn = txn,
+                    periodBounds = null,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                )
+            if (spend <= 0L) {
                 return@forEach
             }
             val key = resolveMerchantKey(txn)
@@ -460,10 +496,18 @@ object PassbookAnalyticsCalculator {
         monthsByMerchant: Map<String, Set<YearMonth>>,
         categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
         annotations: Map<String, TransactionAnnotation>,
+        refundTotalsByDebitId: Map<String, Long>,
         sink: MutableMap<String, PassbookRecurringBillItem>,
     ) {
         settledActivity.forEach { txn ->
-            val effectiveSpend = resolveEffectivePeriodSpend(txn, periodBounds, selectedAccountId, annotations)
+            val effectiveSpend =
+                resolveEffectivePeriodSpend(
+                    txn = txn,
+                    periodBounds = periodBounds,
+                    selectedAccountId = selectedAccountId,
+                    annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
+                )
             if (effectiveSpend <= 0L) return@forEach
             val resolved = categorizer(txn)
             val category = resolved.builtIn ?: PassbookExpenseCategory.OTHER
@@ -545,6 +589,7 @@ object PassbookAnalyticsCalculator {
         selectedAccountId: String?,
         periodBounds: Pair<Long, Long>? = null,
         annotations: Map<String, TransactionAnnotation> = emptyMap(),
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
     ): Pair<Map<YearMonth, Long>, Map<YearMonth, Int>> {
         val totalsByMonth = LinkedHashMap<YearMonth, Long>()
         val countsByMonth = LinkedHashMap<YearMonth, Int>()
@@ -555,6 +600,7 @@ object PassbookAnalyticsCalculator {
                     periodBounds = periodBounds,
                     selectedAccountId = selectedAccountId,
                     annotations = annotations,
+                    refundTotalsByDebitId = refundTotalsByDebitId,
                 )
             if (effectiveSpend <= 0L) return@forEach
             val ym = SmsDateFormatter.yearMonthOf(txn.occurredAtEpochMillis)
@@ -593,11 +639,12 @@ object PassbookAnalyticsCalculator {
         periodBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         annotations: Map<String, TransactionAnnotation>,
+        refundTotalsByDebitId: Map<String, Long> = emptyMap(),
     ): Long {
         if (periodBounds != null && txn.occurredAtEpochMillis !in periodBounds.first until periodBounds.second) {
             return 0L
         }
         if (selectedAccountId != null && txn.accountId != selectedAccountId) return 0L
-        return effectiveSpendPaise(txn, annotations[txn.id])
+        return effectiveSpendPaise(txn, annotations[txn.id], refundTotalsByDebitId[txn.id] ?: 0L)
     }
 }

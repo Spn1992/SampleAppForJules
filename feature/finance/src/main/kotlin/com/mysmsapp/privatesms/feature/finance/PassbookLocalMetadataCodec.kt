@@ -15,6 +15,7 @@ internal data class PersistedPassbookLocalMetadata(
     val annotations: Map<String, TransactionAnnotation>,
     val hiddenAccountIds: Set<String>,
     val accountNicknames: Map<String, String> = emptyMap(),
+    val refundLinks: List<RefundLink> = emptyList(),
 )
 
 @Suppress("TooManyFunctions")
@@ -58,6 +59,7 @@ internal object PassbookLocalMetadataCodec {
                 annotations = seededAnnotations,
                 hiddenAccounts = mergedHidden,
                 accountNicknames = existing.accountNicknames,
+                refundLinks = existing.refundLinks,
                 nowMillis = nowMillis,
             )
         }
@@ -82,6 +84,10 @@ internal object PassbookLocalMetadataCodec {
                 decodeAccountNicknames(
                     appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)?.metadataValue,
                 ),
+            refundLinks =
+                decodeRefundLinks(
+                    appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)?.metadataValue,
+                ),
         )
 
     @Suppress("LongParameterList")
@@ -91,12 +97,14 @@ internal object PassbookLocalMetadataCodec {
         annotations: Map<String, TransactionAnnotation>,
         hiddenAccounts: Set<String>,
         accountNicknames: Map<String, String> = emptyMap(),
+        refundLinks: List<RefundLink> = emptyList(),
         nowMillis: Long,
     ) {
         val existingExpenses = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_MANUAL_EXPENSES)
         val existingAnnotations = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ANNOTATIONS)
         val existingHidden = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_HIDDEN_ACCOUNTS)
         val existingNicknames = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES)
+        val existingRefundLinks = appMetadataDao.getByKey(RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS)
         appMetadataDao.upsertAll(
             listOf(
                 AppMetadataEntity(
@@ -121,6 +129,12 @@ internal object PassbookLocalMetadataCodec {
                     metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_ACCOUNT_NICKNAMES,
                     metadataValue = encodeAccountNicknames(accountNicknames),
                     createdAtEpochMillis = existingNicknames?.createdAtEpochMillis ?: nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+                AppMetadataEntity(
+                    metadataKey = RoomPassbookLocalMetadataStore.METADATA_KEY_REFUND_LINKS,
+                    metadataValue = encodeRefundLinks(refundLinks),
+                    createdAtEpochMillis = existingRefundLinks?.createdAtEpochMillis ?: nowMillis,
                     updatedAtEpochMillis = nowMillis,
                 ),
             ),
@@ -243,6 +257,49 @@ internal object PassbookLocalMetadataCodec {
             result
         } catch (_: JSONException) {
             emptyMap()
+        }
+    }
+
+    fun encodeRefundLinks(refundLinks: List<RefundLink>): String {
+        val array = JSONArray()
+        normalizeRefundLinks(refundLinks).forEach { link ->
+            val obj = JSONObject()
+            obj.put("refundTransactionId", link.refundTransactionId)
+            obj.put("debitTransactionId", link.debitTransactionId)
+            obj.put("appliedAmountPaise", link.appliedAmountPaise)
+            obj.put("updatedAtEpochMillis", link.updatedAtEpochMillis)
+            array.put(obj)
+        }
+        return array.toString()
+    }
+
+    fun decodeRefundLinks(rawJson: String?): List<RefundLink> {
+        val raw = rawJson.orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return try {
+            val array = JSONArray(raw)
+            val parsed = ArrayList<RefundLink>(array.length())
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val refundId = obj.optString("refundTransactionId").trim()
+                val debitId = obj.optString("debitTransactionId").trim()
+                val appliedPaise = obj.optLong("appliedAmountPaise", 0L)
+                val updatedAt = obj.optLong("updatedAtEpochMillis", 0L)
+                val hasValidIds = refundId.isNotEmpty() && debitId.isNotEmpty() && refundId != debitId
+                if (hasValidIds && appliedPaise > 0L) {
+                    parsed.add(
+                        RefundLink(
+                            refundTransactionId = refundId,
+                            debitTransactionId = debitId,
+                            appliedAmountPaise = appliedPaise,
+                            updatedAtEpochMillis = updatedAt,
+                        ),
+                    )
+                }
+            }
+            normalizeRefundLinks(parsed)
+        } catch (_: JSONException) {
+            emptyList()
         }
     }
 }

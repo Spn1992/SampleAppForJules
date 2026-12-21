@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.finance
 
 import android.content.Context
@@ -137,6 +139,7 @@ interface PassbookLocalMetadataStore {
     val annotations: StateFlow<Map<String, TransactionAnnotation>>
     val hiddenAccountIds: StateFlow<Set<String>>
     val accountNicknames: StateFlow<Map<String, String>>
+    val refundLinks: StateFlow<List<RefundLink>>
 
     fun upsertManualCashExpense(expense: ManualCashExpense)
 
@@ -162,14 +165,29 @@ interface PassbookLocalMetadataStore {
         nickname: String,
     )
 
+    fun linkRefund(
+        refundTransactionId: String,
+        debitTransactionId: String,
+        appliedAmountPaise: Long,
+    )
+
+    fun unlinkRefund(
+        refundTransactionId: String,
+        debitTransactionId: String,
+    )
+
+    fun unlinkAllForTransaction(transactionId: String)
+
     fun clearAll()
 }
 
+@Suppress("TooManyFunctions")
 class InMemoryPassbookLocalMetadataStore(
     initialManualExpenses: List<ManualCashExpense> = emptyList(),
     initialAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     initialHiddenAccountIds: Set<String> = emptySet(),
     initialAccountNicknames: Map<String, String> = emptyMap(),
+    initialRefundLinks: List<RefundLink> = emptyList(),
     private val clockMillis: () -> Long = System::currentTimeMillis,
 ) : PassbookLocalMetadataStore {
     private val _manualCashExpenses = MutableStateFlow(initialManualExpenses)
@@ -186,6 +204,10 @@ class InMemoryPassbookLocalMetadataStore(
         MutableStateFlow(normalizeAccountNicknames(initialAccountNicknames))
     override val accountNicknames: StateFlow<Map<String, String>> = _accountNicknames.asStateFlow()
 
+    private val _refundLinks: MutableStateFlow<List<RefundLink>> =
+        MutableStateFlow(normalizeRefundLinks(initialRefundLinks))
+    override val refundLinks: StateFlow<List<RefundLink>> = _refundLinks.asStateFlow()
+
     override fun upsertManualCashExpense(expense: ManualCashExpense) {
         val sanitized = sanitizeManualExpense(expense, clockMillis()) ?: return
         _manualCashExpenses.update { current ->
@@ -199,6 +221,9 @@ class InMemoryPassbookLocalMetadataStore(
         if (expenseId.isBlank()) return
         _manualCashExpenses.update { current -> current.filterNot { it.id == expenseId } }
         _annotations.update { current -> current - expenseId }
+        _refundLinks.update { current ->
+            current.filterNot { it.debitTransactionId == expenseId || it.refundTransactionId == expenseId }
+        }
     }
 
     override fun setAnnotation(
@@ -277,11 +302,43 @@ class InMemoryPassbookLocalMetadataStore(
         }
     }
 
+    override fun linkRefund(
+        refundTransactionId: String,
+        debitTransactionId: String,
+        appliedAmountPaise: Long,
+    ) {
+        val sanitized = sanitizeRefundLink(refundTransactionId, debitTransactionId, appliedAmountPaise, clockMillis()) ?: return
+        _refundLinks.update { current ->
+            normalizeRefundLinks(current.filterNot { it.refundTransactionId == sanitized.refundTransactionId } + sanitized)
+        }
+    }
+
+    override fun unlinkRefund(
+        refundTransactionId: String,
+        debitTransactionId: String,
+    ) {
+        val trimmedRefund = refundTransactionId.trim()
+        val trimmedDebit = debitTransactionId.trim()
+        if (trimmedRefund.isEmpty() || trimmedDebit.isEmpty()) return
+        _refundLinks.update { current ->
+            current.filterNot { it.refundTransactionId == trimmedRefund && it.debitTransactionId == trimmedDebit }
+        }
+    }
+
+    override fun unlinkAllForTransaction(transactionId: String) {
+        val trimmed = transactionId.trim()
+        if (trimmed.isEmpty()) return
+        _refundLinks.update { current ->
+            current.filterNot { it.refundTransactionId == trimmed || it.debitTransactionId == trimmed }
+        }
+    }
+
     override fun clearAll() {
         _manualCashExpenses.value = emptyList()
         _annotations.value = emptyMap()
         _hiddenAccountIds.value = emptySet()
         _accountNicknames.value = emptyMap()
+        _refundLinks.value = emptyList()
     }
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
@@ -340,6 +397,9 @@ class RoomPassbookLocalMetadataStore(
 
     private val _accountNicknames = MutableStateFlow<Map<String, String>>(emptyMap())
     override val accountNicknames: StateFlow<Map<String, String>> = _accountNicknames.asStateFlow()
+
+    private val _refundLinks = MutableStateFlow<List<RefundLink>>(emptyList())
+    override val refundLinks: StateFlow<List<RefundLink>> = _refundLinks.asStateFlow()
 
     private val erasureListener: () -> Unit = {
         clearAll()
@@ -403,7 +463,7 @@ class RoomPassbookLocalMetadataStore(
                 }
             _manualCashExpenses.value = nextExpenses
             _annotations.value = nextAnnotations
-            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value)
+            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value, _refundLinks.value)
         }
     }
 
@@ -413,9 +473,12 @@ class RoomPassbookLocalMetadataStore(
             hasLocalMutation = true
             val nextExpenses = _manualCashExpenses.value.filterNot { it.id == expenseId }
             val nextAnnotations = _annotations.value - expenseId
+            val nextRefundLinks =
+                _refundLinks.value.filterNot { it.debitTransactionId == expenseId || it.refundTransactionId == expenseId }
             _manualCashExpenses.value = nextExpenses
             _annotations.value = nextAnnotations
-            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value)
+            _refundLinks.value = nextRefundLinks
+            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value, nextRefundLinks)
         }
     }
 
@@ -466,7 +529,7 @@ class RoomPassbookLocalMetadataStore(
                 }
             _annotations.value = nextAnnotations
             _manualCashExpenses.value = nextExpenses
-            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value)
+            schedulePersist(nextExpenses, nextAnnotations, _hiddenAccountIds.value, _accountNicknames.value, _refundLinks.value)
         }
     }
 
@@ -481,7 +544,7 @@ class RoomPassbookLocalMetadataStore(
             if (nextHidden == _hiddenAccountIds.value) return
             hasLocalMutation = true
             _hiddenAccountIds.value = nextHidden
-            schedulePersist(_manualCashExpenses.value, _annotations.value, nextHidden, _accountNicknames.value)
+            schedulePersist(_manualCashExpenses.value, _annotations.value, nextHidden, _accountNicknames.value, _refundLinks.value)
         }
     }
 
@@ -490,7 +553,7 @@ class RoomPassbookLocalMetadataStore(
             if (_hiddenAccountIds.value.isEmpty()) return
             hasLocalMutation = true
             _hiddenAccountIds.value = emptySet()
-            schedulePersist(_manualCashExpenses.value, _annotations.value, emptySet(), _accountNicknames.value)
+            schedulePersist(_manualCashExpenses.value, _annotations.value, emptySet(), _accountNicknames.value, _refundLinks.value)
         }
     }
 
@@ -511,7 +574,58 @@ class RoomPassbookLocalMetadataStore(
             if (nextNicknames == _accountNicknames.value) return
             hasLocalMutation = true
             _accountNicknames.value = nextNicknames
-            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, nextNicknames)
+            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, nextNicknames, _refundLinks.value)
+        }
+    }
+
+    override fun linkRefund(
+        refundTransactionId: String,
+        debitTransactionId: String,
+        appliedAmountPaise: Long,
+    ) {
+        val sanitized = sanitizeRefundLink(refundTransactionId, debitTransactionId, appliedAmountPaise, clockMillis()) ?: return
+        synchronized(lock) {
+            val nextLinks =
+                normalizeRefundLinks(
+                    _refundLinks.value.filterNot { it.refundTransactionId == sanitized.refundTransactionId } + sanitized,
+                )
+            hasLocalMutation = true
+            _refundLinks.value = nextLinks
+            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, _accountNicknames.value, nextLinks)
+        }
+    }
+
+    override fun unlinkRefund(
+        refundTransactionId: String,
+        debitTransactionId: String,
+    ) {
+        val trimmedRefund = refundTransactionId.trim()
+        val trimmedDebit = debitTransactionId.trim()
+        if (trimmedRefund.isEmpty() || trimmedDebit.isEmpty()) return
+        synchronized(lock) {
+            val nextLinks =
+                _refundLinks.value.filterNot {
+                    it.refundTransactionId == trimmedRefund && it.debitTransactionId == trimmedDebit
+                }
+            if (nextLinks.size == _refundLinks.value.size) return
+            hasLocalMutation = true
+            _refundLinks.value = nextLinks
+            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, _accountNicknames.value, nextLinks)
+        }
+    }
+
+    override fun unlinkAllForTransaction(transactionId: String) {
+        val trimmed = transactionId.trim()
+        if (trimmed.isEmpty()) return
+        synchronized(lock) {
+            val nextLinks =
+                _refundLinks.value.filterNot {
+                    it.refundTransactionId == trimmed || it.debitTransactionId == trimmed
+                }
+            if (nextLinks.size == _refundLinks.value.size) return
+            hasLocalMutation = true
+            _refundLinks.value = nextLinks
+            schedulePersist(_manualCashExpenses.value, _annotations.value, _hiddenAccountIds.value, _accountNicknames.value, nextLinks)
         }
     }
 
@@ -522,6 +636,7 @@ class RoomPassbookLocalMetadataStore(
             _annotations.value = emptyMap()
             _hiddenAccountIds.value = emptySet()
             _accountNicknames.value = emptyMap()
+            _refundLinks.value = emptyList()
             val previousJob = lastPersistJob
             lastPersistJob =
                 persistScope.launch {
@@ -532,6 +647,7 @@ class RoomPassbookLocalMetadataStore(
                             appMetadataDao.deleteByKey(METADATA_KEY_ANNOTATIONS)
                             appMetadataDao.deleteByKey(METADATA_KEY_HIDDEN_ACCOUNTS)
                             appMetadataDao.deleteByKey(METADATA_KEY_ACCOUNT_NICKNAMES)
+                            appMetadataDao.deleteByKey(METADATA_KEY_REFUND_LINKS)
                         }
                     }
                 }
@@ -563,6 +679,7 @@ class RoomPassbookLocalMetadataStore(
                 _annotations.value = seedAnnotations(persisted.expenses, persisted.annotations)
                 _hiddenAccountIds.value = persisted.hiddenAccountIds
                 _accountNicknames.value = persisted.accountNicknames
+                _refundLinks.value = persisted.refundLinks
             }
         }
     }
@@ -572,6 +689,7 @@ class RoomPassbookLocalMetadataStore(
         annotations: Map<String, TransactionAnnotation>,
         hiddenAccounts: Set<String>,
         accountNicknames: Map<String, String>,
+        refundLinks: List<RefundLink>,
     ) {
         val previousJob = lastPersistJob
         lastPersistJob =
@@ -584,6 +702,7 @@ class RoomPassbookLocalMetadataStore(
                         annotations = annotations,
                         hiddenAccounts = hiddenAccounts,
                         accountNicknames = accountNicknames,
+                        refundLinks = refundLinks,
                         nowMillis = clockMillis(),
                     )
                 }
@@ -602,6 +721,7 @@ class RoomPassbookLocalMetadataStore(
             com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec.METADATA_KEY_ANNOTATIONS
         internal const val METADATA_KEY_HIDDEN_ACCOUNTS: String = "passbook_local_hidden_account_ids_json"
         internal const val METADATA_KEY_ACCOUNT_NICKNAMES: String = "passbook_local_account_nicknames_json"
+        internal const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
     }
 }
 
@@ -645,6 +765,47 @@ internal fun normalizeAccountNicknames(nicknames: Map<String, String>): Map<Stri
         }
     }
     return result
+}
+
+internal fun sanitizeRefundLink(
+    refundTransactionId: String,
+    debitTransactionId: String,
+    appliedAmountPaise: Long,
+    nowMillis: Long,
+): RefundLink? {
+    val trimmedRefund = refundTransactionId.trim()
+    val trimmedDebit = debitTransactionId.trim()
+    val hasValidIds = trimmedRefund.isNotEmpty() && trimmedDebit.isNotEmpty() && trimmedRefund != trimmedDebit
+    if (!hasValidIds || appliedAmountPaise <= 0L) {
+        return null
+    }
+    return RefundLink(
+        refundTransactionId = trimmedRefund,
+        debitTransactionId = trimmedDebit,
+        appliedAmountPaise = appliedAmountPaise,
+        updatedAtEpochMillis = nowMillis,
+    )
+}
+
+internal fun normalizeRefundLinks(links: List<RefundLink>): List<RefundLink> {
+    if (links.isEmpty()) return emptyList()
+    val byRefundId = LinkedHashMap<String, RefundLink>(links.size)
+    links.forEach { link ->
+        val trimmedRefund = link.refundTransactionId.trim()
+        val trimmedDebit = link.debitTransactionId.trim()
+        val hasValidIds = trimmedRefund.isNotEmpty() && trimmedDebit.isNotEmpty() && trimmedRefund != trimmedDebit
+        if (hasValidIds && link.appliedAmountPaise > 0L) {
+            byRefundId[trimmedRefund] =
+                link.copy(
+                    refundTransactionId = trimmedRefund,
+                    debitTransactionId = trimmedDebit,
+                )
+        }
+    }
+    return byRefundId.values.sortedWith(
+        compareByDescending<RefundLink> { it.updatedAtEpochMillis }
+            .thenBy { it.refundTransactionId },
+    )
 }
 
 internal fun seedAnnotations(
