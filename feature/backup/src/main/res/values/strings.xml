@@ -473,7 +473,13 @@
     <string name="backup_scope_custom_date_dialog_title">Custom date range</string>
     <string name="backup_scope_custom_date_start_label">Start date (YYYY-MM-DD)</string>
     <string name="backup_scope_custom_date_end_label">End date (YYYY-MM-DD)</string>
-    <string name="backup_scope_custom_date_hint">Leave either field blank for an open-ended range.</string>
+    <string name="backup_scope_custom_date_start_chip">Start: %1$s</string>
+    <string name="backup_scope_custom_date_end_chip">End: %1$s</string>
+    <string name="backup_scope_custom_date_clear_start">Clear start date</string>
+    <string name="backup_scope_custom_date_clear_end">Clear end date</string>
+    <string name="backup_scope_custom_date_hint">Clear either date for an open-ended range.</string>
+    <string name="backup_scope_custom_date_empty_hint">Pick a start date, an end date, or choose All time.</string>
+    <string name="backup_scope_custom_date_inverted_error">Start date must be on or before end date.</string>
     <string name="backup_scope_custom_date_invalid">Enter valid dates in YYYY-MM-DD format.</string>
     <string name="backup_scope_custom_date_apply">Apply</string>
     <string name="backup_scope_conversations_title">Conversations</string>
