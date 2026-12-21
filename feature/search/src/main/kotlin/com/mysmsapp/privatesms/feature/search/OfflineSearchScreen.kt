@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -70,6 +71,28 @@ internal fun resolveUndoSnackbarDuration(recommendedTimeoutMillis: Long?): Snack
     } else {
         SnackbarDuration.Long
     }
+
+private suspend fun showUndoSnackbar(
+    snackbarHostState: SnackbarHostState,
+    accessibilityManager: AccessibilityManager?,
+    message: String,
+    actionLabel: String,
+): SnackbarResult {
+    val recommendedTimeoutMillis =
+        accessibilityManager?.calculateRecommendedTimeoutMillis(
+            originalTimeoutMillis = UNDO_SNACKBAR_BASE_TIMEOUT_MS,
+            containsIcons = false,
+            containsText = true,
+            containsControls = true,
+        )
+    val undoDuration = resolveUndoSnackbarDuration(recommendedTimeoutMillis)
+    return snackbarHostState.showSnackbar(
+        message = message,
+        actionLabel = actionLabel,
+        withDismissAction = undoDuration == SnackbarDuration.Indefinite,
+        duration = undoDuration,
+    )
+}
 
 internal sealed interface OfflineSearchResultsState {
     data object Idle : OfflineSearchResultsState
@@ -124,27 +147,31 @@ fun OfflineSearchRoute(
                     )
                 }
                 is OfflineSearchUiEvent.PresetDeleted -> {
-                    val recommendedTimeoutMillis =
-                        accessibilityManager?.calculateRecommendedTimeoutMillis(
-                            originalTimeoutMillis = UNDO_SNACKBAR_BASE_TIMEOUT_MS,
-                            containsIcons = false,
-                            containsText = true,
-                            containsControls = true,
-                        )
-                    val undoDuration = resolveUndoSnackbarDuration(recommendedTimeoutMillis)
                     val result =
-                        snackbarHostState.showSnackbar(
+                        showUndoSnackbar(
+                            snackbarHostState = snackbarHostState,
+                            accessibilityManager = accessibilityManager,
                             message =
                                 resources.getString(
                                     R.string.offline_search_preset_deleted_snackbar,
                                     event.preset.name,
                                 ),
                             actionLabel = resources.getString(R.string.offline_search_undo_cta),
-                            withDismissAction = undoDuration == SnackbarDuration.Indefinite,
-                            duration = undoDuration,
                         )
                     if (result == SnackbarResult.ActionPerformed) {
                         viewModel.restoreSavedSearch(event.preset)
+                    }
+                }
+                is OfflineSearchUiEvent.RecentQueriesCleared -> {
+                    val result =
+                        showUndoSnackbar(
+                            snackbarHostState = snackbarHostState,
+                            accessibilityManager = accessibilityManager,
+                            message = resources.getString(R.string.offline_search_recents_cleared_snackbar),
+                            actionLabel = resources.getString(R.string.offline_search_undo_cta),
+                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.restoreRecentQueries(event.clearedQueries)
                     }
                 }
                 is OfflineSearchUiEvent.PersistenceError -> {
@@ -298,7 +325,8 @@ fun OfflineSearchTab(
             errorMessage = errorMessage,
             resultsEmpty = results.isEmpty(),
         )
-    val isCurrentSearchAlreadySaved = isCurrentSearchSaved(query, filters, savedSearches)
+    val matchingSavedSearch = findMatchingSavedSearch(query, filters, savedSearches)
+    val isCurrentSearchAlreadySaved = matchingSavedSearch != null
     var showFiltersSheet by rememberSaveable { mutableStateOf(false) }
     var showSaveSearchDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -394,12 +422,14 @@ fun OfflineSearchTab(
         showSearchResultsMode = showSearchResultsMode,
         query = query,
         filters = filters,
+        matchingSavedSearch = matchingSavedSearch,
         isDualSimAvailable = isDualSimAvailable,
         isContactsPermissionGranted = isContactsPermissionGranted,
         isContactsPermissionPermanentlyDenied = isContactsPermissionPermanentlyDenied,
         onRequestContactsPermission = onRequestContactsPermission,
         filterCallbacks = filterCallbacks,
         onSaveCurrentSearch = onSaveCurrentSearch,
+        onDeleteSavedSearch = onDeleteSavedSearch,
         onDismissFiltersSheet = { showFiltersSheet = false },
         onDismissSaveDialog = { showSaveSearchDialog = false },
     )
@@ -413,12 +443,14 @@ private fun OfflineSearchDialogs(
     showSearchResultsMode: Boolean,
     query: String,
     filters: SearchFilterCriteria,
+    matchingSavedSearch: SavedSearchPreset?,
     isDualSimAvailable: Boolean,
     isContactsPermissionGranted: Boolean,
     isContactsPermissionPermanentlyDenied: Boolean,
     onRequestContactsPermission: (() -> Unit)?,
     filterCallbacks: OfflineSearchFilterCallbacks,
     onSaveCurrentSearch: ((String?) -> Unit)?,
+    onDeleteSavedSearch: ((String) -> Unit)?,
     onDismissFiltersSheet: () -> Unit,
     onDismissSaveDialog: () -> Unit,
 ) {
@@ -436,15 +468,31 @@ private fun OfflineSearchDialogs(
 
     if (showSaveSearchDialog && onSaveCurrentSearch != null && showSearchResultsMode) {
         val resources = LocalResources.current
-        val defaultName = buildDefaultSavedSearchName(resources, query, filters)
-        val previewPreset = SavedSearchPreset(id = "", name = defaultName, query = query.trim(), filters = filters)
+        val initialName = matchingSavedSearch?.name ?: buildDefaultSavedSearchName(resources, query, filters)
+        val previewPreset =
+            matchingSavedSearch ?: SavedSearchPreset(
+                id = "",
+                name = initialName,
+                query = query.trim(),
+                filters = filters,
+            )
         SaveSearchPresetDialog(
-            initialName = defaultName,
+            initialName = initialName,
             summaryText = formatSavedSearchSubtitle(resources, previewPreset),
+            isEditingExisting = matchingSavedSearch != null,
             onConfirm = { chosenName ->
                 onSaveCurrentSearch(chosenName)
                 onDismissSaveDialog()
             },
+            onUnsave =
+                if (matchingSavedSearch != null && onDeleteSavedSearch != null) {
+                    {
+                        onDeleteSavedSearch(matchingSavedSearch.id)
+                        onDismissSaveDialog()
+                    }
+                } else {
+                    null
+                },
             onDismissRequest = onDismissSaveDialog,
         )
     }

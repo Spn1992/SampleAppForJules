@@ -29,6 +29,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -547,12 +548,21 @@ internal fun SaveSearchPresetDialog(
     summaryText: String,
     onConfirm: (String) -> Unit,
     onDismissRequest: () -> Unit,
+    isEditingExisting: Boolean = false,
+    onUnsave: (() -> Unit)? = null,
 ) {
     var presetName by rememberSaveable(initialName) { mutableStateOf(initialName) }
 
     PrivateSmsAlertDialog(
         onDismissRequest = onDismissRequest,
-        title = stringResource(R.string.offline_search_save_dialog_title),
+        title =
+            stringResource(
+                if (isEditingExisting) {
+                    R.string.offline_search_edit_dialog_title
+                } else {
+                    R.string.offline_search_save_dialog_title
+                },
+            ),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (summaryText.isNotBlank()) {
@@ -599,6 +609,24 @@ internal fun SaveSearchPresetDialog(
                 Text(stringResource(R.string.offline_search_save_dialog_cancel))
             }
         },
+        neutralButton =
+            onUnsave?.let { unsaveAction ->
+                {
+                    TextButton(
+                        onClick = unsaveAction,
+                        colors =
+                            ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error,
+                            ),
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("save_search_dialog_unsave"),
+                    ) {
+                        Text(stringResource(R.string.offline_search_save_dialog_unsave))
+                    }
+                }
+            },
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier =
             Modifier

@@ -479,8 +479,9 @@ private fun formatCustomDateSummary(
 internal fun OfflineSearchContactFilterField(
     contactFilter: String,
     onContactFilterChange: (String) -> Unit,
-    onClose: () -> Unit,
+    onClose: (() -> Unit)? = null,
 ) {
+    val showTrailingAction = contactFilter.isNotEmpty() || onClose != null
     OutlinedTextField(
         value = contactFilter,
         onValueChange = onContactFilterChange,
@@ -495,23 +496,28 @@ internal fun OfflineSearchContactFilterField(
                 contentDescription = null,
             )
         },
-        trailingIcon = {
-            IconButton(
-                onClick = {
-                    onContactFilterChange("")
-                    onClose()
-                },
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag("search_contact_filter_clear"),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = stringResource(R.string.offline_search_contact_filter_clear_cd),
-                )
-            }
-        },
+        trailingIcon =
+            if (showTrailingAction) {
+                {
+                    IconButton(
+                        onClick = {
+                            onContactFilterChange("")
+                            onClose?.invoke()
+                        },
+                        modifier =
+                            Modifier
+                                .size(48.dp)
+                                .testTag("search_contact_filter_clear"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = stringResource(R.string.offline_search_contact_filter_clear_cd),
+                        )
+                    }
+                }
+            } else {
+                null
+            },
         modifier =
             Modifier
                 .fillMaxWidth()

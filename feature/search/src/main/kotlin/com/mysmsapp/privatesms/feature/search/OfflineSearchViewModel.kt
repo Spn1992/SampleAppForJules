@@ -35,6 +35,10 @@ sealed interface OfflineSearchUiEvent {
         val preset: SavedSearchPreset,
     ) : OfflineSearchUiEvent
 
+    data class RecentQueriesCleared(
+        val clearedQueries: List<String>,
+    ) : OfflineSearchUiEvent
+
     data class PersistenceError(
         @StringRes val messageRes: Int,
         val fallbackMessage: String,
@@ -375,6 +379,7 @@ class OfflineSearchViewModel(
     }
 
     fun clearAllRecentQueries() {
+        val clearedSnapshot = _uiState.value.recentQueries
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -383,6 +388,9 @@ class OfflineSearchViewModel(
             }.onSuccess {
                 pendingRetryAction = null
                 _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
+                if (clearedSnapshot.isNotEmpty()) {
+                    _uiEvents.send(OfflineSearchUiEvent.RecentQueriesCleared(clearedSnapshot))
+                }
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 pendingRetryAction = { clearAllRecentQueries() }
@@ -392,6 +400,41 @@ class OfflineSearchViewModel(
                         errorMessageRes = R.string.offline_search_error_clear_recents,
                     )
                 }
+                _uiEvents.send(
+                    OfflineSearchUiEvent.PersistenceError(
+                        messageRes = R.string.offline_search_error_clear_recents,
+                        fallbackMessage = CLEAR_RECENTS_ERROR_MESSAGE,
+                    ),
+                )
+            }
+        }
+    }
+
+    fun restoreRecentQueries(queries: List<String>) {
+        if (queries.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    repository.restoreRecentQueries(queries)
+                }
+            }.onSuccess {
+                pendingRetryAction = null
+                _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                pendingRetryAction = { restoreRecentQueries(queries) }
+                _uiState.update {
+                    it.copy(
+                        errorMessage = RESTORE_RECENTS_ERROR_MESSAGE,
+                        errorMessageRes = R.string.offline_search_error_restore_recents,
+                    )
+                }
+                _uiEvents.send(
+                    OfflineSearchUiEvent.PersistenceError(
+                        messageRes = R.string.offline_search_error_restore_recents,
+                        fallbackMessage = RESTORE_RECENTS_ERROR_MESSAGE,
+                    ),
+                )
             }
         }
     }
@@ -663,6 +706,7 @@ class OfflineSearchViewModel(
         const val SEARCH_ERROR_MESSAGE = "Could not complete offline search. Tap Retry to try again."
         const val DELETE_RECENT_ERROR_MESSAGE = "Could not delete recent search. Tap Retry to try again."
         const val CLEAR_RECENTS_ERROR_MESSAGE = "Could not clear recent searches. Tap Retry to try again."
+        const val RESTORE_RECENTS_ERROR_MESSAGE = "Could not restore recent searches. Tap Retry to try again."
         const val HISTORY_TOGGLE_ERROR_MESSAGE = "Could not update search history preference. Tap Retry to try again."
         const val SAVE_PRESET_ERROR_MESSAGE = "Could not save search preset. Tap Retry to try again."
         const val DELETE_PRESET_ERROR_MESSAGE = "Could not delete saved search. Tap Retry to try again."
