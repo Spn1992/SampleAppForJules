@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.core.telephony.custody.PersistedDeliveryTrackerState
 import com.mysmsapp.privatesms.core.telephony.custody.PersistedSendTrackerState
 import com.mysmsapp.privatesms.core.telephony.custody.SharedPreferencesOutboundSmsTrackerStore
@@ -15,6 +16,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferKind
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferMetadata
 import com.mysmsapp.privatesms.core.telephony.mms.transport.SharedPreferencesMmsTransferJournal
+import dagger.Lazy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -23,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -105,6 +108,89 @@ class TelephonyErasureAndLocalizationTest {
         assertEquals(0L, reconcilerStore.getLastSmsId())
         assertTrue(failurePrefs.all.isEmpty())
         assertFalse(stagingStore.exists(slot.slotId))
+    }
+
+    @Test
+    fun `TelephonyDataErasureCleaner wipePersistedTelephonyState deletes scheduled MMS attachments on cold start`() {
+        val scheduledDir =
+            File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME).apply {
+                mkdirs()
+            }
+        val firstAttachment = File(scheduledDir, "sched_1.tink").apply { writeBytes(byteArrayOf(0x01, 0x02, 0x03)) }
+        val nestedDir = File(scheduledDir, "nested").apply { mkdirs() }
+        val secondAttachment = File(nestedDir, "sched_2.tink").apply { writeBytes(byteArrayOf(0x04, 0x05)) }
+
+        val report = TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)
+
+        assertEquals(5, report.clearedPreferenceStores)
+        assertEquals(2, report.deletedStagedAndExportedFiles)
+        assertFalse(firstAttachment.exists())
+        assertFalse(secondAttachment.exists())
+        assertFalse(nestedDir.exists())
+        assertTrue(scheduledDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `TelephonyDataErasureCleaner eraseAllTelephonyState deletes scheduled MMS attachments and sums counts`() {
+        val stagingStore =
+            MmsPduStagingStore(
+                context = context,
+                uriResolver = { _, file -> Uri.fromFile(file) },
+                clockEpochMs = System::currentTimeMillis,
+            )
+        val slot = stagingStore.stageOutboundPdu(byteArrayOf(0x0A, 0x0B))
+        val scheduledDir =
+            File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME).apply {
+                mkdirs()
+            }
+        val attachmentA = File(scheduledDir, "sched_a.tink").apply { writeBytes(byteArrayOf(0x11, 0x22)) }
+        val attachmentB = File(scheduledDir, "sched_b.tink").apply { writeBytes(byteArrayOf(0x33, 0x44, 0x55)) }
+
+        val cleaner =
+            TelephonyDataErasureCleaner(
+                context = context,
+                syncWatermarkStore = Lazy { SharedPreferencesTelephonySyncWatermarkStore(context) },
+                mmsTransferJournal = Lazy { SharedPreferencesMmsTransferJournal(context) },
+                mmsPduStagingStore = Lazy { stagingStore },
+                directBootScheduleCoordinator = Lazy { error("unused in unit test") },
+                contactsResolver =
+                    Lazy {
+                        object : ContactsResolver {
+                            override fun hasReadContactsPermission(): Boolean = false
+
+                            override fun lookupByPhoneNumber(address: String): ContactSummary? = null
+
+                            override fun searchContacts(
+                                query: String,
+                                limit: Int,
+                            ): List<ContactSummary> = emptyList()
+
+                            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+                        }
+                    },
+            )
+
+        val report = cleaner.eraseAllTelephonyState()
+
+        assertEquals(5, report.clearedPreferenceStores)
+        assertEquals(3, report.deletedStagedAndExportedFiles)
+        assertFalse(stagingStore.exists(slot.slotId))
+        assertFalse(attachmentA.exists())
+        assertFalse(attachmentB.exists())
+    }
+
+    @Test
+    fun `TelephonyDataErasureCleaner handles missing and empty scheduled MMS attachments directory`() {
+        val scheduledDir = File(context.filesDir, TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME)
+        scheduledDir.deleteRecursively()
+        assertFalse(scheduledDir.exists())
+
+        val missingReport = TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)
+        assertEquals(0, missingReport.deletedStagedAndExportedFiles)
+
+        assertTrue(scheduledDir.mkdirs())
+        val emptyReport = TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)
+        assertEquals(0, emptyReport.deletedStagedAndExportedFiles)
     }
 
     @Test
