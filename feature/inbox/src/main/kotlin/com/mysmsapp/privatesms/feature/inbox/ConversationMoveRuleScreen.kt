@@ -5684,14 +5684,14 @@ private fun MessageActionBar(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 6.dp),
         ) {
-            Row(
+            FlowRow(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 4.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                maxItemsInEachRow = 4,
             ) {
                 if (onReplyClick != null) {
                     MessageActionButton(
