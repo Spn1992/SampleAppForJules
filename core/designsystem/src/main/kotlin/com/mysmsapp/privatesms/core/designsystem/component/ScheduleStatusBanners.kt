@@ -32,7 +32,9 @@ import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,6 +63,7 @@ object ScheduleStatusTestTags {
     const val DIRECT_BOOT_STRIP = "locked_reboot_ready_strip"
     const val NEEDS_ATTENTION_CARD_PREFIX = "needs_attention_card_"
     const val RETRY_FAILED_PARTS_BUTTON_PREFIX = "retry_failed_parts_button_"
+    const val RETRY_FAILED_PARTS_PROGRESS_TAG_PREFIX = "retry_failed_parts_progress_"
     const val EDIT_OR_CANCEL_BUTTON_PREFIX = "edit_or_cancel_button_"
 }
 
@@ -211,6 +214,7 @@ fun PerSegmentNeedsAttentionCard(
     onRetryFailedPartsClick: (String) -> Unit,
     onEditOrCancelClick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    isRetrying: Boolean = false,
 ) {
     Surface(
         modifier =
@@ -305,61 +309,94 @@ fun PerSegmentNeedsAttentionCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                val localizedRetryLabel =
-                    when {
-                        item.failedPartCount == 1 -> stringResource(R.string.schedule_retry_one_failed_part)
-                        item.failedPartCount > 1 ->
-                            stringResource(R.string.schedule_retry_multiple_failed_parts_format, item.failedPartCount)
-                        else -> stringResource(R.string.schedule_retry_remaining_parts)
-                    }
-                val retryActionCd =
-                    stringResource(
-                        R.string.schedule_retry_action_cd_format,
-                        localizedRetryLabel,
-                        item.recipientTitle,
-                    )
-                PrivateSmsPrimaryButton(
-                    onClick = { onRetryFailedPartsClick(item.scheduleUuid) },
-                    enabled = item.failedPartCount > 0,
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_BUTTON_PREFIX}${item.scheduleUuid}")
-                            .semantics {
-                                contentDescription = retryActionCd
-                            },
-                    shape = CircleShape,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Text(
-                        text = localizedRetryLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
+            NeedsAttentionActions(
+                item = item,
+                isRetrying = isRetrying,
+                onRetryFailedPartsClick = onRetryFailedPartsClick,
+                onEditOrCancelClick = onEditOrCancelClick,
+            )
+        }
+    }
+}
 
-                val editOrCancelCd =
-                    stringResource(
-                        R.string.schedule_edit_or_cancel_cd_format,
-                        item.recipientTitle,
-                    )
-                PrivateSmsAccentTextButton(
-                    onClick = { onEditOrCancelClick(item.scheduleUuid) },
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("${ScheduleStatusTestTags.EDIT_OR_CANCEL_BUTTON_PREFIX}${item.scheduleUuid}")
-                            .semantics {
-                                contentDescription = editOrCancelCd
-                            },
-                    shape = CircleShape,
-                ) {
-                    Text(
-                        text = stringResource(R.string.schedule_edit_or_cancel_label),
-                        style = MaterialTheme.typography.labelLarge,
+@Composable
+private fun NeedsAttentionActions(
+    item: NeedsAttentionMessageCardUiModel,
+    isRetrying: Boolean,
+    onRetryFailedPartsClick: (String) -> Unit,
+    onEditOrCancelClick: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val localizedRetryLabel =
+            when {
+                isRetrying -> stringResource(R.string.schedule_retrying_failed_parts_cta)
+                item.failedPartCount == 1 -> stringResource(R.string.schedule_retry_one_failed_part)
+                item.failedPartCount > 1 ->
+                    stringResource(R.string.schedule_retry_multiple_failed_parts_format, item.failedPartCount)
+                else -> stringResource(R.string.schedule_retry_remaining_parts)
+            }
+        val retryActionCd =
+            stringResource(
+                R.string.schedule_retry_action_cd_format,
+                localizedRetryLabel,
+                item.recipientTitle,
+            )
+        PrivateSmsPrimaryButton(
+            onClick = { onRetryFailedPartsClick(item.scheduleUuid) },
+            enabled = !isRetrying && item.failedPartCount > 0,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_BUTTON_PREFIX}${item.scheduleUuid}")
+                    .semantics {
+                        contentDescription = retryActionCd
+                    },
+            shape = CircleShape,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isRetrying) {
+                    CircularProgressIndicator(
+                        modifier =
+                            Modifier
+                                .size(16.dp)
+                                .testTag(
+                                    "${ScheduleStatusTestTags.RETRY_FAILED_PARTS_PROGRESS_TAG_PREFIX}${item.scheduleUuid}",
+                                ),
+                        strokeWidth = 2.dp,
+                        color = LocalContentColor.current,
                     )
                 }
+                Text(
+                    text = localizedRetryLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
+        }
+
+        val editOrCancelCd =
+            stringResource(
+                R.string.schedule_edit_or_cancel_cd_format,
+                item.recipientTitle,
+            )
+        PrivateSmsAccentTextButton(
+            onClick = { onEditOrCancelClick(item.scheduleUuid) },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("${ScheduleStatusTestTags.EDIT_OR_CANCEL_BUTTON_PREFIX}${item.scheduleUuid}")
+                    .semantics {
+                        contentDescription = editOrCancelCd
+                    },
+            shape = CircleShape,
+        ) {
+            Text(
+                text = stringResource(R.string.schedule_edit_or_cancel_label),
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
 }
@@ -472,8 +509,9 @@ private fun NeedsAttentionCardHeader(
     simBadgeLabel: String?,
 ) {
     val fontScale = LocalDensity.current.fontScale
+    val trimmedSimBadge = simBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val reflowHeader = !simBadgeLabel.isNullOrBlank() && (fontScale >= 1.5f || maxWidth < 360.dp)
+        val reflowHeader = trimmedSimBadge != null && (fontScale >= 1.5f || maxWidth < 360.dp)
         if (reflowHeader) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -486,7 +524,7 @@ private fun NeedsAttentionCardHeader(
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                SimBadgePill(label = simBadgeLabel.orEmpty())
+                SimBadgePill(label = trimmedSimBadge)
             }
         } else {
             Row(
@@ -500,8 +538,8 @@ private fun NeedsAttentionCardHeader(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (!simBadgeLabel.isNullOrBlank()) {
-                    SimBadgePill(label = simBadgeLabel)
+                if (trimmedSimBadge != null) {
+                    SimBadgePill(label = trimmedSimBadge)
                 }
             }
         }
@@ -509,8 +547,12 @@ private fun NeedsAttentionCardHeader(
 }
 
 @Composable
-private fun SimBadgePill(label: String) {
+fun SimBadgePill(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
     Surface(
+        modifier = modifier,
         shape = CircleShape,
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {

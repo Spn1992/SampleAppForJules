@@ -63,7 +63,6 @@
     <string name="scheduler_status_cancelled">Scheduled SMS cancelled.</string>
     <string name="scheduler_status_choose_future_time">Choose a future date and time.</string>
     <string name="scheduler_status_retrying_failed_parts">Retrying failed SMS parts…</string>
-    <string name="scheduler_retrying_failed_parts_cta">Retrying failed parts…</string>
     <string name="scheduler_status_updated_format">Updated scheduled SMS for %1$s.</string>
     <string name="scheduler_timing_sending_format">%1$s · Sending now</string>
     <string name="scheduler_timing_approximate_format">%1$s · Approximate window (±10 min)</string>

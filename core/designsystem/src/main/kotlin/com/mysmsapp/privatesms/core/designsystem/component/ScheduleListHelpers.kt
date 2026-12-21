@@ -163,12 +163,14 @@ fun LazyListScope.scheduleSectionHeaderItem(
     }
 }
 
+@Suppress("LongParameterList")
 fun LazyListScope.scheduleNeedsAttentionSection(
     items: List<NeedsAttentionMessageCardUiModel>,
     headerTitle: String,
     keys: ScheduleNeedsAttentionSectionKeys,
     onRetryFailedPartsClick: (String) -> Unit,
     onEditOrCancelClick: (String) -> Unit,
+    retryingScheduleUuids: Set<String> = emptySet(),
 ) {
     if (items.isEmpty()) return
     scheduleSectionHeaderItem(
@@ -183,6 +185,7 @@ fun LazyListScope.scheduleNeedsAttentionSection(
             item = item,
             onRetryFailedPartsClick = onRetryFailedPartsClick,
             onEditOrCancelClick = onEditOrCancelClick,
+            isRetrying = item.scheduleUuid in retryingScheduleUuids,
         )
     }
 }

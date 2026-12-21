@@ -78,7 +78,9 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
+import com.mysmsapp.privatesms.core.designsystem.component.SimBadgePill
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
+import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleStatusBanners
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -739,7 +741,7 @@ fun SchedulerScreen(
                     onAllowExactTimingClick = onAllowExactTimingClick,
                 )
 
-                schedulerNeedsAttentionSection(
+                scheduleNeedsAttentionSection(
                     items = state.needsAttentionItems,
                     headerTitle = needsAttentionHeader,
                     keys =
@@ -1072,7 +1074,7 @@ private fun ScheduledQueueCardContent(
                         }
                     }
                     if (trimmedSimBadge != null) {
-                        SchedulerSimBadgePill(
+                        SimBadgePill(
                             label = trimmedSimBadge,
                             modifier = Modifier.testTag("scheduled_sim_badge_${item.scheduleUuid}"),
                         )

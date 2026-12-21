@@ -570,7 +570,7 @@ class SchedulerQueueControlsTest {
             .assertIsDisplayed()
             .assertIsNotEnabled()
         composeRule
-            .onNodeWithTag("$RETRY_FAILED_PARTS_PROGRESS_TAG_PREFIX${attentionItem.scheduleUuid}")
+            .onNodeWithTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_PROGRESS_TAG_PREFIX}${attentionItem.scheduleUuid}")
             .assertIsDisplayed()
         composeRule.onNodeWithText("Retrying failed parts…").assertIsDisplayed()
     }
