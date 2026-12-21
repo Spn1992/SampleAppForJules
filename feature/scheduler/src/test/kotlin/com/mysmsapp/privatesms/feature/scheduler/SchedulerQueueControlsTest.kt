@@ -5,8 +5,10 @@ import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +24,7 @@ import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
+import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleStatusTestTags
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
@@ -47,6 +50,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -456,6 +460,119 @@ class SchedulerQueueControlsTest {
         composeRule.onNodeWithTag("scheduler_error_dismiss_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("scheduler_error_banner").assertDoesNotExist()
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `SchedulerScreen renders SIM badges on scheduled and sent cards, omits when blank, and updates accessibility`() {
+        val scheduledWithSim = "44444444-4444-4444-8444-444444444444"
+        val scheduledBlankSim = "55555555-5555-4555-8555-555555555555"
+        val sentWithSim = "66666666-6666-4666-8666-666666666666"
+        val sentNoSim = "77777777-7777-4777-8777-777777777777"
+
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state =
+                        SchedulerUiState(
+                            isLoading = false,
+                            scheduledItems =
+                                listOf(
+                                    ScheduledQueueItemUiModel(
+                                        scheduleUuid = scheduledWithSim,
+                                        recipientTitle = "Rohan Sharma",
+                                        timingSubtitle = "Tomorrow, 8:30 AM · Exact time",
+                                        simBadgeLabel = "Airtel SIM 1",
+                                    ),
+                                    ScheduledQueueItemUiModel(
+                                        scheduleUuid = scheduledBlankSim,
+                                        recipientTitle = "Priya Nair",
+                                        timingSubtitle = "Tomorrow, 9:00 AM · Exact time",
+                                        simBadgeLabel = "   ",
+                                    ),
+                                ),
+                            sentItems =
+                                listOf(
+                                    ScheduledQueueItemUiModel(
+                                        scheduleUuid = sentWithSim,
+                                        recipientTitle = "Aarav Patel",
+                                        timingSubtitle = "Yesterday, 5:00 PM · Sent (1 SMS part)",
+                                        simBadgeLabel = "Jio SIM 2",
+                                        isEditable = false,
+                                    ),
+                                    ScheduledQueueItemUiModel(
+                                        scheduleUuid = sentNoSim,
+                                        recipientTitle = "Devika Rao",
+                                        timingSubtitle = "Yesterday, 4:00 PM · Sent (1 SMS part)",
+                                        simBadgeLabel = null,
+                                        isEditable = false,
+                                    ),
+                                ),
+                        ),
+                    useInternalActionSheetOnCardTap = true,
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("scheduled_queue_card_$scheduledWithSim").performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("scheduled_sim_badge_$scheduledWithSim", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Airtel SIM 1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("scheduled_sim_badge_$scheduledBlankSim", useUnmergedTree = true)
+            .assertDoesNotExist()
+
+        composeRule.onNodeWithTag("scheduled_queue_card_$sentWithSim").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("scheduled_sim_badge_$sentWithSim").assertIsDisplayed()
+        composeRule.onNodeWithText("Jio SIM 2").assertIsDisplayed()
+        composeRule.onNodeWithTag("scheduled_sim_badge_$sentNoSim").assertDoesNotExist()
+
+        val cardSemantics =
+            composeRule
+                .onNodeWithTag("scheduled_queue_card_$scheduledWithSim")
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.ContentDescription]
+                .joinToString(" ")
+        assertTrue(
+            "Expected interactive card contentDescription to include SIM badge, got: $cardSemantics",
+            cardSemantics.contains("Airtel SIM 1"),
+        )
+    }
+
+    @Test
+    fun `SchedulerScreen shows disabled retry button with progress indicator and retrying confirmation banner`() {
+        val attentionItem = SchedulePreviewFixtures.threePartHindiNeedsAttentionMessage()
+
+        composeRule.setContent {
+            MySmsTheme {
+                SchedulerScreen(
+                    state =
+                        SchedulerUiState(
+                            isLoading = false,
+                            needsAttentionItems = listOf(attentionItem),
+                            retryingScheduleUuids = setOf(attentionItem.scheduleUuid),
+                            statusMessage = "Retrying failed SMS parts…",
+                            statusMessageDisplay = SchedulerStatusMessage.RetryingFailedParts,
+                        ),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("scheduler_status_banner").assertIsDisplayed()
+        composeRule.onNodeWithText("Retrying failed SMS parts…").assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag("${ScheduleStatusTestTags.RETRY_FAILED_PARTS_BUTTON_PREFIX}${attentionItem.scheduleUuid}")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("$RETRY_FAILED_PARTS_PROGRESS_TAG_PREFIX${attentionItem.scheduleUuid}")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Retrying failed parts…").assertIsDisplayed()
     }
 
     private companion object {

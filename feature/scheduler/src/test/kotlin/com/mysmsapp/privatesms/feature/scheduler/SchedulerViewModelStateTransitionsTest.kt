@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsRadioTransport
 import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -191,11 +192,132 @@ class SchedulerViewModelStateTransitionsTest {
             collector.cancel()
         }
 
-    private fun createViewModel(ledgerDao: ScheduledMessageLedgerDao): SchedulerViewModel =
+    @Test
+    fun onRetryFailedParts_tracksRetryingState_guardsDuplicateTaps_andEmitsConfirmationOnSuccess() =
+        runTest(testDispatcher) {
+            val uuid = "33333333-4444-4555-8666-777777777777"
+            val retryGate = CompletableDeferred<Unit>()
+            val getWithPartsCalls = AtomicInteger(0)
+            val gatedDao =
+                DelegatingLedgerDao(
+                    delegate = database.scheduledMessageLedgerDao(),
+                    streamFactory = { database.scheduledMessageLedgerDao().observeAllWithParts() },
+                    getWithPartsOverride = { requestedUuid ->
+                        getWithPartsCalls.incrementAndGet()
+                        retryGate.await()
+                        database.scheduledMessageLedgerDao().getWithParts(requestedUuid)
+                    },
+                )
+            val customDispatcher = createRadioDispatcher(gatedDao)
+            val viewModel = createViewModel(gatedDao, customDispatcher)
+            val collector = launch { viewModel.uiState.collect {} }
+
+            withTimeout(5_000L) {
+                viewModel.uiState.first { !it.isLoading }
+            }
+
+            // First tap enters retrying state; duplicate tap while in-flight is ignored
+            viewModel.onRetryFailedParts(uuid)
+            viewModel.onRetryFailedParts(uuid)
+
+            val retryingState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { uuid in it.retryingScheduleUuids }
+                }
+            assertTrue(uuid in retryingState.retryingScheduleUuids)
+            assertEquals(1, getWithPartsCalls.get())
+
+            retryGate.complete(Unit)
+
+            val completedState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first {
+                        uuid !in it.retryingScheduleUuids &&
+                            it.statusMessageDisplay == SchedulerStatusMessage.RetryingFailedParts
+                    }
+                }
+            assertFalse(uuid in completedState.retryingScheduleUuids)
+            assertEquals(SchedulerStatusMessage.RetryingFailedParts, completedState.statusMessageDisplay)
+            assertEquals(
+                appContext.getString(R.string.scheduler_status_retrying_failed_parts),
+                completedState.statusMessage,
+            )
+            assertNull(completedState.errorMessage)
+            collector.cancel()
+        }
+
+    @Test
+    fun onRetryFailedParts_clearsRetryingStateOnFailure() =
+        runTest(testDispatcher) {
+            val uuid = "44444444-5555-4666-8777-888888888888"
+            val failingDao =
+                DelegatingLedgerDao(
+                    delegate = database.scheduledMessageLedgerDao(),
+                    streamFactory = { database.scheduledMessageLedgerDao().observeAllWithParts() },
+                    getWithPartsOverride = {
+                        throw IllegalStateException("Simulated retry dispatch failure")
+                    },
+                )
+            val customDispatcher = createRadioDispatcher(failingDao)
+            val viewModel = createViewModel(failingDao, customDispatcher)
+            val collector = launch { viewModel.uiState.collect {} }
+
+            withTimeout(5_000L) {
+                viewModel.uiState.first { !it.isLoading }
+            }
+
+            viewModel.onRetryFailedParts(uuid)
+
+            val failedState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { it.errorMessageRes == R.string.scheduler_error_retry_parts }
+                }
+            assertFalse(uuid in failedState.retryingScheduleUuids)
+            assertNull(failedState.statusMessageDisplay)
+            assertEquals(R.string.scheduler_error_retry_parts, failedState.errorMessageRes)
+            collector.cancel()
+        }
+
+    @Test
+    fun onRetryFailedParts_clearsRetryingStateOnCancellation() =
+        runTest(testDispatcher) {
+            val uuid = "55555555-6666-4777-8888-999999999999"
+            val cancellingDao =
+                DelegatingLedgerDao(
+                    delegate = database.scheduledMessageLedgerDao(),
+                    streamFactory = { database.scheduledMessageLedgerDao().observeAllWithParts() },
+                    getWithPartsOverride = {
+                        throw CancellationException("Simulated retry cancellation")
+                    },
+                )
+            val customDispatcher = createRadioDispatcher(cancellingDao)
+            val viewModel = createViewModel(cancellingDao, customDispatcher)
+            val collector = launch { viewModel.uiState.collect {} }
+
+            withTimeout(5_000L) {
+                viewModel.uiState.first { !it.isLoading }
+            }
+
+            viewModel.onRetryFailedParts(uuid)
+
+            val settledState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { uuid !in it.retryingScheduleUuids }
+                }
+            assertFalse(uuid in settledState.retryingScheduleUuids)
+            assertNull(settledState.statusMessageDisplay)
+            assertNull(settledState.errorMessage)
+            collector.cancel()
+        }
+
+    private fun createViewModel(
+        ledgerDao: ScheduledMessageLedgerDao,
+        dispatcher: ScheduledSmsRadioDispatcher = radioDispatcher,
+    ): SchedulerViewModel =
         SchedulerViewModel(
             ledgerDao = ledgerDao,
             coordinator = coordinator,
-            radioDispatcher = radioDispatcher,
+            radioDispatcher = dispatcher,
             exactAlarmCapability = exactAlarmCapability,
             appContext = appContext,
             dispatcherProvider =
@@ -205,6 +327,72 @@ class SchedulerViewModelStateTransitionsTest {
                     override val default: CoroutineDispatcher = testDispatcher
                 },
         )
+
+    private fun createRadioDispatcher(ledgerDao: ScheduledMessageLedgerDao): ScheduledSmsRadioDispatcher {
+        val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+        val indexStore =
+            DirectBootTriggerIndexStore(
+                context = appContext,
+                wrappingKeyProvider =
+                    object : DirectBootWrappingKeyProvider {
+                        override fun getOrCreateWrappingKey(): SecretKey = wrappingKey
+                    },
+            )
+        val smsRoleController =
+            object : SmsRoleController {
+                override val packageName: String = appContext.packageName
+                override val sdkInt: Int = Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+
+                override fun isSmsRoleAvailable(): Boolean = true
+
+                override fun isSmsRoleHeld(): Boolean = true
+
+                override fun isNotificationsPermissionGranted(): Boolean = true
+
+                override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                override fun createAppInfoSettingsIntent(): Intent = Intent()
+            }
+        val inboxSorter =
+            object : BackgroundInboxSorter {
+                override val sortingState: StateFlow<InboxSortingState> =
+                    MutableStateFlow(InboxSortingState.UpToDate(0))
+
+                override fun syncAuthorizationState() = Unit
+
+                override fun startInitialSortIfAuthorized() = Unit
+
+                override fun refreshInboxIfAuthorized() = Unit
+            }
+        val smsRadioTransport =
+            object : SmsRadioTransport {
+                override fun sendSinglePart(
+                    subId: Int?,
+                    recipientAddress: String,
+                    text: String,
+                    sentIntent: PendingIntent,
+                ) = Unit
+
+                override fun sendMultipart(
+                    subId: Int?,
+                    recipientAddress: String,
+                    parts: List<String>,
+                    sentIntents: List<PendingIntent>,
+                ) = Unit
+            }
+        return ScheduledSmsRadioDispatcher(
+            context = appContext,
+            ledgerDaoProvider = Provider<ScheduledMessageLedgerDao> { ledgerDao },
+            directBootIndexStore = indexStore,
+            notificationHelper = ScheduleNotificationHelper(appContext),
+            exactAlarmCapability = exactAlarmCapability,
+            smsRadioTransport = smsRadioTransport,
+            providerStore = TelephonySmsProviderStore(appContext, inboxSorter),
+            smsRoleController = smsRoleController,
+            coordinatorProvider = Provider { coordinator },
+            ioDispatcher = testDispatcher,
+        )
+    }
 
     private fun initDependencies() {
         val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
@@ -345,8 +533,12 @@ class SchedulerViewModelStateTransitionsTest {
 
     private class DelegatingLedgerDao(
         private val delegate: ScheduledMessageLedgerDao,
-        private val streamFactory: () -> Flow<List<ScheduledMessageWithParts>>,
+        private val getWithPartsOverride: (suspend (String) -> ScheduledMessageWithParts?)? = null,
+        private val streamFactory: () -> Flow<List<ScheduledMessageWithParts>> = { delegate.observeAllWithParts() },
     ) : ScheduledMessageLedgerDao by delegate {
         override fun observeAllWithParts(): Flow<List<ScheduledMessageWithParts>> = streamFactory()
+
+        override suspend fun getWithParts(scheduleUuid: String): ScheduledMessageWithParts? =
+            getWithPartsOverride?.invoke(scheduleUuid) ?: delegate.getWithParts(scheduleUuid)
     }
 }
