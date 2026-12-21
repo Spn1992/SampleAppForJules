@@ -29,30 +29,6 @@ object PassbookCsvExporter {
     const val CSV_HEADER =
         "occurred_at_utc,merchant,category,direction,amount_inr,institution,account_kind,account_last4,payment_rail,state,rrn"
 
-    fun formatTransactionsToCsv(
-        transactions: List<FinancialTransaction>,
-        categoryOverrides: Map<String, PassbookExpenseCategory> = emptyMap(),
-        categoryKeyOverrides: Map<String, PassbookCategoryKey> = emptyMap(),
-        merchantCategoryRules: Map<String, PassbookCategoryKey> = emptyMap(),
-        customCategories: List<PassbookCustomCategory> = emptyList(),
-    ): String {
-        val sb = StringBuilder()
-        sb.append(CSV_HEADER).append("\r\n")
-        transactions.forEach { txn ->
-            sb
-                .append(
-                    formatTransactionRow(
-                        txn = txn,
-                        categoryOverrides = categoryOverrides,
-                        categoryKeyOverrides = categoryKeyOverrides,
-                        merchantCategoryRules = merchantCategoryRules,
-                        customCategories = customCategories,
-                    ),
-                ).append("\r\n")
-        }
-        return sb.toString()
-    }
-
     @Suppress("LongParameterList")
     fun writeTransactionsToStream(
         transactions: List<FinancialTransaction>,

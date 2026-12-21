@@ -221,12 +221,12 @@ class PassbookCategoryOverrideTest {
             vm.uiState.value.summary.settledActivity
                 .first { it.sourceSmsId == "SMS-LOCAL-1" }
                 .id
-        assertNull(sharedStore.getCategoryOverride(localTxnId))
+        assertNull(sharedStore.overrides.value[localTxnId])
 
         // Tapping Save commits the buffered category override and dismisses the sheet
         composeRule.onNodeWithTag("save_override_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, sharedStore.getCategoryOverride(localTxnId))
+        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, sharedStore.overrides.value[localTxnId])
         composeRule
             .onNodeWithTag("txn_category_badge_SMS-LOCAL-1", useUnmergedTree = true)
             .assertIsDisplayed()
@@ -237,11 +237,11 @@ class PassbookCategoryOverrideTest {
         composeRule.onNodeWithTag("category_chip_AUTO").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("category_chip_AUTO").assertIsSelected()
-        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, sharedStore.getCategoryOverride(localTxnId))
+        assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, sharedStore.overrides.value[localTxnId])
 
         composeRule.onNodeWithTag("save_override_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertNull(sharedStore.getCategoryOverride(localTxnId))
+        assertNull(sharedStore.overrides.value[localTxnId])
         composeRule
             .onNodeWithTag("txn_category_badge_SMS-LOCAL-1", useUnmergedTree = true)
             .assertDoesNotExist()

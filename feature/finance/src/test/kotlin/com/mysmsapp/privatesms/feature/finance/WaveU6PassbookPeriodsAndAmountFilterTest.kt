@@ -7,18 +7,25 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -348,5 +355,78 @@ class WaveU6PassbookPeriodsAndAmountFilterTest {
         composeRule.onNodeWithTag("passbook_amount_filter_dialog").assertDoesNotExist()
         assertEquals(80_000L, vm.uiState.value.minAmountPaise)
         assertEquals(150_000L, vm.uiState.value.maxAmountPaise)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `PassbookAmountFilterDialog under hideBalances reveals, hides, preserves untouched bound, and clears`() {
+        var appliedRange: Pair<Long?, Long?>? = null
+        var dismissedCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookAmountFilterDialog(
+                    initialMinPaise = 80_000L,
+                    initialMaxPaise = 150_000L,
+                    hideBalances = true,
+                    onDismiss = { dismissedCount++ },
+                    onApply = { min, max -> appliedRange = min to max },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // No plaintext rupee values leaked on open
+        composeRule.onNodeWithText("800", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithText("1500", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("passbook_amount_min_privacy_hint").assertIsDisplayed()
+        composeRule.onNodeWithTag("passbook_amount_max_privacy_hint").assertIsDisplayed()
+
+        val hiddenMatcher =
+            SemanticsMatcher("stateDescription is Hidden") { node ->
+                node.config.getOrElse(SemanticsProperties.StateDescription) { "" } == "Hidden"
+            }
+        val revealedMatcher =
+            SemanticsMatcher("stateDescription is Revealed in this sheet") { node ->
+                node.config.getOrElse(SemanticsProperties.StateDescription) { "" } == "Revealed in this sheet"
+            }
+
+        val minRevealBtn = composeRule.onNodeWithTag("passbook_amount_min_reveal_button")
+        minRevealBtn.assertIsDisplayed().assert(hiddenMatcher)
+        val bounds = minRevealBtn.getUnclippedBoundsInRoot()
+        assertTrue("Expected reveal toggle height >= 48dp", (bounds.bottom - bounds.top) >= 48.dp)
+
+        // Reveal min bound -> shows "800", then hide again -> clears back to hidden hint
+        minRevealBtn.performClick()
+        composeRule.waitForIdle()
+        minRevealBtn.assert(revealedMatcher)
+        composeRule.onNodeWithTag("passbook_amount_min_input").assertTextContains("800", substring = true)
+        composeRule.onNodeWithTag("passbook_amount_min_privacy_hint").assertDoesNotExist()
+
+        minRevealBtn.performClick()
+        composeRule.waitForIdle()
+        minRevealBtn.assert(hiddenMatcher)
+        composeRule.onNodeWithText("800", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("passbook_amount_min_privacy_hint").assertIsDisplayed()
+
+        // Editing only max to 500 (< preserved hidden min 800) fails order validation
+        composeRule.onNodeWithTag("passbook_amount_max_input").performScrollTo().performTextInput("500")
+        composeRule.onNodeWithTag("passbook_amount_filter_apply_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("passbook_amount_filter_error").assertIsDisplayed()
+        assertEquals(null, appliedRange)
+
+        // Editing max to 2000 preserves untouched hidden min (80_000L) on Apply
+        composeRule.onNodeWithTag("passbook_amount_max_input").performScrollTo().performTextReplacement("2000")
+        composeRule.onNodeWithTag("passbook_amount_filter_apply_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(80_000L to 200_000L, appliedRange)
+        assertEquals(1, dismissedCount)
+
+        // Clear resets both bounds to null even while hidden
+        composeRule.onNodeWithTag("passbook_amount_filter_clear_button").performClick()
+        composeRule.waitForIdle()
+        assertEquals(null to null, appliedRange)
+        assertEquals(2, dismissedCount)
     }
 }

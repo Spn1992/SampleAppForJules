@@ -103,7 +103,7 @@ class WaveK2FinancePassbookTest {
 
         composeRule.onNodeWithTag("category_chip_TRAVEL").performScrollTo().performClick()
         composeRule.waitForIdle()
-        assertNull(categoryStore.getCategoryOverride(targetTxnId))
+        assertNull(categoryStore.overrides.value[targetTxnId])
 
         // Close button prompts unsaved changes dialog; Discard drops buffered edit cleanly
         composeRule.onNodeWithTag("detail_close_button").performClick()
@@ -113,7 +113,7 @@ class WaveK2FinancePassbookTest {
         composeRule.waitForIdle()
 
         assertNull(vm.uiState.value.selectedTransactionId)
-        assertNull(categoryStore.getCategoryOverride(targetTxnId))
+        assertNull(categoryStore.overrides.value[targetTxnId])
 
         // Re-open, select TRAVEL, close, and choose "Save changes" -> commits & dismisses
         composeRule.onNodeWithTag("txn_row_SMS-NOV-HDFC").performClick()
@@ -127,7 +127,7 @@ class WaveK2FinancePassbookTest {
         composeRule.waitForIdle()
 
         assertNull(vm.uiState.value.selectedTransactionId)
-        assertEquals(PassbookExpenseCategory.TRAVEL, categoryStore.getCategoryOverride(targetTxnId))
+        assertEquals(PassbookExpenseCategory.TRAVEL, categoryStore.overrides.value[targetTxnId])
     }
 
     @Test

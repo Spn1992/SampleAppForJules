@@ -154,28 +154,6 @@ data class PassbookRecurringBillsSummary(
 object PassbookAnalyticsCalculator {
     const val DEFAULT_MAX_TOP_MERCHANTS: Int = 5
 
-    fun computeCategoryBreakdown(
-        settledActivity: List<FinancialTransaction>,
-        periodBounds: Pair<Long, Long>?,
-        selectedAccountId: String?,
-        categorizer: (FinancialTransaction) -> PassbookExpenseCategory,
-        annotations: Map<String, TransactionAnnotation> = emptyMap(),
-    ): List<PassbookCategorySpendBreakdownItem> =
-        computeCategoryBreakdownByKey(
-            settledActivity = settledActivity,
-            periodBounds = periodBounds,
-            selectedAccountId = selectedAccountId,
-            categorizer = { txn ->
-                val cat = categorizer(txn)
-                PassbookResolvedCategory(
-                    key = PassbookCategoryKey.of(cat),
-                    label = cat.label,
-                    builtIn = cat,
-                )
-            },
-            annotations = annotations,
-        )
-
     fun computeCategoryBreakdownByKey(
         settledActivity: List<FinancialTransaction>,
         periodBounds: Pair<Long, Long>?,
@@ -405,31 +383,6 @@ object PassbookAnalyticsCalculator {
             netCashflowPaise = totalIncome - totalSpend,
         )
     }
-
-    @Suppress("LongParameterList")
-    fun computeRecurringBillsSummary(
-        summary: MonthlyPassbookSummary,
-        periodBounds: Pair<Long, Long>?,
-        selectedAccountId: String?,
-        categorizer: (FinancialTransaction) -> PassbookExpenseCategory,
-        maxItems: Int = PassbookRecurringBillsSummary.DEFAULT_MAX_RECURRING_ITEMS,
-        annotations: Map<String, TransactionAnnotation> = emptyMap(),
-    ): PassbookRecurringBillsSummary =
-        computeRecurringBillsSummaryByKey(
-            summary = summary,
-            periodBounds = periodBounds,
-            selectedAccountId = selectedAccountId,
-            categorizer = { txn ->
-                val cat = categorizer(txn)
-                PassbookResolvedCategory(
-                    key = PassbookCategoryKey.of(cat),
-                    label = cat.label,
-                    builtIn = cat,
-                )
-            },
-            maxItems = maxItems,
-            annotations = annotations,
-        )
 
     @Suppress("LongParameterList")
     fun computeRecurringBillsSummaryByKey(

@@ -16,7 +16,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.ZeroCornerSize
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Download
@@ -50,13 +49,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
@@ -337,21 +335,31 @@ internal fun PassbookAmountFilterDialog(
     initialMaxPaise: Long?,
     onDismiss: () -> Unit,
     onApply: (minPaise: Long?, maxPaise: Long?) -> Unit,
+    hideBalances: Boolean = false,
 ) {
-    var minText by remember(initialMinPaise) {
-        mutableStateOf(initialMinPaise?.let(PassbookBudgetCalculator::formatPaiseForInput).orEmpty())
-    }
-    var maxText by remember(initialMaxPaise) {
-        mutableStateOf(initialMaxPaise?.let(PassbookBudgetCalculator::formatPaiseForInput).orEmpty())
-    }
-    var errorResId by remember { mutableStateOf<Int?>(null) }
+    val minState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = initialMinPaise,
+            hideBalances = hideBalances,
+        )
+    val maxState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = initialMaxPaise,
+            hideBalances = hideBalances,
+        )
+    var errorResId by remember(initialMinPaise, initialMaxPaise, hideBalances) { mutableStateOf<Int?>(null) }
 
     val hasExistingFilter = initialMinPaise != null || initialMaxPaise != null
-    val hasDraftInput = minText.isNotBlank() || maxText.isNotBlank()
+    val hasDraftInput = minState.text.isNotBlank() || maxState.text.isNotBlank()
     val showClearAction = hasExistingFilter || hasDraftInput
 
     PrivateSmsAlertDialog(
-        modifier = Modifier.testTag("passbook_amount_filter_dialog"),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .testTag("passbook_amount_filter_dialog"),
+        properties = DialogProperties(usePlatformDefaultWidth = false),
         onDismissRequest = onDismiss,
         title = stringResource(R.string.passbook_amount_filter_dialog_title),
         text = {
@@ -359,35 +367,31 @@ internal fun PassbookAmountFilterDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                PrivateSmsLabeledTextField(
-                    value = minText,
-                    onValueChange = {
-                        minText = it
-                        errorResId = null
-                    },
+                PassbookPrivacyAmountField(
+                    state = minState,
                     label = stringResource(R.string.passbook_amount_filter_min_label),
                     placeholder = stringResource(R.string.passbook_amount_filter_min_placeholder),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("passbook_amount_min_input"),
+                    privacyHint = stringResource(R.string.passbook_amount_filter_min_privacy_hint),
+                    revealContentDescription = stringResource(R.string.passbook_amount_filter_min_privacy_reveal_cd),
+                    hideContentDescription = stringResource(R.string.passbook_amount_filter_min_privacy_hide_cd),
+                    onUserValueChange = { errorResId = null },
+                    inputTestTag = "passbook_amount_min_input",
+                    revealButtonTestTag = "passbook_amount_min_reveal_button",
+                    hintTestTag = "passbook_amount_min_privacy_hint",
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                PrivateSmsLabeledTextField(
-                    value = maxText,
-                    onValueChange = {
-                        maxText = it
-                        errorResId = null
-                    },
+                PassbookPrivacyAmountField(
+                    state = maxState,
                     label = stringResource(R.string.passbook_amount_filter_max_label),
                     placeholder = stringResource(R.string.passbook_amount_filter_max_placeholder),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .testTag("passbook_amount_max_input"),
+                    privacyHint = stringResource(R.string.passbook_amount_filter_max_privacy_hint),
+                    revealContentDescription = stringResource(R.string.passbook_amount_filter_max_privacy_reveal_cd),
+                    hideContentDescription = stringResource(R.string.passbook_amount_filter_max_privacy_hide_cd),
+                    onUserValueChange = { errorResId = null },
+                    inputTestTag = "passbook_amount_max_input",
+                    revealButtonTestTag = "passbook_amount_max_reveal_button",
+                    hintTestTag = "passbook_amount_max_privacy_hint",
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 val activeErrorRes = errorResId
                 if (activeErrorRes != null) {
@@ -436,7 +440,7 @@ internal fun PassbookAmountFilterDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val result = AmountFilterValidationResult.parse(minText, maxText)
+                    val result = AmountFilterValidationResult.resolve(minState, maxState)
                     if (result.errorResId != null) {
                         errorResId = result.errorResId
                     } else {
@@ -461,23 +465,24 @@ private data class AmountFilterValidationResult(
     val errorResId: Int? = null,
 ) {
     companion object {
-        fun parse(
-            minText: String,
-            maxText: String,
+        fun resolve(
+            minState: PassbookPrivacyAmountState,
+            maxState: PassbookPrivacyAmountState,
         ): AmountFilterValidationResult {
-            val trimmedMin = minText.trim()
-            val trimmedMax = maxText.trim()
-            val parsedMin =
-                if (trimmedMin.isEmpty()) null else PassbookBudgetCalculator.parseRupeeInputToPaise(trimmedMin)
-            val parsedMax =
-                if (trimmedMax.isEmpty()) null else PassbookBudgetCalculator.parseRupeeInputToPaise(trimmedMax)
+            val minResolution = minState.resolveOptionalPaise()
+            val maxResolution = maxState.resolveOptionalPaise()
+            if (minResolution is PassbookOptionalAmountResolution.Invalid ||
+                maxResolution is PassbookOptionalAmountResolution.Invalid
+            ) {
+                return AmountFilterValidationResult(errorResId = R.string.passbook_amount_filter_error_invalid)
+            }
+            val parsedMin = (minResolution as PassbookOptionalAmountResolution.Valid).paise
+            val parsedMax = (maxResolution as PassbookOptionalAmountResolution.Valid).paise
             val errorRes =
-                when {
-                    trimmedMin.isNotEmpty() && parsedMin == null -> R.string.passbook_amount_filter_error_invalid
-                    trimmedMax.isNotEmpty() && parsedMax == null -> R.string.passbook_amount_filter_error_invalid
-                    parsedMin != null && parsedMax != null && parsedMin > parsedMax ->
-                        R.string.passbook_amount_filter_error_order
-                    else -> null
+                if (parsedMin != null && parsedMax != null && parsedMin > parsedMax) {
+                    R.string.passbook_amount_filter_error_order
+                } else {
+                    null
                 }
             return AmountFilterValidationResult(minPaise = parsedMin, maxPaise = parsedMax, errorResId = errorRes)
         }

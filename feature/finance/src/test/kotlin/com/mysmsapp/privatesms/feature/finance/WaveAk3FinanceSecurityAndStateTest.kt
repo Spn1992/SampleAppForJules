@@ -29,6 +29,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -70,7 +72,9 @@ class WaveAk3FinanceSecurityAndStateTest {
                 paymentRail = PaymentRail.UPI,
                 rrn = "\uFEFF@12345",
             )
-        val csv = PassbookCsvExporter.formatTransactionsToCsv(listOf(maliciousTxn))
+        val out = ByteArrayOutputStream()
+        PassbookCsvExporter.writeTransactionsToStream(listOf(maliciousTxn), out)
+        val csv = out.toString(StandardCharsets.UTF_8.name())
         val dataRow = csv.lineSequence().elementAt(1)
         assertTrue(dataRow.contains("'=cmd|' /C calc'!A0"))
         assertTrue(dataRow.contains("' +HDFC Bank"))

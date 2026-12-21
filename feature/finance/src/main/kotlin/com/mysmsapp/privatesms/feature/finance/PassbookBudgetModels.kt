@@ -155,20 +155,6 @@ object PassbookBudgetCalculator {
         }
     }
 
-    fun computeSummary(
-        activeYearMonth: String,
-        netSpendPaise: Long,
-        categoryTotalsPaise: Map<PassbookExpenseCategory, Long>,
-        budgets: List<PassbookBudgetConfig>,
-    ): PassbookBudgetSummary =
-        computeSummaryByCategoryKey(
-            activeYearMonth = activeYearMonth,
-            netSpendPaise = netSpendPaise,
-            categoryTotalsByKeyPaise = categoryTotalsPaise.mapKeys { (cat, _) -> PassbookCategoryKey.of(cat) },
-            budgets = budgets,
-            customCategories = emptyList(),
-        )
-
     fun computeSummaryByCategoryKey(
         activeYearMonth: String,
         netSpendPaise: Long,

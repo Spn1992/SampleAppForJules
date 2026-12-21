@@ -6,13 +6,20 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -26,6 +33,7 @@ import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -338,5 +346,92 @@ class WaveU6FinanceGuardsTest {
         composeRule.waitForIdle()
         assertEquals(2, dismissedCount)
         assertNull(savedNickname)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `PassbookBudgetEditorDialog under hideBalances reveals, hides without dirtying, and preserves limit on month-only save`() {
+        var dismissedCount = 0
+        var savedLimitPaise: Long? = null
+        var savedMonthOnly: Boolean? = null
+        val existingBudget =
+            PassbookBudgetConfig(
+                scopeKey = PassbookMonthlyBudgetEntity.SCOPE_OVERALL,
+                yearMonth = PassbookMonthlyBudgetEntity.RECURRING_YEAR_MONTH,
+                limitPaise = 500_000L,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookBudgetEditorDialog(
+                    initialCategory = null,
+                    monthLabel = "Dec 2026",
+                    activeYearMonth = "2026-12",
+                    existingBudgets = listOf(existingBudget),
+                    hideBalances = true,
+                    onDismiss = { dismissedCount++ },
+                    onSave = { _, limitPaise, monthOnly ->
+                        savedLimitPaise = limitPaise
+                        savedMonthOnly = monthOnly
+                    },
+                    onClear = { _, _ -> },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // No plaintext limit leaked; hint and 48dp reveal button visible
+        composeRule.onNodeWithText("5000", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_PRIVACY_HINT).assertIsDisplayed()
+
+        val hiddenMatcher =
+            SemanticsMatcher("stateDescription is Hidden") { node ->
+                node.config.getOrElse(SemanticsProperties.StateDescription) { "" } == "Hidden"
+            }
+        val revealedMatcher =
+            SemanticsMatcher("stateDescription is Revealed in this sheet") { node ->
+                node.config.getOrElse(SemanticsProperties.StateDescription) { "" } == "Revealed in this sheet"
+            }
+
+        val revealBtn = composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_REVEAL_BUTTON)
+        revealBtn.assertIsDisplayed().assert(hiddenMatcher)
+        val bounds = revealBtn.getUnclippedBoundsInRoot()
+        assertTrue("Expected budget reveal toggle height >= 48dp", (bounds.bottom - bounds.top) >= 48.dp)
+
+        // Reveal -> shows "5000"; Hide -> clears back to hidden hint; Cancel does NOT trigger discard dialog
+        revealBtn.performClick()
+        composeRule.waitForIdle()
+        revealBtn.assert(revealedMatcher)
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_INPUT).assertTextContains("5000", substring = true)
+
+        revealBtn.performClick()
+        composeRule.waitForIdle()
+        revealBtn.assert(hiddenMatcher)
+        composeRule.onNodeWithText("5000", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_PRIVACY_HINT).assertIsDisplayed()
+
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_CANCEL_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookDiscardChangesTestTags.DIALOG).assertDoesNotExist()
+        assertEquals(1, dismissedCount)
+
+        // Toggle month-only and tap Save -> preserves existing 500_000L limit without validation error
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_MONTH_ONLY_CHECKBOX).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_SAVE_BUTTON).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_ERROR).assertDoesNotExist()
+        assertEquals(500_000L, savedLimitPaise)
+        assertEquals(true, savedMonthOnly)
+        assertEquals(2, dismissedCount)
+
+        // Switching scope to a category without a saved budget resets privacy reveal and hint
+        composeRule
+            .onNodeWithTag(PassbookBudgetTestTags.scopeChip(PassbookExpenseCategory.FOOD_AND_DINING))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_REVEAL_BUTTON).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookBudgetTestTags.BUDGET_AMOUNT_PRIVACY_HINT).assertDoesNotExist()
     }
 }

@@ -30,10 +30,6 @@ interface PassbookCategoryOverrideStore {
     val overrides: StateFlow<Map<String, PassbookExpenseCategory>>
     val keyOverrides: StateFlow<Map<String, PassbookCategoryKey>>
 
-    fun getCategoryOverride(transactionId: String): PassbookExpenseCategory? = overrides.value[transactionId]
-
-    fun getCategoryKeyOverride(transactionId: String): PassbookCategoryKey? = keyOverrides.value[transactionId]
-
     fun setCategoryOverride(
         transactionId: String,
         category: PassbookExpenseCategory?,

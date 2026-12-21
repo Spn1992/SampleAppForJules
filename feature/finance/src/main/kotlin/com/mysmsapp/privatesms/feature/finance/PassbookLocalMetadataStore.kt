@@ -150,16 +150,6 @@ interface PassbookLocalMetadataStore {
         personalSharePaise: Long? = null,
     )
 
-    fun clearAnnotation(transactionId: String) {
-        setAnnotation(
-            transactionId = transactionId,
-            note = "",
-            tags = emptyList(),
-            excludedFromSpend = false,
-            personalSharePaise = null,
-        )
-    }
-
     fun setAccountHidden(
         accountId: String,
         hidden: Boolean,
@@ -171,10 +161,6 @@ interface PassbookLocalMetadataStore {
         accountId: String,
         nickname: String,
     )
-
-    fun clearAccountNickname(accountId: String) {
-        setAccountNickname(accountId = accountId, nickname = "")
-    }
 
     fun clearAll()
 }

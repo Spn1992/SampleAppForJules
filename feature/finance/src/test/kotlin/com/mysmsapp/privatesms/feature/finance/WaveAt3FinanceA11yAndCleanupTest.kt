@@ -56,6 +56,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
@@ -391,7 +393,9 @@ class WaveAt3FinanceA11yAndCleanupTest {
                     paymentRail = PaymentRail.UPI,
                     direction = TransactionDirection.DEBIT,
                 )
-            val csv = PassbookCsvExporter.formatTransactionsToCsv(listOf(txn))
+            val out = ByteArrayOutputStream()
+            PassbookCsvExporter.writeTransactionsToStream(listOf(txn), out)
+            val csv = out.toString(StandardCharsets.UTF_8.name())
             assertTrue("Expected dot-decimal amount_inr under Locale.FRANCE: $csv", csv.contains(",1499.50,"))
         } finally {
             Locale.setDefault(originalLocale)

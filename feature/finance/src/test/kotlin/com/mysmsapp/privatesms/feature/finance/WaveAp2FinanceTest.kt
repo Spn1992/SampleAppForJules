@@ -104,14 +104,14 @@ class WaveAp2FinanceTest {
             store.migrateLegacySharedPreferencesIfNeeded()
 
             // Legacy valid entry migrated to Room, corrupt entry ignored, legacy prefs cleared/deleted
-            assertEquals(PassbookExpenseCategory.TRAVEL, store.getCategoryOverride("txn-legacy-1"))
-            assertNull(store.getCategoryOverride("txn-legacy-corrupt"))
+            assertEquals(PassbookExpenseCategory.TRAVEL, store.overrides.value["txn-legacy-1"])
+            assertNull(store.overrides.value["txn-legacy-corrupt"])
             assertTrue(context.getSharedPreferences(legacyPrefsName, Context.MODE_PRIVATE).all.isEmpty())
             assertFalse(LegacyPassbookPrefsCleaner.resolveSharedPrefsFile(context, legacyPrefsName).exists())
 
             // New writes persist to Room and never write to SharedPreferences
             store.setCategoryOverride("txn-room-2", PassbookExpenseCategory.FOOD_AND_DINING)
-            assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, store.getCategoryOverride("txn-room-2"))
+            assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, store.overrides.value["txn-room-2"])
             assertTrue(context.getSharedPreferences(legacyPrefsName, Context.MODE_PRIVATE).all.isEmpty())
 
             val persistedRows = database.passbookCategoryOverrideDao().getAllSnapshot()
@@ -125,8 +125,8 @@ class WaveAp2FinanceTest {
                     ioDispatcher = Dispatchers.Unconfined,
                     legacyPrefsName = legacyPrefsName,
                 )
-            assertEquals(PassbookExpenseCategory.TRAVEL, reloaded.getCategoryOverride("txn-legacy-1"))
-            assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, reloaded.getCategoryOverride("txn-room-2"))
+            assertEquals(PassbookExpenseCategory.TRAVEL, reloaded.overrides.value["txn-legacy-1"])
+            assertEquals(PassbookExpenseCategory.FOOD_AND_DINING, reloaded.overrides.value["txn-room-2"])
 
             // Clearing Room + triggering erasure notifier clears in-memory caches immediately
             database.passbookCategoryOverrideDao().clearAll()
@@ -180,7 +180,7 @@ class WaveAp2FinanceTest {
         assertTrue("Wrappers around the same applicationContext must share one store instance", fallbackA === fallbackB)
 
         fallbackA.setCategoryOverride("txn-erasure-1", PassbookExpenseCategory.SHOPPING)
-        assertEquals(PassbookExpenseCategory.SHOPPING, fallbackA.getCategoryOverride("txn-erasure-1"))
+        assertEquals(PassbookExpenseCategory.SHOPPING, fallbackA.overrides.value["txn-erasure-1"])
 
         DatabaseDataErasureNotifier.notifyAllAppDataErased()
         assertTrue("Erasure listener must be invoked", erasedCount >= 1)
@@ -225,10 +225,10 @@ class WaveAp2FinanceTest {
 
         // In 2026-11, month override (₹1,000) applies; ₹1,200 spend exceeds 100% so WARNING_80 dismissal does NOT suppress EXCEEDED_100
         val novSummary =
-            PassbookBudgetCalculator.computeSummary(
+            PassbookBudgetCalculator.computeSummaryByCategoryKey(
                 activeYearMonth = "2026-11",
                 netSpendPaise = 120_000L,
-                categoryTotalsPaise = mapOf(PassbookExpenseCategory.FOOD_AND_DINING to 45_000L),
+                categoryTotalsByKeyPaise = mapOf(PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING) to 45_000L),
                 budgets = budgets,
             )
         assertEquals(100_000L, novSummary.overallProgress?.limitPaise)
@@ -239,10 +239,10 @@ class WaveAp2FinanceTest {
 
         // In 2026-12, recurring default (₹2,000) applies
         val decSummary =
-            PassbookBudgetCalculator.computeSummary(
+            PassbookBudgetCalculator.computeSummaryByCategoryKey(
                 activeYearMonth = "2026-12",
                 netSpendPaise = 120_000L,
-                categoryTotalsPaise = mapOf(PassbookExpenseCategory.FOOD_AND_DINING to 20_000L),
+                categoryTotalsByKeyPaise = mapOf(PassbookCategoryKey.of(PassbookExpenseCategory.FOOD_AND_DINING) to 20_000L),
                 budgets = budgets,
             )
         assertEquals(200_000L, decSummary.overallProgress?.limitPaise)

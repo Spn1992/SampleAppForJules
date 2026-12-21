@@ -15,12 +15,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CalendarToday
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -45,8 +42,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
@@ -133,21 +128,12 @@ internal fun PassbookManualCashEditorSheet(
     val initialEpochMillis = existingExpense?.occurredAtEpochMillis ?: defaultEpochMillis
     val stateKey = existingExpense?.id to existingExpense?.updatedAtEpochMillis
 
-    var isAmountRevealed by remember(stateKey, hideBalances) { mutableStateOf(false) }
-    var hasUserEditedAmount by remember(stateKey, hideBalances) { mutableStateOf(false) }
-    val isAmountMasked = isEditing && hideBalances && !isAmountRevealed
-
-    val initialAmountText =
-        remember(stateKey, hideBalances) {
-            if (isEditing && hideBalances) {
-                ""
-            } else {
-                existingExpense?.let { PassbookBudgetCalculator.formatPaiseForInput(it.amountPaise) }.orEmpty()
-            }
-        }
-    var amountText by remember(stateKey, hideBalances) {
-        mutableStateOf(initialAmountText)
-    }
+    val amountState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = existingExpense?.amountPaise,
+            hideBalances = hideBalances,
+            stateKey,
+        )
     val initialMerchantText = existingExpense?.merchantName.orEmpty()
     var merchantText by remember(stateKey) {
         mutableStateOf(initialMerchantText)
@@ -172,20 +158,7 @@ internal fun PassbookManualCashEditorSheet(
     var showAmountError by remember(stateKey, hideBalances) { mutableStateOf(false) }
     var showMerchantError by remember(stateKey) { mutableStateOf(false) }
 
-    val amountDirty =
-        if (isEditing && hideBalances) {
-            hasUserEditedAmount &&
-                amountText.trim() !=
-                (
-                    if (isAmountRevealed) {
-                        PassbookBudgetCalculator.formatPaiseForInput(existingExpense!!.amountPaise)
-                    } else {
-                        ""
-                    }
-                )
-        } else {
-            amountText.trim() != initialAmountText.trim()
-        }
+    val amountDirty = amountState.isDirty
     val hasUnsavedChanges =
         amountDirty ||
             merchantText.trim() != initialMerchantText.trim() ||
@@ -226,107 +199,26 @@ internal fun PassbookManualCashEditorSheet(
                 modifier = Modifier.semantics { heading() },
             )
 
-            PrivateSmsLabeledTextField(
-                value = amountText,
-                onValueChange = { next ->
-                    amountText = next
-                    hasUserEditedAmount = true
-                    showAmountError = false
-                },
+            PassbookPrivacyAmountField(
+                state = amountState,
                 label = stringResource(R.string.passbook_cash_amount_label),
                 placeholder = stringResource(R.string.passbook_cash_amount_placeholder),
+                privacyHint = stringResource(R.string.passbook_cash_privacy_preserved_hint),
+                revealContentDescription = stringResource(R.string.passbook_cash_privacy_reveal_cd),
+                hideContentDescription = stringResource(R.string.passbook_cash_privacy_hide_cd),
                 errorMessage =
                     if (showAmountError) {
                         stringResource(R.string.passbook_cash_amount_error)
                     } else {
                         null
                     },
+                onUserValueChange = { showAmountError = false },
+                inputTestTag = PassbookManualCashTestTags.AMOUNT_INPUT,
                 errorTestTag = PassbookManualCashTestTags.AMOUNT_ERROR,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag(PassbookManualCashTestTags.AMOUNT_INPUT),
+                revealButtonTestTag = PassbookManualCashTestTags.AMOUNT_REVEAL_BUTTON,
+                hintTestTag = PassbookManualCashTestTags.AMOUNT_PRIVACY_HINT,
+                modifier = Modifier.fillMaxWidth(),
             )
-
-            if (existingExpense != null && hideBalances) {
-                val revealCd =
-                    stringResource(
-                        if (isAmountMasked) {
-                            R.string.passbook_cash_privacy_reveal_cd
-                        } else {
-                            R.string.passbook_cash_privacy_hide_cd
-                        },
-                    )
-                val revealStateDesc =
-                    stringResource(
-                        if (isAmountMasked) {
-                            R.string.passbook_detail_privacy_state_hidden
-                        } else {
-                            R.string.passbook_detail_privacy_state_visible
-                        },
-                    )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (isAmountMasked && !hasUserEditedAmount && amountText.isBlank()) {
-                        Text(
-                            text = stringResource(R.string.passbook_cash_privacy_preserved_hint),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier =
-                                Modifier
-                                    .padding(end = 8.dp)
-                                    .testTag(PassbookManualCashTestTags.AMOUNT_PRIVACY_HINT),
-                        )
-                    }
-                    TextButton(
-                        onClick = {
-                            if (isAmountMasked) {
-                                isAmountRevealed = true
-                                if (!hasUserEditedAmount && amountText.isBlank()) {
-                                    amountText = PassbookBudgetCalculator.formatPaiseForInput(existingExpense.amountPaise)
-                                }
-                            } else {
-                                isAmountRevealed = false
-                                if (!hasUserEditedAmount) {
-                                    amountText = ""
-                                }
-                            }
-                        },
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription = revealCd
-                                    stateDescription = revealStateDesc
-                                }.testTag(PassbookManualCashTestTags.AMOUNT_REVEAL_BUTTON),
-                    ) {
-                        Icon(
-                            imageVector =
-                                if (isAmountMasked) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text =
-                                stringResource(
-                                    if (isAmountMasked) {
-                                        R.string.passbook_cash_privacy_reveal
-                                    } else {
-                                        R.string.passbook_cash_privacy_hide
-                                    },
-                                ),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
-                }
-            }
 
             PrivateSmsLabeledTextField(
                 value = merchantText,
@@ -450,17 +342,7 @@ internal fun PassbookManualCashEditorSheet(
                 }
                 Button(
                     onClick = {
-                        val preserveHiddenAmount =
-                            existingExpense != null &&
-                                hideBalances &&
-                                !hasUserEditedAmount &&
-                                amountText.isBlank()
-                        val paise =
-                            if (preserveHiddenAmount) {
-                                existingExpense.amountPaise
-                            } else {
-                                PassbookBudgetCalculator.parseRupeeInputToPaise(amountText)
-                            }
+                        val paise = amountState.resolveRequiredPaise()
                         val trimmedMerchant = merchantText.trim()
                         showAmountError = paise == null
                         showMerchantError = trimmedMerchant.isEmpty()

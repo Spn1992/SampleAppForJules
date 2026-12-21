@@ -1366,6 +1366,7 @@ fun PassbookScreen(
             PassbookAmountFilterDialog(
                 initialMinPaise = effectiveState.minAmountPaise,
                 initialMaxPaise = effectiveState.maxAmountPaise,
+                hideBalances = effectiveState.hideBalances,
                 onDismiss = { showAmountFilterDialog = false },
                 onApply = { minPaise, maxPaise ->
                     effectiveOnSetAmountRangeFilter(minPaise, maxPaise)
