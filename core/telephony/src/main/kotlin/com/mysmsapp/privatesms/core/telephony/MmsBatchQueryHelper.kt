@@ -3,13 +3,14 @@ package com.mysmsapp.privatesms.core.telephony
 import android.content.ContentResolver
 import android.database.Cursor
 import android.provider.Telephony
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Shared chunked `content://mms/addr` and `content://mms/part` batch query helper with
  * reconciled SQLite `IN (...)` chunk limits, defensive cursor column checks, and automatic
  * per-message fallback when a custom provider rejects collection URIs or omits required columns.
  */
-internal object MmsBatchQueryHelper {
+object MmsBatchQueryHelper {
     const val MMS_IN_CLAUSE_CHUNK_SIZE: Int = 200
 
     val MMS_BATCH_ADDR_PROJECTION: Array<String> =
@@ -70,6 +71,8 @@ internal object MmsBatchQueryHelper {
                     }
                 }
             batchReturnedRows
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
@@ -104,6 +107,8 @@ internal object MmsBatchQueryHelper {
                     }
                 }
             chunkSucceeded
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             false
         }
