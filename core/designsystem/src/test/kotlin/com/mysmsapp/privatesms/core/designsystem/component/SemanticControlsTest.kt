@@ -1,10 +1,16 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
@@ -30,6 +37,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -37,6 +45,7 @@ import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -470,5 +479,127 @@ class SemanticControlsTest {
             .performClick()
         composeRule.waitForIdle()
         composeRule.onNode(hasTestTag(tag) and hasAnyAncestor(groupMatcher)).assertDoesNotExist()
+    }
+
+    @Test
+    fun accessibleActionRowLayout_exposesLeadingPrimaryTrailingAndFooterAsNonNestedSiblings() {
+        var leadingToggles = 0
+        var primaryClicks = 0
+        var trailingClicks = 0
+        var footerClicks = 0
+
+        setAccessibleActionRowContent(
+            onLeadingToggle = { leadingToggles++ },
+            onPrimaryClick = { primaryClicks++ },
+            onTrailingClick = { trailingClicks++ },
+            onFooterClick = { footerClicks++ },
+        )
+
+        assertNoNestedInteractiveNodes(composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode())
+        assertNoNestedInteractiveNodes(composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
+
+        composeRule.onNodeWithTag("action_row_leading").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, leadingToggles)
+        assertEquals(0, primaryClicks)
+        assertEquals(0, trailingClicks)
+        assertEquals(0, footerClicks)
+
+        composeRule.onNodeWithTag("action_row_primary").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, primaryClicks)
+        assertEquals(1, leadingToggles)
+
+        composeRule.onNodeWithTag("action_row_trailing").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, trailingClicks)
+        assertEquals(1, primaryClicks)
+
+        composeRule.onNodeWithTag("action_row_footer").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, footerClicks)
+        assertEquals(1, primaryClicks)
+    }
+
+    private fun setAccessibleActionRowContent(
+        onLeadingToggle: () -> Unit,
+        onPrimaryClick: () -> Unit,
+        onTrailingClick: () -> Unit,
+        onFooterClick: () -> Unit,
+    ) {
+        composeRule.setContent {
+            var checked by remember { mutableStateOf(false) }
+            MySmsTheme {
+                AccessibleActionRowLayout(
+                    leading = {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .toggleable(
+                                        value = checked,
+                                        role = Role.Checkbox,
+                                        onValueChange = {
+                                            checked = it
+                                            onLeadingToggle()
+                                        },
+                                    ).testTag("action_row_leading"),
+                        ) {
+                            Text("Avatar")
+                        }
+                    },
+                    trailing = {
+                        IconButton(
+                            onClick = onTrailingClick,
+                            modifier = Modifier.testTag("action_row_trailing"),
+                        ) {
+                            Icon(imageVector = Icons.Filled.Star, contentDescription = "More actions")
+                        }
+                    },
+                    footer = {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button, onClick = onFooterClick)
+                                    .testTag("action_row_footer"),
+                        ) {
+                            Text("Retry")
+                        }
+                    },
+                ) { primaryModifier ->
+                    Column(
+                        modifier =
+                            primaryModifier
+                                .heightIn(min = 48.dp)
+                                .clickable(role = Role.Button, onClick = onPrimaryClick)
+                                .testTag("action_row_primary"),
+                    ) {
+                        Text("Thread title")
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun assertNoNestedInteractiveNodes(root: SemanticsNode) {
+        fun SemanticsNode.isInteractive(): Boolean = SemanticsActions.OnClick in config || SemanticsProperties.ToggleableState in config
+
+        fun walk(
+            node: SemanticsNode,
+            interactiveAncestor: SemanticsNode?,
+        ) {
+            val currentIsInteractive = node.isInteractive()
+            if (currentIsInteractive && interactiveAncestor != null) {
+                fail(
+                    "Nested interactive semantics node ${node.config} found inside ancestor ${interactiveAncestor.config}",
+                )
+            }
+            val nextAncestor = if (currentIsInteractive) node else interactiveAncestor
+            node.children.forEach { child -> walk(child, nextAncestor) }
+        }
+
+        walk(root, interactiveAncestor = null)
     }
 }
