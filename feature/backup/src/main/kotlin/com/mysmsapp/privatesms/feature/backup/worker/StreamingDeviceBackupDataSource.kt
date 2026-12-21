@@ -834,38 +834,60 @@ private fun loadSourceMmsAddressesFromContentResolver(
 ) {
     runCatching {
         val mmsCursor = queryMmsThreadCursor(context) ?: return@runCatching
-        val representativeMmsIdByThreadId = collectRepresentativeMmsIdsByThread(mmsCursor, destination)
-        if (representativeMmsIdByThreadId.isEmpty()) return@runCatching
+        val mmsIdsByThreadId = collectCandidateMmsIdsByThread(mmsCursor, destination)
+        if (mmsIdsByThreadId.isEmpty()) return@runCatching
         val addressesByMmsId =
             MmsThreadAddressBatchResolver.resolveMmsAddressesBatch(
                 contentResolver = context.contentResolver,
-                mmsIds = representativeMmsIdByThreadId.values.toList(),
+                mmsIds = mmsIdsByThreadId.values.flatten(),
             )
-        for ((threadId, mmsId) in representativeMmsIdByThreadId) {
-            val rawAddresses = addressesByMmsId[mmsId].orEmpty()
-            val key = canonicalMmsThreadAddressKey(rawAddresses, normalizer) ?: continue
-            destination.putIfAbsent(threadId, key)
+        for ((threadId, mmsIds) in mmsIdsByThreadId) {
+            applyBatchedMmsAddressesForThread(
+                threadId = threadId,
+                mmsIds = mmsIds,
+                addressesByMmsId = addressesByMmsId,
+                normalizer = normalizer,
+                destination = destination,
+            )
         }
     }
 }
 
-private fun collectRepresentativeMmsIdsByThread(
+private fun applyBatchedMmsAddressesForThread(
+    threadId: Long,
+    mmsIds: List<Long>,
+    addressesByMmsId: Map<Long, List<String>>,
+    normalizer: SenderAddressNormalizer,
+    destination: MutableMap<Long, String>,
+) {
+    for (mmsId in mmsIds) {
+        val existing = destination[threadId]
+        if (existing != null && existing.contains(',')) return
+        val rawAddresses = addressesByMmsId[mmsId].orEmpty()
+        val key = canonicalMmsThreadAddressKey(rawAddresses, normalizer) ?: continue
+        if (existing == null || key.contains(',')) {
+            destination[threadId] = key
+        }
+    }
+}
+
+private fun collectCandidateMmsIdsByThread(
     mmsCursor: Cursor,
     existingDestination: Map<Long, String>,
-): LinkedHashMap<Long, Long> {
-    val representativeMmsIdByThreadId = LinkedHashMap<Long, Long>()
+): LinkedHashMap<Long, MutableList<Long>> {
+    val mmsIdsByThreadId = LinkedHashMap<Long, MutableList<Long>>()
     mmsCursor.use { cursor ->
         val idCol = cursor.getColumnIndex(Telephony.Mms._ID)
         val threadIdCol = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
-        if (idCol < 0 || threadIdCol < 0) return representativeMmsIdByThreadId
+        if (idCol < 0 || threadIdCol < 0) return mmsIdsByThreadId
         while (cursor.moveToNext()) {
             val (mmsId, threadId) = readValidMmsThreadRow(cursor, idCol, threadIdCol) ?: continue
-            if (threadId !in existingDestination && threadId !in representativeMmsIdByThreadId) {
-                representativeMmsIdByThreadId[threadId] = mmsId
-            }
+            val existing = existingDestination[threadId]
+            if (existing != null && existing.contains(',')) continue
+            mmsIdsByThreadId.getOrPut(threadId) { ArrayList() }.add(mmsId)
         }
     }
-    return representativeMmsIdByThreadId
+    return mmsIdsByThreadId
 }
 
 private fun queryMmsThreadCursor(context: Context): Cursor? =
