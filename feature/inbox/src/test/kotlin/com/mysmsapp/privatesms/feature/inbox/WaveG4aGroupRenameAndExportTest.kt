@@ -259,6 +259,7 @@ class WaveG4aGroupRenameAndExportTest {
                     ChatExportFormat.PDF -> {
                         assertTrue(text.startsWith("%PDF-1.4"))
                         assertTrue(text.trimEnd().endsWith("%%EOF"))
+                        assertTrue(text.contains("/Encoding /WinAnsiEncoding"))
                     }
                     ChatExportFormat.XML -> {
                         assertTrue(text.contains("<smses"))
@@ -267,6 +268,39 @@ class WaveG4aGroupRenameAndExportTest {
                     }
                 }
             }
+        }
+
+    @Test
+    fun `PerChatExporter PDF preserves Latin-1 characters, bullets, and whitespace via WinAnsiEncoding`() =
+        runBlocking {
+            val messages =
+                listOf(
+                    ExportableChatMessage(
+                        messageId = "m_winansi",
+                        timestampEpochMs = 1_765_000_000_000L,
+                        direction = "INBOUND",
+                        sender = "Caf\u00E9",
+                        category = "PERSONAL",
+                        body = "Item \u2022 \u00A350\tna\u00EFve\r",
+                    ),
+                )
+            val out = ByteArrayOutputStream()
+            PerChatExporter.exportToStream(
+                conversationTitle = "Caf\u00E9 Chat",
+                messages = messages,
+                format = ChatExportFormat.PDF,
+                outputStream = out,
+                zoneId = ZoneOffset.UTC,
+                exportedAtEpochMs = 1_765_000_120_000L,
+            )
+
+            val pdf = String(out.toByteArray(), StandardCharsets.ISO_8859_1)
+            assertTrue("Expected WinAnsiEncoding on Helvetica font", pdf.contains("/BaseFont /Helvetica /Encoding /WinAnsiEncoding"))
+            assertTrue("Expected Latin-1 é octal escape in title/sender", pdf.contains("Caf\\351"))
+            assertTrue("Expected WinAnsi bullet octal escape", pdf.contains("\\225"))
+            assertTrue("Expected Latin-1 £ octal escape", pdf.contains("\\24350"))
+            assertTrue("Expected tab normalized to space and Latin-1 ï octal escape", pdf.contains("\\24350 na\\357ve)"))
+            assertFalse("Latin-1 and bullet characters must not degrade to '?'", pdf.contains("Caf?"))
         }
 
     @Test

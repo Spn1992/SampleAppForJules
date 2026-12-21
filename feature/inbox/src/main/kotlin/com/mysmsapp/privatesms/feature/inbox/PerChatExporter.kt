@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
-import android.util.Xml
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -40,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.common.CsvSanitizer
+import com.mysmsapp.privatesms.core.common.PdfTextEncoder
+import com.mysmsapp.privatesms.core.common.XmlExportSupport
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -53,13 +54,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.xmlpull.v1.XmlSerializer
 import java.io.BufferedOutputStream
 import java.io.BufferedWriter
 import java.io.IOException
 import java.io.OutputStream
 import java.io.OutputStreamWriter
-import java.io.Writer
 import java.nio.charset.StandardCharsets
 import java.time.Instant
 import java.time.LocalDate
@@ -507,7 +506,7 @@ object PerChatExporter {
             if (didRedact) redactedCount += 1
             val ts = PerChatExportFormatters.formatTimestamp(message.timestampEpochMs, zoneId)
             val entryText = "[$ts] ${message.sender}: $safeBody"
-            for (wrappedLine in PerChatExportFormatters.wrapPdfLines(entryText, maxCharsPerLine = PDF_MAX_CHARS_PER_LINE)) {
+            for (wrappedLine in PdfTextEncoder.wrapLines(entryText, maxCharsPerLine = PDF_MAX_CHARS_PER_LINE)) {
                 appendWrappedLine(wrappedLine)
             }
         }
@@ -529,7 +528,7 @@ object PerChatExporter {
         exportedAtEpochMs: Long,
     ): ChatExportResult {
         val bufferedOut = BufferedOutputStream(outputStream, XML_STREAM_BUFFER_BYTES)
-        val serializer = createChatXmlSerializer()
+        val serializer = XmlExportSupport.createXmlSerializer()
         serializer.setOutput(bufferedOut, StandardCharsets.UTF_8.name())
         serializer.startDocument(StandardCharsets.UTF_8.name(), true)
         serializer.text("\n")
@@ -556,13 +555,13 @@ object PerChatExporter {
             serializer.text("  ")
             serializer.startTag(null, "sms")
             serializer.attribute(null, "protocol", "0")
-            serializer.attribute(null, "address", sanitizeChatXmlText(address))
+            serializer.attribute(null, "address", XmlExportSupport.sanitizeXmlText(address))
             serializer.attribute(null, "date", message.timestampEpochMs.toString())
             serializer.attribute(null, "type", smsType)
             serializer.attribute(null, "read", "1")
             serializer.attribute(null, "status", "-1")
             serializer.attribute(null, "locked", "0")
-            serializer.attribute(null, "body", sanitizeChatXmlText(safeBody))
+            serializer.attribute(null, "body", XmlExportSupport.sanitizeXmlText(safeBody))
             serializer.endTag(null, "sms")
             serializer.text("\n")
         }
@@ -598,208 +597,6 @@ internal fun buildChatTranscriptShareIntent(
 }
 
 private const val XML_STREAM_BUFFER_BYTES = 16 * 1024
-private const val XML_VALID_BMP_MIN = 0x20
-private const val XML_VALID_BMP_MAX = 0xD7FF
-private const val XML_VALID_PRIVATE_MIN = 0xE000
-private const val XML_VALID_PRIVATE_MAX = 0xFFFD
-
-internal fun sanitizeChatXmlText(input: String): String {
-    if (input.isEmpty()) return input
-    val sb = StringBuilder(input.length)
-    var index = 0
-    while (index < input.length) {
-        val ch = input[index]
-        if (Character.isHighSurrogate(ch)) {
-            if (index + 1 < input.length && Character.isLowSurrogate(input[index + 1])) {
-                sb.append(ch)
-                sb.append(input[index + 1])
-                index += 2
-            } else {
-                index += 1
-            }
-            continue
-        }
-        if (Character.isLowSurrogate(ch)) {
-            index += 1
-            continue
-        }
-        val code = ch.code
-        val valid =
-            code == 0x09 ||
-                code == 0x0A ||
-                code == 0x0D ||
-                code in XML_VALID_BMP_MIN..XML_VALID_BMP_MAX ||
-                code in XML_VALID_PRIVATE_MIN..XML_VALID_PRIVATE_MAX
-        if (valid) {
-            sb.append(ch)
-        }
-        index += 1
-    }
-    return sb.toString()
-}
-
-private fun createChatXmlSerializer(): XmlSerializer = runCatching { Xml.newSerializer() }.getOrNull() ?: ChatFallbackXmlSerializer()
-
-@Suppress("TooManyFunctions")
-private class ChatFallbackXmlSerializer : XmlSerializer {
-    private var writer: BufferedWriter? = null
-    private var openTagPending = false
-
-    override fun setOutput(
-        os: OutputStream,
-        encoding: String?,
-    ) {
-        val charset =
-            encoding?.let {
-                java.nio.charset.Charset
-                    .forName(it)
-            } ?: StandardCharsets.UTF_8
-        writer = BufferedWriter(OutputStreamWriter(os, charset))
-    }
-
-    override fun setOutput(writer: Writer) {
-        this.writer = if (writer is BufferedWriter) writer else BufferedWriter(writer)
-    }
-
-    override fun startDocument(
-        encoding: String?,
-        standalone: Boolean?,
-    ) {
-        val enc = encoding ?: StandardCharsets.UTF_8.name()
-        val standaloneAttr = standalone?.let { if (it) " standalone='yes'" else " standalone='no'" }.orEmpty()
-        writer?.write("<?xml version='1.0' encoding='$enc'$standaloneAttr ?>")
-    }
-
-    override fun endDocument() {
-        if (openTagPending) {
-            writer?.write(">")
-            openTagPending = false
-        }
-        writer?.flush()
-    }
-
-    override fun startTag(
-        namespace: String?,
-        name: String,
-    ): XmlSerializer {
-        if (openTagPending) {
-            writer?.write(">")
-        }
-        writer?.write("<")
-        writer?.write(name)
-        openTagPending = true
-        return this
-    }
-
-    override fun attribute(
-        namespace: String?,
-        name: String,
-        value: String,
-    ): XmlSerializer {
-        writer?.write(" ")
-        writer?.write(name)
-        writer?.write("=\"")
-        for (ch in value) {
-            when (ch) {
-                '&' -> writer?.write("&amp;")
-                '<' -> writer?.write("&lt;")
-                '>' -> writer?.write("&gt;")
-                '"' -> writer?.write("&quot;")
-                '\'' -> writer?.write("&apos;")
-                '\n' -> writer?.write("&#10;")
-                '\r' -> writer?.write("&#13;")
-                '\t' -> writer?.write("&#9;")
-                else -> writer?.write(ch.code)
-            }
-        }
-        writer?.write("\"")
-        return this
-    }
-
-    override fun endTag(
-        namespace: String?,
-        name: String,
-    ): XmlSerializer {
-        if (openTagPending) {
-            writer?.write(" />")
-            openTagPending = false
-        } else {
-            writer?.write("</")
-            writer?.write(name)
-            writer?.write(">")
-        }
-        return this
-    }
-
-    override fun text(text: String): XmlSerializer {
-        if (openTagPending) {
-            writer?.write(">")
-            openTagPending = false
-        }
-        for (ch in text) {
-            when (ch) {
-                '&' -> writer?.write("&amp;")
-                '<' -> writer?.write("&lt;")
-                '>' -> writer?.write("&gt;")
-                else -> writer?.write(ch.code)
-            }
-        }
-        return this
-    }
-
-    override fun flush() {
-        writer?.flush()
-    }
-
-    override fun setFeature(
-        name: String,
-        state: Boolean,
-    ) = Unit
-
-    override fun getFeature(name: String): Boolean = false
-
-    override fun setProperty(
-        name: String,
-        value: Any?,
-    ) = Unit
-
-    override fun getProperty(name: String): Any? = null
-
-    override fun setPrefix(
-        prefix: String,
-        namespace: String,
-    ) = Unit
-
-    override fun getPrefix(
-        namespace: String,
-        generatePrefix: Boolean,
-    ): String? = null
-
-    override fun getDepth(): Int = 0
-
-    override fun getNamespace(): String? = null
-
-    override fun getName(): String? = null
-
-    override fun text(
-        buf: CharArray,
-        start: Int,
-        len: Int,
-    ): XmlSerializer = text(String(buf, start, len))
-
-    override fun cdsect(text: String) = Unit
-
-    override fun entityRef(text: String) = Unit
-
-    override fun processingInstruction(text: String) = Unit
-
-    override fun comment(text: String) = Unit
-
-    override fun docdecl(text: String) = Unit
-
-    override fun ignorableWhitespace(text: String) = Unit
-}
-
 private const val PDF_LINES_PER_PAGE = 48
 private const val PDF_MAX_CHARS_PER_LINE = 84
 
@@ -825,7 +622,7 @@ private class StreamingPdfWriter(
         writeAscii("%PDF-1.4\n")
         // Object 1: Catalog (emitted at end), Object 2: Pages (emitted at end), Object 3: Font
         fontObjOffset = countingOut.bytesWritten
-        writeAscii("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+        writeAscii("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n")
     }
 
     fun writePage(pageLines: List<String>) {
@@ -833,7 +630,7 @@ private class StreamingPdfWriter(
         val contentObjId = pageObjId + 1
         pageObjIds += pageObjId
 
-        val contentBytes = PerChatExportFormatters.buildPdfPageContentStream(pageLines).toByteArray(StandardCharsets.US_ASCII)
+        val contentBytes = PerChatExportFormatters.buildPdfPageContentStream(pageLines).toByteArray(StandardCharsets.ISO_8859_1)
 
         pageAndContentOffsets += countingOut.bytesWritten
         writeAscii(
@@ -885,43 +682,10 @@ private object PerChatExportFormatters {
             pageLines.forEachIndexed { index, line ->
                 if (index > 0) append("T*\n")
                 append("(")
-                append(escapePdfText(line))
+                append(PdfTextEncoder.encodeWinAnsiPdfLiteral(line))
                 append(") Tj\n")
             }
             append("ET")
-        }
-
-    fun wrapPdfLines(
-        text: String,
-        maxCharsPerLine: Int,
-    ): List<String> {
-        val result = ArrayList<String>()
-        for (paragraph in text.replace("\r\n", "\n").split('\n')) {
-            if (paragraph.length <= maxCharsPerLine) {
-                result += paragraph
-                continue
-            }
-            var cursor = 0
-            while (cursor < paragraph.length) {
-                val end = (cursor + maxCharsPerLine).coerceAtMost(paragraph.length)
-                result += paragraph.substring(cursor, end)
-                cursor = end
-            }
-        }
-        return result
-    }
-
-    fun escapePdfText(text: String): String =
-        buildString(text.length) {
-            for (ch in text) {
-                when {
-                    ch == '\\' -> append("\\\\")
-                    ch == '(' -> append("\\(")
-                    ch == ')' -> append("\\)")
-                    ch.code in 32..126 -> append(ch)
-                    else -> append('?')
-                }
-            }
         }
 
     fun formatTimestamp(
