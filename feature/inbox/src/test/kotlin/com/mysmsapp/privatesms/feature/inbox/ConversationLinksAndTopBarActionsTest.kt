@@ -71,6 +71,8 @@ class ConversationLinksAndTopBarActionsTest {
         assertEquals("+919820144510", spans[1].normalizedTarget)
         assertEquals(DetectedLinkKind.EMAIL, spans[2].kind)
         assertEquals("help@example.org", spans[2].normalizedTarget)
+
+        assertTrue(ConversationLinkDetector.detectLinks("Dentist appointment 2026-01-14 15:30").isEmpty())
     }
 
     @Test
