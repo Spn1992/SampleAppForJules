@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup
 
 import android.content.ContentProvider
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
@@ -25,7 +26,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.io.FileNotFoundException
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import kotlin.random.Random
 
 @RunWith(RobolectricTestRunner::class)
@@ -452,7 +457,7 @@ class MmsRestoreFingerprintRobolectricTest {
         val rawSubject = if (subIdx >= 0 && !mmsCursor.isNull(subIdx)) mmsCursor.getString(subIdx) else null
         val csIdx = mmsCursor.getColumnIndex(Telephony.Mms.SUBJECT_CHARSET)
         val subjectCharset = if (csIdx >= 0 && !mmsCursor.isNull(csIdx)) mmsCursor.getInt(csIdx) else null
-        val subject = RestoreFingerprinter.decodeMmsSubject(rawSubject, subjectCharset)
+        val subject = decodeMmsSubject(rawSubject, subjectCharset)
 
         val addresses =
             contentResolver
@@ -513,7 +518,7 @@ class MmsRestoreFingerprintRobolectricTest {
                     }
                     rows.sortedWith(compareBy({ it.seq }, { it.id })).map { row ->
                         val hashed =
-                            PartPayloadHasher.hashMmsPartPayload(
+                            hashMmsPartPayload(
                                 contentResolver = contentResolver,
                                 partUri =
                                     com.mysmsapp.privatesms.core.telephony.MmsUris
@@ -541,6 +546,114 @@ class MmsRestoreFingerprintRobolectricTest {
                 parts = parts,
             ),
         )
+    }
+
+    private fun hashMmsPartPayload(
+        contentResolver: ContentResolver,
+        partUri: Uri,
+        inlineText: String? = null,
+        contentType: String? = null,
+    ): PartPayloadDigest {
+        val stream =
+            try {
+                contentResolver.openInputStream(partUri)
+            } catch (_: FileNotFoundException) {
+                null
+            }
+        return if (stream != null) {
+            stream.use { input ->
+                if (isTextualMmsContentType(contentType)) {
+                    PartPayloadHasher.hashTextStreamWithCap(
+                        inputStream = input,
+                        inlineText = inlineText,
+                        maxNormalizedBytes = PartPayloadHasher.MAX_NORMALIZED_TEXT_BYTES,
+                    )
+                } else {
+                    PartPayloadHasher.hashStream(input)
+                }
+            }
+        } else {
+            PartPayloadHasher.hashTextNfc(inlineText.orEmpty())
+        }
+    }
+
+    private fun isTextualMmsContentType(contentType: String?): Boolean {
+        val baseMime =
+            contentType
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { it.isNotEmpty() }
+                ?: return false
+        return baseMime.startsWith("text/") ||
+            baseMime == "application/smil" ||
+            baseMime == "application/smil+xml"
+    }
+
+    private fun decodeMmsSubject(
+        rawSubject: String?,
+        subjectCharset: Int?,
+    ): String {
+        if (rawSubject.isNullOrEmpty()) {
+            return ""
+        }
+        val decoded =
+            if (
+                subjectCharset != null &&
+                subjectCharset != 0 &&
+                rawSubject.all { it.code <= 0xFF }
+            ) {
+                val charset = mibEnumToCharset(subjectCharset)
+                if (charset != null && charset != StandardCharsets.ISO_8859_1) {
+                    val rawBytes = rawSubject.toByteArray(StandardCharsets.ISO_8859_1)
+                    runCatching {
+                        charset
+                            .newDecoder()
+                            .onMalformedInput(CodingErrorAction.REPORT)
+                            .onUnmappableCharacter(CodingErrorAction.REPORT)
+                            .decode(ByteBuffer.wrap(rawBytes))
+                            .toString()
+                    }.getOrDefault(rawSubject)
+                } else {
+                    rawSubject
+                }
+            } else {
+                rawSubject
+            }
+        return RestoreFingerprinter.normalizeMmsSubject(decoded)
+    }
+
+    private fun mibEnumToCharset(mibEnum: Int): Charset? {
+        STANDARD_MIB_CHARSETS[mibEnum]?.let { return it }
+        if (mibEnum in 5..12) {
+            return runCatching { Charset.forName("ISO-8859-${mibEnum - 3}") }.getOrNull()
+        }
+        val charsetName = NAMED_MIB_CHARSETS[mibEnum] ?: return null
+        return runCatching { Charset.forName(charsetName) }.getOrNull()
+    }
+
+    private companion object {
+        val STANDARD_MIB_CHARSETS: Map<Int, Charset> =
+            mapOf(
+                3 to StandardCharsets.US_ASCII,
+                4 to StandardCharsets.ISO_8859_1,
+                106 to StandardCharsets.UTF_8,
+                1000 to StandardCharsets.UTF_16BE,
+                1013 to StandardCharsets.UTF_16BE,
+                1014 to StandardCharsets.UTF_16LE,
+                1015 to StandardCharsets.UTF_16,
+            )
+
+        val NAMED_MIB_CHARSETS: Map<Int, String> =
+            mapOf(
+                17 to "Shift_JIS",
+                18 to "EUC-JP",
+                38 to "EUC-KR",
+                113 to "GBK",
+                114 to "GB18030",
+                2025 to "GB2312",
+                2026 to "Big5",
+            )
     }
 
     /**
