@@ -13,8 +13,10 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.feature.backup.AndroidBackupSimMetadataProvider
+import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.R
+import com.mysmsapp.privatesms.feature.backup.SharedPreferencesOtpExpiryBackupContributor
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClientFactory
 import com.mysmsapp.privatesms.feature.backup.drive.DriveSyncClient
@@ -43,6 +45,8 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import dagger.multibindings.IntoSet
+import dagger.multibindings.Multibinds
 import java.io.File
 import java.io.IOException
 import javax.inject.Provider
@@ -50,7 +54,21 @@ import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
+interface BackupExternalPreferencesBindingsModule {
+    @Multibinds
+    fun bindExternalPreferencesContributors(): Set<BackupExternalPreferencesContributor>
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
 object BackupModule {
+    @Provides
+    @IntoSet
+    @Singleton
+    fun provideOtpExpiryBackupContributor(
+        @ApplicationContext context: Context,
+    ): BackupExternalPreferencesContributor = SharedPreferencesOtpExpiryBackupContributor(context)
+
     @Provides
     @Singleton
     fun provideBackupSimMetadataProvider(
@@ -67,6 +85,7 @@ object BackupModule {
         providerGateway: TelephonyProviderGateway,
         attachmentCrypto: TinkStreamingAttachmentCrypto,
         simMetadataProvider: BackupSimMetadataProvider,
+        externalPreferencesContributors: Set<@JvmSuppressWildcards BackupExternalPreferencesContributor>,
     ): BackupPayloadProvider =
         DeviceBackupPayloadProvider(
             context = context,
@@ -75,6 +94,7 @@ object BackupModule {
             providerGateway = providerGateway,
             attachmentCrypto = attachmentCrypto,
             simMetadataProvider = simMetadataProvider,
+            externalPreferencesContributors = externalPreferencesContributors,
         )
 
     @Provides
@@ -179,6 +199,7 @@ object BackupModule {
         dispatcherProvider: DispatcherProvider,
         providerGateway: TelephonyProviderGateway,
         attachmentCrypto: TinkStreamingAttachmentCrypto,
+        externalPreferencesContributors: Set<@JvmSuppressWildcards BackupExternalPreferencesContributor>,
     ): SmsRestoreStore =
         PersistentSmsRestoreStore(
             context = context,
@@ -189,6 +210,7 @@ object BackupModule {
             dispatcherProvider = dispatcherProvider,
             providerGateway = providerGateway,
             attachmentCrypto = attachmentCrypto,
+            externalPreferencesContributors = externalPreferencesContributors,
         )
 
     @Provides

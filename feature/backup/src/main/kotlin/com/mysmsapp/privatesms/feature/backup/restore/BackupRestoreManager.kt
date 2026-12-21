@@ -60,6 +60,7 @@ import com.mysmsapp.privatesms.feature.backup.SingleMessageOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StarredMessageBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.SuspendRestoreTransactionRunner
+import com.mysmsapp.privatesms.feature.backup.ThreadCustomizationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.evaluateSimRemapping
@@ -146,6 +147,9 @@ data class RestorableReminderRecord(
     val sourceMessageId: Long? = null,
     val sourceMessageFingerprint: String? = null,
     val protocol: String? = null,
+    val userModifiedAtEpochMillis: Long? = null,
+    val createdAtEpochMillis: Long? = null,
+    val updatedAtEpochMillis: Long? = null,
 )
 
 /**
@@ -184,6 +188,8 @@ interface SmsRestoreStore {
     suspend fun replaceSenderRules(rules: List<SenderRuleRecord>)
 
     suspend fun currentReminders(): List<ReminderRecord>
+
+    suspend fun currentRestorableReminders(): List<RestorableReminderRecord> = currentReminders().map { RestorableReminderRecord(it) }
 
     suspend fun replaceReminders(reminders: List<ReminderRecord>)
 
@@ -510,6 +516,11 @@ interface SmsRestoreStore {
         resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
     ): Int = 0
 
+    suspend fun restoreThreadCustomizationsBatch(
+        customizations: List<ThreadCustomizationBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
+    ): Int = 0
+
     suspend fun restorePendingScheduledSmsBatch(
         records: List<PendingScheduledSmsBackupRecord>,
         resolveThreadIdByNormalizedAddress: (String) -> Long? = { null },
@@ -570,6 +581,7 @@ class InMemorySmsRestoreStore(
     private val mmsMessages = initialMmsMessages.toMutableList()
     private val rules = initialRules.toMutableList()
     private val reminders = initialReminders.toMutableList()
+    private val restorableReminders = initialReminders.map { RestorableReminderRecord(it) }.toMutableList()
     private val finance = initialFinance.toMutableList()
     private val attachments = LinkedHashMap<String, ByteArray>()
     private val vaultTrashSms = mutableListOf<VaultTrashSmsRecord>()
@@ -585,6 +597,7 @@ class InMemorySmsRestoreStore(
     private val singleMessageOverrides = mutableListOf<SingleMessageOverrideBackupRecord>()
     private val threadTriageStates = mutableListOf<ThreadTriageStateBackupRecord>()
     private val conversationNotificationPreferences = mutableListOf<ConversationNotificationPreferenceBackupRecord>()
+    private val threadCustomizations = mutableListOf<ThreadCustomizationBackupRecord>()
     private val pendingScheduledSms = mutableListOf<PendingScheduledSmsBackupRecord>()
     private val passbookTransactionOverrides = mutableListOf<PassbookTransactionOverrideBackupRecord>()
     private val passbookCategoryOverrides = mutableListOf<PassbookCategoryOverrideBackupRecord>()
@@ -635,10 +648,34 @@ class InMemorySmsRestoreStore(
 
     override suspend fun currentReminders(): List<ReminderRecord> = reminders.toList()
 
+    override suspend fun currentRestorableReminders(): List<RestorableReminderRecord> = restorableReminders.toList()
+
     override suspend fun replaceReminders(reminders: List<ReminderRecord>) {
         this.reminders.clear()
         this.reminders.addAll(reminders)
+        this.restorableReminders.clear()
+        this.restorableReminders.addAll(reminders.map { RestorableReminderRecord(it) })
     }
+
+    override suspend fun replaceRemindersWithSourceLinks(
+        reminders: List<RestorableReminderRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ) {
+        this.restorableReminders.clear()
+        this.restorableReminders.addAll(reminders)
+        this.reminders.clear()
+        this.reminders.addAll(reminders.map { it.record })
+    }
+
+    override suspend fun restoreThreadCustomizationsBatch(
+        customizations: List<ThreadCustomizationBackupRecord>,
+        resolveThreadIdByNormalizedAddress: (String) -> Long?,
+    ): Int {
+        threadCustomizations.addAll(customizations)
+        return customizations.size
+    }
+
+    fun restoredThreadCustomizations(): List<ThreadCustomizationBackupRecord> = threadCustomizations.toList()
 
     override suspend fun currentFinanceTransactions(): List<FinanceTransactionRecord> = finance.toList()
 
@@ -1853,6 +1890,9 @@ private fun accumulateSimpleStreamingRecord(
                         sourceMessageId = record.sourceMessageId,
                         sourceMessageFingerprint = record.sourceMessageFingerprint,
                         protocol = record.protocol,
+                        userModifiedAtEpochMillis = record.userModifiedAtEpochMillis,
+                        createdAtEpochMillis = record.createdAtEpochMillis,
+                        updatedAtEpochMillis = record.updatedAtEpochMillis,
                     ),
                 )
             }
@@ -1909,6 +1949,10 @@ private fun bufferSecondaryOrganizationRecord(
     when (record) {
         is NdjsonArchiveRecord.ConversationNotificationPreference ->
             if (contentSelection.includeSms) acc.conversationNotificationPreferenceBuffer.add(record.record)
+        is NdjsonArchiveRecord.ThreadCustomization ->
+            if (contentSelection.includeSettings || contentSelection.includeSms) {
+                acc.threadCustomizationBuffer.add(record.record)
+            }
         is NdjsonArchiveRecord.PendingScheduledSms ->
             if (contentSelection.includeSms) {
                 acc.pendingScheduledSmsBuffer.add(acc.simRemapper.remapPendingScheduledSmsRecord(record.record))
@@ -1961,21 +2005,23 @@ private class StreamingPass1Counter {
     private val blobTable = LinkedHashMap<String, SidecarBlobReference>()
     private var simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
 
+    private fun recordHeader(record: NdjsonArchiveRecord.Header) {
+        schemaVersion = record.schemaVersion
+        if (record.simSubscriptions.isNotEmpty()) {
+            simSubscriptions = record.simSubscriptions
+        }
+        if (record.settings.isNotEmpty()) {
+            totalSettingsInArchive += BackupSettingsAllowlist.filterAllowed(record.settings).size
+        }
+    }
+
     suspend fun record(
         record: NdjsonArchiveRecord,
         checkConflicts: Boolean,
         session: SmsRestoreSession,
     ) {
         when (record) {
-            is NdjsonArchiveRecord.Header -> {
-                schemaVersion = record.schemaVersion
-                if (record.simSubscriptions.isNotEmpty()) {
-                    simSubscriptions = record.simSubscriptions
-                }
-                if (record.settings.isNotEmpty()) {
-                    totalSettingsInArchive += BackupSettingsAllowlist.filterAllowed(record.settings).size
-                }
-            }
+            is NdjsonArchiveRecord.Header -> recordHeader(record)
             is NdjsonArchiveRecord.Sms -> {
                 totalSmsInArchive++
                 if (checkConflicts && session.hasSmsConflict(record.record)) {
@@ -1997,6 +2043,7 @@ private class StreamingPass1Counter {
             is NdjsonArchiveRecord.TrustedSender,
             -> totalRulesInArchive++
             is NdjsonArchiveRecord.Reminder -> totalRemindersInArchive++
+            is NdjsonArchiveRecord.ThreadCustomization -> totalSettingsInArchive++
             is NdjsonArchiveRecord.Finance,
             is NdjsonArchiveRecord.PassbookTransactionOverride,
             is NdjsonArchiveRecord.PassbookCategoryOverride,
@@ -2124,6 +2171,7 @@ private class StreamingApplyAccumulator(
     val singleMessageOverrideBuffer = ArrayList<SingleMessageOverrideBackupRecord>()
     val threadTriageBuffer = ArrayList<ThreadTriageStateBackupRecord>()
     val conversationNotificationPreferenceBuffer = ArrayList<ConversationNotificationPreferenceBackupRecord>()
+    val threadCustomizationBuffer = ArrayList<ThreadCustomizationBackupRecord>()
     val pendingScheduledSmsBuffer = ArrayList<PendingScheduledSmsBackupRecord>()
     val passbookTransactionOverrideBuffer = ArrayList<PassbookTransactionOverrideBackupRecord>()
     val passbookCategoryOverrideBuffer = ArrayList<PassbookCategoryOverrideBackupRecord>()
@@ -2142,6 +2190,7 @@ private class StreamingApplyAccumulator(
     var singleMessageOverridesRestored = 0
     var threadTriageStatesRestored = 0
     var conversationNotificationPreferencesRestored = 0
+    var threadCustomizationsRestored = 0
     var pendingScheduledSmsRestored = 0
     var passbookTransactionOverridesRestored = 0
     var passbookCategoryOverridesRestored = 0
@@ -2269,6 +2318,7 @@ private suspend fun flushOrganizationRecords(
         passbookHiddenAccountsRestored = acc.passbookHiddenAccountsRestored,
         passbookAccountNicknamesRestored = acc.passbookAccountNicknamesRestored,
         savedOfferBookmarksRestored = acc.savedOfferBookmarksRestored,
+        threadCustomizationsRestored = acc.threadCustomizationsRestored,
     )
 }
 
@@ -2302,6 +2352,10 @@ private suspend fun flushRelinkedOrganizationBuffers(
     acc.conversationNotificationPreferencesRestored +=
         flushChunkedOrgBuffer(acc.conversationNotificationPreferenceBuffer) { chunk ->
             store.restoreConversationNotificationPreferencesBatch(chunk, session::resolveThreadIdByNormalizedAddress)
+        }
+    acc.threadCustomizationsRestored +=
+        flushChunkedOrgBuffer(acc.threadCustomizationBuffer) { chunk ->
+            store.restoreThreadCustomizationsBatch(chunk, session::resolveThreadIdByNormalizedAddress)
         }
     acc.pendingScheduledSmsRestored +=
         flushChunkedOrgBuffer(acc.pendingScheduledSmsBuffer) { chunk ->
@@ -2400,12 +2454,25 @@ private suspend fun mergeAuxiliaryRecords(
         store.replaceSenderRules(mergedRules)
     }
 
-    val existingReminders = store.currentReminders()
-    val existingReminderIds = existingReminders.map { it.id }.toSet()
-    val newReminders = incomingReminders.filter { it.record.id !in existingReminderIds }
-    if (newReminders.isNotEmpty()) {
+    val existingReminders = store.currentRestorableReminders()
+    val existingById = existingReminders.associateBy { it.record.id }
+    val remindersToUpsert = ArrayList<RestorableReminderRecord>()
+    for (incoming in incomingReminders) {
+        val existing = existingById[incoming.record.id]
+        if (existing == null || shouldIncomingReminderWin(existing, incoming)) {
+            remindersToUpsert.add(incoming)
+        }
+    }
+    if (remindersToUpsert.isNotEmpty()) {
+        val mergedById = LinkedHashMap<String, RestorableReminderRecord>(existingReminders.size + remindersToUpsert.size)
+        for (existing in existingReminders) {
+            mergedById[existing.record.id] = existing
+        }
+        for (winner in remindersToUpsert) {
+            mergedById[winner.record.id] = winner
+        }
         store.replaceRemindersWithSourceLinks(
-            reminders = existingReminders.map { RestorableReminderRecord(it) } + newReminders,
+            reminders = mergedById.values.toList(),
             resolveSmsProviderId = resolveSmsProviderId,
         )
     }
@@ -2422,9 +2489,18 @@ private suspend fun mergeAuxiliaryRecords(
 
     return AuxMergeCounts(
         rulesAdded = rulesAdded,
-        remindersAdded = newReminders.size,
+        remindersAdded = remindersToUpsert.size,
         financeAdded = financeAdded,
     )
+}
+
+private fun shouldIncomingReminderWin(
+    existing: RestorableReminderRecord,
+    incoming: RestorableReminderRecord,
+): Boolean {
+    val incomingEditedAt = incoming.userModifiedAtEpochMillis ?: return false
+    val existingEditedAt = existing.userModifiedAtEpochMillis ?: return true
+    return incomingEditedAt > existingEditedAt
 }
 
 private suspend fun countLegacyConflicts(

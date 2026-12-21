@@ -80,6 +80,9 @@ sealed interface NdjsonArchiveRecord {
         val sourceMessageId: Long? = null,
         val sourceMessageFingerprint: String? = null,
         val protocol: String? = null,
+        val userModifiedAtEpochMillis: Long? = null,
+        val createdAtEpochMillis: Long? = null,
+        val updatedAtEpochMillis: Long? = null,
     ) : NdjsonArchiveRecord
 
     @Serializable
@@ -220,6 +223,12 @@ sealed interface NdjsonArchiveRecord {
     @SerialName("pending_scheduled_sms")
     data class PendingScheduledSms(
         val record: PendingScheduledSmsBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
+    @SerialName("thread_customization")
+    data class ThreadCustomization(
+        val record: ThreadCustomizationBackupRecord,
     ) : NdjsonArchiveRecord
 }
 

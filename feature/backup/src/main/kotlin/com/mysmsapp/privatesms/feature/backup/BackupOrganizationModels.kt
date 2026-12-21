@@ -11,6 +11,8 @@ import kotlinx.serialization.Serializable
  */
 object BackupSettingsAllowlist {
     const val SIM_SIGNATURE_KEY_PREFIX: String = "sms_signature_sim_"
+    const val GROUP_CUSTOM_NAME_KEY_PREFIX: String = "group_custom_name:"
+    const val CHAT_THEME_COLOR_KEY_PREFIX: String = "chat_theme_color:"
     const val PASSBOOK_CUSTOM_CATEGORIES_KEY: String = "passbook_custom_categories_json"
     const val PASSBOOK_MERCHANT_CATEGORY_RULES_KEY: String = "passbook_merchant_category_rules_json"
 
@@ -45,6 +47,18 @@ object BackupSettingsAllowlist {
             "sms_simple_characters_enabled",
             "chat_font_size_option",
             "chat_font_scale",
+            "custom_quick_replies_v1",
+            "search_history_enabled",
+            "search_saved_presets_v1",
+            "pref_show_iphone_reactions_as_emoji",
+            "pref_unanswered_nudges_enabled",
+            "pref_inbox_preview_lines",
+            "long_sms_to_mms_mode",
+            "long_sms_to_mms_custom_threshold",
+            "sms_send_delay_seconds",
+            "theme_preference",
+            "dynamic_color",
+            "recent_otp_expiry_minutes",
             PASSBOOK_CUSTOM_CATEGORIES_KEY,
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
         )
@@ -249,6 +263,15 @@ data class ConversationNotificationPreferenceBackupRecord(
 )
 
 @Serializable
+data class ThreadCustomizationBackupRecord(
+    val threadKey: String,
+    val customGroupName: String? = null,
+    val chatThemeColor: String? = null,
+    val updatedAtEpochMillis: Long = 0L,
+    val normalizedAddressKey: String? = null,
+)
+
+@Serializable
 data class PendingScheduledSmsPartBackupRecord(
     val partIndex: Int,
     val totalParts: Int,
@@ -299,6 +322,7 @@ data class RestoredOrganizationCounts(
     val passbookHiddenAccountsRestored: Int = 0,
     val passbookAccountNicknamesRestored: Int = 0,
     val savedOfferBookmarksRestored: Int = 0,
+    val threadCustomizationsRestored: Int = 0,
 ) {
     val totalItems: Int
         get() =
@@ -319,7 +343,8 @@ data class RestoredOrganizationCounts(
                 passbookTransactionAnnotationsRestored +
                 passbookHiddenAccountsRestored +
                 passbookAccountNicknamesRestored +
-                savedOfferBookmarksRestored
+                savedOfferBookmarksRestored +
+                threadCustomizationsRestored
 }
 
 internal data class ParsedCanonicalMessageId(
