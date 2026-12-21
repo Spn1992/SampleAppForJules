@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -412,26 +414,12 @@ private fun DraftRulePreviewMatchesContent(matches: DraftRulePreviewState.Matche
     )
 
     if (matches.hasLegitimateMatches) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier =
-                Modifier
-                    .semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }
-                    .testTag("add_block_rule_preview_warning"),
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.WarningAmber,
-                contentDescription = null,
-                tint = colors.error,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = stringResource(R.string.blocking_preview_legitimate_warning),
-                style = MaterialTheme.typography.labelSmall,
-                color = colors.error,
-            )
-        }
+        AccessibleStatusBanner(
+            message = stringResource(R.string.blocking_preview_legitimate_warning),
+            severity = AccessibleStatusBannerSeverity.Warning,
+            leadingIcon = Icons.Outlined.WarningAmber,
+            modifier = Modifier.testTag("add_block_rule_preview_warning"),
+        )
     }
 
     matches.sampleMessages.forEach { message ->

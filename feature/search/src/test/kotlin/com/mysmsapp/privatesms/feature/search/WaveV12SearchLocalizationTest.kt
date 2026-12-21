@@ -3,7 +3,9 @@ package com.mysmsapp.privatesms.feature.search
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,6 +50,37 @@ class WaveV12SearchLocalizationTest {
         assertTrue(subtitle.contains(resources.getString(R.string.offline_search_filter_custom_dates)))
         assertTrue(subtitle.contains(resources.getString(R.string.offline_search_filter_sender_value, "HDFC")))
     }
+
+    @Test
+    fun savedSearchStore_usesResourcesForDefaultPresetNameAndAllFilterTokenTypes() =
+        runTest {
+            val store = SearchPreferencesAndSavedSearchStore(resources = resources)
+            val filters =
+                SearchFilterCriteria(
+                    linksOnly = true,
+                    mediaFilter = SearchMediaFilter.VIDEOS,
+                    senderTypeFilter = SearchSenderTypeFilter.UNKNOWN,
+                    category = SmsCategory.PROMOTIONS,
+                    amountOnly = true,
+                    simFilter = SearchSimFilter.SIM_2,
+                    dateRange = SearchDateRange.LAST_30_DAYS,
+                )
+            val saved = store.saveSearch(name = null, query = "", filters = filters, nowMillis = 1_000L)
+            assertNotNull(saved)
+            assertEquals(
+                buildDefaultSavedSearchName(resources, "", filters),
+                saved!!.name,
+            )
+
+            val subtitle = formatSavedSearchSubtitle(resources, saved)
+            assertTrue(subtitle.contains(resources.getString(R.string.offline_search_filter_links)))
+            assertTrue(subtitle.contains(resources.getString(R.string.offline_search_filter_media_videos)))
+            assertTrue(subtitle.contains(resources.getString(R.string.offline_search_filter_sender_type_unknown)))
+            assertTrue(subtitle.contains(resources.getString(R.string.offline_search_category_promotions)))
+            assertTrue(subtitle.contains(resources.getString(R.string.offline_search_filter_amounts)))
+            assertTrue(subtitle.contains(resources.getString(R.string.offline_search_filter_sim_2)))
+            assertTrue(subtitle.contains(resources.getString(R.string.offline_search_filter_date_30d)))
+        }
 
     @Test
     fun offlineSearchMatchSummaryPlural_formatsSingularAndPlural() {

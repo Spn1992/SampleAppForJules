@@ -41,10 +41,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipRowLayout
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
@@ -374,13 +374,13 @@ private fun AllMessagesDualSimFilterRow(
     isDarkTheme: Boolean,
     onSelectSim: (Int?) -> Unit,
 ) {
-    PrivateSmsSingleSelectChipRow(
-        layout = PrivateSmsChipRowLayout.Flow,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.testTag("all_messages_sim_filter_row"),
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        horizontalSpacing = 8.dp,
+        verticalSpacing = 6.dp,
+        groupModifier = Modifier.testTag("all_messages_sim_filter_row"),
     ) {
-        Chip(
+        RadioChip(
             selected = selectedSimSubscriptionId == null,
             onClick = { onSelectSim(null) },
             label = { Text(stringResource(R.string.inbox_all_messages_sim_filter_all)) },
@@ -396,7 +396,7 @@ private fun AllMessagesDualSimFilterRow(
                         surfaceColor = surfaceColor,
                     )
             val isSelected = selectedSimSubscriptionId == sim.subscriptionId
-            Chip(
+            RadioChip(
                 selected = isSelected,
                 onClick = { onSelectSim(if (isSelected) null else sim.subscriptionId) },
                 label = { Text(sim.chipLabel) },

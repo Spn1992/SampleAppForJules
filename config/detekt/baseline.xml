@@ -51,7 +51,6 @@
     <ID>CyclomaticComplexMethod:PassbookScreen.kt$@OptIn(ExperimentalLayoutApi::class) @Composable private fun ActivityTransactionRow( txn: FinancialTransaction, hideBalances: Boolean, onClick: () -&gt; Unit, )</ID>
     <ID>CyclomaticComplexMethod:RemindersDestination.kt$@Composable fun RemindersScreen( state: RemindersUiState, onBackClick: (() -&gt; Unit)? = null, onOpenSchedulerClick: () -&gt; Unit = {}, onAllowExactTimingClick: () -&gt; Unit = {}, onMarkReminderCompletedClick: (String) -&gt; Unit = {}, onRetryFailedSmsPartsClick: (String) -&gt; Unit = {}, onEditOrCancelSmsClick: (String) -&gt; Unit = {}, onOpenSourceSms: (String) -&gt; Unit = {}, onCreateReminder: (String, ReminderType, Long, String?) -&gt; Unit = { _, _, _, _ -&gt; }, capabilities: IntelligenceCapabilityFlags = IntelligenceCapabilityFlags.ReleaseDefault, onSelectBottomTab: (PrimaryBottomNavTab) -&gt; Unit = {}, showBottomNavBar: Boolean = true, modifier: Modifier = Modifier, )</ID>
     <ID>CyclomaticComplexMethod:RemindersViewModel.kt$RemindersViewModel$private fun buildUiState( reminders: List&lt;ReminderWithSchedules&gt;, messages: List&lt;ScheduledMessageWithParts&gt;, autoPayEntities: List&lt;SmartReminderEntity&gt;, canScheduleExactAlarms: Boolean, armedDirectBootCount: Int, ): RemindersUiState</ID>
-    <ID>CyclomaticComplexMethod:RestoreFingerprinter.kt$RestoreFingerprinter.Companion$private fun mibEnumToCharset(mibEnum: Int): Charset?</ID>
     <ID>CyclomaticComplexMethod:SafBackupStorage.kt$SafBackupStorage$private fun markAndSweepSidecarBlobs( treeUri: String, retainedArchives: List&lt;SafArchiveEntry&gt;, passphrase: CharArray, recoveryKey: RecoveryKey, ): Pair&lt;Int, Set&lt;String&gt;?&gt;</ID>
     <ID>CyclomaticComplexMethod:ScheduledSmsRadioDispatcher.kt$ScheduledSmsRadioDispatcher$suspend fun recomputeAggregateMessageState( scheduleUuid: String, nowEpochMillis: Long = System.currentTimeMillis(), ): ScheduledMessageState?</ID>
     <ID>CyclomaticComplexMethod:SecurityAndManifestGuardrailsTest.kt$SecurityAndManifestGuardrailsTest$private fun validateSourceManifestDom( manifestFile: File, displayPath: String, isStandardBackup: Boolean, ): List&lt;String&gt;</ID>
@@ -376,7 +375,6 @@
     <ID>TooManyFunctions:BackupCredentialStore.kt$KeystoreBackupCredentialStore : BackupCredentialStore</ID>
     <ID>TooManyFunctions:BackupModule.kt$BackupModule</ID>
     <ID>TooManyFunctions:BackupOrchestrator.kt$BackupConfigRepository</ID>
-    <ID>TooManyFunctions:BackupRestoreManager.kt$InMemorySmsRestoreStore : SmsRestoreStore</ID>
     <ID>TooManyFunctions:BackupRestoreManager.kt$SmsRestoreStore</ID>
     <ID>TooManyFunctions:BackupSettingsScreen.kt$com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen.kt</ID>
     <ID>TooManyFunctions:BackupSettingsViewModel.kt$BackupSettingsViewModel : ViewModel</ID>

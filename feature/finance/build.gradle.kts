@@ -24,6 +24,7 @@ dependencies {
     implementation(project(":core:security"))
     implementation(project(":intelligence:extractors"))
 
+    testImplementation(testFixtures(project(":core:designsystem")))
     testImplementation(project(":feature:reminders"))
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)

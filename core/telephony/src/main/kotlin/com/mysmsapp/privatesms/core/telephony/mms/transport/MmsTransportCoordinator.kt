@@ -815,14 +815,34 @@ class DefaultMmsTransportCoordinator(
             return
         }
 
+        finalizeOutboundSent(
+            transfer = transfer,
+            serverMessageId = sendConf?.messageId,
+            onHook = onHook,
+        )
+    }
+
+    private fun finalizeOutboundSent(
+        transfer: ActiveTransfer,
+        serverMessageId: String?,
+        onHook: (PendingHookAction) -> Unit,
+    ) {
+        val sentAt = EpochMillis(clockEpochMs())
         persistenceAdapter.markOutboundSent(
             mmsId = transfer.mmsId,
-            serverMessageId = sendConf?.messageId,
-            sentAt = EpochMillis(clockEpochMs()),
+            serverMessageId = serverMessageId,
+            sentAt = sentAt,
         )
         _transferStates.update { current ->
             current + (transfer.transferId to MmsTransferState.Sent(transfer.mmsId, transfer.subscriptionId))
         }
+        onHook(
+            PendingHookAction.OutboundCompleted(
+                mmsId = transfer.mmsId,
+                subscriptionId = transfer.subscriptionId,
+                completedAtEpochMs = sentAt.value,
+            ),
+        )
         logger.info(LOG_TAG, LogEvent.OUTBOUND_MMS_COMPLETED)
     }
 
@@ -1201,6 +1221,36 @@ private sealed interface PendingHookAction {
                 subscriptionId,
                 error,
                 notificationRow,
+            )
+        }
+    }
+
+    data class OutboundCompleted(
+        val mmsId: Long,
+        val subscriptionId: Int,
+        val completedAtEpochMs: Long,
+    ) : PendingHookAction {
+        override fun dispatchSync(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchOutboundCompleted(
+                lifecycleHooks = lifecycleHooks,
+                mmsId = mmsId,
+                subscriptionId = subscriptionId,
+                completedAtEpochMs = completedAtEpochMs,
+            )
+        }
+
+        override suspend fun dispatchSuspend(
+            persistenceAdapter: MmsProviderPersistenceAdapter,
+            lifecycleHooks: MmsTransferLifecycleHooks,
+        ) {
+            MmsTransferHookDispatcher.dispatchOutboundCompletedSuspend(
+                lifecycleHooks = lifecycleHooks,
+                mmsId = mmsId,
+                subscriptionId = subscriptionId,
+                completedAtEpochMs = completedAtEpochMs,
             )
         }
     }

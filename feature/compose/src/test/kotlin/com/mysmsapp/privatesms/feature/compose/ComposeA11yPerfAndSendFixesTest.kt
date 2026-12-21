@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -331,33 +332,51 @@ class ComposeA11yPerfAndSendFixesTest {
     }
 
     @Test
-    fun sendButton_omitsLongClickActionWhenAttachmentsPreventScheduling() {
+    fun sendButton_exposesLongClickForAttachmentsAndOmitsWhenSchedulingUnavailable() {
+        val stateHolder =
+            mutableStateOf(
+                ComposeUiState(
+                    isSmsRoleHeld = true,
+                    recipients = "+919820100101",
+                    body = "Has attachment",
+                    pendingAttachments =
+                        listOf(
+                            DraftMmsAttachment(
+                                uri = "content://media/external/images/media/1",
+                                displayName = "photo.jpg",
+                                contentType = "image/jpeg",
+                                sizeBytes = 1024L,
+                            ),
+                        ),
+                ),
+            )
+        var scheduleCalls = 0
         composeRule.setContent {
             MySmsTheme {
                 ComposeScreen(
-                    uiState =
-                        ComposeUiState(
-                            isSmsRoleHeld = true,
-                            recipients = "+919820100101",
-                            body = "Has attachment",
-                            pendingAttachments =
-                                listOf(
-                                    DraftMmsAttachment(
-                                        uri = "content://media/external/images/media/1",
-                                        displayName = "photo.jpg",
-                                        contentType = "image/jpeg",
-                                        sizeBytes = 1024L,
-                                    ),
-                                ),
-                        ),
+                    uiState = stateHolder.value,
                     onRecipientsChanged = {},
                     onBodyChanged = {},
                     onSendClick = {},
-                    onScheduleClick = {},
+                    onScheduleClick = { scheduleCalls++ },
                     onBackClick = {},
                 )
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(ComposeTestTags.SEND_BUTTON)
+            .assert(
+                SemanticsMatcher("Send button exposes OnLongClick labeled 'Schedule send' with attachments") { node ->
+                    val action = node.config.getOrElseNullable(SemanticsActions.OnLongClick) { null }
+                    action?.label == "Schedule send"
+                },
+            ).performTouchInput { longClick() }
+        composeRule.waitForIdle()
+        assertEquals(1, scheduleCalls)
+
+        stateHolder.value = stateHolder.value.copy(isSending = true)
         composeRule.waitForIdle()
 
         composeRule

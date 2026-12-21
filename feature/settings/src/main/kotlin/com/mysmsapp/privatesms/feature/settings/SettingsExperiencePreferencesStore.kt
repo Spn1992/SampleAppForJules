@@ -17,6 +17,9 @@ import kotlin.math.abs
  */
 enum class ChatFontSizeOption(
     val storageValue: String,
+    @Deprecated(
+        message = "Use labelRes() or localizedLabel() for localized UI text.",
+    )
     val label: String,
     val scaleFactor: Float,
 ) {
@@ -40,6 +43,9 @@ enum class ChatFontSizeOption(
  */
 enum class SwipeActionUiOption(
     val storageValue: String,
+    @Deprecated(
+        message = "Use labelRes() or localizedLabel() for localized UI text.",
+    )
     val label: String,
     val coreAction: InboxSwipeAction?,
 ) {
@@ -47,27 +53,27 @@ enum class SwipeActionUiOption(
     PIN(storageValue = "PIN", label = "Pin / Unpin", coreAction = null),
     MARK_READ_UNREAD(
         storageValue = InboxSwipeAction.MARK_READ_UNREAD.name,
-        label = InboxSwipeAction.MARK_READ_UNREAD.label,
+        label = "Mark read / unread",
         coreAction = InboxSwipeAction.MARK_READ_UNREAD,
     ),
     ARCHIVE(
         storageValue = InboxSwipeAction.ARCHIVE.name,
-        label = InboxSwipeAction.ARCHIVE.label,
+        label = "Archive",
         coreAction = InboxSwipeAction.ARCHIVE,
     ),
     MOVE_TO(
         storageValue = InboxSwipeAction.MOVE_TO.name,
-        label = InboxSwipeAction.MOVE_TO.label,
+        label = "Move to",
         coreAction = InboxSwipeAction.MOVE_TO,
     ),
     STAR(
         storageValue = InboxSwipeAction.STAR.name,
-        label = InboxSwipeAction.STAR.label,
+        label = "Star",
         coreAction = InboxSwipeAction.STAR,
     ),
     MOVE_TO_TRASH(
         storageValue = InboxSwipeAction.MOVE_TO_TRASH.name,
-        label = InboxSwipeAction.MOVE_TO_TRASH.label,
+        label = "Move to Trash",
         coreAction = InboxSwipeAction.MOVE_TO_TRASH,
     ),
     ;

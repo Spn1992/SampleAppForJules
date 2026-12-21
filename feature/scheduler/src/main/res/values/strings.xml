@@ -88,4 +88,12 @@
     <string name="scheduler_sheet_edit_repeat_weekly">Weekly</string>
     <string name="scheduler_sheet_edit_repeat_monthly">Monthly</string>
     <string name="scheduler_sheet_edit_repeat_yearly">Yearly</string>
+    <string name="scheduler_mms_badge">MMS</string>
+    <string name="scheduler_group_mms_badge_format">Group MMS · %1$d recipients</string>
+    <string name="scheduler_mms_subject_format">Subject: %1$s</string>
+    <string name="scheduler_sent_mms_format">%1$s · Sent (MMS)</string>
+    <plurals name="scheduler_mms_attachments_count">
+        <item quantity="one">%1$d attachment</item>
+        <item quantity="other">%1$d attachments</item>
+    </plurals>
 </resources>

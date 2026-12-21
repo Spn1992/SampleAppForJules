@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.File
 
+@Suppress("LargeClass")
 class CiVerificationAndSbomGuardrailsTest {
     private val repoRoot: File by lazy {
         generateSequence(File(System.getProperty("user.dir") ?: ".")) { it.parentFile }
@@ -177,6 +178,73 @@ class CiVerificationAndSbomGuardrailsTest {
         assertTrue(
             releaseAssemblyBody.contains("verifyNative16KbAlignment"),
             "verify_gradle_gates.sh full mode must invoke verifyNative16KbAlignment",
+        )
+        assertTrue(
+            buildStageBody.contains("run_build_track_stage"),
+            "run_build_stage() must delegate to run_build_track_stage when BUILD_TRACK is set",
+        )
+        assertParallelCiApkTracks(script)
+    }
+
+    private fun assertParallelCiApkTracks(script: String) {
+        val buildTrackBody = extractShellFunctionBody(script, "run_build_track_stage")
+        assertTrue(
+            buildTrackBody.contains("debug)") && buildTrackBody.contains("run_isolation_checks"),
+            "run_build_track_stage() debug track must run isolation checks and debug APK assembly",
+        )
+        assertTrue(
+            buildTrackBody.contains("standard-release)") &&
+                buildTrackBody.contains(":app:assembleStandardRelease") &&
+                buildTrackBody.contains("verifyStandardNative16KbAlignment"),
+            "run_build_track_stage() standard-release track must assemble standardRelease and verifyStandardNative16KbAlignment",
+        )
+        assertTrue(
+            buildTrackBody.contains("offline-release)") &&
+                buildTrackBody.contains(":app:assembleOfflineRelease") &&
+                buildTrackBody.contains("verifyOfflineNative16KbAlignment"),
+            "run_build_track_stage() offline-release track must assemble offlineRelease and verifyOfflineNative16KbAlignment",
+        )
+
+        val rootGradle = File(repoRoot, "build.gradle.kts").readText()
+        val offlineAlignBlock =
+            rootGradle
+                .substringAfter("tasks.register<VerifyNative16KbAlignmentTask>(\"verifyOfflineNative16KbAlignment\") {")
+                .substringBefore("\n    }")
+        assertTrue(
+            rootGradle.contains("tasks.register<VerifyNative16KbAlignmentTask>(\"verifyOfflineNative16KbAlignment\")"),
+            "root build.gradle.kts must register verifyOfflineNative16KbAlignment",
+        )
+        assertTrue(
+            offlineAlignBlock.contains("dependsOn(\":app:assembleOfflineRelease\")") &&
+                offlineAlignBlock.contains("aarFiles.from(nativeAlignmentAudit)") &&
+                offlineAlignBlock.contains("file(\"app/build/outputs/apk/offline/release\")") &&
+                offlineAlignBlock.contains("expectedApkCount.set(1)"),
+            "verifyOfflineNative16KbAlignment must scope strictly to offlineRelease APK and nativeAlignmentAudit",
+        )
+
+        val ciWorkflow = File(repoRoot, ".github/workflows/ci.yml").readText()
+        assertFalse(
+            ciWorkflow.contains("  build-and-sign-apks:"),
+            "ci.yml must replace monolithic build-and-sign-apks with parallel APK build jobs",
+        )
+        val debugJob = extractWorkflowJobBlock(ciWorkflow, "build-debug-apks")
+        val standardReleaseJob = extractWorkflowJobBlock(ciWorkflow, "build-standard-release-apk")
+        val offlineReleaseJob = extractWorkflowJobBlock(ciWorkflow, "build-offline-release-apk")
+        assertTrue(
+            debugJob.contains("BUILD_TRACK: debug") &&
+                debugJob.contains("./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2"),
+            "build-debug-apks must invoke verify_gradle_gates.sh --stage build --max-workers=2 with BUILD_TRACK: debug",
+        )
+        assertTrue(
+            standardReleaseJob.contains("BUILD_TRACK: standard-release") &&
+                standardReleaseJob.contains("./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2"),
+            "build-standard-release-apk must invoke verify_gradle_gates.sh --stage build --max-workers=2 with BUILD_TRACK: standard-release",
+        )
+        assertTrue(
+            offlineReleaseJob.contains("if: github.event_name != 'pull_request'") &&
+                offlineReleaseJob.contains("BUILD_TRACK: offline-release") &&
+                offlineReleaseJob.contains("./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2"),
+            "build-offline-release-apk must gate on non-PR events and invoke --stage build --max-workers=2 with BUILD_TRACK: offline-release",
         )
     }
 

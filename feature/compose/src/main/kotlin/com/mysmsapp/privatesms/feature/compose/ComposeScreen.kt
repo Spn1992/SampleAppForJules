@@ -131,6 +131,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordina
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledMmsAttachmentStagingException
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -506,9 +507,7 @@ data class ComposeUiState(
                 !isSending &&
                 !isSendCountdownActive &&
                 parsedRecipients.isNotEmpty() &&
-                body.isNotBlank() &&
-                pendingAttachments.isEmpty() &&
-                !hasSubject
+                (body.isNotBlank() || pendingAttachments.isNotEmpty() || hasSubject)
 
     val isEditingScheduledSms: Boolean
         get() = !editingScheduleUuid.isNullOrBlank()
@@ -1980,7 +1979,11 @@ class ComposeViewModel(
         }
         val recipientList = snapshot.parsedRecipients
         val isSendActive = snapshot.isSending || snapshot.isSendCountdownActive
-        if (recipientList.isEmpty() || snapshot.body.isBlank() || isSendActive) {
+        val hasContent =
+            snapshot.body.isNotBlank() ||
+                snapshot.pendingAttachments.isNotEmpty() ||
+                snapshot.hasSubject
+        if (recipientList.isEmpty() || !hasContent || isSendActive) {
             return
         }
         if (!snapshot.isEditingScheduledSms) {
@@ -2056,18 +2059,22 @@ class ComposeViewModel(
                             scheduledEpochMillis = scheduledEpochMillis,
                             nowEpochMillis = nowEpochMillis,
                             contactsResolver = contactsResolver,
+                            attachmentUriLoader = mmsAttachmentUriLoader,
                         )
                     }
                 }
             if (outcome.isSuccess) {
                 clearPersistedDraft(recipientList)
             }
+            val stagingError =
+                (outcome.exceptionOrNull() as? ScheduledMmsAttachmentStagingException)?.userMessage
             _uiState.update {
                 ComposeViewModelHelpers.applyScheduleOutcome(
                     current = it,
                     succeeded = outcome.isSuccess,
                     scheduledEpochMillis = scheduledEpochMillis,
                     isEditing = snapshot.isEditingScheduledSms,
+                    errorMessage = stagingError,
                 )
             }
         }
@@ -2490,6 +2497,7 @@ private object ComposeViewModelHelpers {
         succeeded: Boolean,
         scheduledEpochMillis: Long,
         isEditing: Boolean,
+        errorMessage: String? = null,
     ): ComposeUiState =
         if (succeeded) {
             val formatted = SchedulePresetCalculator.formatScheduleTime(scheduledEpochMillis)
@@ -2507,6 +2515,9 @@ private object ComposeViewModelHelpers {
                 isSending = false,
                 scheduledSuccessfully = true,
                 isDraftSaved = false,
+                pendingAttachments = emptyList(),
+                subject = "",
+                isSubjectFieldVisible = false,
                 scheduledConfirmationMessage = null,
                 scheduledConfirmationText = confirmation,
                 statusMessage = null,
@@ -2518,8 +2529,13 @@ private object ComposeViewModelHelpers {
             current.copy(
                 isSending = false,
                 scheduledSuccessfully = false,
-                statusMessage = null,
-                statusText = ComposeUiText.Resource(R.string.compose_schedule_failed_error),
+                statusMessage = errorMessage,
+                statusText =
+                    if (errorMessage == null) {
+                        ComposeUiText.Resource(R.string.compose_schedule_failed_error)
+                    } else {
+                        null
+                    },
                 isStatusError = true,
                 lastFailedAction = ComposeRetryAction.SCHEDULE,
             )
@@ -2568,43 +2584,103 @@ private object ComposeViewModelHelpers {
         scheduledEpochMillis: Long,
         nowEpochMillis: Long,
         contactsResolver: ContactsResolver = EmptyContactsResolver,
+        attachmentUriLoader: MmsAttachmentUriLoader? = null,
     ) {
-        recipientList.forEachIndexed { index, recipient ->
-            val editingUuid = snapshot.editingScheduleUuid?.takeIf { it.isNotBlank() }
-            if (index == 0 && editingUuid != null) {
-                dispatcher.updateScheduledMessage(
-                    scheduleUuid = editingUuid,
-                    scheduledForEpochMillis = scheduledEpochMillis,
-                    bodyText = snapshot.smsBodyWithSignature,
-                    subId = effectiveSubId,
-                    updateSubId = true,
-                    simLabel = simLabel,
-                    nowEpochMillis = nowEpochMillis,
-                    recurrenceRule = snapshot.selectedRecurrenceRule,
-                    updateRecurrenceRule = true,
-                )
-            } else {
-                val resolvedDisplayName =
-                    contactsResolver
-                        .lookupByPhoneNumber(recipient)
-                        ?.displayName
-                        ?.takeIf { it.isNotBlank() }
-                        ?: recipient
-                dispatcher.scheduleMessage(
-                    scheduleUuid = UUID.randomUUID().toString(),
-                    conversationId = 0L,
-                    recipientAddress = recipient,
-                    recipientDisplayName = resolvedDisplayName,
-                    bodyText = snapshot.smsBodyWithSignature,
-                    subId = effectiveSubId,
-                    simLabel = simLabel,
-                    scheduledForEpochMillis = scheduledEpochMillis,
-                    nowEpochMillis = nowEpochMillis,
-                    recurrenceRule = snapshot.selectedRecurrenceRule,
-                )
-            }
+        val editingUuid = snapshot.editingScheduleUuid?.takeIf { it.isNotBlank() }
+        if (editingUuid != null) {
+            dispatcher.updateScheduledMessage(
+                scheduleUuid = editingUuid,
+                scheduledForEpochMillis = scheduledEpochMillis,
+                bodyText =
+                    if (snapshot.isMmsMode) {
+                        snapshot.effectiveBodyWithSignature
+                    } else {
+                        snapshot.smsBodyWithSignature
+                    },
+                subId = effectiveSubId,
+                updateSubId = true,
+                simLabel = simLabel,
+                nowEpochMillis = nowEpochMillis,
+                recurrenceRule = snapshot.selectedRecurrenceRule,
+                updateRecurrenceRule = true,
+                mmsSubject = snapshot.normalizedSubject,
+                updateMmsSubject = snapshot.isMmsMode,
+            )
+            return
+        }
+        if (snapshot.isMmsMode) {
+            scheduleMmsMessageInLedger(
+                dispatcher = dispatcher,
+                recipientList = recipientList,
+                snapshot = snapshot,
+                effectiveSubId = effectiveSubId,
+                simLabel = simLabel,
+                scheduledEpochMillis = scheduledEpochMillis,
+                nowEpochMillis = nowEpochMillis,
+                contactsResolver = contactsResolver,
+                attachmentUriLoader = attachmentUriLoader,
+            )
+            return
+        }
+        recipientList.forEach { recipient ->
+            val resolvedDisplayName = resolveRecipientDisplayName(contactsResolver, recipient)
+            dispatcher.scheduleMessage(
+                scheduleUuid = UUID.randomUUID().toString(),
+                conversationId = 0L,
+                recipientAddress = recipient,
+                recipientDisplayName = resolvedDisplayName,
+                bodyText = snapshot.smsBodyWithSignature,
+                subId = effectiveSubId,
+                simLabel = simLabel,
+                scheduledForEpochMillis = scheduledEpochMillis,
+                nowEpochMillis = nowEpochMillis,
+                recurrenceRule = snapshot.selectedRecurrenceRule,
+            )
         }
     }
+
+    @Suppress("LongParameterList")
+    private suspend fun scheduleMmsMessageInLedger(
+        dispatcher: ScheduledSmsRadioDispatcher,
+        recipientList: List<String>,
+        snapshot: ComposeUiState,
+        effectiveSubId: Int?,
+        simLabel: String?,
+        scheduledEpochMillis: Long,
+        nowEpochMillis: Long,
+        contactsResolver: ContactsResolver,
+        attachmentUriLoader: MmsAttachmentUriLoader?,
+    ) {
+        val displayName =
+            recipientList
+                .map { resolveRecipientDisplayName(contactsResolver, it) }
+                .joinToString(", ")
+        dispatcher.scheduleMmsMessage(
+            scheduleUuid = UUID.randomUUID().toString(),
+            conversationId = 0L,
+            recipientAddresses = recipientList,
+            recipientDisplayName = displayName,
+            bodyText = snapshot.effectiveBodyWithSignature,
+            mmsSubject = snapshot.normalizedSubject,
+            attachments = snapshot.pendingAttachments,
+            attachmentUriLoader = attachmentUriLoader,
+            subId = effectiveSubId,
+            simLabel = simLabel,
+            scheduledForEpochMillis = scheduledEpochMillis,
+            nowEpochMillis = nowEpochMillis,
+            recurrenceRule = snapshot.selectedRecurrenceRule,
+        )
+    }
+
+    private suspend fun resolveRecipientDisplayName(
+        contactsResolver: ContactsResolver,
+        recipient: String,
+    ): String =
+        contactsResolver
+            .lookupByPhoneNumber(recipient)
+            ?.displayName
+            ?.takeIf { it.isNotBlank() }
+            ?: recipient
 
     suspend fun dispatchComposeMms(
         coordinator: MmsTransportCoordinator,

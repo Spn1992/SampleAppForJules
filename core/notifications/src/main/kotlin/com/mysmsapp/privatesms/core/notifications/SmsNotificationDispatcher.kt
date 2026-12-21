@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.model.AppBrandConfig
 import com.mysmsapp.privatesms.core.model.PhishingBanner
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.rules.DeterministicSmartReplyEngine
 import com.mysmsapp.privatesms.intelligence.rules.SmartReplyContext
@@ -349,6 +350,8 @@ interface SmsNotificationDispatcher {
 
     fun cancelAllActiveNotifications() = Unit
 
+    fun cancelActiveBudgetAlertNotifications() = Unit
+
     @Suppress("LongParameterList")
     suspend fun notifyDiscreetVaultMessageSuspend(
         threadId: Long? = null,
@@ -377,6 +380,14 @@ interface SmsNotificationDispatcher {
  */
 fun VaultAuthSessionManager.isWholeAppLocked(): Boolean =
     (!isAuthStateHydrated.value || isAppLockEnabled.value || hasPinStorageReadError.value) && !isAppUnlocked.value
+
+/**
+ * Shared fail-closed Finance Lock state check for notifications and background session cleanup.
+ * Returns `true` whenever auth state has not yet hydrated, Finance Lock is enabled, or
+ * persisted lock state failed to read, and the current session is not unlocked.
+ */
+fun FinanceAuthSessionManager.isFinanceLocked(): Boolean =
+    (!isAuthStateHydrated.value || isFinanceLockEnabled.value || hasPinStorageReadError.value) && !isFinanceUnlocked.value
 
 object NotificationChannelRouter {
     const val CHANNEL_PERSONAL = "messages_personal"
@@ -1551,6 +1562,10 @@ class AndroidSmsNotificationDispatcher private constructor(
         }
         manager.cancel(NotificationActionContract.GROUP_SUMMARY_NOTIFICATION_ID)
         manager.cancel(NotificationActionContract.DISCREET_VAULT_NOTIFICATION_ID)
+    }
+
+    override fun cancelActiveBudgetAlertNotifications() {
+        BudgetAlertNotificationHelper.cancelActiveBudgetAlertNotifications(context)
     }
 
     @Suppress("LongParameterList", "ReturnCount")
@@ -2925,6 +2940,7 @@ class AndroidSmsNotificationDispatcher private constructor(
                 NotificationChannelRouter.CHANNEL_OTP,
                 NotificationChannelRouter.CHANNEL_PROMOTIONS,
                 NotificationChannelRouter.CHANNEL_FAILED,
+                NotificationChannelRouter.CHANNEL_BUDGET_ALERTS,
                 NotificationChannelRouter.CHANNEL_VAULT_DISCREET,
                 ScheduleNotificationHelper.CHANNEL_REMINDERS,
                 ScheduleNotificationHelper.CHANNEL_BILLS,

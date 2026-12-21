@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -24,7 +25,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
+import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,19 +87,44 @@ internal fun ComposeSendSimPickerSheet(
     }
 }
 
+internal fun resolveComposeSendSimPickerColors(
+    iconTint: Int?,
+    slotIndex: Int,
+    surfaceColor: Color,
+    isDarkTheme: Boolean,
+    fallbackColors: SimChipColors = SimColorResolver.defaultFallbackColors(isDarkTheme),
+): SimChipColors =
+    SimColorResolver.resolveColors(
+        iconTint = iconTint,
+        slotIndex = slotIndex,
+        surfaceColor = surfaceColor,
+        isDarkTheme = isDarkTheme,
+        fallbackColors = fallbackColors,
+    )
+
 @Composable
 private fun ComposeSendSimPickerOptionRow(
     sim: ActiveSimSlot,
     overrideTintArgb: Int?,
     onClick: () -> Unit,
 ) {
-    val rawTintArgb = overrideTintArgb?.takeIf { it != 0 } ?: sim.highlightColorArgb
-    val accentColor =
-        SimColorResolver.ensureContrast(
-            foreground = Color(rawTintArgb or 0xFF000000.toInt()),
-            background = MaterialTheme.colorScheme.surfaceContainerLow,
-            minContrastRatio = SimColorResolver.MIN_TEXT_CONTRAST_RATIO,
-            fallback = MaterialTheme.colorScheme.primary,
+    val colorScheme = MaterialTheme.colorScheme
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val isDarkTheme = colorScheme.surface.luminance() < 0.5f
+    val iconTint = overrideTintArgb?.takeIf { it != 0 } ?: sim.iconTintArgb?.takeIf { it != 0 }
+    val simColors =
+        resolveComposeSendSimPickerColors(
+            iconTint = iconTint,
+            slotIndex = sim.simSlotIndex,
+            surfaceColor = colorScheme.surfaceContainerLow,
+            isDarkTheme = isDarkTheme,
+            fallbackColors =
+                SimChipColors(
+                    containerColor = colorScheme.secondaryContainer,
+                    contentColor = colorScheme.onSecondaryContainer,
+                    borderColor = extendedColors.controlBorder,
+                    iconTintColor = colorScheme.onSecondaryContainer,
+                ),
         )
     val slotBadge = stringResource(R.string.compose_send_sim_picker_slot_badge, sim.slotNumber)
     val carrierText = sim.carrierName.ifBlank { sim.displayName }.trim()
@@ -104,8 +132,8 @@ private fun ComposeSendSimPickerOptionRow(
     Surface(
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f)),
+        color = colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, simColors.borderColor),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -123,12 +151,12 @@ private fun ComposeSendSimPickerOptionRow(
         ) {
             Surface(
                 shape = CircleShape,
-                color = accentColor.copy(alpha = 0.14f),
+                color = simColors.containerColor,
             ) {
                 Text(
                     text = slotBadge,
                     style = MaterialTheme.typography.labelMedium,
-                    color = accentColor,
+                    color = simColors.contentColor,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                 )
             }
@@ -139,7 +167,7 @@ private fun ComposeSendSimPickerOptionRow(
                 Text(
                     text = carrierText.ifEmpty { slotBadge },
                     style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = colorScheme.onSurface,
                 )
             }
         }

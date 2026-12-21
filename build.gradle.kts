@@ -592,6 +592,20 @@ val verifyStandardNative16KbAlignment =
         reportFile.set(layout.buildDirectory.file("reports/native-alignment/standard-16kb-alignment-report.txt"))
     }
 
+val verifyOfflineNative16KbAlignment =
+    tasks.register<VerifyNative16KbAlignmentTask>("verifyOfflineNative16KbAlignment") {
+        group = "verification"
+        description =
+            "Verifies 16 KB (0x4000) ELF PT_LOAD alignment and uncompressed 16 KB APK ZIP offsets across offlineRelease APK and native AARs."
+        dependsOn(":app:assembleOfflineRelease")
+        aarFiles.from(nativeAlignmentAudit)
+        releaseApkDirs.from(
+            file("app/build/outputs/apk/offline/release"),
+        )
+        expectedApkCount.set(1)
+        reportFile.set(layout.buildDirectory.file("reports/native-alignment/offline-16kb-alignment-report.txt"))
+    }
+
 @CacheableTask
 abstract class VerifyLoggingGuardrailsTask : DefaultTask() {
     @get:InputFiles

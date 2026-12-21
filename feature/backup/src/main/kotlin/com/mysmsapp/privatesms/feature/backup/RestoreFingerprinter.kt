@@ -3,9 +3,6 @@ package com.mysmsapp.privatesms.feature.backup
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
-import java.nio.ByteBuffer
-import java.nio.charset.Charset
-import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.text.Normalizer
@@ -232,63 +229,6 @@ class RestoreFingerprinter(
                     ?: return ""
             return Normalizer.normalize(trimmed, Normalizer.Form.NFC)
         }
-
-        /**
-         * Decodes `Telephony.Mms.SUBJECT` according to `Telephony.Mms.SUBJECT_CHARSET` (IANA MIBenum)
-         * when AOSP `PduPersister` stored raw PDU bytes wrapped as an `ISO-8859-1` string, while
-         * preserving already-decoded Java Unicode strings, and normalizes to Unicode NFC.
-         */
-        internal fun decodeMmsSubject(
-            rawSubject: String?,
-            subjectCharset: Int?,
-        ): String {
-            if (rawSubject.isNullOrEmpty()) {
-                return ""
-            }
-            val decoded =
-                if (
-                    subjectCharset != null &&
-                    subjectCharset != 0 &&
-                    rawSubject.all { it.code <= 0xFF }
-                ) {
-                    val charset = mibEnumToCharset(subjectCharset)
-                    if (charset != null && charset != StandardCharsets.ISO_8859_1) {
-                        val rawBytes = rawSubject.toByteArray(StandardCharsets.ISO_8859_1)
-                        runCatching {
-                            charset
-                                .newDecoder()
-                                .onMalformedInput(CodingErrorAction.REPORT)
-                                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                                .decode(ByteBuffer.wrap(rawBytes))
-                                .toString()
-                        }.getOrDefault(rawSubject)
-                    } else {
-                        rawSubject
-                    }
-                } else {
-                    rawSubject
-                }
-            return normalizeMmsSubject(decoded)
-        }
-
-        private fun mibEnumToCharset(mibEnum: Int): Charset? =
-            when (mibEnum) {
-                3 -> StandardCharsets.US_ASCII
-                4 -> StandardCharsets.ISO_8859_1
-                106 -> StandardCharsets.UTF_8
-                1000, 1013 -> StandardCharsets.UTF_16BE
-                1014 -> StandardCharsets.UTF_16LE
-                1015 -> StandardCharsets.UTF_16
-                in 5..12 -> runCatching { Charset.forName("ISO-8859-${mibEnum - 3}") }.getOrNull()
-                17 -> runCatching { Charset.forName("Shift_JIS") }.getOrNull()
-                18 -> runCatching { Charset.forName("EUC-JP") }.getOrNull()
-                38 -> runCatching { Charset.forName("EUC-KR") }.getOrNull()
-                113 -> runCatching { Charset.forName("GBK") }.getOrNull()
-                114 -> runCatching { Charset.forName("GB18030") }.getOrNull()
-                2025 -> runCatching { Charset.forName("GB2312") }.getOrNull()
-                2026 -> runCatching { Charset.forName("Big5") }.getOrNull()
-                else -> null
-            }
     }
 }
 

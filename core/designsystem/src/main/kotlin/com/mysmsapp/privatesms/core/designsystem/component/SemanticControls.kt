@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -463,6 +465,7 @@ fun PrivateSmsSingleSelectChipGroup(
     groupModifier: Modifier = Modifier,
     horizontalSpacing: Dp = 8.dp,
     verticalSpacing: Dp = 8.dp,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     leadingAccessory: (@Composable () -> Unit)? = null,
     trailingAccessory: (@Composable () -> Unit)? = null,
     content: @Composable SingleSelectChipGroupScope.() -> Unit,
@@ -473,7 +476,8 @@ fun PrivateSmsSingleSelectChipGroup(
                 modifier =
                     modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState())
+                        .padding(contentPadding),
                 horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -491,7 +495,10 @@ fun PrivateSmsSingleSelectChipGroup(
 
         SingleSelectChipLayout.FlowWrap -> {
             Column(
-                modifier = modifier.fillMaxWidth(),
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .padding(contentPadding),
                 verticalArrangement = Arrangement.spacedBy(verticalSpacing),
             ) {
                 leadingAccessory?.invoke()
@@ -508,6 +515,33 @@ fun PrivateSmsSingleSelectChipGroup(
                 }
                 trailingAccessory?.invoke()
             }
+        }
+    }
+}
+
+/**
+ * Lazy-row overload of [PrivateSmsSingleSelectChipGroup] for horizontally scrolling option lists
+ * backed by [LazyRow] with [Modifier.selectableGroup] and [SingleSelectChipGroupScope.RadioChip]
+ * items.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun <T> PrivateSmsSingleSelectChipGroup(
+    items: List<T>,
+    modifier: Modifier = Modifier,
+    key: ((item: T) -> Any)? = null,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    horizontalSpacing: Dp = 8.dp,
+    itemContent: @Composable SingleSelectChipGroupScope.(item: T) -> Unit,
+) {
+    LazyRow(
+        modifier = modifier.selectableGroup(),
+        contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(horizontalSpacing),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(items = items, key = key) { item ->
+            DefaultSingleSelectChipGroupScope.itemContent(item)
         }
     }
 }

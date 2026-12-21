@@ -33,9 +33,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipRow
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -93,14 +93,14 @@ internal fun BlockRulesHeaderSection(
         }
 
         // Rule type filter row
-        PrivateSmsSingleSelectChipRow(
-            layout = PrivateSmsChipRowLayout.HorizontalScroll,
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.HorizontalScroll,
             contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.testTag("blocking_rule_kind_filter_row"),
+            horizontalSpacing = 8.dp,
+            groupModifier = Modifier.testTag("blocking_rule_kind_filter_row"),
         ) {
             val isAllSelected = selectedKind == null
-            Chip(
+            RadioChip(
                 selected = isAllSelected,
                 onClick = { onSelectRuleKindFilter(null) },
                 label = {
@@ -113,7 +113,7 @@ internal fun BlockRulesHeaderSection(
             )
             for (ruleKind in BlockingRuleKind.entries) {
                 val isSelected = selectedKind == ruleKind
-                Chip(
+                RadioChip(
                     selected = isSelected,
                     onClick = { onSelectRuleKindFilter(ruleKind) },
                     label = {
