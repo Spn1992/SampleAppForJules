@@ -192,10 +192,6 @@ object SensitiveDataRedactor {
                 .replace(keyValueFreeTextSuffixRegex, "$1$2[REDACTED_TEXT]")
         return redact(withoutFreeText)
     }
-
-    fun scrubDiagnosticLines(lines: Iterable<String>): List<String> = lines.map(::scrubDiagnosticLine)
-
-    fun scrubDiagnosticExport(rawExport: String): String = rawExport.lineSequence().joinToString("\n", transform = ::scrubDiagnosticLine)
 }
 
 data class SafeLogEntry(

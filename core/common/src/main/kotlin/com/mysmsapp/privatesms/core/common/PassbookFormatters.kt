@@ -109,11 +109,6 @@ object MerchantNormalizer {
             (normalizedFirst.contains(normalizedSecond) || normalizedSecond.contains(normalizedFirst))
     }
 
-    fun areEquivalent(
-        first: String,
-        second: String,
-    ): Boolean = areNormalizedEquivalent(normalize(first), normalize(second))
-
     fun toDisplayTitle(rawMerchant: String): String {
         val trimmed = rawMerchant.trim()
         if (trimmed.isEmpty()) return "Unknown Merchant"

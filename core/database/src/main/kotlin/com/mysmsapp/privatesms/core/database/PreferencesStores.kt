@@ -30,14 +30,6 @@ class DefaultInboxTabPreferencesStore
                     )
                 }.distinctUntilChanged()
 
-        suspend fun getDefaultTab(): InboxFilterTab {
-            val raw = appMetadataDao.getByKey(KEY_DEFAULT_INBOX_TAB)?.metadataValue
-            return InboxFilterTab.fromStorageName(
-                raw = raw,
-                defaultValue = InboxFilterTab.ALL_MESSAGES,
-            )
-        }
-
         suspend fun setDefaultTab(
             tab: InboxFilterTab,
             nowMillis: Long = System.currentTimeMillis(),

@@ -2,8 +2,6 @@ package com.mysmsapp.privatesms.core.telephony.mms.carrier
 
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentMetrics
-import javax.inject.Inject
-import javax.inject.Singleton
 
 /**
  * User-configurable policy controlling when a long text draft should automatically convert
@@ -124,26 +122,3 @@ object LongSmsToMmsPolicy {
         }
     }
 }
-
-/**
- * Injectable per-SIM evaluator that combines [MmsCarrierConfigResolver] with [LongSmsToMmsPolicy].
- */
-@Singleton
-class LongSmsToMmsPolicyEvaluator
-    @Inject
-    constructor(
-        private val carrierConfigResolver: MmsCarrierConfigResolver,
-    ) {
-        fun evaluateForSubscription(
-            subscriptionId: Int,
-            body: String,
-            mode: LongSmsToMmsConversionMode = LongSmsToMmsConversionMode.CarrierDefault,
-        ): LongSmsToMmsDecision {
-            val carrierConfig = carrierConfigResolver.resolveForSubscription(subscriptionId)
-            return LongSmsToMmsPolicy.evaluate(
-                body = body,
-                carrierConfig = carrierConfig,
-                mode = mode,
-            )
-        }
-    }

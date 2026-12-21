@@ -146,7 +146,7 @@ class PsmsbakArchiveSecurityTest {
     fun legacyPsmsbak1_argon2id_decryptAndVerify_roundTripsWithPassphraseAndPrintableRecoveryKey() {
         val payload = samplePayload()
         val passphrase = "correct-horse-battery-staple".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = LegacyPrintableRecoveryKeyTestFixture.nextLegacyPrintableKey()
 
         val encryptedBytes =
             buildLegacyPsmsbak1Fixture(
@@ -188,7 +188,7 @@ class PsmsbakArchiveSecurityTest {
             )
         val payload = samplePayload()
         val passphrase = "strong-offline-passphrase".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = LegacyPrintableRecoveryKeyTestFixture.nextLegacyPrintableKey()
 
         val archive =
             buildLegacyPsmsbak1Fixture(
@@ -210,7 +210,7 @@ class PsmsbakArchiveSecurityTest {
     fun legacyPsmsbak1_wrongCredential_orTamperedHeaderOrCiphertext_failsVerification() {
         val payload = samplePayload()
         val passphrase = "my-secret-passphrase".toCharArray()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = LegacyPrintableRecoveryKeyTestFixture.nextLegacyPrintableKey()
 
         val archive =
             buildLegacyPsmsbak1Fixture(
@@ -227,7 +227,7 @@ class PsmsbakArchiveSecurityTest {
             )
         }
 
-        val otherRecovery = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val otherRecovery = LegacyPrintableRecoveryKeyTestFixture.nextLegacyPrintableKey()
         assertThrows(GeneralSecurityException::class.java) {
             PsmsbakArchiveCodec.decryptAndVerify(
                 archiveBytes = archive,
@@ -324,7 +324,7 @@ class PsmsbakArchiveSecurityTest {
     @Test
     fun privacySafeLogger_neverLogsBodiesPhoneNumbersOtpsBalancesPassphrasesOrRecoveryKeys() {
         val logger = PrivacySafeLogger()
-        val recoveryKey = RecoveryKeyGenerator.generatePrintableRecoveryKey()
+        val recoveryKey = LegacyPrintableRecoveryKeyTestFixture.nextLegacyPrintableKey()
 
         logger.info(
             event = "backup_debug +919876543210 OTP 482910 Bal Rs. 94,120.50 $recoveryKey",

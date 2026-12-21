@@ -120,7 +120,7 @@ class WaveBDatabaseAndStoresTest {
             val db = buildInMemoryDb()
             try {
                 val tabStore = DefaultInboxTabPreferencesStore(db.appMetadataDao())
-                assertEquals(InboxFilterTab.ALL_MESSAGES, tabStore.getDefaultTab())
+                assertEquals(InboxFilterTab.ALL_MESSAGES, tabStore.observeDefaultTab().first())
                 tabStore.setDefaultTab(InboxFilterTab.TRANSACTIONS)
                 assertEquals(InboxFilterTab.TRANSACTIONS, tabStore.observeDefaultTab().first())
 

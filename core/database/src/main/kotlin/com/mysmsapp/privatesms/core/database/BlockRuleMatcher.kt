@@ -189,10 +189,6 @@ class BlockRuleMatcher private constructor(
     private val compiledCache = AtomicReference<CachedCompiledRules?>(null)
     private val trustedCache = AtomicReference<CachedTrustedSenders?>(null)
 
-    suspend fun loadAllRules(): List<BlockRuleEntity> = blockRuleDao.getAllRules()
-
-    suspend fun loadAllTrustedSenders(): List<TrustedSenderEntity> = trustedSenderDao?.getAll().orEmpty()
-
     suspend fun loadCompiledRules(): CompiledBlockRuleSet = getOrCompile(blockRuleDao.getAllRules())
 
     suspend fun loadCompiledSnapshot(): CompiledBlockRuleSnapshot {
@@ -206,19 +202,6 @@ class BlockRuleMatcher private constructor(
     }
 
     fun compile(rules: List<BlockRuleEntity>): CompiledBlockRuleSet = compileRules(rules)
-
-    fun compileSnapshot(
-        rules: List<BlockRuleEntity>,
-        trustedSenders: List<TrustedSenderEntity>,
-    ): CompiledBlockRuleSnapshot {
-        val compiledRules = getOrCompile(rules)
-        val trustedKeys = getOrCompileTrustedKeys(trustedSenders)
-        if (compiledRules.isEmpty && trustedKeys.isEmpty()) return CompiledBlockRuleSnapshot.EMPTY
-        return CompiledBlockRuleSnapshot(
-            compiledRules = compiledRules,
-            trustedSenderKeys = trustedKeys,
-        )
-    }
 
     fun isTrustedSender(
         snapshot: CompiledBlockRuleSnapshot,
