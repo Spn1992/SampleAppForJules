@@ -208,6 +208,24 @@ data class ThreadMessagePage(
 )
 
 /**
+ * Lightweight match returned by filtered Telephony SMS search without hydrating MMS attachments.
+ */
+data class ThreadSearchMatchRecord(
+    val stableMessageId: String,
+    val timestampEpochMs: Long,
+    val cursor: ThreadMessageCursor,
+)
+
+/**
+ * A bounded page of filtered Telephony SMS search matches for a single conversation thread.
+ */
+data class ThreadSearchMatchPage(
+    val matches: List<ThreadSearchMatchRecord>,
+    val hasMoreOlder: Boolean,
+    val nextCursor: ThreadMessageCursor?,
+)
+
+/**
  * Lightweight per-thread signature (counts, max IDs, and delivery/download status hashes)
  * used to suppress no-op observer reloads without hydrating MMS parts or running SQLCipher writes.
  */
@@ -257,6 +275,52 @@ interface TelephonyThreadRepository {
                 filtered
             }
         return ThreadMessagePage(records = pageRecords, hasMoreOlder = hasMoreOlder)
+    }
+
+    suspend fun searchSmsMatchesForThread(
+        threadId: Long,
+        fallbackAddress: String? = null,
+        query: String,
+        beforeCursor: ThreadMessageCursor? = null,
+        limit: Int = DEFAULT_THREAD_PAGE_SIZE,
+    ): ThreadSearchMatchPage {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            return ThreadSearchMatchPage(matches = emptyList(), hasMoreOlder = false, nextCursor = null)
+        }
+        val lowerQuery = trimmed.lowercase(Locale.ROOT)
+        val page =
+            loadMessagesPageForThread(
+                threadId = threadId,
+                fallbackAddress = fallbackAddress,
+                beforeTimestampEpochMs = beforeCursor?.timestampEpochMs,
+                pageSize = limit,
+                beforeCursor = beforeCursor,
+            )
+        val matches =
+            page.records
+                .filter { it.body.lowercase(Locale.ROOT).contains(lowerQuery) }
+                .map { record ->
+                    ThreadSearchMatchRecord(
+                        stableMessageId = record.stableMessageId,
+                        timestampEpochMs = record.timestampEpochMs,
+                        cursor = record.toCursor(),
+                    )
+                }
+        val nextCursor =
+            if (page.hasMoreOlder) {
+                page.records
+                    .firstOrNull()
+                    ?.toCursor()
+                    ?.takeIf { it != beforeCursor }
+            } else {
+                null
+            }
+        return ThreadSearchMatchPage(
+            matches = matches,
+            hasMoreOlder = nextCursor != null,
+            nextCursor = nextCursor,
+        )
     }
 
     suspend fun readThreadSignature(
@@ -437,6 +501,205 @@ class AndroidTelephonyThreadRepository(
                 effectivePageSize = effectivePageSize,
             )
         }
+
+    override suspend fun searchSmsMatchesForThread(
+        threadId: Long,
+        fallbackAddress: String?,
+        query: String,
+        beforeCursor: ThreadMessageCursor?,
+        limit: Int,
+    ): ThreadSearchMatchPage =
+        withContext(ioDispatcher) {
+            val trimmedQuery = query.trim()
+            if (trimmedQuery.isEmpty() || !accessGuard.canReadHistoricalTelephony()) {
+                return@withContext ThreadSearchMatchPage(emptyList(), hasMoreOlder = false, nextCursor = null)
+            }
+            val normalizedFallback = fallbackAddress?.trim().orEmpty()
+            if (threadId <= 0L && normalizedFallback.isEmpty()) {
+                return@withContext ThreadSearchMatchPage(emptyList(), hasMoreOlder = false, nextCursor = null)
+            }
+            val effectiveLimit = limit.coerceAtLeast(1)
+            val queryLimit = effectiveLimit + 1
+            val likePattern = "%${escapeSqlLikePattern(trimmedQuery)}%"
+            val effectiveThreadId =
+                if (threadId > 0L) threadId else resolveThreadIdByExactQuery(normalizedFallback) ?: -1L
+
+            val candidates =
+                if (effectiveThreadId > 0L) {
+                    queryFilteredSmsMatchesForThreadId(
+                        threadId = effectiveThreadId,
+                        trimmedQuery = trimmedQuery,
+                        likePattern = likePattern,
+                        beforeCursor = beforeCursor,
+                        queryLimit = queryLimit,
+                    )
+                } else {
+                    queryFilteredSmsMatchesForAddress(
+                        address = normalizedFallback,
+                        trimmedQuery = trimmedQuery,
+                        likePattern = likePattern,
+                        beforeCursor = beforeCursor,
+                        queryLimit = queryLimit,
+                    )
+                }
+
+            val hasMoreOlder = candidates.size > effectiveLimit
+            val pageMatches = if (hasMoreOlder) candidates.take(effectiveLimit) else candidates
+            val nextCursor =
+                if (hasMoreOlder) {
+                    pageMatches.lastOrNull()?.cursor?.takeIf { it != beforeCursor }
+                } else {
+                    null
+                }
+            ThreadSearchMatchPage(
+                matches = pageMatches,
+                hasMoreOlder = nextCursor != null,
+                nextCursor = nextCursor,
+            )
+        }
+
+    private fun queryFilteredSmsMatchesForThreadId(
+        threadId: Long,
+        trimmedQuery: String,
+        likePattern: String,
+        beforeCursor: ThreadMessageCursor?,
+        queryLimit: Int,
+    ): List<ThreadSearchMatchRecord> {
+        val clauses = ArrayList<String>(4)
+        val args = ArrayList<String>(6)
+        clauses += "${Telephony.Sms.THREAD_ID} = ?"
+        args += threadId.toString()
+        clauses += "${Telephony.Sms.TYPE} != ?"
+        args += Telephony.Sms.MESSAGE_TYPE_DRAFT.toString()
+        clauses += "${Telephony.Sms.BODY} LIKE ? ESCAPE '\\'"
+        args += likePattern
+        appendSmsKeysetClause(clauses, args, beforeTimestampEpochMs = null, beforeCursor = beforeCursor)
+        return executeFilteredSmsSearchQuery(
+            projection = SMS_SEARCH_MINIMAL_PROJECTION,
+            selection = clauses.joinToString(" AND "),
+            selectionArgs = args.toTypedArray(),
+            trimmedQuery = trimmedQuery,
+            beforeCursor = beforeCursor,
+            normalizedAddressKeyFilter = null,
+            queryLimit = queryLimit,
+        )
+    }
+
+    private fun queryFilteredSmsMatchesForAddress(
+        address: String,
+        trimmedQuery: String,
+        likePattern: String,
+        beforeCursor: ThreadMessageCursor?,
+        queryLimit: Int,
+    ): List<ThreadSearchMatchRecord> {
+        val exactClauses = ArrayList<String>(4)
+        val exactArgs = ArrayList<String>(6)
+        exactClauses += "${Telephony.Sms.ADDRESS} = ?"
+        exactArgs += address
+        exactClauses += "${Telephony.Sms.TYPE} != ?"
+        exactArgs += Telephony.Sms.MESSAGE_TYPE_DRAFT.toString()
+        exactClauses += "${Telephony.Sms.BODY} LIKE ? ESCAPE '\\'"
+        exactArgs += likePattern
+        appendSmsKeysetClause(exactClauses, exactArgs, beforeTimestampEpochMs = null, beforeCursor = beforeCursor)
+        val exact =
+            executeFilteredSmsSearchQuery(
+                projection = SMS_SEARCH_MINIMAL_PROJECTION,
+                selection = exactClauses.joinToString(" AND "),
+                selectionArgs = exactArgs.toTypedArray(),
+                trimmedQuery = trimmedQuery,
+                beforeCursor = beforeCursor,
+                normalizedAddressKeyFilter = null,
+                queryLimit = queryLimit,
+            )
+        if (exact.isNotEmpty()) {
+            return exact
+        }
+        val targetKey = normalizeAddressForMatch(address)
+        if (targetKey.isEmpty()) return emptyList()
+        val fallbackClauses = ArrayList<String>(3)
+        val fallbackArgs = ArrayList<String>(5)
+        fallbackClauses += "${Telephony.Sms.TYPE} != ?"
+        fallbackArgs += Telephony.Sms.MESSAGE_TYPE_DRAFT.toString()
+        fallbackClauses += "${Telephony.Sms.BODY} LIKE ? ESCAPE '\\'"
+        fallbackArgs += likePattern
+        appendSmsKeysetClause(fallbackClauses, fallbackArgs, beforeTimestampEpochMs = null, beforeCursor = beforeCursor)
+        val fallback =
+            executeFilteredSmsSearchQuery(
+                projection = SMS_SEARCH_ADDRESS_FALLBACK_PROJECTION,
+                selection = fallbackClauses.joinToString(" AND "),
+                selectionArgs = fallbackArgs.toTypedArray(),
+                trimmedQuery = trimmedQuery,
+                beforeCursor = beforeCursor,
+                normalizedAddressKeyFilter = targetKey,
+                queryLimit = null,
+            )
+        return if (fallback.size > queryLimit) fallback.take(queryLimit) else fallback
+    }
+
+    @Suppress("LongParameterList")
+    private fun executeFilteredSmsSearchQuery(
+        projection: Array<String>,
+        selection: String,
+        selectionArgs: Array<String>,
+        trimmedQuery: String,
+        beforeCursor: ThreadMessageCursor?,
+        normalizedAddressKeyFilter: String?,
+        queryLimit: Int?,
+    ): List<ThreadSearchMatchRecord> {
+        val baseSort = "${Telephony.Sms.DATE} DESC, ${Telephony.Sms._ID} DESC"
+        val sortOrder = if (queryLimit != null && queryLimit > 0) "$baseSort LIMIT $queryLimit" else baseSort
+        val matches = ArrayList<ThreadSearchMatchRecord>()
+        runCatching {
+            context.contentResolver
+                .query(
+                    Telephony.Sms.CONTENT_URI,
+                    projection,
+                    selection,
+                    selectionArgs,
+                    sortOrder,
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        readFilteredSmsMatchOrNull(
+                            cursor = cursor,
+                            trimmedQuery = trimmedQuery,
+                            beforeCursor = beforeCursor,
+                            normalizedAddressKeyFilter = normalizedAddressKeyFilter,
+                        )?.let { matches += it }
+                    }
+                }
+        }
+        return matches
+    }
+
+    private fun readFilteredSmsMatchOrNull(
+        cursor: Cursor,
+        trimmedQuery: String,
+        beforeCursor: ThreadMessageCursor?,
+        normalizedAddressKeyFilter: String?,
+    ): ThreadSearchMatchRecord? {
+        val providerId = cursor.getLongOrDefault(Telephony.Sms._ID, 0L)
+        if (providerId <= 0L) return null
+        val timestampMs = cursor.getLongOrDefault(Telephony.Sms.DATE, 0L)
+        if (beforeCursor != null && !beforeCursor.isStrictlyAfter(timestampMs, providerId, isMms = false)) {
+            return null
+        }
+        if (normalizedAddressKeyFilter != null) {
+            val rowAddress = cursor.getMmsStringOrEmpty(Telephony.Sms.ADDRESS).trim()
+            if (normalizeAddressForMatch(rowAddress) != normalizedAddressKeyFilter) return null
+        }
+        val body = cursor.getMmsStringOrEmpty(Telephony.Sms.BODY)
+        if (!body.contains(trimmedQuery, ignoreCase = true)) return null
+        return ThreadSearchMatchRecord(
+            stableMessageId = "sms:$providerId",
+            timestampEpochMs = timestampMs,
+            cursor =
+                ThreadMessageCursor(
+                    timestampEpochMs = timestampMs,
+                    providerId = providerId,
+                    isMms = false,
+                ),
+        )
+    }
 
     private fun loadFallbackAddressPage(
         normalizedFallback: String,
@@ -1927,6 +2190,35 @@ class AndroidTelephonyThreadRepository(
                 Telephony.Sms.READ,
                 Telephony.Sms.STATUS,
             )
+
+        internal val SMS_SEARCH_MINIMAL_PROJECTION =
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.DATE,
+                Telephony.Sms.BODY,
+            )
+
+        private val SMS_SEARCH_ADDRESS_FALLBACK_PROJECTION =
+            arrayOf(
+                Telephony.Sms._ID,
+                Telephony.Sms.DATE,
+                Telephony.Sms.BODY,
+                Telephony.Sms.ADDRESS,
+            )
+
+        internal fun escapeSqlLikePattern(rawQuery: String): String {
+            val sb = StringBuilder(rawQuery.length + 8)
+            for (ch in rawQuery) {
+                when (ch) {
+                    '\\', '%', '_' -> {
+                        sb.append('\\')
+                        sb.append(ch)
+                    }
+                    else -> sb.append(ch)
+                }
+            }
+            return sb.toString()
+        }
 
         internal fun normalizeAddressForMatch(address: String): String {
             val trimmed = address.trim()

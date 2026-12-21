@@ -199,6 +199,7 @@ class LiveConversationViewModel(
     private val mmsPartSizeResolver: (suspend (ThreadMmsPart) -> Long?)? = null,
     private val mmsPartDeleter: (suspend (Uri) -> Int)? = null,
     private val trustedSenderDao: TrustedSenderDao? = null,
+    private val threadSearchDebounceMs: Long = DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -259,6 +260,7 @@ class LiveConversationViewModel(
         mmsSmsManagerGateway = mmsSmsManagerGateway,
         boundedMessageQueryDao = boundedMessageQueryDao,
         trustedSenderDao = trustedSenderDao,
+        threadSearchDebounceMs = DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
     )
 
     private var observeJob: Job? = null
@@ -3017,18 +3019,26 @@ class LiveConversationViewModel(
         trimmed: String,
     ) {
         val expectedGeneration = bindGeneration.get()
-        val request =
-            ThreadFullHistorySearchRequest(
-                threadId = boundThreadId,
-                fallbackAddress = boundSenderAddress.orEmpty(),
-                query = trimmed,
-                inMemoryMessages = _uiState.value.messages,
-                oldestLoadedCursor = loadedThreadRecords.firstOrNull()?.toCursor(),
-                hasMoreOlderMessages = hasMoreOlderMessages,
-                pageSize = initialPageSize,
-            )
         threadSearchJob =
             viewModelScope.launch {
+                if (threadSearchDebounceMs > 0L) {
+                    delay(threadSearchDebounceMs)
+                }
+                if (bindGeneration.get() != expectedGeneration) return@launch
+                val currentState = _uiState.value
+                if (!currentState.isThreadSearchOpen || currentState.threadSearchQuery != query) {
+                    return@launch
+                }
+                val request =
+                    ThreadFullHistorySearchRequest(
+                        threadId = boundThreadId,
+                        fallbackAddress = boundSenderAddress.orEmpty(),
+                        query = trimmed,
+                        inMemoryMessages = currentState.messages,
+                        oldestLoadedCursor = loadedThreadRecords.firstOrNull()?.toCursor(),
+                        hasMoreOlderMessages = hasMoreOlderMessages,
+                        pageSize = initialPageSize,
+                    )
                 val searchResult =
                     withContext(ioDispatcher) {
                         ThreadFullHistorySearchHelper.searchFullThreadHistoryWithMetadata(
@@ -3039,34 +3049,41 @@ class LiveConversationViewModel(
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
                 nextThreadSearchScanCursor = searchResult.nextTelephonyScanCursor
-                val mergedMatches = searchResult.matchIds
-                var activeMatchToLoad: String? = null
-                _uiState.update { current ->
-                    if (!current.isThreadSearchOpen || current.threadSearchQuery != query) {
-                        current
-                    } else {
-                        val previousActiveId =
-                            current.threadSearchMatchIds.getOrNull(current.activeThreadSearchMatchIndex)
-                        val activeIndex = resolveNextActiveSearchIndex(previousActiveId, mergedMatches)
-                        val activeId = mergedMatches.getOrNull(activeIndex)
-                        activeMatchToLoad = activeId
-                        val loadedHighlight =
-                            activeId?.takeIf { hasLoadedRecordWithId(loadedThreadRecords, it) }
-                        current.copy(
-                            threadSearchMatchIds = mergedMatches,
-                            activeThreadSearchMatchIndex = activeIndex,
-                            isSearchingThreadHistory = false,
-                            isThreadSearchTruncated = searchResult.isTruncated,
-                            isThreadSearchJumpCapped = false,
-                            highlightedMessageId = loadedHighlight,
-                        )
-                    }
-                }
-                val targetId = activeMatchToLoad
+                val targetId = applyFullHistorySearchResult(query = query, searchResult = searchResult)
                 if (targetId != null && !hasLoadedRecordWithId(loadedThreadRecords, targetId)) {
                     ensureSearchMatchLoaded(targetMessageId = targetId, expectedGeneration = expectedGeneration)
                 }
             }
+    }
+
+    private fun applyFullHistorySearchResult(
+        query: String,
+        searchResult: ThreadFullHistorySearchResult,
+    ): String? {
+        val mergedMatches = searchResult.matchIds
+        var activeMatchToLoad: String? = null
+        _uiState.update { current ->
+            if (!current.isThreadSearchOpen || current.threadSearchQuery != query) {
+                current
+            } else {
+                val previousActiveId =
+                    current.threadSearchMatchIds.getOrNull(current.activeThreadSearchMatchIndex)
+                val activeIndex = resolveNextActiveSearchIndex(previousActiveId, mergedMatches)
+                val activeId = mergedMatches.getOrNull(activeIndex)
+                activeMatchToLoad = activeId
+                val loadedHighlight =
+                    activeId?.takeIf { hasLoadedRecordWithId(loadedThreadRecords, it) }
+                current.copy(
+                    threadSearchMatchIds = mergedMatches,
+                    activeThreadSearchMatchIndex = activeIndex,
+                    isSearchingThreadHistory = false,
+                    isThreadSearchTruncated = searchResult.isTruncated,
+                    isThreadSearchJumpCapped = false,
+                    highlightedMessageId = loadedHighlight,
+                )
+            }
+        }
+        return activeMatchToLoad
     }
 
     fun continueThreadSearchHistory() {
@@ -6489,6 +6506,7 @@ class LiveConversationViewModel(
 
         internal const val MAX_SEARCH_JUMP_PAGES = 25
         internal const val MAX_IN_MEMORY_SEARCH_RECORDS = 1_500
+        const val DEFAULT_THREAD_SEARCH_DEBOUNCE_MS = 250L
 
         internal fun mapOutboundSmsFailureMessage(
             rawReason: String?,

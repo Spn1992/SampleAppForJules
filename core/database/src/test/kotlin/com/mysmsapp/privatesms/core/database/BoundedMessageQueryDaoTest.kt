@@ -19,6 +19,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LargeClass")
 class BoundedMessageQueryDaoTest {
     private lateinit var db: PrivateSmsDatabase
 
@@ -639,6 +640,203 @@ class BoundedMessageQueryDaoTest {
                 planDetails.none { detail ->
                     detail.contains("message_search_fts", ignoreCase = true)
                 },
+            )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `thread-scoped FTS returns target matches in one page despite 2500 cross-thread rows and excludes Vault and Trash`() =
+        runTest {
+            val baseTs = 1_766_000_000_000L
+            val targetThreadId = 42L
+            val targetAddress = "+1 (555) 234-5678"
+            val vaultDao = db.vaultTrashDao()
+
+            // Seed 2 matching PROVIDER_BACKED rows in the target thread (older than cross-thread noise)
+            val targetIds = listOf(101L, 102L)
+            targetIds.forEachIndexed { index, providerId ->
+                val ts = baseTs + (index + 1) * 1_000L
+                val body = "Invoice statement #$providerId for target thread"
+                val rowId =
+                    vaultDao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = targetThreadId,
+                            address = targetAddress,
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = providerId,
+                            storageState = MessageStorageState.PROVIDER_BACKED,
+                            timestampMillis = ts,
+                            isRead = true,
+                            displayTitle = "Target Contact",
+                            previewSummary = body,
+                            createdAtMillis = ts,
+                            updatedAtMillis = ts,
+                        ),
+                    )
+                vaultDao.upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = rowId,
+                        senderAddress = targetAddress,
+                        displayTitle = "Target Contact",
+                        searchableBody = body,
+                    ),
+                )
+            }
+
+            // Seed VAULT_OWNED and TRASH_OWNED rows in the same target thread that must NEVER be returned
+            listOf(
+                9001L to MessageStorageState.VAULT_OWNED,
+                9002L to MessageStorageState.TRASH_OWNED,
+            ).forEachIndexed { index, (providerId, state) ->
+                val ts = baseTs + 10_000L + index * 1_000L
+                val body = "Invoice secret #$providerId"
+                val rowId =
+                    vaultDao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = targetThreadId,
+                            address = targetAddress,
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = providerId,
+                            storageState = state,
+                            timestampMillis = ts,
+                            isRead = true,
+                            displayTitle = "Target Contact",
+                            previewSummary = body,
+                            createdAtMillis = ts,
+                            updatedAtMillis = ts,
+                        ),
+                    )
+                vaultDao.upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = rowId,
+                        senderAddress = targetAddress,
+                        displayTitle = "Target Contact",
+                        searchableBody = body,
+                    ),
+                )
+            }
+
+            // Seed 2,500 newer matching rows across other threads
+            val noiseStartTs = baseTs + 100_000L
+            for (i in 1..2_500) {
+                val ts = noiseStartTs + i * 1_000L
+                val otherThreadId = 1_000L + (i % 100)
+                val otherAddress = "+1555000${1000 + (i % 100)}"
+                val body = "Invoice noise #$i from other thread"
+                val rowId =
+                    vaultDao.insertMessageMeta(
+                        MessageMetaEntity(
+                            threadId = otherThreadId,
+                            address = otherAddress,
+                            protocol = MessageProtocol.SMS,
+                            providerMessageId = 10_000L + i,
+                            storageState = MessageStorageState.PROVIDER_BACKED,
+                            timestampMillis = ts,
+                            isRead = true,
+                            displayTitle = "Other $i",
+                            previewSummary = body,
+                            createdAtMillis = ts,
+                            updatedAtMillis = ts,
+                        ),
+                    )
+                vaultDao.upsertFtsEntry(
+                    MessageSearchFtsEntity(
+                        rowId = rowId,
+                        senderAddress = otherAddress,
+                        displayTitle = "Other $i",
+                        searchableBody = body,
+                    ),
+                )
+            }
+
+            val dao = db.boundedMessageQueryDao()
+
+            // Single bounded page returns both target matches in descending timestamp order and zero noise/Vault/Trash rows
+            val page =
+                dao.searchProviderBackedFtsForThreadPage(
+                    ftsQuery = "Invoice*",
+                    threadId = targetThreadId,
+                    limit = 50,
+                )
+            assertEquals(listOf(102L, 101L), page.map { it.providerMessageId })
+            assertTrue(page.all { it.threadId == targetThreadId && it.storageState == MessageStorageState.PROVIDER_BACKED })
+
+            // Parity check for address-only threads (threadId <= 0) using normalized address matching
+            val addressOnlyPage =
+                dao.searchProviderBackedFtsForThreadPage(
+                    ftsQuery = "Invoice*",
+                    threadId = -1L,
+                    rawAddress = null,
+                    normalizedAddress = "+15552345678",
+                    limit = 50,
+                )
+            assertEquals(listOf(102L, 101L), addressOnlyPage.map { it.providerMessageId })
+            assertTrue(addressOnlyPage.all { it.storageState == MessageStorageState.PROVIDER_BACKED })
+        }
+
+    @Test
+    fun `EXPLAIN QUERY PLAN for thread-scoped FTS and older-record check uses FTS and indexes without full table scan`() =
+        runTest {
+            val sqliteDb = db.openHelper.readableDatabase
+
+            val threadFtsExplainSql =
+                "EXPLAIN QUERY PLAN " +
+                    BoundedMessageQueryDao.SEARCH_PROVIDER_BACKED_FTS_FOR_THREAD_PAGE_SQL
+                        .replace(":ftsQuery", "'Invoice*'")
+                        .replace(":threadId", "42")
+                        .replace(":rawAddress", "NULL")
+                        .replace(":normalizedAddress", "NULL")
+                        .replace(":cursorTimestampMillis", "NULL")
+                        .replace(":cursorMessageMetaId", Long.MAX_VALUE.toString())
+                        .replace(":limit", "200")
+
+            val ftsPlanDetails = mutableListOf<String>()
+            sqliteDb.query(SimpleSQLiteQuery(threadFtsExplainSql)).use { cursor ->
+                val detailIndex = cursor.getColumnIndexOrThrow("detail")
+                while (cursor.moveToNext()) {
+                    ftsPlanDetails += cursor.getString(detailIndex)
+                }
+            }
+
+            val ftsStepIndex =
+                ftsPlanDetails.indexOfFirst { detail ->
+                    detail.contains("message_search_fts", ignoreCase = true) ||
+                        detail.contains("VIRTUAL TABLE", ignoreCase = true)
+                }
+            val metaStepIndex =
+                ftsPlanDetails.indexOfFirst { detail ->
+                    detail.contains("message_meta", ignoreCase = true) ||
+                        detail.contains("SEARCH m USING", ignoreCase = true)
+                }
+            assertTrue("Expected message_search_fts in query plan: $ftsPlanDetails", ftsStepIndex >= 0)
+            assertTrue("Expected message_meta lookup in query plan: $ftsPlanDetails", metaStepIndex >= 0)
+            assertTrue("Expected FTS before message_meta: $ftsPlanDetails", ftsStepIndex < metaStepIndex)
+            assertTrue(
+                "Expected message_meta to use INTEGER PRIMARY KEY or (thread_id, storage_state) index, got: ${ftsPlanDetails[metaStepIndex]}",
+                ftsPlanDetails[metaStepIndex].contains("INTEGER PRIMARY KEY", ignoreCase = true) ||
+                    ftsPlanDetails[metaStepIndex].contains("index_message_meta_thread_id_storage_state", ignoreCase = true),
+            )
+            assertTrue(
+                "Expected no full table scan on message_meta, got: $ftsPlanDetails",
+                ftsPlanDetails.none { it.contains("SCAN m", ignoreCase = true) || it.contains("SCAN message_meta", ignoreCase = true) },
+            )
+
+            val olderCheckExplainSql =
+                "EXPLAIN QUERY PLAN " +
+                    BoundedMessageQueryDao.HAS_PROVIDER_BACKED_OLDER_THAN_FOR_THREAD_ID_SQL
+                        .replace(":threadId", "42")
+                        .replace(":beforeTimestampMillis", "1766000000000")
+
+            val olderPlanDetails = mutableListOf<String>()
+            sqliteDb.query(SimpleSQLiteQuery(olderCheckExplainSql)).use { cursor ->
+                val detailIndex = cursor.getColumnIndexOrThrow("detail")
+                while (cursor.moveToNext()) {
+                    olderPlanDetails += cursor.getString(detailIndex)
+                }
+            }
+            assertTrue(
+                "Expected older-record existence check to use (thread_id, storage_state) index, got: $olderPlanDetails",
+                olderPlanDetails.any { it.contains("index_message_meta_thread_id_storage_state", ignoreCase = true) },
             )
         }
 }

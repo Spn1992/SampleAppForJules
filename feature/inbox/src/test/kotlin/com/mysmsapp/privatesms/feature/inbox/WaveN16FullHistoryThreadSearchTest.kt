@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
@@ -27,10 +28,13 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadMessageCursor
 import com.mysmsapp.privatesms.core.telephony.ThreadMessagePage
+import com.mysmsapp.privatesms.core.telephony.ThreadSearchMatchPage
+import com.mysmsapp.privatesms.core.telephony.ThreadSearchMatchRecord
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -38,6 +42,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,9 +61,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import java.util.Locale
+import kotlin.system.measureNanoTime
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class WaveN16FullHistoryThreadSearchTest {
     @get:Rule(order = 0)
     val registerComponentActivityRule =
@@ -497,6 +510,347 @@ class WaveN16FullHistoryThreadSearchTest {
             composeRule.onNodeWithTag("conversation_thread_search_continue").assertIsDisplayed()
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    @Suppress("LongMethod")
+    fun fullHistorySearch_debouncesRapidSequentialKeystrokesWhileHighlightingInMemoryImmediately() =
+        runTest {
+            val testDispatcher = StandardTestDispatcher(testScheduler)
+            Dispatchers.setMain(testDispatcher)
+            try {
+                val threadId = 93L
+                val sender = "+919820144120"
+                val records =
+                    (1..65).map { idx ->
+                        val body =
+                            when (idx) {
+                                5 -> "Older passport renewal confirmation"
+                                62 -> "Recent passport pickup reminder"
+                                else -> "Regular chat message #$idx"
+                            }
+                        ThreadSmsRecord(
+                            providerId = idx.toLong(),
+                            threadId = threadId,
+                            address = sender,
+                            body = body,
+                            timestampEpochMs = 1_700_000_000_000L + idx * 1_000L,
+                            smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                            subId = 1,
+                            isRead = true,
+                        )
+                    }
+                seedThreadSearchFtsFixtures(threadId = threadId, sender = sender, allRecords = records)
+                val countingDao = CountingBoundedMessageQueryDao(db.boundedMessageQueryDao())
+                val repo = CountingTelephonyRepo(records)
+                val vm =
+                    createViewModel(
+                        repo = repo,
+                        includeDao = true,
+                        overrideDao = countingDao,
+                        ioDispatcher = testDispatcher,
+                        threadSearchDebounceMs = LiveConversationViewModel.DEFAULT_THREAD_SEARCH_DEBOUNCE_MS,
+                    )
+
+                vm.bindConversation(senderAddress = sender, threadId = threadId)
+                runCurrent()
+                vm.openThreadSearch()
+
+                val keystrokes = listOf("p", "pa", "pas", "pass", "passp", "passpo", "passpor", "passport")
+                keystrokes.forEach { partial ->
+                    vm.onThreadSearchQueryChange(partial)
+                    advanceTimeBy(40L)
+                    runCurrent()
+                }
+
+                // In-memory highlight is immediate before the 250ms debounce fires
+                assertEquals(listOf("sms:62"), vm.uiState.value.threadSearchMatchIds)
+                assertEquals("sms:62", vm.uiState.value.highlightedMessageId)
+                assertTrue(vm.uiState.value.isSearchingThreadHistory)
+                assertEquals(0, countingDao.threadFtsQueryCalls)
+
+                // Advance past the 250ms debounce window: exactly one full-history FTS query runs
+                advanceTimeBy(LiveConversationViewModel.DEFAULT_THREAD_SEARCH_DEBOUNCE_MS)
+                runCurrent()
+
+                assertEquals(1, countingDao.threadFtsQueryCalls)
+                assertEquals(listOf("sms:5", "sms:62"), vm.uiState.value.threadSearchMatchIds)
+                assertFalse(vm.uiState.value.isSearchingThreadHistory)
+
+                // Cancelling mid-debounce prevents any query execution and clears highlights
+                vm.onThreadSearchQueryChange("pass")
+                advanceTimeBy(100L)
+                runCurrent()
+                vm.closeThreadSearch()
+                advanceTimeBy(500L)
+                runCurrent()
+
+                assertEquals(1, countingDao.threadFtsQueryCalls)
+                assertFalse(vm.uiState.value.isThreadSearchOpen)
+                assertEquals(null, vm.uiState.value.highlightedMessageId)
+            } finally {
+                Dispatchers.resetMain()
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun fullHistorySearch_skipsTelephonyFallbackOnIndexedZeroHitThreadAndUsesFilteredSearchWhenDaoIsNull() =
+        runBlocking {
+            val threadId = 94L
+            val sender = "+919820144120"
+            val records =
+                (1..65).map { idx ->
+                    val body =
+                        if (idx == 5) {
+                            "Older unindexed invoice receipt"
+                        } else {
+                            "Regular message #$idx"
+                        }
+                    ThreadSmsRecord(
+                        providerId = idx.toLong(),
+                        threadId = threadId,
+                        address = sender,
+                        body = body,
+                        timestampEpochMs = 1_700_000_000_000L + idx * 1_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    )
+                }
+            val vaultDao = db.vaultTrashDao()
+            // Index older record #5 and recent record #60 so the thread is indexed for older history
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(
+                    threadId = threadId,
+                    address = sender,
+                    providerId = 5L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMs = records[4].timestampEpochMs,
+                    body = records[4].body,
+                ),
+            )
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(
+                    threadId = threadId,
+                    address = sender,
+                    providerId = 60L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMs = records[59].timestampEpochMs,
+                    body = records[59].body,
+                ),
+            )
+
+            // Part 1: Indexed thread with zero FTS matches -> zero loadMessagesPageForThread & zero filtered search fallback calls
+            val indexedRepo = CountingTelephonyRepo(records)
+            val indexedVm = createViewModel(repo = indexedRepo, includeDao = true)
+            indexedVm.bindConversation(senderAddress = sender, threadId = threadId)
+            val pageCallsAfterBind = indexedRepo.loadPageFallbackCalls
+            indexedVm.openThreadSearch()
+            indexedVm.onThreadSearchQueryChange("nonexistent_token_xyz")
+
+            assertTrue(
+                indexedVm.uiState.value.threadSearchMatchIds
+                    .isEmpty(),
+            )
+            assertFalse(indexedVm.uiState.value.isSearchingThreadHistory)
+            assertEquals(pageCallsAfterBind, indexedRepo.loadPageFallbackCalls)
+            assertEquals(0, indexedRepo.filteredSearchCalls)
+
+            // Part 2: When boundedMessageQueryDao == null -> filtered Telephony search runs with zero loadMessagesPageForThread fallback calls
+            val noDaoRepo = CountingTelephonyRepo(records)
+            val helperResult =
+                ThreadFullHistorySearchHelper.searchFullThreadHistoryWithMetadata(
+                    request =
+                        ThreadFullHistorySearchRequest(
+                            threadId = threadId,
+                            fallbackAddress = sender,
+                            query = "invoice",
+                            inMemoryMessages = emptyList(),
+                            oldestLoadedCursor = records[15].toCursor(),
+                            hasMoreOlderMessages = true,
+                            pageSize = 50,
+                        ),
+                    boundedMessageQueryDao = null,
+                    telephonyThreadRepository = noDaoRepo,
+                )
+            assertEquals(listOf("sms:5"), helperResult.matchIds)
+            assertEquals("Expected filtered Telephony search to run once when DAO is null", 1, noDaoRepo.filteredSearchCalls)
+            assertEquals(
+                "Expected zero loadMessagesPageForThread fallback calls when filtered search runs",
+                0,
+                noDaoRepo.loadPageFallbackCalls,
+            )
+
+            // Part 3: End-to-end ViewModel with boundedMessageQueryDao == null discovers the match via filtered search and jumps to it
+            val noDaoVmRepo = CountingTelephonyRepo(records)
+            val noDaoVm = createViewModel(repo = noDaoVmRepo, includeDao = false)
+            noDaoVm.bindConversation(senderAddress = sender, threadId = threadId)
+            noDaoVm.openThreadSearch()
+            noDaoVm.onThreadSearchQueryChange("invoice")
+
+            assertEquals(listOf("sms:5"), noDaoVm.uiState.value.threadSearchMatchIds)
+            assertEquals("sms:5", noDaoVm.uiState.value.highlightedMessageId)
+            assertEquals(1, noDaoVmRepo.filteredSearchCalls)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun benchmark_waveN68ThreadScopedFtsVsLegacyGlobalFtsOnFiveThousandCrossThreadRows() =
+        runBlocking {
+            val activeThreadId = 777L
+            val sender = "+919820144120"
+            val vaultDao = db.vaultTrashDao()
+            val baseTs = 1_700_000_000_000L
+
+            // Seed 2 older matches in active thread
+            listOf(3L, 8L).forEach { id ->
+                insertIndexedRow(
+                    vaultDao,
+                    IndexedRowSpec(
+                        threadId = activeThreadId,
+                        address = sender,
+                        providerId = id,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMs = baseTs + id * 1_000L,
+                        body = "Monthly invoice statement #$id",
+                    ),
+                )
+            }
+            // Seed 5,200 newer matching rows across other threads to simulate a 5,000+ cross-thread inbox
+            val crossThreadNoiseCount = 5_200
+            for (i in 1..crossThreadNoiseCount) {
+                insertIndexedRow(
+                    vaultDao,
+                    IndexedRowSpec(
+                        threadId = 2_000L + (i % 100),
+                        address = "+91981000${1000 + (i % 100)}",
+                        providerId = 50_000L + i,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMs = baseTs + 100_000L + i * 1_000L,
+                        body = "Cross-thread invoice alert #$i",
+                    ),
+                )
+            }
+
+            // Active thread has 1,050 messages in Telephony (newest 50 loaded, 1,000 older = 20 pages of 50)
+            val threadRecords =
+                (1..1_050).map { idx ->
+                    ThreadSmsRecord(
+                        providerId = idx.toLong(),
+                        threadId = activeThreadId,
+                        address = sender,
+                        body = if (idx == 3 || idx == 8) "Monthly invoice statement #$idx" else "Chat message #$idx",
+                        timestampEpochMs = baseTs + idx * 1_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    )
+                }
+            val oldestLoadedCursor = threadRecords[1_000].toCursor()
+
+            // --- BEFORE (legacy): global searchProviderBackedFtsPage (up to 10 pages of 200) + 20-page Telephony fallback on crowd-out ---
+            val rawDao = db.boundedMessageQueryDao()
+            val legacyRepo = MultiPageFakeTelephonyRepo(threadRecords)
+            var legacyRowsFetched = 0
+            var legacySqliteQueries = 0
+            var legacyTelephonyPageCalls = 0
+            val legacyElapsedNs =
+                measureNanoTime {
+                    var cursorTs: Long? = null
+                    var cursorId = Long.MAX_VALUE
+                    val hits = mutableListOf<String>()
+                    repeat(10) {
+                        legacySqliteQueries++
+                        val page =
+                            rawDao.searchProviderBackedFtsPage(
+                                ftsQuery = "invoice*",
+                                cursorTimestampMillis = cursorTs,
+                                cursorMessageMetaId = cursorId,
+                                limit = BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT,
+                            )
+                        legacyRowsFetched += page.size
+                        page
+                            .filter { it.threadId == activeThreadId && it.storageState == MessageStorageState.PROVIDER_BACKED }
+                            .forEach { hits += "sms:${it.providerMessageId}" }
+                        if (page.size < BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT) return@repeat
+                        cursorTs = page.last().timestampMillis
+                        cursorId = page.last().messageMetaId
+                    }
+                    if (hits.isEmpty()) {
+                        var cursor = oldestLoadedCursor
+                        repeat(20) {
+                            legacyTelephonyPageCalls++
+                            val page =
+                                legacyRepo.loadMessagesPageForThread(
+                                    threadId = activeThreadId,
+                                    fallbackAddress = sender,
+                                    beforeTimestampEpochMs = cursor.timestampEpochMs,
+                                    pageSize = 50,
+                                    beforeCursor = cursor,
+                                )
+                            page.records
+                                .filter { it.body.lowercase(Locale.ROOT).contains("invoice") }
+                                .forEach { hits += it.stableMessageId }
+                            val next = page.records.firstOrNull()?.toCursor() ?: return@repeat
+                            if (!page.hasMoreOlder || next == cursor) return@repeat
+                            cursor = next
+                        }
+                    }
+                    assertEquals(listOf("sms:3", "sms:8"), hits.sorted())
+                }
+
+            // --- AFTER (Wave N68): thread-scoped FTS + restricted Telephony fallback ---
+            val countingDao = CountingBoundedMessageQueryDao(rawDao)
+            val afterRepo = CountingTelephonyRepo(threadRecords)
+            val request =
+                ThreadFullHistorySearchRequest(
+                    threadId = activeThreadId,
+                    fallbackAddress = sender,
+                    query = "invoice",
+                    inMemoryMessages = emptyList(),
+                    oldestLoadedCursor = oldestLoadedCursor,
+                    hasMoreOlderMessages = true,
+                    pageSize = 50,
+                )
+            var afterResult: ThreadFullHistorySearchResult? = null
+            val afterElapsedNs =
+                measureNanoTime {
+                    afterResult =
+                        ThreadFullHistorySearchHelper.searchFullThreadHistoryWithMetadata(
+                            request = request,
+                            boundedMessageQueryDao = countingDao,
+                            telephonyThreadRepository = afterRepo,
+                        )
+                }
+
+            assertEquals(listOf("sms:3", "sms:8"), afterResult?.matchIds)
+            assertEquals(2_000, legacyRowsFetched)
+            assertEquals(10, legacySqliteQueries)
+            assertEquals(20, legacyTelephonyPageCalls)
+
+            assertEquals(2, countingDao.threadFtsRowsFetched)
+            assertEquals(1, countingDao.threadFtsQueryCalls)
+            assertEquals(0, afterRepo.loadPageFallbackCalls)
+            assertEquals(0, afterRepo.filteredSearchCalls)
+            assertTrue(
+                "Expected Wave N68 rows fetched (${countingDao.threadFtsRowsFetched}) << legacy ($legacyRowsFetched)",
+                countingDao.threadFtsRowsFetched < legacyRowsFetched,
+            )
+
+            val legacyMs = legacyElapsedNs / 1_000_000.0
+            val afterMs = afterElapsedNs / 1_000_000.0
+            println(
+                "WAVE_N68_BENCHMARK: crossThreadRows=$crossThreadNoiseCount | " +
+                    "BEFORE(rowsFetched=$legacyRowsFetched, sqliteQueries=$legacySqliteQueries, " +
+                    "telephonyPageCalls=$legacyTelephonyPageCalls, elapsedMs=${"%.2f".format(Locale.US, legacyMs)}) | " +
+                    "AFTER(rowsFetched=${countingDao.threadFtsRowsFetched}, sqliteQueries=${countingDao.threadFtsQueryCalls}, " +
+                    "olderCheckQueries=${countingDao.olderCheckCalls}, telephonyPageCalls=${afterRepo.loadPageFallbackCalls}, " +
+                    "filteredTelephonyCalls=${afterRepo.filteredSearchCalls}, elapsedMs=${"%.2f".format(Locale.US, afterMs)})",
+            )
+        }
+
     private data class IndexedRowSpec(
         val threadId: Long,
         val address: String,
@@ -539,6 +893,9 @@ class WaveN16FullHistoryThreadSearchTest {
     private fun createViewModel(
         repo: TelephonyThreadRepository,
         includeDao: Boolean,
+        overrideDao: BoundedMessageQueryDao? = null,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+        threadSearchDebounceMs: Long = 0L,
     ): LiveConversationViewModel =
         LiveConversationViewModel(
             scopedInboxRepository = scopedRepository,
@@ -560,11 +917,142 @@ class WaveN16FullHistoryThreadSearchTest {
 
                     override fun createAppInfoSettingsIntent(): Intent = Intent()
                 },
-            ioDispatcher = Dispatchers.Unconfined,
+            ioDispatcher = ioDispatcher,
             draftSaveDebounceMs = 0L,
             initialPageSize = 50,
-            boundedMessageQueryDao = if (includeDao) db.boundedMessageQueryDao() else null,
+            boundedMessageQueryDao = overrideDao ?: if (includeDao) db.boundedMessageQueryDao() else null,
+            threadSearchDebounceMs = threadSearchDebounceMs,
         )
+
+    private class CountingBoundedMessageQueryDao(
+        private val delegate: BoundedMessageQueryDao,
+    ) : BoundedMessageQueryDao by delegate {
+        var threadFtsQueryCalls: Int = 0
+            private set
+        var threadFtsRowsFetched: Int = 0
+            private set
+        var olderCheckCalls: Int = 0
+            private set
+
+        override suspend fun searchProviderBackedFtsForThreadPage(
+            ftsQuery: String,
+            threadId: Long,
+            rawAddress: String?,
+            normalizedAddress: String?,
+            cursorTimestampMillis: Long?,
+            cursorMessageMetaId: Long,
+            limit: Int,
+        ): List<MessageMetaEntity> {
+            threadFtsQueryCalls++
+            val result =
+                delegate.searchProviderBackedFtsForThreadPage(
+                    ftsQuery = ftsQuery,
+                    threadId = threadId,
+                    rawAddress = rawAddress,
+                    normalizedAddress = normalizedAddress,
+                    cursorTimestampMillis = cursorTimestampMillis,
+                    cursorMessageMetaId = cursorMessageMetaId,
+                    limit = limit,
+                )
+            threadFtsRowsFetched += result.size
+            return result
+        }
+
+        override suspend fun hasProviderBackedMessageOlderThanForThreadId(
+            threadId: Long,
+            beforeTimestampMillis: Long,
+        ): Boolean {
+            olderCheckCalls++
+            return delegate.hasProviderBackedMessageOlderThanForThreadId(threadId, beforeTimestampMillis)
+        }
+
+        override suspend fun hasProviderBackedMessageOlderThanForAddress(
+            rawAddress: String?,
+            normalizedAddress: String?,
+            beforeTimestampMillis: Long,
+        ): Boolean {
+            olderCheckCalls++
+            return delegate.hasProviderBackedMessageOlderThanForAddress(rawAddress, normalizedAddress, beforeTimestampMillis)
+        }
+    }
+
+    private class CountingTelephonyRepo(
+        private val chronologicalRecords: List<ThreadSmsRecord>,
+    ) : TelephonyThreadRepository {
+        var loadPageFallbackCalls: Int = 0
+            private set
+        var filteredSearchCalls: Int = 0
+            private set
+
+        override suspend fun loadMessagesForThread(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): List<ThreadSmsRecord> = chronologicalRecords
+
+        override suspend fun loadMessagesPageForThread(
+            threadId: Long,
+            fallbackAddress: String?,
+            beforeTimestampEpochMs: Long?,
+            pageSize: Int,
+            beforeCursor: ThreadMessageCursor?,
+        ): ThreadMessagePage {
+            if (beforeCursor != null) {
+                loadPageFallbackCalls++
+            }
+            val eligible =
+                if (beforeCursor != null) {
+                    chronologicalRecords.filter { beforeCursor.isStrictlyAfter(it) }
+                } else {
+                    chronologicalRecords
+                }
+            val page = eligible.takeLast(pageSize)
+            val hasMore = eligible.size > page.size
+            return ThreadMessagePage(records = page, hasMoreOlder = hasMore)
+        }
+
+        override suspend fun searchSmsMatchesForThread(
+            threadId: Long,
+            fallbackAddress: String?,
+            query: String,
+            beforeCursor: ThreadMessageCursor?,
+            limit: Int,
+        ): ThreadSearchMatchPage {
+            filteredSearchCalls++
+            val lower = query.trim().lowercase(Locale.ROOT)
+            val matching =
+                chronologicalRecords
+                    .filter { record ->
+                        (beforeCursor == null || beforeCursor.isStrictlyAfter(record)) &&
+                            record.body.lowercase(Locale.ROOT).contains(lower)
+                    }.sortedWith(
+                        compareByDescending<ThreadSmsRecord> { it.timestampEpochMs }
+                            .thenByDescending { it.providerId },
+                    )
+            val hasMore = matching.size > limit
+            val pageMatches =
+                matching.take(limit).map { record ->
+                    ThreadSearchMatchRecord(
+                        stableMessageId = record.stableMessageId,
+                        timestampEpochMs = record.timestampEpochMs,
+                        cursor = record.toCursor(),
+                    )
+                }
+            return ThreadSearchMatchPage(
+                matches = pageMatches,
+                hasMoreOlder = hasMore,
+                nextCursor = if (hasMore) pageMatches.lastOrNull()?.cursor else null,
+            )
+        }
+
+        override suspend fun resolveThreadId(address: String): Long = chronologicalRecords.firstOrNull()?.threadId ?: -1L
+
+        override suspend fun markThreadAsRead(
+            threadId: Long,
+            fallbackAddress: String?,
+        ): Int = 0
+
+        override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
+    }
 
     private class MultiPageFakeTelephonyRepo(
         private val chronologicalRecords: List<ThreadSmsRecord>,

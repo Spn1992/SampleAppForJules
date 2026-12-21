@@ -106,11 +106,20 @@ internal object ThreadFullHistorySearchHelper {
                 FtsScanResult(hits = emptyList(), isTruncated = false)
             }
 
-        val telephonyResult =
-            if (request.hasMoreOlderMessages && request.telephonyStartCursor != null) {
-                scanOlderTelephonyPages(
+        val shouldRunTelephonyFallback =
+            request.hasMoreOlderMessages &&
+                request.telephonyStartCursor != null &&
+                shouldFallbackToTelephony(
                     request = request,
                     startCursor = request.telephonyStartCursor,
+                    boundedMessageQueryDao = boundedMessageQueryDao,
+                )
+
+        val telephonyResult =
+            if (shouldRunTelephonyFallback) {
+                scanOlderTelephonyPages(
+                    request = request,
+                    startCursor = requireNotNull(request.telephonyStartCursor),
                     trimmedQuery = trimmed,
                     telephonyThreadRepository = telephonyThreadRepository,
                 )
@@ -211,7 +220,6 @@ internal object ThreadFullHistorySearchHelper {
         telephonyThreadRepository: TelephonyThreadRepository,
     ): TelephonyScanResult {
         var cursor = startCursor
-        val lowerQuery = trimmedQuery.lowercase(Locale.ROOT)
         val hits = ArrayList<ThreadSearchHit>()
         var pagesRemaining = MAX_TELEPHONY_SCAN_PAGES
         var isTruncated = false
@@ -219,17 +227,13 @@ internal object ThreadFullHistorySearchHelper {
 
         while (pagesRemaining-- > 0) {
             currentCoroutineContext().ensureActive()
-            val page = fetchTelephonyPageSafely(request, cursor, telephonyThreadRepository) ?: break
-            if (page.records.isEmpty()) break
-
-            page.records.forEach { record ->
-                if (record.body.lowercase(Locale.ROOT).contains(lowerQuery)) {
-                    hits += ThreadSearchHit(messageId = record.stableMessageId, timestampEpochMs = record.timestampEpochMs)
-                }
+            val page = fetchTelephonySearchPageSafely(request, cursor, trimmedQuery, telephonyThreadRepository) ?: break
+            page.matches.forEach { match ->
+                hits += ThreadSearchHit(messageId = match.stableMessageId, timestampEpochMs = match.timestampEpochMs)
             }
 
-            val nextCursor = page.records.firstOrNull()?.toCursor() ?: break
-            if (!page.hasMoreOlder || nextCursor == cursor) break
+            val nextCursor = page.nextCursor
+            if (!page.hasMoreOlder || nextCursor == null || nextCursor == cursor) break
             cursor = nextCursor
             if (pagesRemaining == 0) {
                 isTruncated = true
@@ -243,17 +247,18 @@ internal object ThreadFullHistorySearchHelper {
         )
     }
 
-    private suspend fun fetchTelephonyPageSafely(
+    private suspend fun fetchTelephonySearchPageSafely(
         request: ThreadFullHistorySearchRequest,
         cursor: ThreadMessageCursor,
+        trimmedQuery: String,
         telephonyThreadRepository: TelephonyThreadRepository,
     ) = runCatching {
-        telephonyThreadRepository.loadMessagesPageForThread(
+        telephonyThreadRepository.searchSmsMatchesForThread(
             threadId = request.threadId,
             fallbackAddress = request.fallbackAddress,
-            beforeTimestampEpochMs = cursor.timestampEpochMs,
-            pageSize = request.pageSize,
+            query = trimmedQuery,
             beforeCursor = cursor,
+            limit = request.pageSize,
         )
     }.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
@@ -317,6 +322,34 @@ private data class ThreadFtsScope(
     val normalizedAddress: String,
 )
 
+private suspend fun shouldFallbackToTelephony(
+    request: ThreadFullHistorySearchRequest,
+    startCursor: ThreadMessageCursor,
+    boundedMessageQueryDao: BoundedMessageQueryDao?,
+): Boolean {
+    if (boundedMessageQueryDao == null || !request.includeFts) {
+        return true
+    }
+    val rawAddress = request.fallbackAddress.trim()
+    val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(rawAddress)
+    val hasIndexedOlder =
+        runCatching {
+            if (request.threadId > 0L) {
+                boundedMessageQueryDao.hasProviderBackedMessageOlderThanForThreadId(
+                    threadId = request.threadId,
+                    beforeTimestampMillis = startCursor.timestampEpochMs,
+                )
+            } else {
+                boundedMessageQueryDao.hasProviderBackedMessageOlderThanForAddress(
+                    rawAddress = rawAddress.takeIf { it.isNotEmpty() },
+                    normalizedAddress = normalizedAddress.takeIf { it.isNotEmpty() },
+                    beforeTimestampMillis = startCursor.timestampEpochMs,
+                )
+            }
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
+    return !hasIndexedOlder
+}
+
 private suspend fun fetchThreadFtsPageSafely(
     dao: BoundedMessageQueryDao,
     ftsExpression: String,
@@ -328,10 +361,10 @@ private suspend fun fetchThreadFtsPageSafely(
         dao.searchProviderBackedFtsForThreadPage(
             ftsQuery = ftsExpression,
             threadId = threadScope.threadId,
-            rawAddress = threadScope.rawAddress,
-            normalizedAddress = threadScope.normalizedAddress,
+            rawAddress = threadScope.rawAddress.takeIf { it.isNotEmpty() },
+            normalizedAddress = threadScope.normalizedAddress.takeIf { it.isNotEmpty() },
             cursorTimestampMillis = cursorTimestamp,
             cursorMessageMetaId = cursorMetaId,
-            limit = 100,
+            limit = BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT,
         )
     }.onFailure { if (it is CancellationException) throw it }.getOrNull()
