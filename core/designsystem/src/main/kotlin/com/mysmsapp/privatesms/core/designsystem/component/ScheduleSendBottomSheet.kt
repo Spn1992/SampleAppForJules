@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.designsystem.R
+import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.topOnly
 import java.time.Instant
 import java.time.LocalTime
@@ -1096,6 +1097,7 @@ private fun ScheduleSendRecurrenceOptionChip(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val extendedColors = LocalPrivateSmsExtendedColors.current
     val label = stringResource(option.labelRes)
     val optionTag = testTags.repeatTagFor(option)
     val baseCd = stringResource(R.string.schedule_send_repeat_option_cd_format, label)
@@ -1106,7 +1108,7 @@ private fun ScheduleSendRecurrenceOptionChip(
         border =
             BorderStroke(
                 width = 1.dp,
-                color = if (isSelected) colors.primary else colors.outlineVariant,
+                color = if (isSelected) colors.primary else extendedColors.controlBorder,
             ),
         modifier =
             Modifier

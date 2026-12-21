@@ -596,12 +596,13 @@ private fun ActiveStepTwoCard(
 
             AnimatedVisibility(visible = isOemGuideExpanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    PrivateSmsSingleSelectChipGroup(
+                        layout = SingleSelectChipLayout.FlowWrap,
+                        horizontalSpacing = 6.dp,
+                        verticalSpacing = 4.dp,
                     ) {
                         OemSkin.entries.forEach { skin ->
-                            PrivateSmsFilterChip(
+                            RadioChip(
                                 selected = skin == selectedOemSkin,
                                 onClick = { onSelectOemSkin(skin) },
                                 modifier = Modifier.heightIn(min = 48.dp),
