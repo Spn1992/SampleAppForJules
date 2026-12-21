@@ -44,6 +44,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Backup
@@ -154,7 +156,13 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
+import com.mysmsapp.privatesms.feature.backup.worker.BackupRunDestination
+import com.mysmsapp.privatesms.feature.backup.worker.BackupRunHistoryEntry
+import com.mysmsapp.privatesms.feature.backup.worker.BackupRunOutcome
+import com.mysmsapp.privatesms.feature.backup.worker.BackupRunTrigger
 import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
 
@@ -595,6 +603,7 @@ fun BackupSettingsRoute(
             state = state,
             onNavigateBack = onNavigateBack,
             onBackUpNow = viewModel::onTriggerBackupNow,
+            onVerifyLatestBackup = viewModel::onVerifyLatestBackup,
             onChangeSafFolder = {
                 val initialUri = state.safFolder?.treeUri?.let(Uri::parse)
                 openDocumentTreeLauncher.launch(initialUri)
@@ -745,6 +754,8 @@ fun BackupSettingsRoute(
                     }
                     BackupRetryOperation.XmlImport ->
                         openXmlImportLauncher.launch(arrayOf("text/xml", "application/xml", "*/*"))
+                    BackupRetryOperation.VerifyLatestBackup ->
+                        viewModel.onVerifyLatestBackup()
                 }
             },
         )
@@ -895,6 +906,7 @@ fun BackupSettingsScreen(
     state: BackupSettingsUiState,
     onNavigateBack: () -> Unit = {},
     onBackUpNow: () -> Unit = {},
+    onVerifyLatestBackup: () -> Unit = {},
     onChangeSafFolder: () -> Unit = {},
     onToggleDriveSync: (Boolean) -> Unit = {},
     onSelectDriveScope: (DriveSyncScopeMode) -> Unit = {},
@@ -980,9 +992,19 @@ fun BackupSettingsScreen(
                         .fillMaxSize()
                         .padding(innerPadding)
                         .verticalScroll(scrollState)
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                val staleAlert = state.staleBackupAlert
+                if (staleAlert != null) {
+                    StaleBackupWarningBanner(
+                        alert = staleAlert,
+                        isBusy = state.isBackingUp || state.isVerifyingBackup,
+                        onReauthorizeFolder = onChangeSafFolder,
+                        onBackUpNow = onBackUpNow,
+                    )
+                }
+
                 val recoveryNotice = state.credentialRecoveryNotice
                 if (recoveryNotice != null) {
                     CredentialRecoveryNoticeBanner(
@@ -1061,8 +1083,15 @@ fun BackupSettingsScreen(
                 PrimarySafBackupCard(
                     state = state,
                     onBackUpNow = onBackUpNow,
+                    onVerifyLatestBackup = onVerifyLatestBackup,
                     onChangeSafFolder = onChangeSafFolder,
                 )
+
+                if (state.recentBackupRuns.isNotEmpty()) {
+                    RecentBackupHistoryCard(
+                        runs = state.recentBackupRuns,
+                    )
+                }
 
                 if (state.isDriveSupportedInFlavor) {
                     OptionalDriveSyncCard(
@@ -1784,6 +1813,7 @@ private fun BackupTopBar(onNavigateBack: () -> Unit) {
 private fun PrimarySafBackupCard(
     state: BackupSettingsUiState,
     onBackUpNow: () -> Unit,
+    onVerifyLatestBackup: () -> Unit,
     onChangeSafFolder: () -> Unit,
 ) {
     val saf = state.safFolder
@@ -1798,93 +1828,42 @@ private fun PrimarySafBackupCard(
                 .testTag("primary_saf_card"),
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SectionHeader(
-                title = stringResource(R.string.backup_primary_folder_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            // Status Pill Badge
-            if (isSafActive) {
-                Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(16.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionHeader(
+                    title = stringResource(R.string.backup_primary_folder_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onChangeSafFolder,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier =
                         Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("saf_active_badge"),
+                            .heightIn(min = 48.dp)
+                            .testTag("change_saf_folder_btn"),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CheckCircle,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.backup_saf_active_badge),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                }
-            } else {
-                Surface(
-                    color =
-                        if (saf == null) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.errorContainer
-                        },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier =
-                        Modifier
-                            .semantics { liveRegion = LiveRegionMode.Polite }
-                            .testTag("saf_inactive_badge"),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Warning,
-                            contentDescription = null,
-                            tint =
-                                if (saf == null) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                },
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text =
-                                if (saf == null) {
-                                    stringResource(R.string.backup_saf_not_configured_badge)
-                                } else {
-                                    stringResource(R.string.backup_saf_permission_lost_badge)
-                                },
-                            style = MaterialTheme.typography.labelMedium,
-                            color =
-                                if (saf == null) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                },
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
+                    Text(
+                        text =
+                            if (saf == null) {
+                                stringResource(R.string.backup_choose_folder)
+                            } else {
+                                stringResource(R.string.backup_change_folder)
+                            },
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
+
+            // Status Pill Badge
+            SafFolderStatusBadge(saf = saf, isSafActive = isSafActive)
 
             // Folder Path Box
             Surface(
@@ -1925,14 +1904,14 @@ private fun PrimarySafBackupCard(
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 PrivateSmsPrimaryButton(
                     onClick = onBackUpNow,
-                    enabled = isSafActive && !state.isBackingUp,
+                    enabled = isSafActive && !state.isBackingUp && !state.isVerifyingBackup,
                     shape = MaterialTheme.shapes.medium,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier =
                         Modifier
                             .testTag("backup_now_btn"),
@@ -1955,25 +1934,26 @@ private fun PrimarySafBackupCard(
                 }
 
                 OutlinedButton(
-                    onClick = onChangeSafFolder,
+                    onClick = onVerifyLatestBackup,
+                    enabled = isSafActive && !state.isBackingUp && !state.isVerifyingBackup,
                     shape = MaterialTheme.shapes.medium,
                     border = BorderStroke(1.dp, extendedColors.controlBorder),
                     colors =
                         ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.primary,
                         ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier =
                         Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("change_saf_folder_btn"),
+                            .testTag("verify_latest_backup_btn"),
                 ) {
                     Text(
                         text =
-                            if (saf == null) {
-                                stringResource(R.string.backup_choose_folder)
+                            if (state.isVerifyingBackup) {
+                                stringResource(R.string.backup_verify_latest_in_progress)
                             } else {
-                                stringResource(R.string.backup_change_folder)
+                                stringResource(R.string.backup_verify_latest_button)
                             },
                         style = MaterialTheme.typography.labelLarge,
                     )
@@ -3284,3 +3264,340 @@ private fun SettingsActionRow(
         )
     }
 }
+
+@Composable
+private fun StaleBackupWarningBanner(
+    alert: StaleBackupAlert,
+    isBusy: Boolean,
+    onReauthorizeFolder: () -> Unit,
+    onBackUpNow: () -> Unit,
+) {
+    val actionLabel =
+        when (alert.action) {
+            StaleBackupAlertAction.REAUTHORIZE_FOLDER ->
+                stringResource(R.string.backup_stale_alert_action_reauthorize)
+            StaleBackupAlertAction.BACKUP_NOW ->
+                stringResource(R.string.backup_stale_alert_action_backup_now)
+        }
+    AccessibleStatusBanner(
+        title = alert.title,
+        message = alert.message,
+        severity =
+            if (alert.isCritical) {
+                AccessibleStatusBannerSeverity.Error
+            } else {
+                AccessibleStatusBannerSeverity.Warning
+            },
+        leadingIcon = Icons.Filled.Warning,
+        modifier = Modifier.testTag("stale_backup_alert_banner"),
+        actionsContent = {
+            OutlinedButton(
+                onClick = {
+                    when (alert.action) {
+                        StaleBackupAlertAction.REAUTHORIZE_FOLDER -> onReauthorizeFolder()
+                        StaleBackupAlertAction.BACKUP_NOW -> onBackUpNow()
+                    }
+                },
+                enabled = !isBusy || alert.action == StaleBackupAlertAction.REAUTHORIZE_FOLDER,
+                shape = CircleShape,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
+                colors =
+                    ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("stale_backup_alert_action_btn"),
+            ) {
+                Text(
+                    text = actionLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun RecentBackupHistoryCard(runs: List<BackupRunHistoryEntry>) {
+    var expanded by remember { mutableStateOf(false) }
+    val locale = LocalLocale.current.platformLocale
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = MaterialTheme.shapes.medium,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("recent_backup_history_card"),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = { expanded = !expanded },
+                        ).padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("recent_backup_history_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    SectionHeader(
+                        title = stringResource(R.string.backup_history_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text =
+                            if (runs.isEmpty()) {
+                                stringResource(R.string.backup_history_empty)
+                            } else {
+                                pluralStringResource(R.plurals.backup_history_count_summary, runs.size, runs.size)
+                            },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extendedColors.subtleText,
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription =
+                        stringResource(
+                            if (expanded) {
+                                R.string.backup_history_collapse_cd
+                            } else {
+                                R.string.backup_history_expand_cd
+                            },
+                        ),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+
+            if (expanded) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+                if (runs.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.backup_history_empty),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extendedColors.subtleText,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                .testTag("recent_backup_history_empty"),
+                    )
+                } else {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        runs.forEachIndexed { index, entry ->
+                            BackupRunHistoryRow(
+                                entry = entry,
+                                locale = locale,
+                                index = index,
+                            )
+                            if (index < runs.lastIndex) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SafFolderStatusBadge(
+    saf: com.mysmsapp.privatesms.core.model.SafFolderConfig?,
+    isSafActive: Boolean,
+) {
+    if (isSafActive) {
+        Surface(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            shape = RoundedCornerShape(16.dp),
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("saf_active_badge"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = stringResource(R.string.backup_saf_active_badge),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+        }
+    } else {
+        val isUnconfigured = saf == null
+        val containerColor =
+            if (isUnconfigured) {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            } else {
+                MaterialTheme.colorScheme.errorContainer
+            }
+        val contentColor =
+            if (isUnconfigured) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.onErrorContainer
+            }
+        Surface(
+            color = containerColor,
+            shape = RoundedCornerShape(16.dp),
+            modifier =
+                Modifier
+                    .semantics { liveRegion = LiveRegionMode.Polite }
+                    .testTag("saf_inactive_badge"),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text =
+                        stringResource(
+                            if (isUnconfigured) {
+                                R.string.backup_saf_not_configured_badge
+                            } else {
+                                R.string.backup_saf_permission_lost_badge
+                            },
+                        ),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = contentColor,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupRunHistoryRow(
+    entry: BackupRunHistoryEntry,
+    locale: Locale,
+    index: Int,
+) {
+    val extendedColors = LocalPrivateSmsExtendedColors.current
+    val triggerLabel = backupRunTriggerLabel(entry.trigger)
+    val destinationLabel = backupRunDestinationLabel(entry.destination)
+    val outcomeLabel = backupRunOutcomeLabel(entry.outcome)
+    val outcomeColor = backupRunOutcomeColor(entry.outcome)
+    val timestampLabel =
+        remember(entry.timestampEpochMs, locale) {
+            SimpleDateFormat("MMM d, HH:mm", locale).format(Date(entry.timestampEpochMs))
+        }
+    val detailParts =
+        buildList {
+            add(timestampLabel)
+            if (entry.archiveSizeBytes > 0L) {
+                add(formatArchiveSize(entry.archiveSizeBytes, locale))
+            }
+            if (entry.trigger != BackupRunTrigger.VERIFY && entry.outcome != BackupRunOutcome.FAILED) {
+                add(pluralStringResource(R.plurals.backup_scope_conversation_message_count, entry.messageCount, entry.messageCount))
+            }
+        }
+
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp)
+                .testTag("backup_history_row_$index"),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "$triggerLabel · $destinationLabel",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = outcomeLabel,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = outcomeColor,
+            )
+        }
+        Text(
+            text = detailParts.joinToString(" · "),
+            style = MaterialTheme.typography.bodySmall,
+            color = extendedColors.subtleText,
+        )
+        if (!entry.failureCategory.isNullOrBlank()) {
+            Text(
+                text = entry.failureCategory,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun backupRunTriggerLabel(trigger: BackupRunTrigger): String =
+    when (trigger) {
+        BackupRunTrigger.MANUAL -> stringResource(R.string.backup_history_trigger_manual)
+        BackupRunTrigger.SCHEDULED -> stringResource(R.string.backup_history_trigger_scheduled)
+        BackupRunTrigger.VERIFY -> stringResource(R.string.backup_history_trigger_verify)
+    }
+
+@Composable
+private fun backupRunDestinationLabel(destination: BackupRunDestination): String =
+    when (destination) {
+        BackupRunDestination.SAF -> stringResource(R.string.backup_history_destination_saf)
+        BackupRunDestination.SAF_AND_DRIVE -> stringResource(R.string.backup_history_destination_saf_and_drive)
+    }
+
+@Composable
+private fun backupRunOutcomeLabel(outcome: BackupRunOutcome): String =
+    when (outcome) {
+        BackupRunOutcome.SUCCESS -> stringResource(R.string.backup_history_outcome_success)
+        BackupRunOutcome.PARTIAL -> stringResource(R.string.backup_history_outcome_partial)
+        BackupRunOutcome.FAILED -> stringResource(R.string.backup_history_outcome_failed)
+    }
+
+@Composable
+private fun backupRunOutcomeColor(outcome: BackupRunOutcome): Color =
+    when (outcome) {
+        BackupRunOutcome.SUCCESS -> MaterialTheme.colorScheme.secondary
+        BackupRunOutcome.PARTIAL -> MaterialTheme.colorScheme.tertiary
+        BackupRunOutcome.FAILED -> MaterialTheme.colorScheme.error
+    }
