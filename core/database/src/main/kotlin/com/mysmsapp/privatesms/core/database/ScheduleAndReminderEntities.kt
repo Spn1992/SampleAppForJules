@@ -52,6 +52,8 @@ data class ReminderEntity(
     val updatedAtEpochMillis: Long,
     @ColumnInfo(name = "user_modified_at_epoch_millis")
     val userModifiedAtEpochMillis: Long? = null,
+    @ColumnInfo(name = "matched_transaction_id")
+    val matchedTransactionId: String? = null,
 )
 
 @Entity(
@@ -535,6 +537,67 @@ interface ReminderScheduleDao {
         """,
     )
     suspend fun updateReminderStatus(
+        reminderId: String,
+        status: String,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        SELECT r.* FROM reminders r
+        WHERE r.reminder_type = 'BILL'
+          AND r.status IN ('ACTIVE', 'SUGGESTED')
+          AND r.amount_paise IS NOT NULL
+          AND r.amount_paise > 0
+          AND (
+            r.source_message_id IS NULL
+            OR (
+                NOT EXISTS (
+                    SELECT 1 FROM suppression_tombstone st
+                    WHERE st.protocol = 'SMS'
+                      AND st.suppressed_provider_id = r.source_message_id
+                      AND st.ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+                )
+                AND NOT EXISTS (
+                    SELECT 1 FROM message_meta mm
+                    WHERE mm.protocol = 'SMS'
+                      AND mm.provider_message_id = r.source_message_id
+                      AND mm.storage_state != 'PROVIDER_BACKED'
+                )
+            )
+          )
+        ORDER BY r.event_epoch_millis ASC
+        """,
+    )
+    suspend fun getOpenBillReminders(): List<ReminderEntity>
+
+    @Query(
+        """
+        UPDATE reminders
+        SET status = :status,
+            matched_transaction_id = :matchedTransactionId,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id = :reminderId
+        """,
+    )
+    suspend fun markReminderCompletedWithTransaction(
+        reminderId: String,
+        status: String,
+        matchedTransactionId: String?,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE reminders
+        SET status = :status,
+            matched_transaction_id = NULL,
+            updated_at_epoch_millis = :updatedAtEpochMillis,
+            user_modified_at_epoch_millis = :updatedAtEpochMillis
+        WHERE reminder_id = :reminderId
+        """,
+    )
+    suspend fun reopenReminderByUser(
         reminderId: String,
         status: String,
         updatedAtEpochMillis: Long,
