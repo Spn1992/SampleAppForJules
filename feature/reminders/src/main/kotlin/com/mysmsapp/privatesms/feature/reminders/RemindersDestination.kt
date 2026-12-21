@@ -9,7 +9,6 @@ import android.content.res.Resources
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -110,10 +108,11 @@ import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConf
 import com.mysmsapp.privatesms.core.designsystem.component.NeedsAttentionMessageCardUiModel
 import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextButton
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleNeedsAttentionSectionKeys
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleEmptyStateItem
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleNeedsAttentionSection
 import com.mysmsapp.privatesms.core.designsystem.component.scheduleSectionHeaderItem
@@ -1399,17 +1398,13 @@ private fun ReminderCategoryFilterRow(
     selectedFilter: ReminderFilterCategory,
     onSelectFilter: (ReminderFilterCategory) -> Unit,
 ) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .testTag(RemindersTestTags.FILTER_CHIPS_ROW),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.HorizontalScroll,
+        modifier = Modifier.testTag(RemindersTestTags.FILTER_CHIPS_ROW),
     ) {
         ReminderFilterCategory.entries.forEach { category ->
             val isSelected = selectedFilter == category
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = isSelected,
                 onClick = { onSelectFilter(category) },
                 label = {

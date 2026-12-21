@@ -6,7 +6,6 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -54,6 +53,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsDatePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsTimePickerModal
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.ReminderType
 import java.time.Instant
@@ -790,10 +791,9 @@ private fun ReminderTypeChipRow(
     selectedType: ReminderType,
     onSelectType: (ReminderType) -> Unit,
 ) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        verticalSpacing = 4.dp,
     ) {
         listOf(
             ReminderType.CUSTOM to R.string.reminder_type_custom,
@@ -802,11 +802,11 @@ private fun ReminderTypeChipRow(
             ReminderType.APPOINTMENT to R.string.reminder_type_appointment,
         ).forEach { (type, labelRes) ->
             val selected = selectedType == type
-            ReminderOptionFilterChip(
+            RadioChip(
                 selected = selected,
                 onClick = { onSelectType(type) },
-                label = stringResource(labelRes),
-                testTag = "new_reminder_type_${type.name}",
+                label = { Text(stringResource(labelRes)) },
+                modifier = Modifier.testTag("new_reminder_type_${type.name}"),
             )
         }
     }
@@ -818,18 +818,17 @@ private fun ReminderPresetChipRow(
     selectedPreset: ReminderTimePreset,
     onSelectPreset: (ReminderTimePreset) -> Unit,
 ) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        verticalSpacing = 4.dp,
     ) {
         presets.forEach { preset ->
             val selected = selectedPreset == preset
-            ReminderOptionFilterChip(
+            RadioChip(
                 selected = selected,
                 onClick = { onSelectPreset(preset) },
-                label = stringResource(preset.labelRes),
-                testTag = "new_reminder_preset_${preset.name}",
+                label = { Text(stringResource(preset.labelRes)) },
+                modifier = Modifier.testTag("new_reminder_preset_${preset.name}"),
             )
         }
     }
