@@ -1,8 +1,11 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,10 +37,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -51,6 +56,8 @@ import com.mysmsapp.privatesms.core.designsystem.R
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlin.math.max
 
 /**
@@ -215,14 +222,27 @@ fun SampledLocalImageThumbnail(
     placeholderIconSize: Dp = 22.dp,
 ) {
     val context = LocalContext.current
-    val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = uriString, key2 = maxDimensionPx) {
+    val cachedBitmap =
+        remember(uriString, maxDimensionPx) {
+            getCachedSampledLocalImage(uriString, maxDimensionPx)
+        }
+    val bitmap by produceState<ImageBitmap?>(
+        initialValue = cachedBitmap,
+        key1 = uriString,
+        key2 = maxDimensionPx,
+    ) {
+        if (cachedBitmap != null) {
+            value = cachedBitmap
+            return@produceState
+        }
+        value = null
         value =
             withContext(Dispatchers.IO) {
                 decodeSampledLocalImage(context, uriString, maxDimensionPx)
             }
     }
 
-    val loaded = bitmap
+    val loaded = cachedBitmap ?: bitmap
     if (loaded != null) {
         Image(
             bitmap = loaded,
@@ -249,6 +269,134 @@ fun SampledLocalImageThumbnail(
     }
 }
 
+private const val BYTES_PER_KIB = 1024
+private const val FALLBACK_BYTES_PER_PIXEL = 4
+private const val MIN_IMAGE_CACHE_KIB = 4 * 1024
+private const val MAX_IMAGE_CACHE_KIB = 16 * 1024
+private const val HEAP_MEMORY_FRACTION_DIVISOR = 16L
+private const val MAX_SINGLE_ENTRY_BUDGET_DIVISOR = 4
+internal const val MAX_CACHED_LOCAL_IMAGE_DIMENSION_PX = 1024
+
+internal class SampledLocalImageMemoryCache(
+    val maxSizeKiB: Int,
+) {
+    private val safeMaxSizeKiB = max(1, maxSizeKiB)
+    private val cache =
+        object : LruCache<String, ImageBitmap>(safeMaxSizeKiB) {
+            override fun sizeOf(
+                key: String,
+                value: ImageBitmap,
+            ): Int = estimateImageBitmapKiB(value)
+        }
+
+    fun get(
+        uriString: String,
+        maxDimensionPx: Int,
+    ): ImageBitmap? {
+        val safeMaxDim = max(1, maxDimensionPx)
+        if (safeMaxDim > MAX_CACHED_LOCAL_IMAGE_DIMENSION_PX) return null
+        return cache.get(buildCacheKey(uriString, safeMaxDim))
+    }
+
+    fun put(
+        uriString: String,
+        maxDimensionPx: Int,
+        bitmap: ImageBitmap,
+    ): Boolean {
+        val safeMaxDim = max(1, maxDimensionPx)
+        if (safeMaxDim > MAX_CACHED_LOCAL_IMAGE_DIMENSION_PX) return false
+        val entryKiB = estimateImageBitmapKiB(bitmap)
+        val maxEntryKiB = max(1, safeMaxSizeKiB / MAX_SINGLE_ENTRY_BUDGET_DIVISOR)
+        if (entryKiB > maxEntryKiB) return false
+        cache.put(buildCacheKey(uriString, safeMaxDim), bitmap)
+        return true
+    }
+
+    fun evictAll() {
+        cache.evictAll()
+    }
+
+    fun trimToHalf() {
+        cache.trimToSize(safeMaxSizeKiB / 2)
+    }
+
+    fun sizeKiB(): Int = cache.size()
+
+    companion object {
+        internal fun buildCacheKey(
+            uriString: String,
+            maxDimensionPx: Int,
+        ): String = "$uriString@$maxDimensionPx"
+
+        internal fun estimateImageBitmapKiB(bitmap: ImageBitmap): Int {
+            val bytes =
+                runCatching { bitmap.asAndroidBitmap().allocationByteCount }
+                    .getOrElse { bitmap.width * bitmap.height * FALLBACK_BYTES_PER_PIXEL }
+            return max(1, bytes / BYTES_PER_KIB)
+        }
+
+        internal fun defaultBudgetKiB(): Int {
+            val heapFractionKiB =
+                (Runtime.getRuntime().maxMemory() / BYTES_PER_KIB.toLong() / HEAP_MEMORY_FRACTION_DIVISOR)
+                    .toInt()
+            return heapFractionKiB.coerceIn(MIN_IMAGE_CACHE_KIB, MAX_IMAGE_CACHE_KIB)
+        }
+    }
+}
+
+private val sampledLocalImageCache =
+    SampledLocalImageMemoryCache(SampledLocalImageMemoryCache.defaultBudgetKiB())
+
+private val registeredTrimCallbackContexts =
+    Collections.newSetFromMap(WeakHashMap<Context, Boolean>())
+
+private val sampledLocalImageMemoryCallbacks =
+    object : ComponentCallbacks2 {
+        override fun onTrimMemory(level: Int) {
+            when {
+                level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> sampledLocalImageCache.evictAll()
+                level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN -> sampledLocalImageCache.trimToHalf()
+            }
+        }
+
+        override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() {
+            sampledLocalImageCache.evictAll()
+        }
+    }
+
+private fun registerMemoryTrimCallbackIfNeeded(context: Context) {
+    val appContext = context.applicationContext ?: return
+    val shouldRegister =
+        synchronized(registeredTrimCallbackContexts) {
+            registeredTrimCallbackContexts.add(appContext)
+        }
+    if (shouldRegister) {
+        runCatching {
+            appContext.registerComponentCallbacks(sampledLocalImageMemoryCallbacks)
+        }
+    }
+}
+
+/**
+ * Synchronously looks up a previously decoded local image thumbnail from the bounded in-memory
+ * cache. Returns `null` on a cache miss or when [maxDimensionPx] exceeds the thumbnail cache cap.
+ */
+fun getCachedSampledLocalImage(
+    uriString: String,
+    maxDimensionPx: Int,
+): ImageBitmap? = sampledLocalImageCache.get(uriString, maxDimensionPx)
+
+/**
+ * Evicts all cached local image thumbnails from memory (for example on full data erasure or
+ * memory pressure).
+ */
+fun clearSampledLocalImageCache() {
+    sampledLocalImageCache.evictAll()
+}
+
 /**
  * Decodes a local URI into an [ImageBitmap] using two-pass [BitmapFactory] power-of-two sampling
  * bounded by [maxDimensionPx]. Safe to invoke off the main thread; returns `null` if decoding fails.
@@ -258,8 +406,11 @@ fun decodeSampledLocalImage(
     uriString: String,
     maxDimensionPx: Int,
 ): ImageBitmap? {
-    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+    registerMemoryTrimCallbackIfNeeded(context)
     val safeMaxDimensionPx = max(1, maxDimensionPx)
+    sampledLocalImageCache.get(uriString, safeMaxDimensionPx)?.let { return it }
+
+    val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
     val resolver = context.contentResolver
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     val boundsOk =
@@ -282,9 +433,14 @@ fun decodeSampledLocalImage(
         BitmapFactory.Options().apply {
             inSampleSize = max(1, sampleSize)
         }
-    return runCatching {
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
-        }
-    }.getOrNull()
+    val decoded =
+        runCatching {
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)?.asImageBitmap()
+            }
+        }.getOrNull()
+    if (decoded != null) {
+        sampledLocalImageCache.put(uriString, safeMaxDimensionPx, decoded)
+    }
+    return decoded
 }

@@ -384,6 +384,7 @@ data class ConversationMoveUiState(
     val messageSubIdByMessageId: Map<String, Int> = emptyMap(),
     val isThreadGalleryOpen: Boolean = false,
     val isThreadGalleryLoading: Boolean = false,
+    val isThreadGalleryEnrichingSizes: Boolean = false,
     val threadGalleryContent: ThreadGalleryContent = ThreadGalleryContent(),
     val starredMessageIds: Set<String> = emptySet(),
     val replyDraft: String = "",
@@ -1225,14 +1226,13 @@ fun ConversationMoveRuleScreen(
             }
         }
     val effectiveAttachVisualMediaClick: (() -> Unit)? =
-        onAttachVisualMediaClick
-            ?: onAddAttachments?.let {
-                {
-                    localMultiMediaPickerLauncher.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
-                    )
-                }
+        onAddAttachments?.let {
+            {
+                localMultiMediaPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo),
+                )
             }
+        } ?: onAttachVisualMediaClick
     val effectiveAttachContactClick: (() -> Unit)? =
         onAttachContactClick
             ?: onAddAttachments?.let {
@@ -1411,6 +1411,7 @@ fun ConversationMoveRuleScreen(
             threadTitle = state.headerDisplayTitle,
             content = galleryContent,
             isLoading = state.isThreadGalleryOpen && state.isThreadGalleryLoading,
+            isEnrichingSizes = state.isThreadGalleryOpen && state.isThreadGalleryEnrichingSizes,
             initialTab = localThreadGalleryInitialTab,
             onDismiss = handleCloseThreadGallery,
             onOpenPhoto = { parts, initialIndex ->

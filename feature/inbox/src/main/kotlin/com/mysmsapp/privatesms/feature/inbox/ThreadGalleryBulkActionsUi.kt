@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -52,6 +53,7 @@ internal fun ThreadGalleryStorageSummaryCard(
     sortOrder: ThreadGallerySortOrder,
     onToggleSortOrder: () -> Unit,
     modifier: Modifier = Modifier,
+    isEnrichingSizes: Boolean = false,
 ) {
     if (summary.totalAttachmentCount <= 0) return
     val colors = MaterialTheme.colorScheme
@@ -77,12 +79,28 @@ internal fun ThreadGalleryStorageSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = stringResource(R.string.inbox_gallery_storage_total_format, totalFormatted),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
-                    modifier = Modifier.weight(1f).semantics { heading() },
-                )
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.inbox_gallery_storage_total_format, totalFormatted),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurface,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    if (isEnrichingSizes) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            color = colors.primary,
+                            modifier =
+                                Modifier
+                                    .size(16.dp)
+                                    .testTag("thread_gallery_storage_enriching"),
+                        )
+                    }
+                }
                 FilterChip(
                     selected = sortOrder == ThreadGallerySortOrder.LARGEST_FIRST,
                     onClick = onToggleSortOrder,

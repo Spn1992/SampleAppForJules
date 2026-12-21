@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.inbox
 import android.content.Context
 import android.net.Uri
 import android.telephony.SubscriptionManager
+import android.util.LruCache
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
@@ -19,6 +20,7 @@ import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceD
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.CustomFolderEntity
+import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ReminderDao
@@ -34,6 +36,7 @@ import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
+import com.mysmsapp.privatesms.core.designsystem.component.clearSampledLocalImageCache
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageProtocol
@@ -262,6 +265,8 @@ class LiveConversationViewModel(
     private var loadOlderJob: Job? = null
     private var simRefreshJob: Job? = null
     private var galleryLoadJob: Job? = null
+    private var gallerySizeEnrichmentJob: Job? = null
+    private val galleryPartSizeCache = LruCache<String, Long>(MAX_GALLERY_PART_SIZE_CACHE_ENTRIES)
     private var threadSearchJob: Job? = null
     private var searchJumpJob: Job? = null
     private var nextThreadSearchScanCursor: ThreadMessageCursor? = null
@@ -593,6 +598,7 @@ class LiveConversationViewModel(
         loadOlderJob?.cancel()
         simRefreshJob?.cancel()
         galleryLoadJob?.cancel()
+        gallerySizeEnrichmentJob?.cancel()
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
         flushPendingDelayedSendOnExit()
@@ -649,6 +655,7 @@ class LiveConversationViewModel(
             messageSubIdByMessageId = emptyMap(),
             isThreadGalleryOpen = false,
             isThreadGalleryLoading = false,
+            isThreadGalleryEnrichingSizes = false,
             threadGalleryContent = ThreadGalleryContent(),
             selectedMessageId = null,
             activeSheetMode = ActiveSheetMode.NONE,
@@ -4738,45 +4745,81 @@ class LiveConversationViewModel(
     }
 
     fun openThreadGallery() {
+        ThreadGalleryImageCacheErasureHook.ensureRegistered()
         val expectedGeneration = bindGeneration.get()
         val targetThreadId = boundThreadId
         val targetSender = boundSenderAddress.orEmpty()
         galleryLoadJob?.cancel()
-        _uiState.update { it.copy(isThreadGalleryOpen = true, isThreadGalleryLoading = true) }
+        gallerySizeEnrichmentJob?.cancel()
+
+        if (!hasMoreOlderMessages && loadedThreadRecords.isNotEmpty()) {
+            val seeded = extractAndSeedThreadGalleryContent(loadedThreadRecords)
+            val needsEnrichment = hasMissingGalleryPartSizes(seeded)
+            _uiState.update {
+                it.copy(
+                    isThreadGalleryOpen = true,
+                    isThreadGalleryLoading = false,
+                    isThreadGalleryEnrichingSizes = needsEnrichment,
+                    threadGalleryContent = seeded,
+                )
+            }
+            if (needsEnrichment) {
+                launchGallerySizeEnrichment(expectedGeneration, seeded)
+            }
+            return
+        }
+
+        loadUncachedThreadGallery(expectedGeneration, targetThreadId, targetSender)
+    }
+
+    private fun loadUncachedThreadGallery(
+        expectedGeneration: Long,
+        targetThreadId: Long,
+        targetSender: String,
+    ) {
+        _uiState.update {
+            it.copy(
+                isThreadGalleryOpen = true,
+                isThreadGalleryLoading = true,
+                isThreadGalleryEnrichingSizes = false,
+            )
+        }
         galleryLoadJob =
             viewModelScope.launch {
-                val content =
+                val allRecords =
                     withContext(ioDispatcher) {
-                        loadEnrichedThreadGalleryContent(targetThreadId, targetSender)
+                        runCatching {
+                            telephonyThreadRepository
+                                .loadMessagesPageForThread(
+                                    threadId = targetThreadId,
+                                    fallbackAddress = targetSender,
+                                    pageSize = THREAD_GALLERY_MAX_MESSAGES,
+                                ).records
+                        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(loadedThreadRecords)
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
+                val seeded = extractAndSeedThreadGalleryContent(allRecords)
+                val needsEnrichment = hasMissingGalleryPartSizes(seeded)
+                var shouldEnrich = false
                 _uiState.update { current ->
                     if (!current.isThreadGalleryOpen) {
                         current
                     } else {
-                        current.copy(isThreadGalleryLoading = false, threadGalleryContent = content)
+                        shouldEnrich = needsEnrichment
+                        current.copy(
+                            isThreadGalleryLoading = false,
+                            isThreadGalleryEnrichingSizes = needsEnrichment,
+                            threadGalleryContent = seeded,
+                        )
                     }
+                }
+                if (shouldEnrich) {
+                    launchGallerySizeEnrichment(expectedGeneration, seeded)
                 }
             }
     }
 
-    private suspend fun loadEnrichedThreadGalleryContent(
-        targetThreadId: Long,
-        targetSender: String,
-    ): ThreadGalleryContent {
-        val allRecords =
-            if (!hasMoreOlderMessages && loadedThreadRecords.isNotEmpty()) {
-                loadedThreadRecords
-            } else {
-                runCatching {
-                    telephonyThreadRepository
-                        .loadMessagesPageForThread(
-                            threadId = targetThreadId,
-                            fallbackAddress = targetSender,
-                            pageSize = THREAD_GALLERY_MAX_MESSAGES,
-                        ).records
-                }.onFailure { if (it is CancellationException) throw it }.getOrDefault(loadedThreadRecords)
-            }
+    private fun extractAndSeedThreadGalleryContent(allRecords: List<ThreadSmsRecord>): ThreadGalleryContent {
         val snapshot = _uiState.value
         val isSavedContact = !snapshot.contactDisplayName.isNullOrBlank() || !snapshot.contactLookupKey.isNullOrBlank()
         val hasPhishingBanner = snapshot.messages.any { it.decision.phishingBanner != null }
@@ -4787,10 +4830,111 @@ class LiveConversationViewModel(
                 hasPhishingBanner = hasPhishingBanner,
                 starredMessageIds = snapshot.starredMessageIds,
             )
-        return ThreadGalleryStorageHelpers.enrichGalleryContentWithStorageSizes(content = extracted) { part ->
+        val seededMedia =
+            extracted.media.map { item ->
+                val cachedSize = item.sizeBytes ?: galleryPartSizeCache.get(item.part.partUri.toString())
+                if (cachedSize != null) item.copy(sizeBytes = cachedSize) else item
+            }
+        val seededFiles =
+            extracted.files.map { item ->
+                val cachedSize = item.sizeBytes ?: galleryPartSizeCache.get(item.part.partUri.toString())
+                if (cachedSize != null) item.copy(sizeBytes = cachedSize) else item
+            }
+        val summary = ThreadGalleryStorageHelpers.computeStorageSummary(media = seededMedia, files = seededFiles)
+        return extracted.copy(
+            media = seededMedia,
+            files = seededFiles,
+            storageSummary = summary,
+        )
+    }
+
+    private fun hasMissingGalleryPartSizes(content: ThreadGalleryContent): Boolean =
+        content.media.any { it.sizeBytes == null } || content.files.any { it.sizeBytes == null }
+
+    private fun launchGallerySizeEnrichment(
+        expectedGeneration: Long,
+        seededContent: ThreadGalleryContent,
+    ) {
+        gallerySizeEnrichmentJob?.cancel()
+        gallerySizeEnrichmentJob =
+            viewModelScope.launch {
+                try {
+                    val enriched =
+                        ThreadGalleryStorageHelpers.enrichGalleryContentWithStorageSizes(
+                            content = seededContent,
+                            ioDispatcher = ioDispatcher,
+                        ) { part ->
+                            resolveAndCacheGalleryPartSize(part)
+                        }
+                    if (bindGeneration.get() != expectedGeneration) return@launch
+                    val resolvedSizesByUri = collectResolvedGallerySizesByUri(enriched)
+                    _uiState.update { current ->
+                        if (!current.isThreadGalleryOpen) {
+                            current.copy(isThreadGalleryEnrichingSizes = false)
+                        } else {
+                            current.copy(
+                                isThreadGalleryEnrichingSizes = false,
+                                threadGalleryContent =
+                                    mergeEnrichedGallerySizes(current.threadGalleryContent, resolvedSizesByUri),
+                            )
+                        }
+                    }
+                } finally {
+                    if (bindGeneration.get() == expectedGeneration) {
+                        _uiState.update { current ->
+                            if (current.isThreadGalleryEnrichingSizes) {
+                                current.copy(isThreadGalleryEnrichingSizes = false)
+                            } else {
+                                current
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    private fun collectResolvedGallerySizesByUri(enriched: ThreadGalleryContent): Map<String, Long> =
+        buildMap {
+            enriched.media.forEach { item ->
+                item.sizeBytes?.let { put(item.part.partUri.toString(), it) }
+            }
+            enriched.files.forEach { item ->
+                item.sizeBytes?.let { put(item.part.partUri.toString(), it) }
+            }
+        }
+
+    private fun mergeEnrichedGallerySizes(
+        current: ThreadGalleryContent,
+        resolvedSizesByUri: Map<String, Long>,
+    ): ThreadGalleryContent {
+        val mergedMedia =
+            current.media.map { item ->
+                val size = item.sizeBytes ?: resolvedSizesByUri[item.part.partUri.toString()]
+                if (size != null) item.copy(sizeBytes = size) else item
+            }
+        val mergedFiles =
+            current.files.map { item ->
+                val size = item.sizeBytes ?: resolvedSizesByUri[item.part.partUri.toString()]
+                if (size != null) item.copy(sizeBytes = size) else item
+            }
+        val mergedSummary = ThreadGalleryStorageHelpers.computeStorageSummary(media = mergedMedia, files = mergedFiles)
+        return current.copy(
+            media = mergedMedia,
+            files = mergedFiles,
+            storageSummary = mergedSummary,
+        )
+    }
+
+    private suspend fun resolveAndCacheGalleryPartSize(part: ThreadMmsPart): Long? {
+        val uriKey = part.partUri.toString()
+        galleryPartSizeCache.get(uriKey)?.let { return it }
+        val resolved =
             mmsPartSizeResolver?.invoke(part)
                 ?: appContext?.let { ctx -> ThreadGalleryStorageHelpers.resolveMmsPartSizeBytes(ctx, part) }
+        if (resolved != null && resolved >= 0L) {
+            galleryPartSizeCache.put(uriKey, resolved)
         }
+        return resolved
     }
 
     suspend fun deleteSelectedGalleryMmsParts(parts: List<ThreadMmsPart>): GalleryPartDeleteResult {
@@ -4981,6 +5125,7 @@ class LiveConversationViewModel(
         deletedUris: Set<String>,
         deletedParentMmsMessageIds: Set<String> = emptySet(),
     ) {
+        deletedUris.forEach { galleryPartSizeCache.remove(it) }
         loadedThreadRecords =
             ThreadGalleryStorageHelpers.pruneDeletedPartsFromRecords(
                 records = loadedThreadRecords,
@@ -5024,21 +5169,25 @@ class LiveConversationViewModel(
 
     fun closeThreadGallery() {
         galleryLoadJob?.cancel()
+        gallerySizeEnrichmentJob?.cancel()
         _uiState.update { current ->
             current.copy(
                 isThreadGalleryOpen = false,
                 isThreadGalleryLoading = false,
+                isThreadGalleryEnrichingSizes = false,
             )
         }
     }
 
     fun jumpToMessageFromGallery(messageId: String) {
         galleryLoadJob?.cancel()
+        gallerySizeEnrichmentJob?.cancel()
         deepLinkHighlightedMessageId = messageId
         _uiState.update { current ->
             current.copy(
                 isThreadGalleryOpen = false,
                 isThreadGalleryLoading = false,
+                isThreadGalleryEnrichingSizes = false,
                 highlightedMessageId = messageId,
             )
         }
@@ -6110,10 +6259,12 @@ class LiveConversationViewModel(
     override fun onCleared() {
         flushPendingDelayedSendOnExit()
         galleryLoadJob?.cancel()
+        gallerySizeEnrichmentJob?.cancel()
         super.onCleared()
     }
 
     companion object {
+        private const val MAX_GALLERY_PART_SIZE_CACHE_ENTRIES = 1024
         private const val GROUPING_PHONE_DIGITS = 10
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
         private const val DEFAULT_SEND_DELAY_TICK_MS = 1_000L
@@ -6276,6 +6427,20 @@ class LiveConversationViewModel(
                         R.string.inbox_sms_send_failed_preserved,
                         "Failed to send message. Your draft was preserved so you can retry.",
                     )
+            }
+        }
+    }
+}
+
+internal object ThreadGalleryImageCacheErasureHook {
+    private val registered =
+        java.util.concurrent.atomic
+            .AtomicBoolean(false)
+
+    fun ensureRegistered() {
+        if (registered.compareAndSet(false, true)) {
+            DatabaseDataErasureNotifier.registerListener {
+                clearSampledLocalImageCache()
             }
         }
     }

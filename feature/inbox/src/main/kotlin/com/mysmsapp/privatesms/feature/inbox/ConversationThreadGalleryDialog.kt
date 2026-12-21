@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.decodeSampledLocalImage
+import com.mysmsapp.privatesms.core.designsystem.component.getCachedSampledLocalImage
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
@@ -399,6 +400,7 @@ internal fun ConversationThreadGalleryDialog(
     onDeleteSelectedParts: (suspend (List<ThreadMmsPart>) -> GalleryPartDeleteResult)? = null,
     onBatchExportParts: (suspend (List<ThreadMmsPart>) -> MmsMediaBatchSaveResult)? = null,
     bulkActionScope: CoroutineScope? = null,
+    isEnrichingSizes: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -693,6 +695,7 @@ internal fun ConversationThreadGalleryDialog(
                                 ThreadGallerySortOrder.NEWEST_FIRST
                             }
                     },
+                    isEnrichingSizes = isEnrichingSizes,
                 )
             }
 
@@ -901,7 +904,7 @@ private fun ThreadGalleryMediaTab(
     ) {
         itemsIndexed(
             items = items,
-            key = { index, item -> "${item.messageId}:${item.part.partUri}:$index" },
+            key = { _, item -> ThreadGalleryItemKeys.mediaKey(item) },
         ) { index, item ->
             val uriKey = item.part.partUri.toString()
             val isSelected = uriKey in selectedPartUris
@@ -941,24 +944,42 @@ private fun ThreadGalleryMediaTile(
     val locale = LocalLocale.current.platformLocale
     val selectedStateLabel = stringResource(R.string.inbox_gallery_item_selected_state)
     val notSelectedStateLabel = stringResource(R.string.inbox_gallery_item_not_selected_state)
-    val thumbnail by produceState<ImageBitmap?>(
-        initialValue = null,
-        key1 = item.part.partUri.toString(),
-        key2 = item.isVideo,
-    ) {
-        value =
+    val uriString = item.part.partUri.toString()
+    val cachedThumbnail =
+        remember(uriString, item.isVideo) {
             if (item.isVideo) {
                 null
             } else {
-                withContext(Dispatchers.IO) {
-                    decodeSampledLocalImage(
-                        context = context,
-                        uriString = item.part.partUri.toString(),
-                        maxDimensionPx = 360,
-                    )
-                }
+                getCachedSampledLocalImage(
+                    uriString = uriString,
+                    maxDimensionPx = THREAD_GALLERY_THUMBNAIL_MAX_DIMENSION_PX,
+                )
+            }
+        }
+    val thumbnail by produceState<ImageBitmap?>(
+        initialValue = cachedThumbnail,
+        key1 = uriString,
+        key2 = item.isVideo,
+    ) {
+        if (item.isVideo) {
+            value = null
+            return@produceState
+        }
+        if (cachedThumbnail != null) {
+            value = cachedThumbnail
+            return@produceState
+        }
+        value = null
+        value =
+            withContext(Dispatchers.IO) {
+                decodeSampledLocalImage(
+                    context = context,
+                    uriString = uriString,
+                    maxDimensionPx = THREAD_GALLERY_THUMBNAIL_MAX_DIMENSION_PX,
+                )
             }
     }
+    val resolvedThumbnail = cachedThumbnail ?: thumbnail
 
     val openMediaLabel =
         item.part.filename ?: stringResource(
@@ -991,7 +1012,7 @@ private fun ThreadGalleryMediaTile(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             ThreadGalleryMediaTileContent(
-                thumbnail = thumbnail,
+                thumbnail = resolvedThumbnail,
                 item = item,
                 index = index,
                 isSelectionMode = isSelectionMode,
@@ -1127,6 +1148,7 @@ private fun ThreadGalleryLinksTab(
     }
     val colors = MaterialTheme.colorScheme
     val locale = LocalLocale.current.platformLocale
+    val keyedLinks = remember(items) { ThreadGalleryItemKeys.buildKeyedLinks(items) }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1136,9 +1158,10 @@ private fun ThreadGalleryLinksTab(
                 .testTag("thread_gallery_links_list"),
     ) {
         itemsIndexed(
-            items = items,
-            key = { index, item -> "${item.messageId}:${item.normalizedUrl}:$index" },
-        ) { index, item ->
+            items = keyedLinks,
+            key = { _, keyedItem -> keyedItem.stableKey },
+        ) { index, keyedItem ->
+            val item = keyedItem.item
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = colors.surfaceContainerLow,
@@ -1242,7 +1265,7 @@ private fun ThreadGalleryFilesTab(
     ) {
         itemsIndexed(
             items = items,
-            key = { index, item -> "${item.messageId}:${item.part.partUri}:$index" },
+            key = { _, item -> ThreadGalleryItemKeys.fileKey(item) },
         ) { index, item ->
             val uriKey = item.part.partUri.toString()
             ThreadGalleryFileItemCard(
@@ -1377,7 +1400,7 @@ private fun ThreadGalleryStarredTab(
     ) {
         itemsIndexed(
             items = items,
-            key = { index, item -> "${item.messageId}:$index" },
+            key = { _, item -> ThreadGalleryItemKeys.starredKey(item) },
         ) { index, item ->
             Surface(
                 shape = MaterialTheme.shapes.medium,
@@ -1514,6 +1537,35 @@ private fun ThreadGalleryEmptyState(
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}
+
+internal const val THREAD_GALLERY_THUMBNAIL_MAX_DIMENSION_PX = 360
+
+internal data class KeyedThreadGalleryLinkItem(
+    val item: ThreadGalleryLinkItem,
+    val stableKey: String,
+)
+
+internal object ThreadGalleryItemKeys {
+    fun mediaKey(item: ThreadGalleryMediaItem): String = "${item.messageId}:${item.part.partId}:${item.part.partUri}"
+
+    fun fileKey(item: ThreadGalleryFileItem): String = "${item.messageId}:${item.part.partId}:${item.part.partUri}"
+
+    fun starredKey(item: ThreadGalleryStarredItem): String = item.messageId
+
+    fun buildKeyedLinks(items: List<ThreadGalleryLinkItem>): List<KeyedThreadGalleryLinkItem> {
+        if (items.isEmpty()) return emptyList()
+        val occurrenceByMessageAndUrl = HashMap<String, Int>(items.size)
+        return items.map { item ->
+            val baseKey = "${item.messageId}:${item.normalizedUrl}"
+            val occurrence = occurrenceByMessageAndUrl[baseKey] ?: 0
+            occurrenceByMessageAndUrl[baseKey] = occurrence + 1
+            KeyedThreadGalleryLinkItem(
+                item = item,
+                stableKey = "$baseKey:$occurrence",
             )
         }
     }

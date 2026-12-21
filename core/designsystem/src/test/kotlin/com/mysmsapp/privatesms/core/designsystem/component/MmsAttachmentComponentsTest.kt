@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -32,9 +33,12 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -44,8 +48,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -67,6 +74,11 @@ class MmsAttachmentComponentsTest {
 
     @get:Rule(order = 1)
     val composeRule = createComposeRule()
+
+    @Before
+    fun clearImageCacheBeforeTest() {
+        clearSampledLocalImageCache()
+    }
 
     @Test
     fun stagedAttachmentStripRendersAllKindsPreservesTagsTouchTargetsAndRemovesItem() {
@@ -184,6 +196,89 @@ class MmsAttachmentComponentsTest {
         } finally {
             tempFile.delete()
         }
+    }
+
+    @Test
+    fun decodeSampledLocalImage_cachesHitClearsCleanlyAndSkipsOversizedLightbox() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pngBytes = createPngBytes(width = 512, height = 512)
+        val openCounts = AtomicInteger(0)
+        val uri = Uri.parse("content://mms/part/cache_test_1")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            openCounts.incrementAndGet()
+            ByteArrayInputStream(pngBytes)
+        }
+
+        // First decode opens 2 streams (bounds pass + pixel pass)
+        val first = decodeSampledLocalImage(context, uri.toString(), maxDimensionPx = 360)
+        assertNotNull(first)
+        assertEquals(2, openCounts.get())
+        assertSame(first, getCachedSampledLocalImage(uri.toString(), maxDimensionPx = 360))
+
+        // Repeated decode hits cache with zero ContentResolver.openInputStream calls
+        val second = decodeSampledLocalImage(context, uri.toString(), maxDimensionPx = 360)
+        assertSame(first, second)
+        assertEquals(2, openCounts.get())
+
+        // Oversized lightbox dimension (2048 > 1024) decodes but is NOT cached and does not evict thumbnail
+        val lightbox = decodeSampledLocalImage(context, uri.toString(), maxDimensionPx = 2048)
+        assertNotNull(lightbox)
+        assertEquals(4, openCounts.get())
+        assertNull(getCachedSampledLocalImage(uri.toString(), maxDimensionPx = 2048))
+        assertSame(first, getCachedSampledLocalImage(uri.toString(), maxDimensionPx = 360))
+
+        // Clearing cache forces a fresh decode
+        clearSampledLocalImageCache()
+        assertNull(getCachedSampledLocalImage(uri.toString(), maxDimensionPx = 360))
+        val afterClear = decodeSampledLocalImage(context, uri.toString(), maxDimensionPx = 360)
+        assertNotNull(afterClear)
+        assertEquals(6, openCounts.get())
+    }
+
+    @Test
+    fun sampledLocalImageMemoryCache_evictsLruEntriesWithinByteBudget() {
+        // 64x64 ARGB_8888 bitmap = 16,384 bytes = 16 KiB each.
+        // Budget = 96 KiB -> max single entry = 96 / 4 = 24 KiB (16 KiB fits).
+        // Up to 6 entries (96 KiB) fit; adding a 7th evicts the LRU entry.
+        val cache = SampledLocalImageMemoryCache(maxSizeKiB = 96)
+        val bitmaps =
+            (1..7).map { idx ->
+                val bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(Color.rgb(idx * 20, 100, 150))
+                "content://mms/part/budget_$idx" to bmp.asImageBitmap()
+            }
+
+        for (i in 0 until 6) {
+            val (uri, img) = bitmaps[i]
+            assertTrue(cache.put(uri, 192, img))
+        }
+        assertEquals(96, cache.sizeKiB())
+        // Touch entry 0 so entry 1 becomes LRU
+        assertNotNull(cache.get(bitmaps[0].first, 192))
+
+        // Adding 7th entry evicts entry 1 while keeping entry 0 and total <= 96 KiB
+        assertTrue(cache.put(bitmaps[6].first, 192, bitmaps[6].second))
+        assertTrue(cache.sizeKiB() <= 96)
+        assertNotNull(cache.get(bitmaps[0].first, 192))
+        assertNull(cache.get(bitmaps[1].first, 192))
+        assertNotNull(cache.get(bitmaps[6].first, 192))
+
+        // Oversized single entry (> 24 KiB) is rejected without evicting existing entries
+        val hugeBmp = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888).asImageBitmap()
+        assertFalse(cache.put("content://mms/part/huge", 360, hugeBmp))
+        assertNotNull(cache.get(bitmaps[6].first, 192))
+    }
+
+    private fun createPngBytes(
+        width: Int,
+        height: Int,
+    ): ByteArray {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(32, 112, 214))
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bitmap.recycle()
+        return out.toByteArray()
     }
 
     private fun awaitNodeWithTagAndContentDescription(
