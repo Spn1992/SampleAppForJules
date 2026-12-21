@@ -56,6 +56,11 @@ class DraftRulePreviewDebounceAndCacheTest {
             rulesFlow.value = rulesFlow.value.filterNot { it.ruleId == ruleId }
         }
 
+        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>) {
+            val ids = ruleIds.toSet()
+            rulesFlow.value = rulesFlow.value.filterNot { it.ruleId in ids }
+        }
+
         override suspend fun deleteByTypeAndPattern(
             ruleType: String,
             normalizedPattern: String,

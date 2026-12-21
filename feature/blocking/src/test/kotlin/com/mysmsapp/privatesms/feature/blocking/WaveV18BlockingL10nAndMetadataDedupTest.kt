@@ -63,6 +63,8 @@ class WaveV18BlockingL10nAndMetadataDedupTest {
 
         override suspend fun deleteRuleById(ruleId: String) = Unit
 
+        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>) = Unit
+
         override suspend fun deleteByTypeAndPattern(
             ruleType: String,
             normalizedPattern: String,

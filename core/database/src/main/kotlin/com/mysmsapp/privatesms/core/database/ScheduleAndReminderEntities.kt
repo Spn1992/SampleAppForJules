@@ -487,10 +487,14 @@ interface ReminderScheduleDao {
                 )
             )
           )
-        ORDER BY COALESCE(rs.snoozed_until_millis, rs.trigger_epoch_millis) ASC
         """,
     )
-    suspend fun getPendingActiveSchedulesWithReminderType(): List<PendingActiveReminderSchedule>
+    suspend fun getPendingActiveSchedulesWithReminderTypeUnsorted(): List<PendingActiveReminderSchedule>
+
+    suspend fun getPendingActiveSchedulesWithReminderType(): List<PendingActiveReminderSchedule> =
+        getPendingActiveSchedulesWithReminderTypeUnsorted().sortedBy { item ->
+            item.schedule.snoozedUntilMillis ?: item.schedule.triggerEpochMillis
+        }
 
     @Query(
         """

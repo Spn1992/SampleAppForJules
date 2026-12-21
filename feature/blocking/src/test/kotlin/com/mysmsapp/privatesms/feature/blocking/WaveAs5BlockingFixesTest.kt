@@ -171,6 +171,11 @@ class WaveAs5BlockingFixesTest {
             state.value = state.value.filterNot { it.ruleId == ruleId }
         }
 
+        override suspend fun deleteRulesByIdsChunk(ruleIds: List<String>) {
+            val ids = ruleIds.toSet()
+            state.value = state.value.filterNot { it.ruleId in ids }
+        }
+
         override suspend fun deleteByTypeAndPattern(
             ruleType: String,
             normalizedPattern: String,
