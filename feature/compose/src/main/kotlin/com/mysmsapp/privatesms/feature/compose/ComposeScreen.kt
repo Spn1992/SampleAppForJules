@@ -130,6 +130,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
+import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -359,6 +360,7 @@ data class ComposeUiState(
     val canScheduleExactAlarms: Boolean = true,
     val selectedPreset: SchedulePresetOption = SchedulePresetOption.TOMORROW_MORNING,
     val customScheduledEpochMillis: Long? = null,
+    val selectedRecurrenceRule: String? = null,
     val scheduleValidationError: String? = null,
     val scheduleValidationErrorText: ComposeUiText? = null,
     val isDraftSaved: Boolean = false,
@@ -1125,6 +1127,7 @@ class ComposeViewModel(
                     editingScheduleUuid = loaded.message.scheduleUuid,
                     selectedPreset = SchedulePresetOption.CUSTOM,
                     customScheduledEpochMillis = loaded.message.scheduledForEpochMillis,
+                    selectedRecurrenceRule = loaded.message.recurrenceRule,
                     isSignatureEnabled = false,
                     statusMessage = null,
                     statusText = null,
@@ -1952,6 +1955,13 @@ class ComposeViewModel(
         }
     }
 
+    fun onSelectScheduleRecurrenceRule(recurrenceRule: String?) {
+        val normalized = ReminderRecurrenceCalculator.normalizeSupportedRule(recurrenceRule)
+        _uiState.update { current ->
+            current.copy(selectedRecurrenceRule = normalized)
+        }
+    }
+
     fun onConfirmScheduleClicked(nowEpochMillis: Long = System.currentTimeMillis()) {
         val snapshot = commitPendingRecipientQueryIfPresent()
         val roleHeld = smsRoleController.isSmsRoleHeld()
@@ -2570,6 +2580,8 @@ private object ComposeViewModelHelpers {
                     updateSubId = true,
                     simLabel = simLabel,
                     nowEpochMillis = nowEpochMillis,
+                    recurrenceRule = snapshot.selectedRecurrenceRule,
+                    updateRecurrenceRule = true,
                 )
             } else {
                 val resolvedDisplayName =
@@ -2588,6 +2600,7 @@ private object ComposeViewModelHelpers {
                     simLabel = simLabel,
                     scheduledForEpochMillis = scheduledEpochMillis,
                     nowEpochMillis = nowEpochMillis,
+                    recurrenceRule = snapshot.selectedRecurrenceRule,
                 )
             }
         }
@@ -2936,6 +2949,7 @@ fun ComposeRoute(
         onSelectSchedulePreset = viewModel::onSelectSchedulePreset,
         onAdjustCustomSchedule = viewModel::onAdjustCustomSchedule,
         onSetCustomScheduleEpochMillis = viewModel::onSetCustomScheduleEpochMillis,
+        onSelectScheduleRecurrenceRule = viewModel::onSelectScheduleRecurrenceRule,
         onConfirmScheduleClick = viewModel::onConfirmScheduleClicked,
         onRequestDefaultSmsRoleClick = {
             runCatching { smsRoleLauncher.launch(viewModel.buildRequestSmsRoleIntent()) }
@@ -3109,6 +3123,7 @@ fun ComposeScreen(
     onSelectSchedulePreset: (SchedulePresetOption) -> Unit = {},
     onAdjustCustomSchedule: (Long, Long) -> Unit = { _, _ -> },
     onSetCustomScheduleEpochMillis: ((Long) -> Unit)? = null,
+    onSelectScheduleRecurrenceRule: (String?) -> Unit = {},
     onConfirmScheduleClick: () -> Unit = {},
     onRequestDefaultSmsRoleClick: () -> Unit = {},
     onRetryStatusActionClick: () -> Unit = {},
@@ -3678,6 +3693,8 @@ fun ComposeScreen(
                 validationError = effectiveScheduleError,
                 testTags = ComposeScheduleSendSheetTestTags,
                 onSetCustomScheduleEpochMillis = onSetCustomScheduleEpochMillis,
+                selectedRecurrenceRule = uiState.selectedRecurrenceRule,
+                onSelectRecurrenceRule = onSelectScheduleRecurrenceRule,
             )
         }
 

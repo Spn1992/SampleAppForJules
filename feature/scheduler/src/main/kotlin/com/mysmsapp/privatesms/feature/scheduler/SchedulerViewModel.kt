@@ -27,6 +27,7 @@ import com.mysmsapp.privatesms.core.telephony.resolveDisplayNameCached
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
+import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.core.telephony.schedule.SmsSegmentSplitter
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -283,6 +284,8 @@ class SchedulerViewModel
             updateSubId: Boolean = false,
             simLabel: String? = null,
             nowEpochMillis: Long = System.currentTimeMillis(),
+            recurrenceRule: String? = null,
+            updateRecurrenceRule: Boolean = false,
         ) {
             if (scheduledForEpochMillis <= nowEpochMillis) {
                 transientStatusMessage.value =
@@ -301,6 +304,8 @@ class SchedulerViewModel
                     updateSubId = updateSubId,
                     simLabel = simLabel,
                     nowEpochMillis = System.currentTimeMillis(),
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
                 )
             }
             viewModelScope.launch {
@@ -314,6 +319,8 @@ class SchedulerViewModel
                             updateSubId = updateSubId,
                             simLabel = simLabel,
                             nowEpochMillis = nowEpochMillis,
+                            recurrenceRule = recurrenceRule,
+                            updateRecurrenceRule = updateRecurrenceRule,
                         )
                     }
                 result
@@ -490,6 +497,9 @@ private fun buildSchedulerUiState(
                 part.state == ScheduledMessagePartState.SENT.name ||
                     part.state == ScheduledMessagePartState.DISPATCHED_TO_RADIO.name
             }
+        val normalizedRecurrenceRule =
+            ReminderRecurrenceCalculator.normalizeSupportedRule(bundle.message.recurrenceRule)
+        val recurrenceBadgeLabel = formatRecurrenceBadgeLabel(normalizedRecurrenceRule, resources)
 
         when (state) {
             ScheduledMessageState.NEEDS_ATTENTION,
@@ -530,6 +540,7 @@ private fun buildSchedulerUiState(
                         simLabel = bundle.message.simLabel,
                         partCount = totalParts,
                         hasSentParts = hasSentParts,
+                        recurrenceRule = normalizedRecurrenceRule,
                     )
                 editableDetails[bundle.message.scheduleUuid] =
                     ScheduledMessageActionSheetTarget(
@@ -541,6 +552,7 @@ private fun buildSchedulerUiState(
                         sentPartCount = sentPartCount,
                         subId = bundle.message.subId,
                         simLabel = bundle.message.simLabel,
+                        recurrenceRule = normalizedRecurrenceRule,
                     )
             }
 
@@ -580,6 +592,7 @@ private fun buildSchedulerUiState(
                         timingSubtitle = timingLabel,
                         bodyPreview = bodyPreview,
                         simBadgeLabel = bundle.message.simLabel,
+                        recurrenceBadgeLabel = recurrenceBadgeLabel,
                         isEditable = state == ScheduledMessageState.SCHEDULED,
                         timingDisplay = timingDisplay,
                     )
@@ -594,6 +607,7 @@ private fun buildSchedulerUiState(
                             simLabel = bundle.message.simLabel,
                             partCount = totalParts,
                             hasSentParts = hasSentParts,
+                            recurrenceRule = normalizedRecurrenceRule,
                         )
                 }
                 editableDetails[bundle.message.scheduleUuid] =
@@ -606,6 +620,7 @@ private fun buildSchedulerUiState(
                         sentPartCount = sentPartCount,
                         subId = bundle.message.subId,
                         simLabel = bundle.message.simLabel,
+                        recurrenceRule = normalizedRecurrenceRule,
                     )
             }
 
@@ -651,3 +666,26 @@ private fun buildSchedulerUiState(
 private val SCHEDULER_WHITESPACE_REGEX = Regex("\\s+")
 
 private fun normalizeBodyPreview(bodyText: String): String = bodyText.trim().replace(SCHEDULER_WHITESPACE_REGEX, " ")
+
+private fun formatRecurrenceBadgeLabel(
+    normalizedRule: String?,
+    resources: Resources,
+): String? =
+    when (normalizedRule) {
+        null -> null
+        ReminderRecurrenceCalculator.RULE_DAILY -> resources.getString(R.string.scheduler_recurrence_badge_daily)
+        ReminderRecurrenceCalculator.RULE_WEEKLY -> resources.getString(R.string.scheduler_recurrence_badge_weekly)
+        ReminderRecurrenceCalculator.RULE_MONTHLY -> resources.getString(R.string.scheduler_recurrence_badge_monthly)
+        ReminderRecurrenceCalculator.RULE_YEARLY -> resources.getString(R.string.scheduler_recurrence_badge_yearly)
+        else -> {
+            val interval =
+                normalizedRule
+                    .substringAfter("INTERVAL=", missingDelimiterValue = "")
+                    .toIntOrNull()
+            if (normalizedRule.startsWith("FREQ=MONTHLY") && interval != null && interval > 1) {
+                resources.getString(R.string.scheduler_recurrence_badge_every_n_months, interval)
+            } else {
+                null
+            }
+        }
+    }

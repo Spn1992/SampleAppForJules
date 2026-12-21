@@ -71,6 +71,26 @@ enum class ScheduleSendPreset {
     CUSTOM,
 }
 
+enum class ScheduleSendRecurrenceOption(
+    val rfc5545Rule: String?,
+    val labelRes: Int,
+) {
+    NEVER(null, R.string.schedule_send_repeat_never),
+    DAILY("FREQ=DAILY;INTERVAL=1", R.string.schedule_send_repeat_daily),
+    WEEKLY("FREQ=WEEKLY;INTERVAL=1", R.string.schedule_send_repeat_weekly),
+    MONTHLY("FREQ=MONTHLY;INTERVAL=1", R.string.schedule_send_repeat_monthly),
+    YEARLY("FREQ=YEARLY;INTERVAL=1", R.string.schedule_send_repeat_yearly),
+    ;
+
+    companion object {
+        fun fromRule(rawRule: String?): ScheduleSendRecurrenceOption {
+            val normalized = rawRule?.trim()?.uppercase(Locale.ROOT)
+            return entries.firstOrNull { it.rfc5545Rule != null && it.rfc5545Rule == normalized }
+                ?: NEVER
+        }
+    }
+}
+
 @Suppress("LongParameterList")
 data class ScheduleSendSheetTestTags(
     val sheet: String = "schedule_send_sheet",
@@ -92,7 +112,22 @@ data class ScheduleSendSheetTestTags(
     val datePickerConfirmButton: String = "schedule_custom_date_picker_confirm",
     val timePickerDialog: String = "schedule_custom_time_picker_dialog",
     val timePickerConfirmButton: String = "schedule_custom_time_picker_confirm",
+    val repeatGroup: String = "schedule_repeat_group",
+    val repeatNever: String = "schedule_repeat_never",
+    val repeatDaily: String = "schedule_repeat_daily",
+    val repeatWeekly: String = "schedule_repeat_weekly",
+    val repeatMonthly: String = "schedule_repeat_monthly",
+    val repeatYearly: String = "schedule_repeat_yearly",
 ) {
+    fun repeatTagFor(option: ScheduleSendRecurrenceOption): String =
+        when (option) {
+            ScheduleSendRecurrenceOption.NEVER -> repeatNever
+            ScheduleSendRecurrenceOption.DAILY -> repeatDaily
+            ScheduleSendRecurrenceOption.WEEKLY -> repeatWeekly
+            ScheduleSendRecurrenceOption.MONTHLY -> repeatMonthly
+            ScheduleSendRecurrenceOption.YEARLY -> repeatYearly
+        }
+
     companion object {
         val Default = ScheduleSendSheetTestTags()
     }
@@ -261,6 +296,8 @@ fun ScheduleSendBottomSheet(
     pickerConfirmLabel: String = stringResource(R.string.date_time_picker_ok),
     pickerDismissLabel: String = stringResource(R.string.date_time_picker_cancel),
     timePickerTitle: String = stringResource(R.string.date_time_picker_select_time),
+    selectedRecurrenceRule: String? = null,
+    onSelectRecurrenceRule: (String?) -> Unit = {},
 ) {
     SheetBackPressEffect(enabled = handleBackPress, onBack = onCancelClick)
     var showDatePicker by remember { mutableStateOf(false) }
@@ -420,6 +457,12 @@ fun ScheduleSendBottomSheet(
                     )
                 }
 
+                ScheduleSendRecurrenceSelector(
+                    selectedOption = ScheduleSendRecurrenceOption.fromRule(selectedRecurrenceRule),
+                    onSelectOption = { option -> onSelectRecurrenceRule(option.rfc5545Rule) },
+                    testTags = testTags,
+                )
+
                 if (!validationError.isNullOrBlank()) {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
@@ -567,6 +610,8 @@ fun ScheduleSendModalBottomSheet(
     pickerConfirmLabel: String = stringResource(R.string.date_time_picker_ok),
     pickerDismissLabel: String = stringResource(R.string.date_time_picker_cancel),
     timePickerTitle: String = stringResource(R.string.date_time_picker_select_time),
+    selectedRecurrenceRule: String? = null,
+    onSelectRecurrenceRule: (String?) -> Unit = {},
 ) {
     MySmsModalBottomSheet(
         onDismissRequest = onCancelClick,
@@ -605,6 +650,8 @@ fun ScheduleSendModalBottomSheet(
             pickerConfirmLabel = pickerConfirmLabel,
             pickerDismissLabel = pickerDismissLabel,
             timePickerTitle = timePickerTitle,
+            selectedRecurrenceRule = selectedRecurrenceRule,
+            onSelectRecurrenceRule = onSelectRecurrenceRule,
         )
     }
 }
@@ -999,6 +1046,99 @@ private fun ScheduleSendPresetRowLabel(
             style = labelStyle,
             color = colors.onSurface,
         )
+    }
+}
+
+@Composable
+private fun ScheduleSendRecurrenceSelector(
+    selectedOption: ScheduleSendRecurrenceOption,
+    onSelectOption: (ScheduleSendRecurrenceOption) -> Unit,
+    testTags: ScheduleSendSheetTestTags,
+) {
+    val selectedSuffix = stringResource(R.string.schedule_send_preset_selected_suffix)
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.schedule_send_repeat_label),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup()
+                    .testTag(testTags.repeatGroup),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ScheduleSendRecurrenceOption.entries.forEach { option ->
+                ScheduleSendRecurrenceOptionChip(
+                    option = option,
+                    isSelected = option == selectedOption,
+                    selectedSuffix = selectedSuffix,
+                    testTags = testTags,
+                    onClick = { onSelectOption(option) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleSendRecurrenceOptionChip(
+    option: ScheduleSendRecurrenceOption,
+    isSelected: Boolean,
+    selectedSuffix: String,
+    testTags: ScheduleSendSheetTestTags,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(option.labelRes)
+    val optionTag = testTags.repeatTagFor(option)
+    val baseCd = stringResource(R.string.schedule_send_repeat_option_cd_format, label)
+    val fullCd = if (isSelected) "$baseCd$selectedSuffix" else baseCd
+    Surface(
+        shape = CircleShape,
+        color = if (isSelected) colors.primaryContainer else colors.surfaceContainerLow,
+        border =
+            BorderStroke(
+                width = 1.dp,
+                color = if (isSelected) colors.primary else colors.outlineVariant,
+            ),
+        modifier =
+            Modifier
+                .heightIn(min = 48.dp)
+                .testTag(optionTag)
+                .selectable(
+                    selected = isSelected,
+                    onClick = onClick,
+                    role = Role.RadioButton,
+                ).semantics(mergeDescendants = true) {
+                    contentDescription = fullCd
+                },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = colors.onPrimaryContainer,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (isSelected) colors.onPrimaryContainer else colors.onSurface,
+            )
+        }
     }
 }
 

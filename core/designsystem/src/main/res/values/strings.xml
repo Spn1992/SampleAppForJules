@@ -36,6 +36,13 @@
     <string name="schedule_send_preset_selected_suffix">, selected</string>
     <string name="schedule_send_pick_date_cta">Pick date</string>
     <string name="schedule_send_pick_time_cta">Pick time</string>
+    <string name="schedule_send_repeat_label">Repeat</string>
+    <string name="schedule_send_repeat_never">Never</string>
+    <string name="schedule_send_repeat_daily">Daily</string>
+    <string name="schedule_send_repeat_weekly">Weekly</string>
+    <string name="schedule_send_repeat_monthly">Monthly</string>
+    <string name="schedule_send_repeat_yearly">Yearly</string>
+    <string name="schedule_send_repeat_option_cd_format">%1$s, repeat schedule</string>
 
     <!-- Shared Date/Time Picker Modals & Delta Adjuster -->
     <string name="date_time_picker_ok">OK</string>

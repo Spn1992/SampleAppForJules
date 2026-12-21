@@ -474,6 +474,7 @@ internal class StreamingDeviceBackupDataSource(
                         createdAtEpochMillis = entity.createdAtEpochMillis,
                         updatedAtEpochMillis = entity.updatedAtEpochMillis,
                         normalizedRecipientAddress = normalizedRecipient,
+                        recurrenceRule = entity.recurrenceRule,
                         parts =
                             withParts.orderedParts.map { part ->
                                 PendingScheduledSmsPartBackupRecord(

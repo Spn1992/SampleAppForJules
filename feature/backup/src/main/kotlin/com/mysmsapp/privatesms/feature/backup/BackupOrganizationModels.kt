@@ -301,6 +301,7 @@ data class PendingScheduledSmsBackupRecord(
     val updatedAtEpochMillis: Long,
     val normalizedRecipientAddress: String? = null,
     val parts: List<PendingScheduledSmsPartBackupRecord> = emptyList(),
+    val recurrenceRule: String? = null,
 )
 
 data class RestoredOrganizationCounts(

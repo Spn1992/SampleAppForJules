@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -138,6 +139,7 @@ data class ScheduledQueueItemUiModel(
     val timingSubtitle: String,
     val bodyPreview: String = "",
     val simBadgeLabel: String? = null,
+    val recurrenceBadgeLabel: String? = null,
     val isEditable: Boolean = true,
     val timingDisplay: ScheduledTimingDisplay? = null,
 )
@@ -151,6 +153,7 @@ data class EditableScheduledMessageMeta(
     val simLabel: String? = null,
     val partCount: Int = 1,
     val hasSentParts: Boolean = false,
+    val recurrenceRule: String? = null,
 )
 
 data class SchedulerUiState(
@@ -271,6 +274,27 @@ fun SchedulerRoute(
                     simLabel = simLabel,
                 )
             },
+            onSaveScheduledSmsEditWithRecurrence = {
+                uuid,
+                bodyText,
+                scheduledFor,
+                subId,
+                updateSubId,
+                simLabel,
+                recurrenceRule,
+                updateRecurrenceRule,
+                ->
+                viewModel.onEditScheduledMessage(
+                    scheduleUuid = uuid,
+                    scheduledForEpochMillis = scheduledFor,
+                    bodyText = bodyText,
+                    subId = subId,
+                    updateSubId = updateSubId,
+                    simLabel = simLabel,
+                    recurrenceRule = recurrenceRule,
+                    updateRecurrenceRule = updateRecurrenceRule,
+                )
+            },
             onCancelScheduledSmsClick = { uuid -> pendingCancelUuid = uuid },
             onAllowExactTimingClick = {
                 launchExactAlarmSettings(
@@ -327,6 +351,28 @@ fun SchedulerRoute(
                         subId = subId,
                         updateSubId = updateSubId,
                         simLabel = simLabel,
+                    )
+                    editingUuid = null
+                },
+                onSaveEditWithRecurrence = {
+                    uuid,
+                    bodyText,
+                    scheduledFor,
+                    subId,
+                    updateSubId,
+                    simLabel,
+                    recurrenceRule,
+                    updateRecurrenceRule,
+                    ->
+                    viewModel.onEditScheduledMessage(
+                        scheduleUuid = uuid,
+                        scheduledForEpochMillis = scheduledFor,
+                        bodyText = bodyText,
+                        subId = subId,
+                        updateSubId = updateSubId,
+                        simLabel = simLabel,
+                        recurrenceRule = recurrenceRule,
+                        updateRecurrenceRule = updateRecurrenceRule,
                     )
                     editingUuid = null
                 },
@@ -488,6 +534,18 @@ fun SchedulerScreen(
             subId: Int?,
             updateSubId: Boolean,
             simLabel: String?,
+        ) -> Unit
+    )? = null,
+    onSaveScheduledSmsEditWithRecurrence: (
+        (
+            scheduleUuid: String,
+            bodyText: String?,
+            scheduledForEpochMillis: Long,
+            subId: Int?,
+            updateSubId: Boolean,
+            simLabel: String?,
+            recurrenceRule: String?,
+            updateRecurrenceRule: Boolean,
         ) -> Unit
     )? = null,
     onRetryErrorClick: () -> Unit = {},
@@ -806,6 +864,7 @@ fun SchedulerScreen(
                 onEditInComposer = onEditScheduledSmsClick,
                 onSaveEdit = onSaveScheduledSmsEdit,
                 onSaveEditWithDetails = onSaveScheduledSmsEditWithDetails,
+                onSaveEditWithRecurrence = onSaveScheduledSmsEditWithRecurrence,
             )
         }
     }
@@ -877,6 +936,7 @@ private fun ScheduledQueueCard(
 ) {
     val resolvedTimingSubtitle = resolveScheduledTimingSubtitle(item)
     val trimmedSimBadge = item.simBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
+    val trimmedRecurrenceBadge = item.recurrenceBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
     val manageDescription =
         stringResource(
             R.string.scheduler_queue_card_manage_cd_format,
@@ -888,7 +948,7 @@ private fun ScheduledQueueCard(
             manageDescription,
             resolvedTimingSubtitle,
         )
-    val cardContentDescription =
+    val withSimContentDescription =
         if (trimmedSimBadge != null) {
             stringResource(
                 R.string.scheduler_content_description_pair_format,
@@ -897,6 +957,16 @@ private fun ScheduledQueueCard(
             )
         } else {
             baseCardContentDescription
+        }
+    val cardContentDescription =
+        if (trimmedRecurrenceBadge != null) {
+            stringResource(
+                R.string.scheduler_content_description_pair_format,
+                withSimContentDescription,
+                trimmedRecurrenceBadge,
+            )
+        } else {
+            withSimContentDescription
         }
     val cardModifier =
         modifier
@@ -971,6 +1041,7 @@ private fun ScheduledQueueCardContent(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 val trimmedSimBadge = item.simBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
+                val trimmedRecurrenceBadge = item.recurrenceBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -987,6 +1058,31 @@ private fun ScheduledQueueCardContent(
                             label = trimmedSimBadge,
                             modifier = Modifier.testTag("scheduled_sim_badge_${item.scheduleUuid}"),
                         )
+                    }
+                    if (trimmedRecurrenceBadge != null) {
+                        Surface(
+                            modifier = Modifier.testTag("scheduled_recurrence_badge_${item.scheduleUuid}"),
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Repeat,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(12.dp),
+                                )
+                                Text(
+                                    text = trimmedRecurrenceBadge,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                        }
                     }
                 }
                 Text(

@@ -65,6 +65,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ReconcileReason
+import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
 import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupExternalPreferencesContributor
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
@@ -824,6 +825,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 providerMessageUri = null,
                 createdAtEpochMillis = record.createdAtEpochMillis,
                 updatedAtEpochMillis = record.updatedAtEpochMillis,
+                recurrenceRule = ReminderRecurrenceCalculator.normalizeSupportedRule(record.recurrenceRule),
             )
         val partEntities =
             record.parts.map { part ->

@@ -151,6 +151,8 @@ data class ScheduledMessageEntity(
     val createdAtEpochMillis: Long,
     @ColumnInfo(name = "updated_at_epoch_millis")
     val updatedAtEpochMillis: Long,
+    @ColumnInfo(name = "recurrence_rule")
+    val recurrenceRule: String? = null,
 )
 
 /**
