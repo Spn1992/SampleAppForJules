@@ -14,6 +14,7 @@ import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleEntity
 import com.mysmsapp.privatesms.core.database.SwipeGesturePreferencesStore
 import com.mysmsapp.privatesms.core.designsystem.component.UnlockChecklistPhase
+import com.mysmsapp.privatesms.core.designsystem.labelRes
 import com.mysmsapp.privatesms.core.designsystem.theme.InMemoryThemePreferenceStore
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
@@ -1600,7 +1601,10 @@ class SettingsViewModel private constructor(
                 leftSwipeOption = SwipeActionUiOption.fromCoreAction(action),
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_left_swipe_set_format, action.label),
+                        context.getString(
+                            R.string.settings_status_left_swipe_set_format,
+                            context.getString(action.labelRes()),
+                        ),
                     ),
             )
         }
@@ -1617,7 +1621,10 @@ class SettingsViewModel private constructor(
                 rightSwipeOption = SwipeActionUiOption.fromCoreAction(action),
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_right_swipe_set_format, action.label),
+                        context.getString(
+                            R.string.settings_status_right_swipe_set_format,
+                            context.getString(action.labelRes()),
+                        ),
                     ),
             )
         }
@@ -1638,7 +1645,10 @@ class SettingsViewModel private constructor(
                 leftSwipeOption = option,
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_left_swipe_set_format, option.label),
+                        context.getString(
+                            R.string.settings_status_left_swipe_set_format,
+                            context.getString(option.labelRes()),
+                        ),
                     ),
             )
         }
@@ -1658,7 +1668,10 @@ class SettingsViewModel private constructor(
                 rightSwipeOption = option,
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_right_swipe_set_format, option.label),
+                        context.getString(
+                            R.string.settings_status_right_swipe_set_format,
+                            context.getString(option.labelRes()),
+                        ),
                     ),
             )
         }
@@ -1806,7 +1819,10 @@ class SettingsViewModel private constructor(
                 chatFontSize = fontSize,
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_chat_text_size_set_format, fontSize.label),
+                        context.getString(
+                            R.string.settings_status_chat_text_size_set_format,
+                            context.getString(fontSize.labelRes()),
+                        ),
                     ),
             )
         }
@@ -1949,7 +1965,10 @@ class SettingsViewModel private constructor(
                 inboxPreviewLineDensity = density,
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_inbox_preview_density_set_format, density.label),
+                        context.getString(
+                            R.string.settings_status_inbox_preview_density_set_format,
+                            context.getString(density.labelRes()),
+                        ),
                     ),
             )
         }
@@ -2062,7 +2081,10 @@ class SettingsViewModel private constructor(
                 defaultInboxTab = tab,
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_default_tab_set_format, tab.label),
+                        context.getString(
+                            R.string.settings_status_default_tab_set_format,
+                            context.getString(tab.labelRes()),
+                        ),
                     ),
             )
         }
@@ -2103,7 +2125,10 @@ class SettingsViewModel private constructor(
                 retentionPreferences = it.retentionPreferences.copy(otp = window),
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_otp_auto_delete_set_format, window.label),
+                        context.getString(
+                            R.string.settings_status_otp_auto_delete_set_format,
+                            context.getString(window.labelRes()),
+                        ),
                     ),
             )
         }
@@ -2118,7 +2143,10 @@ class SettingsViewModel private constructor(
                 retentionPreferences = it.retentionPreferences.copy(promotions = window),
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_promotions_auto_delete_set_format, window.label),
+                        context.getString(
+                            R.string.settings_status_promotions_auto_delete_set_format,
+                            context.getString(window.labelRes()),
+                        ),
                     ),
             )
         }
@@ -2133,7 +2161,10 @@ class SettingsViewModel private constructor(
                 retentionPreferences = it.retentionPreferences.copy(blocked = window),
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_blocked_auto_delete_set_format, window.label),
+                        context.getString(
+                            R.string.settings_status_blocked_auto_delete_set_format,
+                            context.getString(window.labelRes()),
+                        ),
                     ),
             )
         }
@@ -2148,7 +2179,10 @@ class SettingsViewModel private constructor(
                 retentionPreferences = it.retentionPreferences.copy(spam = window),
                 snackbarEvent =
                     newSnackbarEvent(
-                        context.getString(R.string.settings_status_spam_auto_delete_set_format, window.label),
+                        context.getString(
+                            R.string.settings_status_spam_auto_delete_set_format,
+                            context.getString(window.labelRes()),
+                        ),
                     ),
             )
         }

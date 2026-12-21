@@ -14,6 +14,9 @@ import javax.inject.Singleton
  */
 enum class InboxPreviewLineDensityOption(
     val maxLines: Int,
+    @Deprecated(
+        message = "Use labelRes() or localizedLabel() for localized UI text.",
+    )
     val label: String,
 ) {
     COMPACT(maxLines = 1, label = "Compact"),

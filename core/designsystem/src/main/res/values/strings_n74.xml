@@ -1,0 +1,28 @@
+<resources>
+    <!-- Wave N74: Canonical enum labels centralized in :core:designsystem -->
+
+    <!-- InboxFilterTab -->
+    <string name="inbox_filter_tab_all_messages">All Messages</string>
+    <string name="inbox_filter_tab_personal">Personal</string>
+    <string name="inbox_filter_tab_transactions">Transactions</string>
+    <string name="inbox_filter_tab_promotions">Promotions</string>
+    <string name="inbox_filter_tab_starred">Starred</string>
+    <string name="inbox_filter_tab_archived">Archived</string>
+
+    <!-- InboxSwipeAction -->
+    <string name="inbox_swipe_action_off">Off</string>
+    <string name="inbox_swipe_action_pin">Pin / Unpin</string>
+    <string name="inbox_swipe_action_mark_read_unread">Mark read / unread</string>
+    <string name="inbox_swipe_action_archive">Archive</string>
+    <string name="inbox_swipe_action_move_to">Move to</string>
+    <string name="inbox_swipe_action_star">Star</string>
+    <string name="inbox_swipe_action_move_to_trash">Move to Trash</string>
+
+    <!-- OtpRetentionWindow & FolderRetentionWindow -->
+    <string name="retention_window_off">Off</string>
+    <string name="retention_window_1_day">1 day</string>
+    <string name="retention_window_3_days">3 days</string>
+    <string name="retention_window_7_days">7 days</string>
+    <string name="retention_window_30_days">30 days</string>
+    <string name="retention_window_1_year">1 year</string>
+</resources>

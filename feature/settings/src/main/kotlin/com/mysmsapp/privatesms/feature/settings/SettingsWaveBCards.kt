@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
 import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
@@ -108,7 +109,7 @@ internal fun SettingsDefaultInboxTabCard(
                 DEFAULT_TAB_OPTIONS.forEach { tab ->
                     val isSelected = tab == selectedTab
                     SettingsSelectablePill(
-                        label = tab.label,
+                        label = tab.localizedLabel(),
                         selected = isSelected,
                         onClick = { onSelectDefaultTab(tab) },
                         testTag = SettingsTestTags.defaultInboxTabOption(tab),
@@ -605,40 +606,40 @@ internal fun SettingsAutoDeleteCard(
 
             RetentionSelectorRow(
                 title = stringResource(R.string.settings_auto_delete_otp_label),
-                selectedLabel = preferences.otp.label,
+                selectedLabel = preferences.otp.localizedLabel(),
                 options = OtpRetentionWindow.entries,
                 selectedOption = preferences.otp,
-                labelFor = { it.label },
+                labelFor = { it.localizedLabel() },
                 tagFor = SettingsTestTags::otpRetentionOption,
                 onSelect = onSelectOtpRetention,
             )
 
             RetentionSelectorRow(
                 title = stringResource(R.string.settings_auto_delete_promotions_label),
-                selectedLabel = preferences.promotions.label,
+                selectedLabel = preferences.promotions.localizedLabel(),
                 options = FolderRetentionWindow.entries,
                 selectedOption = preferences.promotions,
-                labelFor = { it.label },
+                labelFor = { it.localizedLabel() },
                 tagFor = { SettingsTestTags.folderRetentionOption("promotions", it) },
                 onSelect = onSelectPromotionsRetention,
             )
 
             RetentionSelectorRow(
                 title = stringResource(R.string.settings_auto_delete_blocked_label),
-                selectedLabel = preferences.blocked.label,
+                selectedLabel = preferences.blocked.localizedLabel(),
                 options = FolderRetentionWindow.entries,
                 selectedOption = preferences.blocked,
-                labelFor = { it.label },
+                labelFor = { it.localizedLabel() },
                 tagFor = { SettingsTestTags.folderRetentionOption("blocked", it) },
                 onSelect = onSelectBlockedRetention,
             )
 
             RetentionSelectorRow(
                 title = stringResource(R.string.settings_auto_delete_spam_label),
-                selectedLabel = preferences.spam.label,
+                selectedLabel = preferences.spam.localizedLabel(),
                 options = FolderRetentionWindow.entries,
                 selectedOption = preferences.spam,
-                labelFor = { it.label },
+                labelFor = { it.localizedLabel() },
                 tagFor = { SettingsTestTags.folderRetentionOption("spam", it) },
                 onSelect = onSelectSpamRetention,
             )
@@ -1279,7 +1280,7 @@ private fun <T> RetentionSelectorRow(
     selectedLabel: String,
     options: List<T>,
     selectedOption: T,
-    labelFor: (T) -> String,
+    labelFor: @Composable (T) -> String,
     tagFor: (T) -> String,
     onSelect: (T) -> Unit,
 ) {

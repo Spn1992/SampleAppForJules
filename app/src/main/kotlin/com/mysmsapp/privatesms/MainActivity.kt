@@ -168,6 +168,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.OfflinePrivateBadge
 import com.mysmsapp.privatesms.core.designsystem.component.PrimaryBottomNavTab
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentIcon
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSelectionTopBar
+import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreferenceStore
@@ -4509,7 +4510,7 @@ fun InboxHomeScreen(
                     InboxFilterTab.entries.forEach { tab ->
                         val isSelected = selectedCustomFolder == null && selectedTab == tab
                         InboxCategoryChip(
-                            label = tab.label,
+                            label = tab.localizedLabel(),
                             isSelected = isSelected,
                             unreadCount = tabUnreadCounts.countForTab(tab),
                             onClick = {
@@ -4732,7 +4733,7 @@ fun InboxHomeScreen(
                                 }
                             }
                         InboxEmptyThreadsCard(
-                            activeFilterLabel = selectedCustomFolder ?: selectedTab.label,
+                            activeFilterLabel = selectedCustomFolder ?: selectedTab.localizedLabel(),
                             isAllMessagesSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ALL_MESSAGES,
                             isStarredSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.STARRED,
                             isArchivedSelected = selectedCustomFolder == null && selectedTab == InboxFilterTab.ARCHIVED,
