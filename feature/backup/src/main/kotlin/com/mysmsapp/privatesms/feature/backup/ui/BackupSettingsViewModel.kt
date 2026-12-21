@@ -633,7 +633,6 @@ class BackupSettingsViewModel
             onUpdateContentSelection(updated)
         }
 
-        @Suppress("TooGenericExceptionCaught")
         fun onOpenConversationPicker() {
             _uiState.update {
                 it.copy(
@@ -642,6 +641,22 @@ class BackupSettingsViewModel
                     isLoadingConversations = preEstimator != null,
                 )
             }
+            loadAvailableConversations()
+        }
+
+        fun onVaultAccessStateChanged() {
+            schedulePreBackupEstimateRefresh(_uiState.value.contentSelection, immediate = true)
+            if (_uiState.value.showConversationPickerSheet) {
+                _uiState.update { it.copy(isLoadingConversations = preEstimator != null) }
+                loadAvailableConversations()
+            } else {
+                conversationPickerJob?.cancel()
+                _uiState.update { it.copy(availableConversations = emptyList()) }
+            }
+        }
+
+        @Suppress("TooGenericExceptionCaught")
+        private fun loadAvailableConversations() {
             val estimator = preEstimator ?: return
             conversationPickerJob?.cancel()
             conversationPickerJob =
