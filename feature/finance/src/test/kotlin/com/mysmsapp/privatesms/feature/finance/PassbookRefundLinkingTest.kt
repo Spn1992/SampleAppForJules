@@ -382,9 +382,9 @@ class PassbookRefundLinkingTest {
         )
         val lines = out.toString(StandardCharsets.UTF_8.name()).trim().split("\r\n")
         assertEquals(3, lines.size)
-        assertTrue(lines[0].contains(",amount_inr,linked_refund_inr,net_spend_inr,"))
-        assertTrue("Debit must keep gross 1200.00 and emit 450.00 refund + 750.00 net", lines[1].contains(",1200.00,450.00,750.00,"))
-        assertTrue("Refund must keep gross 450.00 and emit 450.00 refund + 0.00 net", lines[2].contains(",450.00,450.00,0.00,"))
+        assertTrue(lines[0].contains(",currency,amount,linked_refund,net_spend,"))
+        assertTrue("Debit must keep gross 1200.00 and emit 450.00 refund + 750.00 net", lines[1].contains(",INR,1200.00,450.00,750.00,"))
+        assertTrue("Refund must keep gross 450.00 and emit 450.00 refund + 0.00 net", lines[2].contains(",INR,450.00,450.00,0.00,"))
     }
 
     @Test

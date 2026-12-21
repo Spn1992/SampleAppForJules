@@ -299,7 +299,11 @@
     <string name="passbook_active_filter_trend_month">Month: %1$s</string>
     <string name="passbook_active_filter_recurring">Recurring: %1$s</string>
     <string name="passbook_active_filter_search">Search: %1$s</string>
+    <string name="passbook_active_filter_currency">Currency: %1$s</string>
     <string name="passbook_active_filter_remove_cd">Remove filter: %1$s</string>
+    <string name="passbook_currency_filter_chip_cd">Filter transactions by %1$s</string>
+    <string name="passbook_foreign_spend_strip_title">Foreign currency spend</string>
+    <string name="passbook_foreign_spend_pill_cd">%1$s spend %2$s. Tap to filter.</string>
     <string name="passbook_insights_row_selected_state">Selected</string>
 
     <!-- Custom category deletion confirmation -->

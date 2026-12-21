@@ -40,6 +40,7 @@ object PassbookActiveFiltersTestTags {
     const val RECURRING_BILL_CHIP = "active_filter_chip_recurring_bill"
     const val SEARCH_CHIP = "active_filter_chip_search"
     const val DIRECTION_CHIP = "active_filter_chip_direction"
+    const val CURRENCY_CHIP = "active_filter_chip_currency"
     const val AMOUNT_CHIP = "active_filter_chip_amount"
     const val DATE_RANGE_CHIP = "active_filter_chip_date_range"
     const val CLEAR_ALL_BUTTON = "passbook_active_clear_filters_button"
@@ -58,6 +59,7 @@ internal fun ActiveFiltersSummaryRow(
     selectedRecurringMerchantLabel: String?,
     searchQuery: String,
     directionFilter: PassbookDirectionFilter,
+    selectedCurrencyCode: String? = null,
     minAmountPaise: Long?,
     maxAmountPaise: Long?,
     periodScope: PassbookPeriodScope,
@@ -69,6 +71,7 @@ internal fun ActiveFiltersSummaryRow(
     onClearRecurringBillFilter: () -> Unit,
     onClearSearchQuery: () -> Unit,
     onClearDirectionFilter: () -> Unit,
+    onClearCurrencyFilter: () -> Unit = {},
     onClearAmountFilter: () -> Unit,
     onClearDateRangeFilter: () -> Unit,
     onClearAllFilters: () -> Unit,
@@ -152,6 +155,15 @@ internal fun ActiveFiltersSummaryRow(
                 contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, dirLabel),
                 testTag = PassbookActiveFiltersTestTags.DIRECTION_CHIP,
                 onClick = onClearDirectionFilter,
+            )
+        }
+        if (selectedCurrencyCode != null) {
+            val chipLabel = stringResource(R.string.passbook_active_filter_currency, selectedCurrencyCode)
+            ActiveFilterDismissChip(
+                label = chipLabel,
+                contentDescription = stringResource(R.string.passbook_active_filter_remove_cd, chipLabel),
+                testTag = PassbookActiveFiltersTestTags.CURRENCY_CHIP,
+                onClick = onClearCurrencyFilter,
             )
         }
         if (minAmountPaise != null || maxAmountPaise != null) {

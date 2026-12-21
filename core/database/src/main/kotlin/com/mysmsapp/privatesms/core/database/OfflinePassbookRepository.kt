@@ -445,6 +445,7 @@ class OfflinePassbookRepository
                 userOverridden = userOverridden,
                 createdAt = nowMillis,
                 updatedAt = nowMillis,
+                currencyCode = currencyCode,
             )
 
         private fun SmartReminderItem.toEntity(nowMillis: Long): SmartReminderEntity =

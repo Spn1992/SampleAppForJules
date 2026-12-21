@@ -1780,6 +1780,30 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v24 -> v25: Add `currencyCode` column (defaulting to `'INR'`) to `financial_transactions`
+     * for native multi-currency SMS transaction persistence without altering existing INR rows.
+     */
+    val MIGRATION_24_25: Migration =
+        object : Migration(24, 25) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`financial_transactions`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("currencyCode" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `financial_transactions` ADD COLUMN `currencyCode` TEXT NOT NULL DEFAULT 'INR'",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1805,6 +1829,7 @@ object DatabaseMigrations {
             MIGRATION_21_22,
             MIGRATION_22_23,
             MIGRATION_23_24,
+            MIGRATION_24_25,
         )
 }
 
@@ -1844,7 +1869,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 24,
+    version = 25,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

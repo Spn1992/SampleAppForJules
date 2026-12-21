@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.finance
 
 import androidx.annotation.StringRes
 import com.mysmsapp.privatesms.core.common.CsvSanitizer
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import java.io.BufferedWriter
@@ -27,7 +28,7 @@ enum class PassbookCsvExportScope(
  */
 object PassbookCsvExporter {
     const val CSV_HEADER =
-        "occurred_at_utc,merchant,category,direction,amount_inr,linked_refund_inr,net_spend_inr,institution,account_kind,account_last4,payment_rail,state,rrn"
+        "occurred_at_utc,merchant,category,direction,currency,amount,linked_refund,net_spend,institution,account_kind,account_last4,payment_rail,state,rrn"
 
     @Suppress("LongParameterList")
     fun writeTransactionsToStream(
@@ -90,7 +91,8 @@ object PassbookCsvExporter {
             )
         val category = resolvePassbookCategory(resolvedKey, customCategories).label
         val direction = txn.direction.name
-        val amountInr = formatPaiseAsDecimalRupees(txn.amountPaise)
+        val currency = InrCurrencyFormatter.normalizeCurrencyCode(txn.currencyCode)
+        val amount = InrCurrencyFormatter.formatDecimalForCsv(txn.amountPaise, currency)
         val rawDebitRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L
         val linkedRefundPaise =
             if (txn.countsTowardMonthlySpend) {
@@ -99,8 +101,8 @@ object PassbookCsvExporter {
                 refundLinkByCreditId[txn.id]?.appliedAmountPaise ?: 0L
             }
         val netSpendPaise = effectiveSpendPaise(txn, annotations[txn.id], rawDebitRefundPaise)
-        val linkedRefundInr = formatPaiseAsDecimalRupees(linkedRefundPaise)
-        val netSpendInr = formatPaiseAsDecimalRupees(netSpendPaise)
+        val linkedRefund = InrCurrencyFormatter.formatDecimalForCsv(linkedRefundPaise, currency)
+        val netSpend = InrCurrencyFormatter.formatDecimalForCsv(netSpendPaise, currency)
         val institution = AccountMaskValidator.redactAccountRuns(txn.institution)
         val accountKind = txn.accountKind.name
         val maskedLast4 = "····${AccountMaskValidator.requireMaskedLast4(txn.last4)}"
@@ -113,9 +115,10 @@ object PassbookCsvExporter {
             merchant,
             category,
             direction,
-            amountInr,
-            linkedRefundInr,
-            netSpendInr,
+            currency,
+            amount,
+            linkedRefund,
+            netSpend,
             institution,
             accountKind,
             maskedLast4,

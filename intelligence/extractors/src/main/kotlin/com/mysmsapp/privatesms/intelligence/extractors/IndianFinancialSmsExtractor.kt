@@ -102,7 +102,7 @@ class IndianFinancialSmsExtractor {
         val body = trimmedBody
         val lower = lowerBody
 
-        // Fast-path exit: all primary amount / max-cap extractors require an INR / Rs / ₹ token.
+        // Fast-path exit: all primary amount / max-cap extractors require a supported currency token.
         if (!hasCurrencyToken(lower)) return null
 
         // Reject pure OTP messages and promotional discount spam
@@ -177,10 +177,11 @@ class IndianFinancialSmsExtractor {
             } else {
                 null
             }
-        val primaryAmountPaise =
-            extractPrimaryTransactionAmountPaise(lower, maxCapPaise, balanceMatch, limitMatch)
-                ?: maxCapPaise
+        val primaryAmount =
+            extractPrimaryTransactionAmount(lower, maxCapPaise, balanceMatch, limitMatch)
                 ?: return null
+        val primaryAmountPaise = primaryAmount.amountMinorUnits
+        val currencyCode = primaryAmount.currencyCode
 
         if (primaryAmountPaise <= 0L) return null
 
@@ -329,10 +330,11 @@ class IndianFinancialSmsExtractor {
             direction = direction,
             reportedBalanceAfterPaise = if (accountKind != AccountKind.RUPAY_CREDIT_CARD) balanceAfterPaise else null,
             availableLimitAfterPaise = if (accountKind == AccountKind.RUPAY_CREDIT_CARD) limitAfterPaise else null,
+            currencyCode = currencyCode,
         )
     }
 
-    private fun hasCurrencyToken(lower: String): Boolean = lower.contains("inr") || lower.contains("rs") || lower.contains("₹")
+    private fun hasCurrencyToken(lower: String): Boolean = SmsFastTextScanners.hasSupportedCurrencyToken(lower)
 
     private fun hasDebitVerb(lower: String): Boolean =
         SmsFastTextScanners.containsAsciiWord(lower, "debited") ||
@@ -565,8 +567,10 @@ class IndianFinancialSmsExtractor {
         regex: Regex,
     ): Long? {
         val match = regex.find(body) ?: return null
-        val numericText = match.groups[1]?.value ?: return null
-        return SmsFastTextScanners.parseRupeeStringToPaise(numericText)
+        val currencyToken = match.groups[1]?.value ?: return null
+        val numericText = match.groups[2]?.value ?: return null
+        val currencyCode = SmsFastTextScanners.normalizeCurrencyToken(currencyToken)
+        return SmsFastTextScanners.parseAmountToMinorUnits(numericText, currencyCode)
     }
 
     private fun extractLabeledMoneyWithRange(
@@ -575,50 +579,59 @@ class IndianFinancialSmsExtractor {
         startIndex: Int = 0,
     ): LabeledMoneyMatch? {
         val match = regex.find(body, startIndex) ?: return null
-        val numericText = match.groups[1]?.value ?: return null
-        val paise = SmsFastTextScanners.parseRupeeStringToPaise(numericText) ?: return null
+        val currencyToken = match.groups[1]?.value ?: return null
+        val numericText = match.groups[2]?.value ?: return null
+        val currencyCode = SmsFastTextScanners.normalizeCurrencyToken(currencyToken)
+        val paise = SmsFastTextScanners.parseAmountToMinorUnits(numericText, currencyCode) ?: return null
         return LabeledMoneyMatch(paise = paise, range = match.range)
     }
 
-    private fun extractPrimaryTransactionAmountPaise(
+    private fun extractPrimaryTransactionAmount(
         lower: String,
         maxCapPaise: Long?,
         balanceMatch: LabeledMoneyMatch?,
         limitMatch: LabeledMoneyMatch?,
-    ): Long? {
-        extractVerbAdjacentAmountPaise(lower)?.let { return it }
+    ): CurrencyAmountMatch? {
+        extractVerbAdjacentCurrencyAmount(lower)?.let { return it }
 
         val excludedRanges = collectExcludedAmountRanges(lower, balanceMatch, limitMatch)
         for (match in CURRENCY_AMOUNT_REGEX.findAll(lower)) {
             val overlapsExcluded = excludedRanges.any { match.range.first >= it.first && match.range.last <= it.last }
             if (!overlapsExcluded) {
-                val amtToken = match.groups[1]?.value ?: continue
-                val parsed = SmsFastTextScanners.parseRupeeStringToPaise(amtToken)
-                if (parsed != null && parsed > 0L) return parsed
+                val currToken = match.groups[1]?.value ?: continue
+                val amtToken = match.groups[2]?.value ?: continue
+                val code = SmsFastTextScanners.normalizeCurrencyToken(currToken)
+                val parsed = SmsFastTextScanners.parseAmountToMinorUnits(amtToken, code)
+                if (parsed != null && parsed > 0L) {
+                    return CurrencyAmountMatch(currencyCode = code, amountMinorUnits = parsed)
+                }
             }
         }
-        return maxCapPaise
+        return maxCapPaise?.let {
+            CurrencyAmountMatch(
+                currencyCode = FinancialTransaction.DEFAULT_CURRENCY_CODE,
+                amountMinorUnits = it,
+            )
+        }
     }
 
-    private fun extractVerbAdjacentAmountPaise(lower: String): Long? {
+    private fun extractVerbAdjacentCurrencyAmount(lower: String): CurrencyAmountMatch? {
         if (!hasVerbAmountSignal(lower)) return null
-        SmsFastTextScanners.extractFastVerbAdjacentAmountPaise(lower)?.let { return it }
+        SmsFastTextScanners.extractFastVerbAdjacentCurrencyAmount(lower)?.let { return it }
         val match = VERB_AMOUNT_REGEX.find(lower) ?: return null
-        val amtToken = match.groups[1]?.value ?: match.groups[2]?.value ?: return null
-        return SmsFastTextScanners.parseRupeeStringToPaise(amtToken)
+        val currToken = match.groups[1]?.value ?: match.groups[3]?.value ?: return null
+        val amtToken = match.groups[2]?.value ?: match.groups[4]?.value ?: return null
+        val code = SmsFastTextScanners.normalizeCurrencyToken(currToken)
+        val amount = SmsFastTextScanners.parseAmountToMinorUnits(amtToken, code) ?: return null
+        return CurrencyAmountMatch(currencyCode = code, amountMinorUnits = amount)
     }
 
-    private fun hasVerbAmountSignal(lower: String): Boolean =
-        lower.contains("debited") ||
-            lower.contains("spent") ||
-            lower.contains("paid") ||
-            lower.contains("sent") ||
-            lower.contains("received") ||
-            lower.contains("credited") ||
-            lower.contains("used") ||
-            lower.contains("payment of") ||
-            lower.contains("auto-debit of") ||
-            lower.contains("amount of")
+    private fun hasVerbAmountSignal(lower: String): Boolean {
+        for (signal in VERB_AMOUNT_SIGNALS) {
+            if (lower.contains(signal)) return true
+        }
+        return false
+    }
 
     private fun collectExcludedAmountRanges(
         lower: String,
@@ -914,25 +927,30 @@ class IndianFinancialSmsExtractor {
         private val GENERIC_MASKED_LAST4_REGEX =
             Regex("(?:[x*]{2,}|··|ending\\s+)(\\d{4})\\b")
 
+        private const val CURRENCY_TOKEN_GROUP =
+            "((?<![a-z0-9_])(?:inr|rs\\.?|usd|eur|gbp|aed|sgd|cad|aud|jpy|chf|thb|myr|nzd|hkd|sek|nok|dkk|zar|qar|sar|kwd|bhd|omr|krw|cny|php|idr|vnd|try|mxn|brl|pln)(?![a-z])|(?<![a-z0-9_])(?:us|nz|hk|s|a|c)\\\$|(?<![a-z0-9_\$])\\\$|[₹€£¥])"
+
         private val AVL_BALANCE_REGEX =
             Regex(
-                "(?:avl\\.?\\s*bal(?:ance)?|available\\s*bal(?:ance)?|wallet\\s*bal(?:ance)?)\\s*(?:is|:|-)?\\s*(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
+                "(?:avl\\.?\\s*bal(?:ance)?|available\\s*bal(?:ance)?|wallet\\s*bal(?:ance)?)\\s*(?:is|:|-)?\\s*$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
             )
         private val AVL_LIMIT_REGEX =
             Regex(
-                "(?:avl\\.?\\s*(?:credit\\s*)?limit|available\\s*(?:credit\\s*)?limit)\\s*(?:is|:|-)?\\s*(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
+                "(?:avl\\.?\\s*(?:credit\\s*)?limit|available\\s*(?:credit\\s*)?limit)\\s*(?:is|:|-)?\\s*$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
             )
         private val MAX_CAP_REGEX =
-            Regex("(?:max(?:imum)?\\s*(?:amount|limit)|up\\s*to|upto)\\s*(?:is|:|-)?\\s*(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
+            Regex(
+                "(?:max(?:imum)?\\s*(?:amount|limit)|up\\s*to|upto)\\s*(?:is|:|-)?\\s*$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
+            )
         private val MIN_DUE_REGEX =
-            Regex("(?:min(?:imum)?\\s*(?:amount\\s*)?due)\\s*(?:is|:|-)?\\s*(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
+            Regex("(?:min(?:imum)?\\s*(?:amount\\s*)?due)\\s*(?:is|:|-)?\\s*$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
 
         private val VERB_AMOUNT_REGEX =
             Regex(
-                "(?:(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)\\s*(?:will be debited|shall be debited|has been debited|is debited|debited|spent|paid|sent|received|credited))|(?:(?:debited|spent|paid|used\\s+for|payment of|auto-debit of|amount of)\\s*(?:by|for|with)?\\s*(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?))",
+                "(?:$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)\\s*(?:will be debited|shall be debited|has been debited|is debited|debited|spent|paid|sent|received|credited|charged|deducted|withdrawn))|(?:(?:debited|spent|paid|charged|deducted|withdrawn|used\\s+for|payment of|auto-debit of|amount of|transaction of|purchase of)\\s*(?:by|for|with|of)?\\s*$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?))",
             )
         private val CURRENCY_AMOUNT_REGEX =
-            Regex("(?:inr|rs\\.?|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
+            Regex("$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)")
 
         private val LABELED_RRN_REGEX =
             Regex("(?:upi\\s*ref(?:\\s*no\\.?)?|rrn|ref(?:\\s*no\\.?)?|utr)\\s*[:#-]?\\s*(\\d{12})\\b")
@@ -971,6 +989,24 @@ class IndianFinancialSmsExtractor {
                 "\\b(?:to|at|towards|for)\\s+(?:vpa\\s+)?([A-Za-z0-9@_.' &-]{2,40})",
                 RegexOption.IGNORE_CASE,
             )
+        private val VERB_AMOUNT_SIGNALS =
+            arrayOf(
+                "debited",
+                "spent",
+                "paid",
+                "sent",
+                "received",
+                "credited",
+                "charged",
+                "deducted",
+                "withdrawn",
+                "used",
+                "payment of",
+                "auto-debit of",
+                "amount of",
+                "transaction of",
+                "purchase of",
+            )
         private val IGNORE_MERCHANT_WORDS =
             setOf(
                 "your",
@@ -982,6 +1018,17 @@ class IndianFinancialSmsExtractor {
                 "upi",
                 "rs",
                 "inr",
+                "usd",
+                "eur",
+                "gbp",
+                "aed",
+                "sgd",
+                "cad",
+                "aud",
+                "jpy",
+                "chf",
+                "thb",
+                "myr",
                 "mandate",
                 "autopay",
             )

@@ -141,6 +141,26 @@ object MerchantNormalizer {
 }
 
 object InrCurrencyFormatter {
+    const val DEFAULT_CURRENCY_CODE: String = "INR"
+
+    private val ZERO_DECIMAL_CURRENCIES: Set<String> =
+        setOf("JPY", "KRW", "VND", "CLP", "ISK", "HUF", "TWD")
+
+    fun normalizeCurrencyCode(currencyCode: String?): String =
+        currencyCode?.trim()?.uppercase(Locale.ENGLISH)?.takeIf { it.isNotEmpty() } ?: DEFAULT_CURRENCY_CODE
+
+    fun isZeroDecimalCurrency(currencyCode: String): Boolean = normalizeCurrencyCode(currencyCode) in ZERO_DECIMAL_CURRENCIES
+
+    fun currencySymbolOrPrefix(currencyCode: String): String =
+        when (val code = normalizeCurrencyCode(currencyCode)) {
+            "INR" -> "₹"
+            "USD" -> "$"
+            "EUR" -> "€"
+            "GBP" -> "£"
+            "JPY" -> "¥"
+            else -> "$code "
+        }
+
     fun formatRupeesFromPaise(
         paise: Long,
         showNegativeSign: Boolean = false,
@@ -155,13 +175,86 @@ object InrCurrencyFormatter {
         return "$prefix$formattedWhole$suffix"
     }
 
+    /**
+     * Formats a minor-unit amount for any ISO-4217 currency code.
+     *
+     * - `INR` retains `₹` and Indian digit grouping (`1,23,456.78`).
+     * - Zero-decimal currencies such as `JPY` treat [amountMinorUnits] as whole units (`¥12,500`).
+     * - Other foreign currencies use standard 3-digit grouping with two decimals (`$20.00`, `AED 1,250.50`).
+     */
+    fun formatAmount(
+        amountMinorUnits: Long,
+        currencyCode: String = DEFAULT_CURRENCY_CODE,
+        showNegativeSign: Boolean = false,
+    ): String {
+        val code = normalizeCurrencyCode(currencyCode)
+        if (code == DEFAULT_CURRENCY_CODE) {
+            return formatRupeesFromPaise(amountMinorUnits, showNegativeSign = showNegativeSign)
+        }
+        val negative = amountMinorUnits < 0L || showNegativeSign
+        val absMinor = abs(amountMinorUnits)
+        val signPrefix = if (negative && absMinor > 0L) "-" else ""
+        val symbolOrPrefix = currencySymbolOrPrefix(code)
+        if (isZeroDecimalCurrency(code)) {
+            val formattedWhole = formatStandardGrouping(absMinor)
+            return "$signPrefix$symbolOrPrefix$formattedWhole"
+        }
+        val whole = absMinor / 100L
+        val frac = absMinor % 100L
+        val formattedWhole = formatStandardGrouping(whole)
+        val fracText = frac.toString().padStart(2, '0')
+        return "$signPrefix$symbolOrPrefix$formattedWhole.$fracText"
+    }
+
     fun formatMaskedOrValue(
         paise: Long,
         hideBalances: Boolean,
         showNegativeSign: Boolean = false,
+    ): String =
+        formatMaskedOrValue(
+            paise = paise,
+            hideBalances = hideBalances,
+            showNegativeSign = showNegativeSign,
+            currencyCode = DEFAULT_CURRENCY_CODE,
+        )
+
+    fun formatMaskedOrValue(
+        paise: Long,
+        hideBalances: Boolean,
+        showNegativeSign: Boolean = false,
+        currencyCode: String,
     ): String {
-        if (hideBalances) return "₹•••••"
-        return formatRupeesFromPaise(paise, showNegativeSign = showNegativeSign)
+        val code = normalizeCurrencyCode(currencyCode)
+        if (hideBalances) {
+            return "${currencySymbolOrPrefix(code)}•••••"
+        }
+        return formatAmount(
+            amountMinorUnits = paise,
+            currencyCode = code,
+            showNegativeSign = showNegativeSign,
+        )
+    }
+
+    /**
+     * Formats minor-unit amounts as unambiguous plain decimal numbers for CSV exports.
+     */
+    fun formatDecimalForCsv(
+        amountMinorUnits: Long,
+        currencyCode: String = DEFAULT_CURRENCY_CODE,
+    ): String {
+        val code = normalizeCurrencyCode(currencyCode)
+        val sign = if (amountMinorUnits < 0L) "-" else ""
+        val absMinor = abs(amountMinorUnits)
+        if (isZeroDecimalCurrency(code)) {
+            return "$sign$absMinor"
+        }
+        val whole = absMinor / 100L
+        val fraction = absMinor % 100L
+        return if (fraction < 10L) {
+            "$sign$whole.0$fraction"
+        } else {
+            "$sign$whole.$fraction"
+        }
     }
 
     private fun formatIndianGrouping(number: Long): String {
@@ -178,6 +271,23 @@ object InrCurrencyFormatter {
             groups.add(0, remaining)
         }
         return groups.joinToString(",") + "," + lastThree
+    }
+
+    private fun formatStandardGrouping(number: Long): String {
+        val digits = number.toString()
+        if (digits.length <= 3) return digits
+        val sb = StringBuilder(digits.length + digits.length / 3)
+        val firstGroupLen = digits.length % 3
+        if (firstGroupLen > 0) {
+            sb.append(digits, 0, firstGroupLen)
+        }
+        var idx = firstGroupLen
+        while (idx < digits.length) {
+            if (sb.isNotEmpty()) sb.append(',')
+            sb.append(digits, idx, idx + 3)
+            idx += 3
+        }
+        return sb.toString()
     }
 }
 

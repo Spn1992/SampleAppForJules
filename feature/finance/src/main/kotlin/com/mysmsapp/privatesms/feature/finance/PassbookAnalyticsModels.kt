@@ -332,6 +332,7 @@ object PassbookAnalyticsCalculator {
     ): LinkedHashMap<YearMonth, CashflowMonthTotals> {
         val totalsByMonth = LinkedHashMap<YearMonth, CashflowMonthTotals>()
         for (txn in settledActivity) {
+            if (!txn.isInr) continue
             if (periodBounds != null && txn.occurredAtEpochMillis !in periodBounds.first until periodBounds.second) {
                 continue
             }
@@ -553,6 +554,7 @@ object PassbookAnalyticsCalculator {
         sink: MutableMap<String, PassbookRecurringBillItem>,
     ) {
         openUpcomingMandates.forEach { mandate ->
+            if (!mandate.isInr) return@forEach
             if (mandate.mandateStatus != MandateLifecycleStatus.OPEN || mandate.amountPaise <= 0L) return@forEach
             if (selectedAccountId != null && mandate.accountId != selectedAccountId) return@forEach
             val merchantKey = resolveMerchantKey(mandate)
@@ -641,6 +643,7 @@ object PassbookAnalyticsCalculator {
         annotations: Map<String, TransactionAnnotation>,
         refundTotalsByDebitId: Map<String, Long> = emptyMap(),
     ): Long {
+        if (!txn.isInr) return 0L
         if (periodBounds != null && txn.occurredAtEpochMillis !in periodBounds.first until periodBounds.second) {
             return 0L
         }

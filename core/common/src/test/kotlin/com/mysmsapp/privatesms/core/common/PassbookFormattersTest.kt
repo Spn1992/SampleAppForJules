@@ -146,4 +146,31 @@ class PassbookFormattersTest {
             Locale.setDefault(originalLocale)
         }
     }
+
+    @Test
+    fun `InrCurrencyFormatter formats INR and foreign currencies with correct symbols, grouping, masking, and CSV decimals`() {
+        assertEquals("₹1,23,456.78", InrCurrencyFormatter.formatAmount(12_345_678L, "INR"))
+        assertEquals("-$20.00", InrCurrencyFormatter.formatAmount(2_000L, "USD", showNegativeSign = true))
+        assertEquals("$12,345.67", InrCurrencyFormatter.formatAmount(1_234_567L, "USD"))
+        assertEquals("€15.50", InrCurrencyFormatter.formatAmount(1_550L, "EUR"))
+        assertEquals("£42.00", InrCurrencyFormatter.formatAmount(4_200L, "GBP"))
+        assertEquals("¥1,500", InrCurrencyFormatter.formatAmount(1_500L, "JPY"))
+        assertEquals("-¥1,500", InrCurrencyFormatter.formatAmount(1_500L, "JPY", showNegativeSign = true))
+        assertEquals("AED 125.00", InrCurrencyFormatter.formatAmount(12_500L, "AED"))
+        assertEquals("SGD 18.40", InrCurrencyFormatter.formatAmount(1_840L, "SGD"))
+        assertEquals("CAD 30.00", InrCurrencyFormatter.formatAmount(3_000L, "CAD"))
+        assertEquals("AUD 25.00", InrCurrencyFormatter.formatAmount(2_500L, "AUD"))
+        assertEquals("CHF 19.95", InrCurrencyFormatter.formatAmount(1_995L, "CHF"))
+        assertEquals("THB 450.00", InrCurrencyFormatter.formatAmount(45_000L, "THB"))
+        assertEquals("MYR 88.50", InrCurrencyFormatter.formatAmount(8_850L, "MYR"))
+
+        // Privacy masking
+        assertEquals("$•••••", InrCurrencyFormatter.formatMaskedOrValue(2_000L, hideBalances = true, currencyCode = "USD"))
+        assertEquals("$20.00", InrCurrencyFormatter.formatMaskedOrValue(2_000L, hideBalances = false, currencyCode = "USD"))
+
+        // CSV decimals
+        assertEquals("20.00", InrCurrencyFormatter.formatDecimalForCsv(2_000L, "USD"))
+        assertEquals("1500", InrCurrencyFormatter.formatDecimalForCsv(1_500L, "JPY"))
+        assertEquals("-1500", InrCurrencyFormatter.formatDecimalForCsv(-1_500L, "JPY"))
+    }
 }
