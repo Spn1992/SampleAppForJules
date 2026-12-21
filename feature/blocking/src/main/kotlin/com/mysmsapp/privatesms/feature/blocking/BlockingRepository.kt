@@ -6,6 +6,8 @@ import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
+import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
@@ -139,7 +141,10 @@ class BlockingRepository internal constructor(
     private val trustedSenderDao: TrustedSenderDao? = null,
     private val reconcileProviderUri: (suspend (String) -> Unit)? = null,
     private val database: PrivateSmsDatabase? = null,
+    private val classificationAuditDao: ClassificationAuditDao? = null,
 ) {
+    private val resolvedClassificationAuditDao: ClassificationAuditDao?
+        get() = classificationAuditDao ?: database?.classificationAuditDao()
     private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
     private val restoredOverrideVersion = MutableStateFlow(0L)
 
@@ -383,29 +388,18 @@ class BlockingRepository internal constructor(
         item: QuarantinedMessageItem,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
-        singleMessageOverrideDao?.upsertOverride(
-            SingleMessageOverrideEntity(
-                messageId = item.smsId,
-                targetCategory = SmsCategory.PERSONAL.name,
-                customFolderName = null,
-                updatedAtEpochMs = nowEpochMillis,
-            ),
-        )
-        val existing = passbookDao?.getSmsById(item.smsId)
-        if (existing != null) {
-            passbookDao.upsertSmsMessages(
-                listOf(
-                    existing.copy(
-                        category = SmsCategory.PERSONAL.name,
-                        updatedAt = nowEpochMillis,
-                    ),
-                ),
+        val db = database
+        val runWrites: suspend () -> Unit = {
+            executeSingleRestoreWrites(
+                singleMessageOverrideDao = singleMessageOverrideDao,
+                classificationAuditDao = resolvedClassificationAuditDao,
+                passbookDao = passbookDao,
+                blockRuleDao = blockRuleDao,
+                item = item,
+                nowEpochMillis = nowEpochMillis,
             )
         }
-        val reason = item.reason
-        if (reason is QuarantineReason.BlockedRule && reason.ruleKind == BlockingRuleKind.SENDER) {
-            blockRuleDao.deleteRuleById(reason.ruleId)
-        }
+        if (db != null) db.withTransaction { runWrites() } else runWrites()
         restoredOverrideVersion.value = restoredOverrideVersion.value + 1L
     }
 
@@ -465,6 +459,7 @@ class BlockingRepository internal constructor(
         nowEpochMillis: Long,
     ) {
         singleMessageOverrideDao?.upsertOverridesInTransaction(overrides)
+        resolvedClassificationAuditDao?.let { persistRestoredAudits(it, smsIds, nowEpochMillis) }
         val existingMessages = passbookDao?.getSmsByIds(smsIds).orEmpty()
         if (existingMessages.isNotEmpty()) {
             val updatedMessages =
@@ -773,6 +768,85 @@ class BlockingRepository internal constructor(
         const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
         const val MIN_KEYWORD_RULE_LENGTH = 2
     }
+}
+
+private const val RESTORED_FROM_QUARANTINE_RULE_ID = "user.quarantine_restore"
+private const val RESTORED_AUDIT_RULE_PACK_VERSION = "user-override"
+private const val RESTORED_AUDIT_CONFIDENCE = 0.99
+
+@Suppress("LongParameterList")
+private suspend fun executeSingleRestoreWrites(
+    singleMessageOverrideDao: SingleMessageOverrideDao?,
+    classificationAuditDao: ClassificationAuditDao?,
+    passbookDao: PassbookDao?,
+    blockRuleDao: BlockRuleDao,
+    item: QuarantinedMessageItem,
+    nowEpochMillis: Long,
+) {
+    singleMessageOverrideDao?.upsertOverride(
+        SingleMessageOverrideEntity(
+            messageId = item.smsId,
+            targetCategory = SmsCategory.PERSONAL.name,
+            customFolderName = null,
+            updatedAtEpochMs = nowEpochMillis,
+        ),
+    )
+    classificationAuditDao?.let { persistRestoredAudits(it, listOf(item.smsId), nowEpochMillis) }
+    val existing = passbookDao?.getSmsById(item.smsId)
+    if (existing != null) {
+        passbookDao.upsertSmsMessages(
+            listOf(
+                existing.copy(
+                    category = SmsCategory.PERSONAL.name,
+                    updatedAt = nowEpochMillis,
+                ),
+            ),
+        )
+    }
+    val reason = item.reason
+    if (reason is QuarantineReason.BlockedRule && reason.ruleKind == BlockingRuleKind.SENDER) {
+        blockRuleDao.deleteRuleById(reason.ruleId)
+    }
+}
+
+private suspend fun persistRestoredAudits(
+    auditDao: ClassificationAuditDao,
+    smsIds: List<String>,
+    nowEpochMillis: Long,
+) {
+    if (smsIds.isEmpty()) return
+    val existingById = auditDao.getByMessageIdsChunked(smsIds).associateBy { it.messageId }
+    val updatedAudits =
+        smsIds.map { smsId ->
+            val existing = existingById[smsId]
+            existing?.copy(
+                category = SmsCategory.PERSONAL.name,
+                customFolderName = null,
+                phishingFlagged = false,
+                passbookEligible = false,
+                winningRuleId = RESTORED_FROM_QUARANTINE_RULE_ID,
+                visibleInAllMessages = true,
+                evaluatedAtEpochMs = nowEpochMillis,
+            ) ?: ClassificationAuditEntity(
+                messageId = smsId,
+                category = SmsCategory.PERSONAL.name,
+                customFolderName = null,
+                labelsCsv = "",
+                transactionScore = 0.0,
+                promotionScore = 0.0,
+                confidence = RESTORED_AUDIT_CONFIDENCE,
+                traiSuffix = "UNKNOWN",
+                traiPriorWeight = 0.0,
+                winningRuleId = RESTORED_FROM_QUARANTINE_RULE_ID,
+                rulePackVersion = RESTORED_AUDIT_RULE_PACK_VERSION,
+                normalizedTemplateHash = "",
+                phishingFlagged = false,
+                passbookEligible = false,
+                visibleInAllMessages = true,
+                evaluatedAtEpochMs = nowEpochMillis,
+            )
+        }
+    auditDao.upsertAll(updatedAudits)
 }
 
 private fun BlockRuleEntity.toDomainOrNull(): BlockRuleItem? {
