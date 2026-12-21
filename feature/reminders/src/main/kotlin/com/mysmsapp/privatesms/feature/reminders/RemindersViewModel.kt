@@ -559,15 +559,11 @@ class RemindersViewModel
 
         fun onReopenReminder(reminderId: String) {
             runMutation(R.string.reminders_error_reopen) {
-                val now = System.currentTimeMillis()
-                withContext(dispatcherProvider.io) {
-                    reminderDao.updateReminderStatus(
-                        reminderId = reminderId,
-                        status = ReminderStatus.ACTIVE.name,
-                        updatedAtEpochMillis = now,
-                    )
-                }
-                coordinator.reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = now)
+                val now = currentTimeMillisProvider()
+                coordinator.reopenReminder(
+                    reminderId = reminderId,
+                    nowEpochMillis = now,
+                )
             }
         }
 
@@ -981,11 +977,12 @@ private fun resolveReminderModeRes(
 private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCardUiModel {
     val reminder = bundle.reminder
     val type = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
+    val isPaidViaPassbook = type == ReminderType.BILL && !reminder.matchedTransactionId.isNullOrBlank()
     val completedRes =
-        if (type == ReminderType.BILL) {
-            R.string.reminders_completed_paid
-        } else {
-            R.string.reminders_completed_done
+        when {
+            isPaidViaPassbook -> R.string.reminders_completed_paid_via_passbook
+            type == ReminderType.BILL -> R.string.reminders_completed_paid
+            else -> R.string.reminders_completed_done
         }
     val formattedUpdatedAt = TelephonyTimeFormatters.formatDateTime(reminder.updatedAtEpochMillis)
     val (subtitle, subtitleDisplay) =
@@ -1009,6 +1006,7 @@ private fun mapCompletedReminderCard(bundle: ReminderWithSchedules): ReminderCar
         triggerEpochMillis = reminder.eventEpochMillis,
         referenceCode = reminder.referenceCode,
         sourceMessageId = reminder.sourceMessageId,
+        matchedTransactionId = reminder.matchedTransactionId,
         isCompleted = true,
         recurrenceRule = reminder.recurrenceRule,
         alertOffsetsMillis =

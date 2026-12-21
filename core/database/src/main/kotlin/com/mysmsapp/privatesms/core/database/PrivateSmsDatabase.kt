@@ -1825,6 +1825,30 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v26 -> v27: Add nullable `matched_transaction_id` column to `reminders` to persist
+     * Passbook payment provenance for auto-reconciled bill reminders without data loss.
+     */
+    val MIGRATION_26_27: Migration =
+        object : Migration(26, 27) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`reminders`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("matched_transaction_id" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `reminders` ADD COLUMN `matched_transaction_id` TEXT",
+                    )
+                }
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1852,6 +1876,7 @@ object DatabaseMigrations {
             MIGRATION_23_24,
             MIGRATION_24_25,
             MIGRATION_25_26,
+            MIGRATION_26_27,
         )
 }
 
@@ -1891,7 +1916,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 26,
+    version = 27,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

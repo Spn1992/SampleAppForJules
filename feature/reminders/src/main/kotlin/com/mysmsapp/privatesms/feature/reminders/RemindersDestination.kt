@@ -88,9 +88,11 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -164,6 +166,8 @@ object RemindersTestTags {
     fun copyPnrButton(reminderId: String): String = "reminder_copy_pnr_$reminderId"
 
     fun overdueBadge(reminderId: String): String = "reminder_overdue_badge_$reminderId"
+
+    fun completedPassbookProvenanceBadge(reminderId: String): String = "completed_passbook_provenance_$reminderId"
 }
 
 enum class ReminderFilterCategory(
@@ -223,6 +227,7 @@ data class ReminderCardUiModel(
     val triggerEpochMillis: Long = eventEpochMillis,
     val referenceCode: String? = null,
     val sourceMessageId: Long? = null,
+    val matchedTransactionId: String? = null,
     val smartAssistActions: List<SmartAssistAction> = emptyList(),
     val isCompleted: Boolean = false,
     val isOverdue: Boolean = false,
@@ -230,7 +235,10 @@ data class ReminderCardUiModel(
     val repeatLabel: String? = ReminderRecurrencePreset.formatLabel(recurrenceRule),
     val alertOffsetsMillis: List<Long> = listOf(0L),
     @StringRes val repeatLabelRes: Int? = ReminderRecurrencePreset.formatLabelRes(recurrenceRule),
-)
+) {
+    val isAutoCompletedViaPassbook: Boolean
+        get() = isCompleted && !matchedTransactionId.isNullOrBlank()
+}
 
 data class RemindersUiState(
     val isLoading: Boolean = false,
@@ -1725,6 +1733,24 @@ private fun CompletedReminderCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                     )
+                    if (item.isAutoCompletedViaPassbook) {
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier =
+                                Modifier
+                                    .padding(top = 2.dp)
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag(RemindersTestTags.completedPassbookProvenanceBadge(item.reminderId)),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.reminders_passbook_provenance_badge),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
                 }
                 CompletedReminderOverflowMenu(
                     item = item,

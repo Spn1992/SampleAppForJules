@@ -414,6 +414,17 @@ class DirectBootScheduleCoordinator(
     }
 
     /**
+     * Returns open (`ACTIVE` or `SUGGESTED`) bill reminders eligible for Passbook payment
+     * reconciliation, excluding `VAULT_OWNED` and `TRASH_OWNED` rows. Returns an empty list
+     * before user unlock (Direct Boot).
+     */
+    suspend fun getOpenBillRemindersForReconciliation(): List<ReminderEntity> =
+        withContext(ioDispatcher) {
+            if (!userUnlockedChecker.isUserUnlocked()) return@withContext emptyList()
+            reminderDaoProvider.get().getOpenBillReminders()
+        }
+
+    /**
      * Marks a reminder as [ReminderStatus.COMPLETED] on [ioDispatcher] (or advances a recurring
      * reminder to its next future occurrence and re-arms a single pending trigger) and reconciles
      * active Direct Boot triggers and OS alarms.
@@ -422,42 +433,165 @@ class DirectBootScheduleCoordinator(
         reminderId: String,
         nowEpochMillis: Long = System.currentTimeMillis(),
     ) {
+        markReminderCompleted(
+            reminderId = reminderId,
+            nowEpochMillis = nowEpochMillis,
+            matchedTransactionId = null,
+        )
+    }
+
+    /**
+     * Marks a reminder as [ReminderStatus.COMPLETED] with optional Passbook [matchedTransactionId]
+     * provenance (or advances a recurring reminder to its next cycle) and reconciles active
+     * Direct Boot triggers and OS alarms.
+     */
+    suspend fun markReminderCompleted(
+        reminderId: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+        matchedTransactionId: String?,
+    ) {
         withContext(ioDispatcher) {
             check(userUnlockedChecker.isUserUnlocked()) {
                 "Cannot update reminder status before user unlock."
             }
             val reminderDao = reminderDaoProvider.get()
-            val bundle = reminderDao.getReminderWithSchedules(reminderId)
-            val normalizedRule = ReminderRecurrenceCalculator.normalizeSupportedRule(bundle?.reminder?.recurrenceRule)
-            val nextEventEpochMillis =
-                if (bundle != null && normalizedRule != null) {
-                    ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
-                        baseEpochMillis = bundle.reminder.eventEpochMillis,
-                        recurrenceRule = normalizedRule,
+            completeSingleReminderLocked(
+                reminderDao = reminderDao,
+                reminderId = reminderId,
+                matchedTransactionId = matchedTransactionId,
+                nowEpochMillis = nowEpochMillis,
+            )
+        }
+        reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+    }
+
+    /**
+     * Batch-completes bill reminders auto-reconciled against settled Passbook payments,
+     * cancelling pending OS alarms and Direct Boot triggers, persisting `matchedTransactionId`
+     * provenance, advancing recurring bills to their next cycle, and reconciling once.
+     */
+    suspend fun completeAutoReconciledBills(
+        matchedTransactionIdByReminderId: Map<String, String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        if (matchedTransactionIdByReminderId.isEmpty()) return 0
+        val completedCount =
+            withContext(ioDispatcher) {
+                if (!userUnlockedChecker.isUserUnlocked()) return@withContext 0
+                val reminderDao = reminderDaoProvider.get()
+                var count = 0
+                for ((reminderId, matchedTransactionId) in matchedTransactionIdByReminderId) {
+                    val bundle = reminderDao.getReminderWithSchedules(reminderId) ?: continue
+                    val status = bundle.reminder.status
+                    if (status != ReminderStatus.ACTIVE.name && status != ReminderStatus.SUGGESTED.name) {
+                        continue
+                    }
+                    completeSingleReminderLocked(
+                        reminderDao = reminderDao,
+                        reminderId = reminderId,
+                        matchedTransactionId = matchedTransactionId,
                         nowEpochMillis = nowEpochMillis,
-                        zoneId = zoneIdProvider(),
+                        preloadedBundle = bundle,
                     )
-                } else {
-                    null
+                    count += 1
                 }
-            if (bundle != null && normalizedRule != null && nextEventEpochMillis != null) {
-                rescheduleRecurringReminder(
-                    reminderDao = reminderDao,
-                    bundle = bundle,
-                    normalizedRule = normalizedRule,
-                    nextEventEpochMillis = nextEventEpochMillis,
-                    nowEpochMillis = nowEpochMillis,
-                )
-            } else {
-                bundle?.let { cancelReminderScheduleAlarms(it.reminder.reminderType, it.schedules) }
-                reminderDao.updateReminderStatus(
-                    reminderId = reminderId,
-                    status = ReminderStatus.COMPLETED.name,
-                    updatedAtEpochMillis = nowEpochMillis,
-                )
+                count
+            }
+        if (completedCount > 0) {
+            reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+        }
+        return completedCount
+    }
+
+    /**
+     * Reopens a completed reminder back to [ReminderStatus.ACTIVE], clears any auto-reconciled
+     * Passbook transaction provenance, records [userModifiedAtEpochMillis] so prior payments do
+     * not re-close it on subsequent syncs, and re-arms future OS alarms and Direct Boot triggers.
+     */
+    suspend fun reopenReminder(
+        reminderId: String,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ) {
+        withContext(ioDispatcher) {
+            check(userUnlockedChecker.isUserUnlocked()) {
+                "Cannot reopen reminder before user unlock."
+            }
+            val reminderDao = reminderDaoProvider.get()
+            val bundle = reminderDao.getReminderWithSchedules(reminderId)
+            reminderDao.reopenReminderByUser(
+                reminderId = reminderId,
+                status = ReminderStatus.ACTIVE.name,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+            if (bundle != null && bundle.reminder.eventEpochMillis > nowEpochMillis) {
+                val hasUnfiredFutureSchedule =
+                    bundle.schedules.any { it.firedAtEpochMillis == null && it.triggerEpochMillis > nowEpochMillis }
+                if (!hasUnfiredFutureSchedule) {
+                    val exactAllowed = refreshExactAlarmCapabilityState()
+                    val canonicalReminderId =
+                        runCatching { UUID.fromString(reminderId).toString().lowercase() }
+                            .getOrElse { reminderId.lowercase() }
+                    val scheduleId =
+                        deterministicReminderScheduleId(
+                            canonicalReminderId = canonicalReminderId,
+                            triggerEpochMillis = bundle.reminder.eventEpochMillis,
+                        )
+                    reminderDao.upsertSchedule(
+                        ReminderScheduleEntity(
+                            scheduleId = scheduleId,
+                            reminderId = reminderId,
+                            triggerEpochMillis = bundle.reminder.eventEpochMillis,
+                            exactAlarmGranted = exactAllowed,
+                            createdAtEpochMillis = nowEpochMillis,
+                            updatedAtEpochMillis = nowEpochMillis,
+                        ),
+                    )
+                }
             }
         }
         reconcileAll(ReconcileReason.FOREGROUND_RESUME, nowEpochMillis = nowEpochMillis)
+    }
+
+    private suspend fun completeSingleReminderLocked(
+        reminderDao: ReminderScheduleDao,
+        reminderId: String,
+        matchedTransactionId: String?,
+        nowEpochMillis: Long,
+        preloadedBundle: ReminderWithSchedules? = null,
+    ) {
+        val bundle = preloadedBundle ?: reminderDao.getReminderWithSchedules(reminderId)
+        val normalizedRule = ReminderRecurrenceCalculator.normalizeSupportedRule(bundle?.reminder?.recurrenceRule)
+        val nextEventEpochMillis =
+            if (bundle != null && normalizedRule != null) {
+                ReminderRecurrenceCalculator.computeNextOccurrenceEpochMillis(
+                    baseEpochMillis = bundle.reminder.eventEpochMillis,
+                    recurrenceRule = normalizedRule,
+                    nowEpochMillis = nowEpochMillis,
+                    zoneId = zoneIdProvider(),
+                )
+            } else {
+                null
+            }
+        if (bundle != null && normalizedRule != null && nextEventEpochMillis != null) {
+            rescheduleRecurringReminder(
+                reminderDao = reminderDao,
+                bundle = bundle,
+                normalizedRule = normalizedRule,
+                nextEventEpochMillis = nextEventEpochMillis,
+                nowEpochMillis = nowEpochMillis,
+            )
+        } else {
+            bundle?.let {
+                cancelReminderScheduleAlarms(it.reminder.reminderType, it.schedules)
+                removeReminderDirectBootEntries(it.reminder.reminderType, it.schedules, nowEpochMillis)
+            }
+            reminderDao.markReminderCompletedWithTransaction(
+                reminderId = reminderId,
+                status = ReminderStatus.COMPLETED.name,
+                matchedTransactionId = matchedTransactionId,
+                updatedAtEpochMillis = nowEpochMillis,
+            )
+        }
     }
 
     private suspend fun rescheduleRecurringReminder(
@@ -488,6 +622,7 @@ class DirectBootScheduleCoordinator(
                 status = ReminderStatus.ACTIVE.name,
                 recurrenceRule = normalizedRule,
                 updatedAtEpochMillis = nowEpochMillis,
+                matchedTransactionId = null,
             )
         val canonicalReminderId =
             runCatching { UUID.fromString(reminder.reminderId).toString().lowercase() }

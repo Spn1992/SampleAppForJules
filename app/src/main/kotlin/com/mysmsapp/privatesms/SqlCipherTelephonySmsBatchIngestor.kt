@@ -4,9 +4,11 @@ import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.IntelligenceCapabilityFlags
 import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.TraiSuffix
@@ -18,8 +20,10 @@ import com.mysmsapp.privatesms.core.telephony.IngestedTelephonyMessage
 import com.mysmsapp.privatesms.core.telephony.TelephonySmsBatchIngestor
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExtractedReminderRequest
+import com.mysmsapp.privatesms.intelligence.extractors.BillReminderReconciler
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicSmartCardExtractor
 import com.mysmsapp.privatesms.intelligence.extractors.ExtractionConfidence
+import com.mysmsapp.privatesms.intelligence.extractors.OpenBillReminderCandidate
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
@@ -89,6 +93,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val dirtyFinancialSmsIds = LinkedHashSet<String>()
     private val pruneInFlight = AtomicBoolean(false)
     private val lastPruneReconcileEpochMs = AtomicLong(Long.MIN_VALUE)
+    private val billReminderReconciler = BillReminderReconciler()
 
     override suspend fun ingestBatch(messages: List<IngestedTelephonyMessage>): Map<String, ClassificationDecision> {
         if (messages.isEmpty()) return emptyMap()
@@ -405,6 +410,10 @@ class SqlCipherTelephonySmsBatchIngestor(
             clearExistingDerived = true,
             pruneHiddenSuppressed = false,
         )
+        reconcilePaidBillReminders(
+            settledTransactions = summary.allTransactions,
+            nowMs = nowMs,
+        )
     }
 
     private suspend fun runIncrementalPassbookDeltaSync(
@@ -462,16 +471,76 @@ class SqlCipherTelephonySmsBatchIngestor(
                 referenceTimeEpochMillis = referenceTime,
             )
         if (!delta.isEmpty) {
-            offlinePassbookRepository.persistDerivedLedgerDelta(
-                accounts = delta.upsertedAccounts,
-                transactions = delta.upsertedTransactions,
-                reminders = delta.upsertedReminders,
-                deletedTransactionIds = delta.deletedTransactionIds,
-                deletedAccountIds = delta.deletedAccountIds,
-                obsoleteReminderLinkedTransactionIds = delta.obsoleteReminderLinkedTransactionIds,
-                nowMillis = nowMs,
-                pruneHiddenSuppressed = false,
-            )
+            persistIncrementalDeltaAndReconcile(delta = delta, nowMs = nowMs)
+        }
+    }
+
+    private suspend fun persistIncrementalDeltaAndReconcile(
+        delta: com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerDelta,
+        nowMs: Long,
+    ) {
+        offlinePassbookRepository.persistDerivedLedgerDelta(
+            accounts = delta.upsertedAccounts,
+            transactions = delta.upsertedTransactions,
+            reminders = delta.upsertedReminders,
+            deletedTransactionIds = delta.deletedTransactionIds,
+            deletedAccountIds = delta.deletedAccountIds,
+            obsoleteReminderLinkedTransactionIds = delta.obsoleteReminderLinkedTransactionIds,
+            nowMillis = nowMs,
+            pruneHiddenSuppressed = false,
+        )
+        reconcilePaidBillReminders(
+            settledTransactions = delta.upsertedTransactions,
+            nowMs = nowMs,
+        )
+    }
+
+    private suspend fun reconcilePaidBillReminders(
+        settledTransactions: List<FinancialTransaction>,
+        nowMs: Long,
+    ) {
+        val coordinator = scheduleCoordinator ?: return
+        if (settledTransactions.isEmpty()) return
+        runCatching {
+            val openBillEntities = coordinator.getOpenBillRemindersForReconciliation()
+            if (openBillEntities.isEmpty()) return@runCatching
+            val candidates =
+                openBillEntities.map { entity ->
+                    val status =
+                        runCatching { ReminderStatus.valueOf(entity.status) }
+                            .getOrDefault(ReminderStatus.ACTIVE)
+                    val billSmsTimestamp =
+                        entity.sourceMessageId
+                            ?.takeIf { it > 0L }
+                            ?.let { msgId -> offlinePassbookRepository.getSmsById("sms:$msgId")?.timestampEpochMillis }
+                            ?: entity.createdAtEpochMillis
+                    OpenBillReminderCandidate(
+                        reminderId = entity.reminderId,
+                        reminderType = ReminderType.BILL,
+                        status = status,
+                        title = entity.title,
+                        providerName = entity.providerName,
+                        referenceCode = entity.referenceCode,
+                        amountPaise = entity.amountPaise,
+                        eventEpochMillis = entity.eventEpochMillis,
+                        billSmsTimestampEpochMillis = billSmsTimestamp,
+                        userModifiedAtEpochMillis = entity.userModifiedAtEpochMillis,
+                    )
+                }
+            val matches =
+                billReminderReconciler.reconcile(
+                    openReminders = candidates,
+                    transactions = settledTransactions,
+                )
+            if (matches.isNotEmpty()) {
+                coordinator.completeAutoReconciledBills(
+                    matchedTransactionIdByReminderId =
+                        matches.associate { match -> match.reminderId to match.matchedTransactionId },
+                    nowEpochMillis = nowMs,
+                )
+            }
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
     }
 

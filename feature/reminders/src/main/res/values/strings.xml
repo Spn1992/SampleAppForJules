@@ -88,6 +88,8 @@
     <string name="reminders_mode_exact">Exact time</string>
     <string name="reminders_schedule_summary_format">%1$s · %2$s</string>
     <string name="reminders_completed_paid">Paid</string>
+    <string name="reminders_completed_paid_via_passbook">Paid via Passbook</string>
+    <string name="reminders_passbook_provenance_badge">Auto-matched via Passbook</string>
     <string name="reminders_completed_done">Completed</string>
     <string name="reminders_subtitle_suggested_format">Detected from SMS · %1$s · Confirm to enable alert</string>
     <string name="reminders_subtitle_private_local">Private local reminder</string>
