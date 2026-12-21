@@ -154,6 +154,7 @@ class BackupOrchestrator
                 val recoveryKey = RecoveryKey.parse(configRepository.getPrintableRecoveryKey())
                 val schedule = configRepository.getScheduleConfig()
                 val contentSelection = configRepository.getContentSelection()
+                val scopeFilter = contentSelection.resolveScopeFilter(nowEpochMs)
                 val backupId = UUID.randomUUID()
 
                 var newBlobsEncrypted = 0
@@ -202,6 +203,7 @@ class BackupOrchestrator
                                         appVersion = dataSource.appVersion,
                                         settings = allowedSettings,
                                         simSubscriptions = simSubscriptions,
+                                        scopeSummary = contentSelection.toArchiveScopeSummary(scopeFilter),
                                     ),
                                 )
 
@@ -312,6 +314,8 @@ class BackupOrchestrator
 
                                 dataSource.smsMessages().collect { sms ->
                                     val providerId = sms.providerMessageId
+                                    val threadId = providerId?.let { dataSource.smsThreadId(it) }
+                                    if (!scopeFilter.matchesMessage(sms.timestampEpochMs, threadId)) return@collect
                                     val customFolderName = providerId?.let { dataSource.smsCustomFolderName(it) }
                                     if (providerId != null && providerId in referencedSmsProviderIds) {
                                         smsFingerprintsByProviderId[providerId] = MessageDeduplicator.messageFingerprint(sms)
@@ -326,6 +330,7 @@ class BackupOrchestrator
                                 }
 
                                 dataSource.mmsMessages().collect { mmsSource ->
+                                    if (!scopeFilter.matchesMessage(mmsSource.timestampEpochMs, mmsSource.threadId)) return@collect
                                     val resolvedParts = ArrayList<MmsPartRecord>(mmsSource.parts.size)
                                     for (part in mmsSource.parts) {
                                         val streamOpener = part.openBinaryStream
@@ -645,6 +650,7 @@ class BackupOrchestrator
                                         referencedBlobTable = referencedBlobTable,
                                         backupId = backupId,
                                         includeMmsAttachments = contentSelection.includeMmsAttachments,
+                                        scopeFilter = scopeFilter,
                                     )
                                 newBlobsEncrypted += vaultBlobDelta.newlyEncrypted
                                 existingBlobsSkipped += vaultBlobDelta.existingSkipped

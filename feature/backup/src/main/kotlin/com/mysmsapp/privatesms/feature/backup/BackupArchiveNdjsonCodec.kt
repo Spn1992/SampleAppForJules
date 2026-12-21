@@ -24,6 +24,15 @@ import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 
 @Serializable
+data class BackupArchiveScopeSummary(
+    val dateRangePreset: String = "ALL_TIME",
+    val startEpochMs: Long? = null,
+    val endEpochMs: Long? = null,
+    val selectedConversationCount: Int? = null,
+    val includeMmsAttachments: Boolean = true,
+)
+
+@Serializable
 sealed interface NdjsonArchiveRecord {
     @Serializable
     @SerialName("header")
@@ -34,6 +43,7 @@ sealed interface NdjsonArchiveRecord {
         val appVersion: String = "1.0.0",
         val settings: Map<String, String> = emptyMap(),
         val simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList(),
+        val scopeSummary: BackupArchiveScopeSummary? = null,
     ) : NdjsonArchiveRecord
 
     @Serializable

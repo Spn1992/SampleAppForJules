@@ -153,6 +153,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupFolderManager
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.ceil
@@ -619,6 +620,13 @@ fun BackupSettingsRoute(
             onToggleWifiOnlyForDriveMirror = viewModel::onToggleWifiOnlyForDriveMirror,
             onToggleChargingOnly = viewModel::onToggleChargingOnly,
             onUpdateContentSelection = viewModel::onUpdateContentSelection,
+            onSelectDateRangePreset = viewModel::onSelectDateRangePreset,
+            onDismissCustomDateRangeDialog = viewModel::onDismissCustomDateRangeDialog,
+            onApplyCustomDateRange = viewModel::onApplyCustomDateRange,
+            onOpenConversationPicker = viewModel::onOpenConversationPicker,
+            onDismissConversationPicker = viewModel::onDismissConversationPicker,
+            onUpdateConversationSearchQuery = viewModel::onUpdateConversationSearchQuery,
+            onApplySelectedConversations = viewModel::onApplySelectedConversations,
             onDeleteDriveArchive = { archive ->
                 pendingDeleteDriveArchive = archive
                 launchBackupAuth(PendingBackupAuthAction.DELETE_DRIVE_ARCHIVE)
@@ -902,6 +910,13 @@ fun BackupSettingsScreen(
     onToggleWifiOnlyForDriveMirror: (Boolean) -> Unit = {},
     onToggleChargingOnly: (Boolean) -> Unit = {},
     onUpdateContentSelection: (BackupContentSelection) -> Unit = {},
+    onSelectDateRangePreset: (BackupDateRangePreset) -> Unit = {},
+    onDismissCustomDateRangeDialog: () -> Unit = {},
+    onApplyCustomDateRange: (Long?, Long?) -> Unit = { _, _ -> },
+    onOpenConversationPicker: () -> Unit = {},
+    onDismissConversationPicker: () -> Unit = {},
+    onUpdateConversationSearchQuery: (String) -> Unit = {},
+    onApplySelectedConversations: (Set<Long>) -> Unit = {},
     onDeleteDriveArchive: (DriveRemoteArchive) -> Unit = {},
     onRequestDeleteAllDriveBackups: () -> Unit = {},
     onDismissDeleteAllDriveBackups: () -> Unit = {},
@@ -1072,6 +1087,11 @@ fun BackupSettingsScreen(
                 BackupContentSelectionCard(
                     selection = state.contentSelection,
                     onUpdateSelection = onUpdateContentSelection,
+                    preBackupEstimate = state.preBackupEstimate,
+                    isCalculatingEstimate = state.isCalculatingEstimate,
+                    preBackupEstimateError = state.preBackupEstimateError,
+                    onSelectDateRangePreset = onSelectDateRangePreset,
+                    onOpenConversationPicker = onOpenConversationPicker,
                 )
 
                 BackupImportAndPlaintextExportCard(
@@ -1152,6 +1172,18 @@ fun BackupSettingsScreen(
             )
         }
 
+        if (state.showConversationPickerSheet) {
+            BackupConversationPickerSheet(
+                conversations = state.availableConversations,
+                selectedThreadIds = state.contentSelection.includedThreadIds,
+                searchQuery = state.conversationSearchQuery,
+                isLoading = state.isLoadingConversations,
+                onUpdateSearchQuery = onUpdateConversationSearchQuery,
+                onApplySelection = onApplySelectedConversations,
+                onDismiss = onDismissConversationPicker,
+            )
+        }
+
         val pendingUnlock = state.pendingRestoreUnlock
         if (pendingUnlock != null) {
             RestoreUnlockBottomSheet(
@@ -1162,6 +1194,15 @@ fun BackupSettingsScreen(
                 onUseSavedDeviceKey = onUnlockWithSavedDeviceKey,
             )
         }
+    }
+
+    if (state.showCustomDateRangeDialog) {
+        BackupCustomDateRangeDialog(
+            initialStartEpochMs = state.contentSelection.customDateRangeStartEpochMs,
+            initialEndEpochMs = state.contentSelection.customDateRangeEndEpochMs,
+            onDismiss = onDismissCustomDateRangeDialog,
+            onApply = onApplyCustomDateRange,
+        )
     }
 
     if (state.showAppDataKeystoreWarningDialog) {

@@ -31,9 +31,11 @@ import com.mysmsapp.privatesms.feature.backup.ui.RestoreStagingDirectoryProvider
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPayloadProvider
+import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimator
 import com.mysmsapp.privatesms.feature.backup.worker.BackupScheduler
 import com.mysmsapp.privatesms.feature.backup.worker.BackupWorkerFactory
 import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPayloadProvider
+import com.mysmsapp.privatesms.feature.backup.worker.DeviceBackupPreEstimator
 import com.mysmsapp.privatesms.feature.backup.worker.SharedPrefsBackupConfigRepository
 import dagger.Lazy
 import dagger.Module
@@ -208,6 +210,19 @@ object BackupModule {
     @Singleton
     fun provideBackupWorkerFactory(orchestrator: Lazy<BackupOrchestrator>): BackupWorkerFactory =
         BackupWorkerFactory(orchestrator = orchestrator)
+
+    @Provides
+    @Singleton
+    fun provideBackupPreEstimator(
+        @ApplicationContext context: Context,
+        databaseProvider: Provider<PrivateSmsDatabase>,
+        dispatcherProvider: DispatcherProvider,
+    ): BackupPreEstimator =
+        DeviceBackupPreEstimator(
+            context = context,
+            databaseProvider = databaseProvider,
+            dispatcherProvider = dispatcherProvider,
+        )
 
     @Provides
     @Singleton

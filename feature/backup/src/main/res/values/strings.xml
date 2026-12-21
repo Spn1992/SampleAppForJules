@@ -451,4 +451,46 @@
     <string name="backup_restore_summary_sim_skipped_permission">SIM card matching was skipped because phone access wasn\'t granted. Messages kept their original SIM assignments.</string>
     <string name="backup_restore_summary_sim_fallback_no_active">No active SIM cards were found during restore. Messages kept their original SIM assignments.</string>
     <string name="backup_restore_summary_sim_fallback_unmatched">Backed-up SIM cards didn\'t match this device\'s active SIMs. Messages kept their original SIM assignments.</string>
+
+    <!-- Pre-backup size estimate and date/conversation scope filters -->
+    <string name="backup_estimate_section_title">Estimated backup size</string>
+    <string name="backup_estimate_calculating">Calculating backup size…</string>
+    <string name="backup_estimate_unavailable">Backup size preview is unavailable right now. You can still run a local backup.</string>
+    <string name="backup_estimate_counts_summary">%1$d SMS · %2$d MMS · %3$d attachments (%4$s)</string>
+    <string name="backup_estimate_total_size">Estimated archive size: %1$s</string>
+    <string name="backup_estimate_available_space">Available device space: %1$s</string>
+    <string name="backup_estimate_low_storage_title">Low storage space</string>
+    <string name="backup_estimate_low_storage_body">Estimated backup (%1$s) is close to or exceeds available space (%2$s). Try narrowing the date range, choosing specific conversations, or excluding MMS attachments.</string>
+    <string name="backup_scope_date_range_title">Date range</string>
+    <string name="backup_scope_date_all_time">All time</string>
+    <string name="backup_scope_date_30_days">Last 30 days</string>
+    <string name="backup_scope_date_90_days">Last 90 days</string>
+    <string name="backup_scope_date_year">Last year</string>
+    <string name="backup_scope_date_custom">Custom</string>
+    <string name="backup_scope_custom_date_summary">Custom range: %1$s – %2$s</string>
+    <string name="backup_scope_custom_date_open_bound">Any</string>
+    <string name="backup_scope_custom_date_dialog_title">Custom date range</string>
+    <string name="backup_scope_custom_date_start_label">Start date (YYYY-MM-DD)</string>
+    <string name="backup_scope_custom_date_end_label">End date (YYYY-MM-DD)</string>
+    <string name="backup_scope_custom_date_hint">Leave either field blank for an open-ended range.</string>
+    <string name="backup_scope_custom_date_invalid">Enter valid dates in YYYY-MM-DD format.</string>
+    <string name="backup_scope_custom_date_apply">Apply</string>
+    <string name="backup_scope_conversations_title">Conversations</string>
+    <string name="backup_scope_conversations_all">All conversations</string>
+    <plurals name="backup_scope_conversations_selected">
+        <item quantity="one">%1$d conversation selected</item>
+        <item quantity="other">%1$d conversations selected</item>
+    </plurals>
+    <string name="backup_scope_conversations_choose_btn">Choose</string>
+    <string name="backup_scope_conversation_picker_title">Select conversations</string>
+    <string name="backup_scope_conversation_picker_subtitle">Choose specific conversations to include, or select All conversations to back up everything.</string>
+    <string name="backup_scope_conversation_search_label">Search conversations</string>
+    <string name="backup_scope_conversation_loading">Loading conversations…</string>
+    <string name="backup_scope_conversation_empty">No matching conversations found.</string>
+    <string name="backup_scope_conversation_all_btn">All conversations</string>
+    <string name="backup_scope_conversation_apply_btn">Apply</string>
+    <plurals name="backup_scope_conversation_message_count">
+        <item quantity="one">%1$d message</item>
+        <item quantity="other">%1$d messages</item>
+    </plurals>
 </resources>

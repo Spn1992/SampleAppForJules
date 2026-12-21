@@ -73,15 +73,24 @@ internal suspend fun writeVaultAndTrashRecords(
     referencedBlobTable: MutableMap<String, SidecarBlobReference>,
     backupId: UUID,
     includeMmsAttachments: Boolean = true,
+    scopeFilter: BackupScopeFilter = BackupScopeFilter(),
 ): SidecarBlobCountsDelta {
     var newlyEncrypted = 0
     var existingSkipped = 0
 
     dataSource.vaultTrashSmsMessages().collect { vaultSms ->
+        val effectiveThreadId = vaultSms.originalThreadId ?: vaultSms.threadId
+        if (!scopeFilter.matchesMessage(vaultSms.timestampMillis, effectiveThreadId)) {
+            return@collect
+        }
         ndjsonWriter.writeRecord(NdjsonArchiveRecord.VaultTrashSms(vaultSms))
     }
 
     dataSource.vaultTrashMmsMessages().collect { vaultMms ->
+        val effectiveThreadId = vaultMms.pdu.originalThreadId.takeIf { it > 0L } ?: vaultMms.threadId
+        if (!scopeFilter.matchesMessage(vaultMms.timestampMillis, effectiveThreadId)) {
+            return@collect
+        }
         val resolvedParts = ArrayList<ArchivedMmsPartRecord>(vaultMms.parts.size)
         for (part in vaultMms.parts) {
             val (partRecord, delta) =

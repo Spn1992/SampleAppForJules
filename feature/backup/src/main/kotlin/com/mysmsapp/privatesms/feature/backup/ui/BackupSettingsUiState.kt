@@ -16,6 +16,8 @@ import com.mysmsapp.privatesms.feature.backup.restore.RestoreArchivePreview
 import com.mysmsapp.privatesms.feature.backup.restore.RestoreContentSelection
 import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import com.mysmsapp.privatesms.feature.backup.worker.BackupConversationSummary
+import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimate
 
 enum class RestoreUnlockMode {
     PASSPHRASE,
@@ -140,6 +142,14 @@ data class BackupSettingsUiState(
     val printableRecoveryKey: String = "",
     val scheduleConfig: BackupScheduleConfig = BackupScheduleConfig(),
     val contentSelection: BackupContentSelection = BackupContentSelection(),
+    val preBackupEstimate: BackupPreEstimate? = null,
+    val isCalculatingEstimate: Boolean = false,
+    val preBackupEstimateError: Boolean = false,
+    val showConversationPickerSheet: Boolean = false,
+    val isLoadingConversations: Boolean = false,
+    val availableConversations: List<BackupConversationSummary> = emptyList(),
+    val conversationSearchQuery: String = "",
+    val showCustomDateRangeDialog: Boolean = false,
     val isDeletingDriveBackups: Boolean = false,
     val showDeleteAllDriveDialog: Boolean = false,
     val isImportingXml: Boolean = false,
