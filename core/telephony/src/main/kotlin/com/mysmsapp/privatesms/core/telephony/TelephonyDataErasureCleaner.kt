@@ -53,6 +53,7 @@ class TelephonyDataErasureCleaner
                     SharedPreferencesReconcilerWatermarkStore.PREFS_NAME,
                     SharedPreferencesTelephonySyncWatermarkStore.PREFS_NAME,
                     SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
+                    SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME,
                     SharedPreferencesMmsTransferJournal.PREFS_NAME,
                 )
 

@@ -383,6 +383,267 @@ class WaveN16ThreadGalleryStorageAndBulkActionsTest {
         composeRule.onNodeWithText("Set MySMSApp as your default SMS app to delete attachments.").assertIsDisplayed()
     }
 
+    @Test
+    @Suppress("LongMethod")
+    fun deleteSelectedGalleryMmsParts_deletesAttachmentOnlyParentAndReconcilesSqlCipher() =
+        runBlocking {
+            val attachmentOnlyPart = ThreadMmsPart(20L, Uri.parse("content://mms/part/20"), "image/jpeg", "only.jpg")
+            val captionedPart = ThreadMmsPart(21L, Uri.parse("content://mms/part/21"), "image/jpeg", "captioned.jpg")
+            val attachmentOnlyRecord =
+                ThreadSmsRecord(
+                    providerId = 80L,
+                    threadId = 7L,
+                    address = "+919820144120",
+                    body = "",
+                    timestampEpochMs = 1_700_000_080_000L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = true,
+                    isMms = true,
+                    mmsParts = listOf(attachmentOnlyPart),
+                )
+            val captionedRecord =
+                ThreadSmsRecord(
+                    providerId = 81L,
+                    threadId = 7L,
+                    address = "+919820144120",
+                    body = "Keep this caption",
+                    timestampEpochMs = 1_700_000_081_000L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = true,
+                    isMms = true,
+                    mmsParts = listOf(captionedPart),
+                )
+
+            val vaultDao = db.vaultTrashDao()
+            val row80 =
+                vaultDao.insertMessageMeta(
+                    com.mysmsapp.privatesms.core.database.MessageMetaEntity(
+                        threadId = 7L,
+                        address = "+919820144120",
+                        protocol = com.mysmsapp.privatesms.core.model.MessageProtocol.MMS,
+                        providerMessageId = 80L,
+                        storageState = com.mysmsapp.privatesms.core.model.MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = 1_700_000_080_000L,
+                        isRead = true,
+                        attachmentCount = 1,
+                        mmsPhotoCount = 1,
+                        displayTitle = "+919820144120",
+                        previewSummary = "Photo",
+                        createdAtMillis = 1_700_000_080_000L,
+                        updatedAtMillis = 1_700_000_080_000L,
+                    ),
+                )
+            val row81 =
+                vaultDao.insertMessageMeta(
+                    com.mysmsapp.privatesms.core.database.MessageMetaEntity(
+                        threadId = 7L,
+                        address = "+919820144120",
+                        protocol = com.mysmsapp.privatesms.core.model.MessageProtocol.MMS,
+                        providerMessageId = 81L,
+                        storageState = com.mysmsapp.privatesms.core.model.MessageStorageState.PROVIDER_BACKED,
+                        timestampMillis = 1_700_000_081_000L,
+                        isRead = true,
+                        attachmentCount = 1,
+                        mmsPhotoCount = 1,
+                        displayTitle = "+919820144120",
+                        previewSummary = "Keep this caption",
+                        createdAtMillis = 1_700_000_081_000L,
+                        updatedAtMillis = 1_700_000_081_000L,
+                    ),
+                )
+            vaultDao.upsertFtsEntry(
+                com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity(
+                    rowId = row80,
+                    senderAddress = "+919820144120",
+                    displayTitle = "+919820144120",
+                    searchableBody = "Photo",
+                ),
+            )
+            vaultDao.upsertFtsEntry(
+                com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity(
+                    rowId = row81,
+                    senderAddress = "+919820144120",
+                    displayTitle = "+919820144120",
+                    searchableBody = "Keep this caption",
+                ),
+            )
+
+            val deletedUris = mutableListOf<Uri>()
+            val repo =
+                object : TelephonyThreadRepository {
+                    override suspend fun loadMessagesForThread(
+                        threadId: Long,
+                        fallbackAddress: String?,
+                    ): List<ThreadSmsRecord> = listOf(attachmentOnlyRecord, captionedRecord)
+
+                    override suspend fun loadMessagesPageForThread(
+                        threadId: Long,
+                        fallbackAddress: String?,
+                        beforeTimestampEpochMs: Long?,
+                        pageSize: Int,
+                        beforeCursor: ThreadMessageCursor?,
+                    ): ThreadMessagePage = ThreadMessagePage(records = listOf(attachmentOnlyRecord, captionedRecord), hasMoreOlder = false)
+
+                    override suspend fun resolveThreadId(address: String): Long = 7L
+
+                    override suspend fun markThreadAsRead(
+                        threadId: Long,
+                        fallbackAddress: String?,
+                    ): Int = 0
+
+                    override fun observeSmsChanges(): Flow<Unit> = emptyFlow()
+                }
+            val vm =
+                LiveConversationViewModel(
+                    scopedInboxRepository = scopedRepository,
+                    offlinePassbookRepository = offlinePassbookRepository,
+                    telephonyThreadRepository = repo,
+                    outboundSmsCustodyHandler = outboundHandler,
+                    smsRoleController =
+                        object : SmsRoleController {
+                            override val packageName: String = "com.mysmsapp.privatesms"
+                            override val sdkInt: Int = 34
+
+                            override fun isSmsRoleAvailable(): Boolean = true
+
+                            override fun isSmsRoleHeld(): Boolean = true
+
+                            override fun isNotificationsPermissionGranted(): Boolean = true
+
+                            override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+                            override fun createAppInfoSettingsIntent(): Intent = Intent()
+                        },
+                    ioDispatcher = Dispatchers.Unconfined,
+                    draftSaveDebounceMs = 0L,
+                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                    mmsPartSizeResolver = { 1024L },
+                    mmsPartDeleter = { uri ->
+                        deletedUris += uri
+                        1
+                    },
+                )
+
+            vm.bindConversation(senderAddress = "+919820144120", threadId = 7L)
+            vm.openThreadGallery()
+
+            val result = vm.deleteSelectedGalleryMmsParts(listOf(attachmentOnlyPart, captionedPart))
+            assertEquals(2, result.deletedCount)
+            assertEquals(0, result.failedCount)
+            assertTrue(Uri.parse("content://mms/80") in deletedUris)
+            assertFalse(Uri.parse("content://mms/81") in deletedUris)
+            assertEquals(setOf("mms:80"), result.deletedParentMmsMessageIds)
+
+            // Attachment-only parent is pruned from UI state; captioned MMS remains
+            assertEquals(
+                listOf("mms:81"),
+                vm.uiState.value.messages
+                    .map { it.sms.messageId },
+            )
+
+            // SQLCipher attachmentsOnly query now returns empty (neither orphaned mms:80 nor 0-attachment mms:81)
+            val remainingAttachments =
+                db.boundedMessageQueryDao().queryProviderBackedFilteredWithBodyPage(
+                    attachmentsOnly = true,
+                    limit = 50,
+                )
+            assertTrue(remainingAttachments.isEmpty())
+            val remainingMmsMeta =
+                db.boundedMessageQueryDao().getProviderBackedByProtocolAndProviderIds(
+                    protocol = com.mysmsapp.privatesms.core.model.MessageProtocol.MMS,
+                    providerIds = listOf(80L, 81L),
+                )
+            assertEquals(listOf(81L), remainingMmsMeta.map { it.providerMessageId })
+            assertEquals(0, remainingMmsMeta.single().attachmentCount)
+            assertEquals(0, remainingMmsMeta.single().mmsPhotoCount)
+        }
+
+    @Test
+    fun exportMmsPartsToZipUri_streamsDeduplicatedEntriesCleanly() =
+        runBlocking {
+            val cacheDir = context.cacheDir
+            val src1 = java.io.File(cacheDir, "zip_src_1.jpg").apply { writeBytes("alpha-bytes".toByteArray()) }
+            val src2 = java.io.File(cacheDir, "zip_src_2.jpg").apply { writeBytes("beta-bytes".toByteArray()) }
+            val destZip = java.io.File(cacheDir, "batch_export_test.zip")
+
+            val part1 = ThreadMmsPart(1L, Uri.fromFile(src1), "image/jpeg", "photo.jpg")
+            val part2 = ThreadMmsPart(2L, Uri.fromFile(src2), "image/jpeg", "photo.jpg")
+
+            val result = exportMmsPartsToZipUri(context, listOf(part1, part2), Uri.fromFile(destZip))
+            assertEquals(2, result.savedCount)
+            assertEquals(0, result.failedCount)
+            assertFalse(result.cancelled)
+
+            val entryContents = LinkedHashMap<String, String>()
+            java.util.zip.ZipInputStream(destZip.inputStream()).use { zis ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    entryContents[entry.name] = zis.readBytes().toString(Charsets.UTF_8)
+                    entry = zis.nextEntry
+                }
+            }
+            assertEquals(setOf("photo.jpg", "photo (2).jpg"), entryContents.keys)
+            assertEquals("alpha-bytes", entryContents["photo.jpg"])
+            assertEquals("beta-bytes", entryContents["photo (2).jpg"])
+        }
+
+    @Test
+    fun galleryDialog_retainsSelectionOnDeleteFailureAndIgnoresCancelledExport() {
+        val part1 = ThreadMmsPart(1L, Uri.parse("content://mms/part/1"), "image/jpeg", "one.jpg")
+        val part2 = ThreadMmsPart(2L, Uri.parse("content://mms/part/2"), "image/jpeg", "two.jpg")
+        val content =
+            ThreadGalleryContent(
+                media =
+                    listOf(
+                        ThreadGalleryMediaItem("mms:100", part1, 1_700_000_002_000L, isVideo = false, sizeBytes = 1024L),
+                        ThreadGalleryMediaItem("mms:101", part2, 1_700_000_001_000L, isVideo = false, sizeBytes = 2048L),
+                    ),
+                storageSummary = ThreadGalleryStorageSummary(totalBytes = 3072L, photosBytes = 3072L, photosCount = 2),
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationThreadGalleryDialog(
+                        threadTitle = "Alex",
+                        content = content,
+                        isLoading = false,
+                        onDismiss = {},
+                        onOpenPhoto = { _, _ -> },
+                        onOpenMediaFile = {},
+                        onOpenLink = {},
+                        onShowInChat = {},
+                        isSmsRoleHeld = true,
+                        onBatchExportParts = { MmsMediaBatchSaveResult(savedCount = 0, failedCount = 0, cancelled = true) },
+                        onDeleteSelectedParts = {
+                            GalleryPartDeleteResult(
+                                deletedCount = 0,
+                                failedCount = 2,
+                                deletedPartUris = emptySet(),
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("thread_gallery_enter_selection").performClick()
+        composeRule.onNodeWithTag("thread_gallery_select_all").performClick()
+        // Cancelled export must not clear selection or show an error status banner
+        composeRule.onNodeWithTag("thread_gallery_bulk_export").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("thread_gallery_bulk_status").assertDoesNotExist()
+        composeRule.onNodeWithTag("thread_gallery_selection_summary").assertIsDisplayed()
+
+        // Failed delete must retain selection mode instead of clearing it
+        composeRule.onNodeWithTag("thread_gallery_bulk_delete").performClick()
+        composeRule.onNodeWithTag("thread_gallery_delete_confirm_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("thread_gallery_selection_summary").assertIsDisplayed()
+    }
+
     private fun createGalleryDeleteViewModel(
         record: ThreadSmsRecord,
         isRoleHeld: () -> Boolean,

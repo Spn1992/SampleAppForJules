@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.content.ContentResolver
@@ -15,8 +17,11 @@ import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.BufferedOutputStream
 import java.io.IOException
 import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 internal sealed interface MmsMediaSaveResult {
     data class Success(
@@ -33,6 +38,7 @@ internal data class MmsMediaBatchSaveResult(
     val savedCount: Int,
     val failedCount: Int,
     val errorMessage: String? = null,
+    val cancelled: Boolean = false,
 )
 
 internal data class MmsMediaStoreDestination(
@@ -309,6 +315,174 @@ internal suspend fun copyMmsPartToUri(
             context.getString(R.string.inbox_media_save_error_generic)
         }
     }
+
+/**
+ * Exports a single MMS part to a SAF [destinationUri] (API 26–28) and reports a [MmsMediaBatchSaveResult].
+ */
+internal suspend fun exportSingleMmsPartToUri(
+    context: Context,
+    part: ThreadMmsPart,
+    destinationUri: Uri,
+): MmsMediaBatchSaveResult {
+    val error = copyMmsPartToUri(context, part.partUri, destinationUri)
+    return if (error == null) {
+        MmsMediaBatchSaveResult(savedCount = 1, failedCount = 0)
+    } else {
+        MmsMediaBatchSaveResult(savedCount = 0, failedCount = 1, errorMessage = error)
+    }
+}
+
+/**
+ * Streams multiple MMS parts into a single ZIP archive at [destinationUri] on [Dispatchers.IO]
+ * using an 8 KB buffer and deduplicated entry filenames (used on API 26–28 via `CreateDocument`).
+ */
+internal suspend fun exportMmsPartsToZipUri(
+    context: Context,
+    parts: List<ThreadMmsPart>,
+    destinationUri: Uri,
+): MmsMediaBatchSaveResult {
+    if (parts.isEmpty()) {
+        return MmsMediaBatchSaveResult(savedCount = 0, failedCount = 0)
+    }
+    return withContext(Dispatchers.IO) {
+        ZipExportHelper.writePartsToZip(context, parts, destinationUri)
+    }
+}
+
+private object ZipExportHelper {
+    fun writePartsToZip(
+        context: Context,
+        parts: List<ThreadMmsPart>,
+        destinationUri: Uri,
+    ): MmsMediaBatchSaveResult {
+        val rawOutput =
+            context.contentResolver.openOutputStream(destinationUri)
+                ?: return MmsMediaBatchSaveResult(
+                    savedCount = 0,
+                    failedCount = parts.size,
+                    errorMessage = context.getString(R.string.inbox_media_save_error_unavailable_now),
+                )
+        val session = ZipWriteSession(context = context, expectedCount = parts.size)
+        return try {
+            ZipOutputStream(BufferedOutputStream(rawOutput)).use { zipOut ->
+                session.writeAll(parts, zipOut)
+                zipOut.flush()
+            }
+            session.toResult()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: IOException) {
+            session.toFailureResult(parts.size, context.getString(R.string.inbox_media_save_error_file_unavailable))
+        } catch (_: SecurityException) {
+            session.toFailureResult(parts.size, context.getString(R.string.inbox_media_save_error_access_denied))
+        } catch (_: IllegalArgumentException) {
+            session.toFailureResult(parts.size, context.getString(R.string.inbox_media_save_error_generic))
+        }
+    }
+
+    private class ZipWriteSession(
+        private val context: Context,
+        expectedCount: Int,
+    ) {
+        private val usedNames = HashSet<String>(expectedCount)
+        private val buffer = ByteArray(ZIP_STREAM_BUFFER_BYTES)
+        private var savedCount = 0
+        private var failedCount = 0
+        private var firstError: String? = null
+
+        fun writeAll(
+            parts: List<ThreadMmsPart>,
+            zipOut: ZipOutputStream,
+        ) {
+            for ((index, part) in parts.withIndex()) {
+                val error = writeSinglePart(part, index, zipOut)
+                if (error == null) {
+                    savedCount++
+                } else {
+                    failedCount++
+                    if (firstError == null) firstError = error
+                }
+            }
+        }
+
+        fun toResult(): MmsMediaBatchSaveResult =
+            MmsMediaBatchSaveResult(savedCount = savedCount, failedCount = failedCount, errorMessage = firstError)
+
+        fun toFailureResult(
+            totalParts: Int,
+            fallbackError: String,
+        ): MmsMediaBatchSaveResult =
+            MmsMediaBatchSaveResult(
+                savedCount = savedCount,
+                failedCount = (totalParts - savedCount).coerceAtLeast(1),
+                errorMessage = firstError ?: fallbackError,
+            )
+
+        private fun writeSinglePart(
+            part: ThreadMmsPart,
+            index: Int,
+            zipOut: ZipOutputStream,
+        ): String? {
+            val normalizedMime =
+                MmsPduStagingStore.normalizeBaseMimeType(part.contentType).ifBlank { "application/octet-stream" }
+            val baseFilename = resolveSaveFilename(part.filename, normalizedMime, nowEpochMs = index.toLong() + 1L)
+            val entryName = deduplicateZipEntryName(baseFilename)
+            return try {
+                streamPartIntoEntry(part.partUri, entryName, zipOut)
+                null
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: IOException) {
+                context.getString(R.string.inbox_media_save_error_file_unavailable)
+            } catch (_: SecurityException) {
+                context.getString(R.string.inbox_media_save_error_access_denied)
+            } catch (_: IllegalArgumentException) {
+                context.getString(R.string.inbox_media_save_error_generic)
+            }
+        }
+
+        private fun streamPartIntoEntry(
+            partUri: Uri,
+            entryName: String,
+            zipOut: ZipOutputStream,
+        ) {
+            val input =
+                context.contentResolver.openInputStream(partUri)
+                    ?: throw IOException("Unable to open MMS part stream")
+            input.use { source ->
+                zipOut.putNextEntry(ZipEntry(entryName))
+                copyStream(source, zipOut)
+                zipOut.closeEntry()
+            }
+        }
+
+        private fun copyStream(
+            source: java.io.InputStream,
+            zipOut: ZipOutputStream,
+        ) {
+            var bytesRead = source.read(buffer)
+            while (bytesRead >= 0) {
+                if (bytesRead > 0) zipOut.write(buffer, 0, bytesRead)
+                bytesRead = source.read(buffer)
+            }
+        }
+
+        private fun deduplicateZipEntryName(candidate: String): String {
+            if (usedNames.add(candidate.lowercase(Locale.ROOT))) return candidate
+            val dotIndex = candidate.lastIndexOf('.')
+            val stem = if (dotIndex > 0) candidate.substring(0, dotIndex) else candidate
+            val ext = if (dotIndex > 0) candidate.substring(dotIndex) else ""
+            var suffix = 2
+            while (true) {
+                val next = "$stem ($suffix)$ext"
+                if (usedNames.add(next.lowercase(Locale.ROOT))) return next
+                suffix++
+            }
+        }
+    }
+}
+
+private const val ZIP_STREAM_BUFFER_BYTES = 8 * 1024
 
 private val UNSAFE_FILENAME_REGEX = Regex("[^A-Za-z0-9._-]+")
 private val MIME_EXTENSION_FALLBACKS =

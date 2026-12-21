@@ -46,18 +46,6 @@ fun normalizeCustomGroupName(raw: String?): String? {
     return trimmed.take(MAX_GROUP_NAME_LENGTH)
 }
 
-suspend fun readCustomGroupName(
-    appMetadataDao: AppMetadataDao?,
-    threadKey: String,
-): String? {
-    if (appMetadataDao == null || threadKey.isBlank()) return null
-    val raw =
-        runCatching {
-            appMetadataDao.getByKey(buildGroupCustomNameMetadataKey(threadKey))?.metadataValue
-        }.getOrNull()
-    return normalizeCustomGroupName(raw)
-}
-
 /**
  * Persists or clears the local custom group name in encrypted [AppMetadataDao].
  * Never mutates Android `TelephonyProvider` or outbound MMS PDU headers.

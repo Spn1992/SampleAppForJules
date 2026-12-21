@@ -171,9 +171,17 @@ class WaveG4aSmsTapbackReactionsTest {
     fun `disabling preference renders all tapback rows as standalone bubbles`() =
         runBlocking {
             val dao = FakeAppMetadataDao()
-            assertTrue(readShowIphoneReactionsAsEmoji(dao))
+            assertTrue(
+                parseShowIphoneReactionsPreference(
+                    dao.getByKey(PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI)?.metadataValue,
+                ),
+            )
             setShowIphoneReactionsAsEmoji(dao, enabled = false)
-            assertFalse(readShowIphoneReactionsAsEmoji(dao))
+            assertFalse(
+                parseShowIphoneReactionsPreference(
+                    dao.getByKey(PREF_SHOW_IPHONE_REACTIONS_AS_EMOJI)?.metadataValue,
+                ),
+            )
 
             val m1 = evaluatedMsg("m1", "+919800000001", "Hello", 1_000L)
             val r1 = evaluatedMsg("r1", "+919800000002", "Liked \"Hello\"", 2_000L)

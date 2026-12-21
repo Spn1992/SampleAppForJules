@@ -1174,6 +1174,10 @@ class OutboundSmsCustodyHandler(
         return SmsSendFailureMapper.fromPersistedErrorCode(providerStore.readSmsErrorCode(smsUri))
     }
 
+    @Deprecated(
+        message = "Use sendAndPersistSmsSuspend from coroutines to avoid blocking preference reads.",
+        replaceWith = ReplaceWith("sendAndPersistSmsSuspend(recipients, body, subId, timestampEpochMs)"),
+    )
     fun sendAndPersistSms(
         recipients: List<String>,
         body: String,
@@ -1390,6 +1394,10 @@ class OutboundSmsCustodyHandler(
      * Resets a failed outbound SMS row to `MESSAGE_TYPE_OUTBOX` and dispatches it again
      * on the selected SIM subscription.
      */
+    @Deprecated(
+        message = "Use retryFailedSmsSuspend from coroutines to avoid blocking preference reads.",
+        replaceWith = ReplaceWith("retryFailedSmsSuspend(smsUri, subIdOverride, timestampEpochMs)"),
+    )
     fun retryFailedSms(
         smsUri: Uri,
         subIdOverride: Int? = null,

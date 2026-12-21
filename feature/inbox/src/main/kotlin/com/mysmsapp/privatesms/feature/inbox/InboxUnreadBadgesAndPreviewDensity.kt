@@ -10,8 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
@@ -87,45 +85,6 @@ object InboxUnreadBadgeCalculator {
     const val BADGE_OVERFLOW_LABEL = "99+"
 
     /**
-     * Computes unread conversation counts per [InboxFilterTab] in a single pass.
-     */
-    fun computeUnreadCountsByTab(threads: List<InboxThreadSummary>): Map<InboxFilterTab, Int> {
-        var allMessages = 0
-        var personal = 0
-        var transactions = 0
-        var promotions = 0
-        var starred = 0
-        var archived = 0
-        for (thread in threads) {
-            if (!thread.isUnread) continue
-            allMessages += 1
-            if (thread.isArchived) {
-                archived += 1
-                continue
-            }
-            when (thread.category) {
-                SmsCategory.PERSONAL,
-                SmsCategory.GENERAL,
-                -> personal += 1
-                SmsCategory.TRANSACTIONS -> transactions += 1
-                SmsCategory.PROMOTIONS -> promotions += 1
-                else -> Unit
-            }
-            if (thread.isStarred) {
-                starred += 1
-            }
-        }
-        return LinkedHashMap<InboxFilterTab, Int>(InboxFilterTab.entries.size).apply {
-            put(InboxFilterTab.ALL_MESSAGES, allMessages)
-            put(InboxFilterTab.PERSONAL, personal)
-            put(InboxFilterTab.TRANSACTIONS, transactions)
-            put(InboxFilterTab.PROMOTIONS, promotions)
-            put(InboxFilterTab.STARRED, starred)
-            put(InboxFilterTab.ARCHIVED, archived)
-        }
-    }
-
-    /**
      * Computes unread conversation counts across all [InboxFilterTab]s and non-archived custom
      * folders in a single zero-copy pass, honoring a custom [isThreadStarred] predicate and optional
      * [normalizeFolderKey] transform.
@@ -185,20 +144,6 @@ object InboxUnreadBadgeCalculator {
     }
 
     /**
-     * Computes unread conversation counts per non-archived custom folder name.
-     */
-    fun computeUnreadCountsByCustomFolder(threads: List<InboxThreadSummary>): Map<String, Int> {
-        val counts = LinkedHashMap<String, Int>()
-        for (thread in threads) {
-            if (thread.isArchived || !thread.isUnread) continue
-            val folder = thread.customFolderName?.trim().orEmpty()
-            if (folder.isEmpty()) continue
-            counts[folder] = (counts[folder] ?: 0) + 1
-        }
-        return counts
-    }
-
-    /**
      * Formats an unread count for badge display, returning `null` when `count <= 0` (zero-count
      * hiding) and `"99+"` when `count > 99`.
      */
@@ -248,32 +193,6 @@ object InboxUnreadBadgeCalculator {
                 }
         }
 }
-
-/**
- * Localized Compose helper for inbox filter tab / folder chip unread TalkBack descriptions.
- */
-@Composable
-fun tabUnreadContentDescription(
-    tabLabel: String,
-    unreadCount: Int,
-): String =
-    when {
-        unreadCount <= 0 -> tabLabel
-        unreadCount > InboxUnreadBadgeCalculator.BADGE_OVERFLOW_CAP ->
-            stringResource(
-                R.string.inbox_tab_unread_overflow_cd,
-                tabLabel,
-                InboxUnreadBadgeCalculator.BADGE_OVERFLOW_CAP,
-            )
-
-        else ->
-            pluralStringResource(
-                R.plurals.inbox_tab_unread_count_cd,
-                unreadCount,
-                tabLabel,
-                unreadCount,
-            )
-    }
 
 /**
  * Compact unread count pill badge that hides completely when [count] <= 0 and caps at `99+`.

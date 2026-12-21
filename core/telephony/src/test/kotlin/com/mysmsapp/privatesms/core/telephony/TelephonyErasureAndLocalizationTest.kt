@@ -89,13 +89,21 @@ class TelephonyErasureAndLocalizationTest {
                 clockEpochMs = System::currentTimeMillis,
             )
         reconcilerStore.setLastSmsId(42L)
+        val failurePrefs =
+            context.getSharedPreferences(
+                SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME,
+                Context.MODE_PRIVATE,
+            )
+        failurePrefs.edit().putString("fail_content://sms/99", "1|0|1000").commit()
+        assertTrue(failurePrefs.all.isNotEmpty())
         val slot = stagingStore.stageOutboundPdu(byteArrayOf(0x0A, 0x0B))
 
         val report = TelephonyDataErasureCleaner.wipePersistedTelephonyState(context)
 
-        assertEquals(4, report.clearedPreferenceStores)
+        assertEquals(5, report.clearedPreferenceStores)
         assertTrue(report.deletedStagedAndExportedFiles >= 1)
         assertEquals(0L, reconcilerStore.getLastSmsId())
+        assertTrue(failurePrefs.all.isEmpty())
         assertFalse(stagingStore.exists(slot.slotId))
     }
 

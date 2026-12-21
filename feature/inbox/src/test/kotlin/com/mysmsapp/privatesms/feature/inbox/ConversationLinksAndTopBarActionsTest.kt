@@ -367,6 +367,156 @@ class ConversationLinksAndTopBarActionsTest {
         composeRule.onNodeWithText("Deceptive @ link prefix").assertIsDisplayed()
     }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `assessLinkSafety requires confirmation for unsaved OTP phishing spam and spoofed email domains`() {
+        val cleanSavedPhone =
+            ConversationLinkDetector.assessLinkSafety(
+                target = "+919820144510",
+                kind = DetectedLinkKind.PHONE,
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+                isSpamThread = false,
+            )
+        assertFalse(cleanSavedPhone.requiresConfirmation)
+        assertEquals(DetectedLinkKind.PHONE, cleanSavedPhone.kind)
+
+        val unsavedPhone =
+            ConversationLinkDetector.assessLinkSafety(
+                target = "+919820144510",
+                kind = DetectedLinkKind.PHONE,
+                isSavedContact = false,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+        assertTrue(unsavedPhone.requiresConfirmation)
+        assertTrue(UrlContextReason.UNSAVED_SENDER in unsavedPhone.contextReasons)
+
+        val otpSavedPhone =
+            ConversationLinkDetector.assessLinkSafety(
+                target = "+919820144510",
+                kind = DetectedLinkKind.PHONE,
+                isSavedContact = true,
+                isOtpMessage = true,
+                hasPhishingBanner = false,
+            )
+        assertTrue(otpSavedPhone.requiresConfirmation)
+        assertTrue(UrlContextReason.OTP_MESSAGE in otpSavedPhone.contextReasons)
+
+        val spamSavedPhone =
+            ConversationLinkDetector.assessLinkSafety(
+                target = "+919820144510",
+                kind = DetectedLinkKind.PHONE,
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+                isSpamThread = true,
+            )
+        assertTrue(spamSavedPhone.requiresConfirmation)
+        assertTrue(UrlContextReason.SPAM_THREAD in spamSavedPhone.contextReasons)
+
+        val cleanSavedEmail =
+            ConversationLinkDetector.assessLinkSafety(
+                target = "support@example.org",
+                kind = DetectedLinkKind.EMAIL,
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+        assertFalse(cleanSavedEmail.requiresConfirmation)
+        assertEquals("example.org", cleanSavedEmail.destinationHost)
+
+        val punycodeSavedEmail =
+            ConversationLinkDetector.assessLinkSafety(
+                target = "help@xn--pple-43d.com",
+                kind = DetectedLinkKind.EMAIL,
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+        assertTrue(punycodeSavedEmail.requiresConfirmation)
+        assertTrue(UrlRiskSignal.PUNYCODE_HOST in punycodeSavedEmail.riskSignals)
+        assertEquals("xn--pple-43d.com", punycodeSavedEmail.destinationHost)
+
+        val homoglyphSavedEmail =
+            ConversationLinkDetector.assessLinkSafety(
+                target = "help@\u0430\u0440\u0440\u04CF\u0435.com",
+                kind = DetectedLinkKind.EMAIL,
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+        assertTrue(homoglyphSavedEmail.requiresConfirmation)
+        assertTrue(UrlRiskSignal.HOMOGLYPH_HOST in homoglyphSavedEmail.riskSignals)
+    }
+
+    @Test
+    fun `UrlSafetyConfirmationDialog renders kind-specific labels for phone and email links`() {
+        val emailAssessment =
+            ConversationLinkDetector.assessLinkSafety(
+                target = "help@xn--pple-43d.com",
+                kind = DetectedLinkKind.EMAIL,
+                isSavedContact = true,
+                isOtpMessage = false,
+                hasPhishingBanner = false,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                UrlSafetyConfirmationDialog(
+                    assessment = emailAssessment,
+                    onOpenInBrowser = {},
+                    onCopyLink = {},
+                    onDismiss = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_url_safety_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Check email before sending").assertIsDisplayed()
+        composeRule.onNodeWithText("Open email app").assertIsDisplayed()
+        composeRule.onNodeWithText("Copy email").assertIsDisplayed()
+        composeRule.onNodeWithText("Email domain").assertIsDisplayed()
+        composeRule.onNodeWithText("xn--pple-43d.com").assertIsDisplayed()
+    }
+
+    @Test
+    fun `top bar Call button prompts safety confirmation on spam threads before dialing`() {
+        var calledNumber: String? = null
+        val spamState =
+            ConversationMoveUiState(
+                threadHeader = TraiHeaderParser.parse("+919820144510"),
+                contactDisplayName = "Flagged Contact",
+                contactLookupKey = "lookup-flagged-1",
+                isSpamThread = true,
+                messages = listOf(sampleEvaluatedMessage("m1", "+919820144510", "Call back urgently")),
+                selectedMessageId = null,
+                activeSheetMode = ActiveSheetMode.NONE,
+            )
+
+        composeRule.setContent {
+            MySmsTheme {
+                Box(modifier = Modifier.width(390.dp).height(844.dp)) {
+                    ConversationMoveRuleScreen(
+                        state = spamState,
+                        onCallSender = { calledNumber = it },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("conversation_call_button").assertIsDisplayed().performClick()
+        assertEquals(null, calledNumber)
+        composeRule.onNodeWithTag("conversation_url_safety_dialog").assertIsDisplayed()
+        composeRule.onNodeWithText("Check phone number before dialing").assertIsDisplayed()
+        composeRule.onNodeWithText("Open in dialer").assertIsDisplayed()
+        composeRule.onNodeWithText("Conversation is flagged as spam").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("conversation_url_safety_open").performClick()
+        assertEquals("+919820144510", calledNumber)
+    }
+
     private fun sampleEvaluatedMessage(
         id: String,
         sender: String,

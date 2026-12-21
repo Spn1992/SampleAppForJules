@@ -85,6 +85,7 @@ import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.mms.staging.MmsPduStagingStore
 import com.mysmsapp.privatesms.intelligence.extractors.DeterministicOtpExtractor
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -140,6 +141,7 @@ data class ThreadGalleryContent(
     val files: List<ThreadGalleryFileItem> = emptyList(),
     val starred: List<ThreadGalleryStarredItem> = emptyList(),
     val storageSummary: ThreadGalleryStorageSummary = ThreadGalleryStorageSummary(),
+    val hasTextCaptionByMessageId: Map<String, Boolean> = emptyMap(),
 )
 
 internal object ThreadGalleryExtractor {
@@ -174,12 +176,16 @@ internal object ThreadGalleryExtractor {
         val links = ArrayList<ThreadGalleryLinkItem>()
         val files = ArrayList<ThreadGalleryFileItem>()
         val starred = ArrayList<ThreadGalleryStarredItem>()
+        val hasTextCaptionByMessageId = LinkedHashMap<String, Boolean>()
         val safetyFlags = LinkSafetyFlags(isSavedContact = isSavedContact, hasPhishingBanner = hasPhishingBanner)
         val selfLabel = context?.getString(R.string.inbox_group_participants_you) ?: "You"
 
         val partTarget = PartExtractionTarget(outMedia = media, outFiles = files, context = context)
 
         for (record in sortedNewestFirst) {
+            if (record.isMms) {
+                hasTextCaptionByMessageId[record.stableMessageId] = record.body.isNotBlank()
+            }
             val isOtp = otpExtractor.extract(record.body) != null
             links +=
                 extractLinksForMessage(
@@ -206,7 +212,13 @@ internal object ThreadGalleryExtractor {
                     )
             }
         }
-        return ThreadGalleryContent(media = media, links = links, files = files, starred = starred)
+        return ThreadGalleryContent(
+            media = media,
+            links = links,
+            files = files,
+            starred = starred,
+            hasTextCaptionByMessageId = hasTextCaptionByMessageId,
+        )
     }
 
     fun extractFromUiState(
@@ -223,12 +235,14 @@ internal object ThreadGalleryExtractor {
         val links = ArrayList<ThreadGalleryLinkItem>()
         val files = ArrayList<ThreadGalleryFileItem>()
         val starred = ArrayList<ThreadGalleryStarredItem>()
+        val hasTextCaptionByMessageId = LinkedHashMap<String, Boolean>()
         val selfLabel = context?.getString(R.string.inbox_group_participants_you) ?: "You"
 
         val partTarget = PartExtractionTarget(outMedia = media, outFiles = files, context = context)
 
         for (item in sortedNewestFirst) {
             val messageId = item.sms.messageId
+            hasTextCaptionByMessageId[messageId] = item.sms.body.isNotBlank()
             val isOtp = MessageLabel.OTP in item.decision.labels
             links +=
                 extractLinksForMessage(
@@ -262,7 +276,13 @@ internal object ThreadGalleryExtractor {
                     )
             }
         }
-        return ThreadGalleryContent(media = media, links = links, files = files, starred = starred)
+        return ThreadGalleryContent(
+            media = media,
+            links = links,
+            files = files,
+            starred = starred,
+            hasTextCaptionByMessageId = hasTextCaptionByMessageId,
+        )
     }
 
     private fun extractLinksForMessage(
@@ -378,12 +398,14 @@ internal fun ConversationThreadGalleryDialog(
     hasTextCaptionByMessageId: Map<String, Boolean> = emptyMap(),
     onDeleteSelectedParts: (suspend (List<ThreadMmsPart>) -> GalleryPartDeleteResult)? = null,
     onBatchExportParts: (suspend (List<ThreadMmsPart>) -> MmsMediaBatchSaveResult)? = null,
+    bulkActionScope: CoroutineScope? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     val resources = LocalResources.current
     val locale = LocalLocale.current.platformLocale
-    val coroutineScope = rememberCoroutineScope()
+    val dialogCoroutineScope = rememberCoroutineScope()
+    val effectiveBulkScope = bulkActionScope ?: dialogCoroutineScope
     var selectedTab by remember(initialTab) { mutableStateOf(initialTab) }
     var sortOrder by remember { mutableStateOf(ThreadGallerySortOrder.NEWEST_FIRST) }
     var isSelectionMode by remember { mutableStateOf(false) }
@@ -458,7 +480,13 @@ internal fun ConversationThreadGalleryDialog(
     }
 
     MySmsModalDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (isSelectionMode) {
+                exitSelection()
+            } else {
+                onDismiss()
+            }
+        },
         fullScreen = true,
         containerColor = colors.surface,
         contentColor = colors.onSurface,
@@ -736,12 +764,16 @@ internal fun ConversationThreadGalleryDialog(
                     canDelete = onDeleteSelectedParts != null,
                     onExportSelected = {
                         if (selectedParts.isEmpty() || isBulkOperationRunning) return@ThreadGalleryBulkActionBar
+                        val partsToExport = selectedParts.toList()
                         isBulkOperationRunning = true
-                        coroutineScope.launch {
+                        effectiveBulkScope.launch {
                             val result =
-                                onBatchExportParts?.invoke(selectedParts)
-                                    ?: saveMmsMediaBatchToDevice(context, selectedParts)
+                                onBatchExportParts?.invoke(partsToExport)
+                                    ?: saveMmsMediaBatchToDevice(context, partsToExport)
                             isBulkOperationRunning = false
+                            if (result.cancelled) {
+                                return@launch
+                            }
                             bulkStatusMessage =
                                 when {
                                     result.failedCount == 0 && result.savedCount > 0 ->
@@ -775,12 +807,16 @@ internal fun ConversationThreadGalleryDialog(
         }
 
         if (showDeleteConfirmDialog && selectedParts.isNotEmpty()) {
+            val mergedHasTextCaptionByMessageId =
+                remember(content.hasTextCaptionByMessageId, hasTextCaptionByMessageId) {
+                    content.hasTextCaptionByMessageId + hasTextCaptionByMessageId
+                }
             val affectedAttachmentOnlyCount =
-                remember(content, activeSelectedUris, hasTextCaptionByMessageId) {
+                remember(content, activeSelectedUris, mergedHasTextCaptionByMessageId) {
                     ThreadGalleryStorageHelpers.countAffectedAttachmentOnlyMms(
                         content = content,
                         selectedPartUris = activeSelectedUris,
-                        hasTextCaptionByMessageId = hasTextCaptionByMessageId,
+                        hasTextCaptionByMessageId = mergedHasTextCaptionByMessageId,
                     )
                 }
             ThreadGalleryDeleteConfirmDialog(
@@ -791,9 +827,11 @@ internal fun ConversationThreadGalleryDialog(
                 onConfirmDelete = {
                     showDeleteConfirmDialog = false
                     val deleter = onDeleteSelectedParts ?: return@ThreadGalleryDeleteConfirmDialog
+                    val partsToDelete = selectedParts.toList()
+                    val previousSelectedUris = activeSelectedUris.toSet()
                     isBulkOperationRunning = true
-                    coroutineScope.launch {
-                        val result = deleter(selectedParts)
+                    effectiveBulkScope.launch {
+                        val result = deleter(partsToDelete)
                         isBulkOperationRunning = false
                         bulkStatusMessage =
                             when {
@@ -815,7 +853,18 @@ internal fun ConversationThreadGalleryDialog(
                                 else ->
                                     resources.getString(R.string.inbox_all_messages_delete_unavailable)
                             }
-                        exitSelection()
+                        when {
+                            result.blockedBySmsRole -> Unit
+                            result.deletedCount > 0 && result.failedCount == 0 -> exitSelection()
+                            result.deletedPartUris.isNotEmpty() -> {
+                                val remaining = previousSelectedUris - result.deletedPartUris
+                                if (remaining.isEmpty()) {
+                                    exitSelection()
+                                } else {
+                                    selectedPartUris = remaining
+                                }
+                            }
+                        }
                     }
                 },
             )

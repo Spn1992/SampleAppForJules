@@ -87,7 +87,10 @@ class WaveG4aUnansweredNudgeTest {
             val threadKey = "thread:42"
 
             persistUnansweredNudgeDismissal(dao, threadKey, latestMessageId = "msg_10", nowMillis = nowMs)
-            val dismissedState = readUnansweredNudgeSuppression(dao, threadKey)
+            val dismissedState =
+                UnansweredNudgeSuppression.parse(
+                    dao.getByKey(buildUnansweredNudgeMetadataKey(threadKey))?.metadataValue,
+                )
             assertNotNull(dismissedState)
 
             // Suppressed for msg_10
@@ -115,7 +118,10 @@ class WaveG4aUnansweredNudgeTest {
                 nowMillis = nowMs,
                 snoozeDurationMillis = 3_600_000L,
             )
-            val snoozedState = readUnansweredNudgeSuppression(dao, threadKey)
+            val snoozedState =
+                UnansweredNudgeSuppression.parse(
+                    dao.getByKey(buildUnansweredNudgeMetadataKey(threadKey))?.metadataValue,
+                )
             assertNull(
                 UnansweredNudgeEvaluator.evaluate(
                     input = baseInput(threadKey = threadKey, latestMessageId = "msg_11"),

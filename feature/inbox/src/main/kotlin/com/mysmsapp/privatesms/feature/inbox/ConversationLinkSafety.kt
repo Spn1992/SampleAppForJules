@@ -69,6 +69,7 @@ internal enum class UrlContextReason(
     UNSAVED_SENDER(R.string.inbox_url_context_unsaved_sender),
     OTP_MESSAGE(R.string.inbox_url_context_otp_message),
     PHISHING_ALERT(R.string.inbox_url_context_phishing_alert),
+    SPAM_THREAD(R.string.inbox_url_context_spam_thread),
     MALFORMED_URL(R.string.inbox_url_context_malformed_url),
 }
 
@@ -79,6 +80,7 @@ internal data class UrlSafetyAssessment(
     val requiresConfirmation: Boolean,
     val contextReasons: List<UrlContextReason>,
     val destinationHost: String = "",
+    val kind: DetectedLinkKind = DetectedLinkKind.URL,
 )
 
 internal object ConversationLinkDetector {
@@ -210,6 +212,87 @@ internal object ConversationLinkDetector {
         isSavedContact: Boolean,
         isOtpMessage: Boolean,
         hasPhishingBanner: Boolean,
+        isSpamThread: Boolean = false,
+    ): UrlSafetyAssessment =
+        assessLinkSafety(
+            target = url,
+            kind = DetectedLinkKind.URL,
+            isSavedContact = isSavedContact,
+            isOtpMessage = isOtpMessage,
+            hasPhishingBanner = hasPhishingBanner,
+            isSpamThread = isSpamThread,
+        )
+
+    @Suppress("LongParameterList")
+    fun assessLinkSafety(
+        target: String,
+        kind: DetectedLinkKind,
+        isSavedContact: Boolean,
+        isOtpMessage: Boolean,
+        hasPhishingBanner: Boolean,
+        isSpamThread: Boolean = false,
+    ): UrlSafetyAssessment =
+        when (kind) {
+            DetectedLinkKind.URL ->
+                assessUrlTarget(
+                    url = target,
+                    isSavedContact = isSavedContact,
+                    isOtpMessage = isOtpMessage,
+                    hasPhishingBanner = hasPhishingBanner,
+                    isSpamThread = isSpamThread,
+                )
+
+            DetectedLinkKind.PHONE -> {
+                val normalized = target.trim()
+                val contextReasons =
+                    collectUrlContextReasons(
+                        isSavedContact = isSavedContact,
+                        isOtpMessage = isOtpMessage,
+                        hasPhishingBanner = hasPhishingBanner,
+                        isSpamThread = isSpamThread,
+                        isStrictlyValidUrl = true,
+                    )
+                UrlSafetyAssessment(
+                    normalizedUrl = normalized,
+                    displayUrl = normalized,
+                    riskSignals = emptyList(),
+                    requiresConfirmation = contextReasons.isNotEmpty(),
+                    contextReasons = contextReasons,
+                    destinationHost = "",
+                    kind = DetectedLinkKind.PHONE,
+                )
+            }
+
+            DetectedLinkKind.EMAIL -> {
+                val normalized = target.trim()
+                val domain = normalized.substringAfterLast('@', missingDelimiterValue = "").trim().lowercase(Locale.ROOT)
+                val signals = DomainSpoofSignalDetector.collect(domain)
+                val contextReasons =
+                    collectUrlContextReasons(
+                        isSavedContact = isSavedContact,
+                        isOtpMessage = isOtpMessage,
+                        hasPhishingBanner = hasPhishingBanner,
+                        isSpamThread = isSpamThread,
+                        isStrictlyValidUrl = true,
+                    )
+                UrlSafetyAssessment(
+                    normalizedUrl = normalized,
+                    displayUrl = normalized,
+                    riskSignals = signals,
+                    requiresConfirmation = contextReasons.isNotEmpty() || signals.isNotEmpty(),
+                    contextReasons = contextReasons,
+                    destinationHost = domain,
+                    kind = DetectedLinkKind.EMAIL,
+                )
+            }
+        }
+
+    private fun assessUrlTarget(
+        url: String,
+        isSavedContact: Boolean,
+        isOtpMessage: Boolean,
+        hasPhishingBanner: Boolean,
+        isSpamThread: Boolean,
     ): UrlSafetyAssessment {
         val trimmed = url.trim()
         val normalized =
@@ -225,6 +308,7 @@ internal object ConversationLinkDetector {
                 isSavedContact = isSavedContact,
                 isOtpMessage = isOtpMessage,
                 hasPhishingBanner = hasPhishingBanner,
+                isSpamThread = isSpamThread,
                 isStrictlyValidUrl = parsedUrl.isStrictlyValid,
             )
         val decodedDisplay =
@@ -239,6 +323,7 @@ internal object ConversationLinkDetector {
             requiresConfirmation = contextReasons.isNotEmpty() || signals.isNotEmpty(),
             contextReasons = contextReasons,
             destinationHost = parsedUrl.host,
+            kind = DetectedLinkKind.URL,
         )
     }
 
@@ -261,12 +346,7 @@ internal object ConversationLinkDetector {
             if (isIpAddressHost(host)) {
                 add(UrlRiskSignal.IP_HOST)
             }
-            if (host.split('.').any { it.startsWith("xn--") }) {
-                add(UrlRiskSignal.PUNYCODE_HOST)
-            }
-            if (host.any { it.code > MAX_ASCII_CODE }) {
-                add(UrlRiskSignal.HOMOGLYPH_HOST)
-            }
+            addAll(DomainSpoofSignalDetector.collect(host))
             if (ParsedUrlComponents.isShortenerHost(host, urlShortenerHosts)) {
                 add(UrlRiskSignal.URL_SHORTENER)
             }
@@ -280,6 +360,7 @@ internal object ConversationLinkDetector {
         isSavedContact: Boolean,
         isOtpMessage: Boolean,
         hasPhishingBanner: Boolean,
+        isSpamThread: Boolean,
         isStrictlyValidUrl: Boolean,
     ): List<UrlContextReason> =
         buildList {
@@ -291,6 +372,9 @@ internal object ConversationLinkDetector {
             }
             if (hasPhishingBanner) {
                 add(UrlContextReason.PHISHING_ALERT)
+            }
+            if (isSpamThread) {
+                add(UrlContextReason.SPAM_THREAD)
             }
             if (!isStrictlyValidUrl) {
                 add(UrlContextReason.MALFORMED_URL)
@@ -505,9 +589,10 @@ internal fun UrlSafetyConfirmationDialog(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val copy = LinkSafetyDialogCopy.forKind(assessment.kind)
     PrivateSmsAlertDialog(
         onDismissRequest = onDismiss,
-        title = stringResource(R.string.inbox_url_safety_title),
+        title = stringResource(copy.titleResId),
         modifier = Modifier.testTag("conversation_url_safety_dialog"),
         confirmButton = {
             TextButton(
@@ -517,7 +602,7 @@ internal fun UrlSafetyConfirmationDialog(
                         .heightIn(min = 48.dp)
                         .testTag("conversation_url_safety_open"),
             ) {
-                Text(stringResource(R.string.inbox_url_safety_open))
+                Text(stringResource(copy.openLabelResId))
             }
         },
         neutralButton = {
@@ -528,7 +613,7 @@ internal fun UrlSafetyConfirmationDialog(
                         .heightIn(min = 48.dp)
                         .testTag("conversation_url_safety_copy"),
             ) {
-                Text(stringResource(R.string.inbox_url_safety_copy))
+                Text(stringResource(copy.copyLabelResId))
             }
         },
         dismissButton = {
@@ -548,7 +633,7 @@ internal fun UrlSafetyConfirmationDialog(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
-                text = stringResource(R.string.inbox_url_safety_body),
+                text = stringResource(copy.bodyResId),
                 style = MaterialTheme.typography.bodyMedium,
                 color = colors.onSurfaceVariant,
             )
@@ -570,7 +655,7 @@ internal fun UrlSafetyConfirmationDialog(
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.inbox_url_safety_destination_host_label),
+                            text = stringResource(copy.destinationHostLabelResId),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isSpoofedHost) colors.onErrorContainer else colors.onSecondaryContainer,
                         )
@@ -718,3 +803,55 @@ private fun startExternalIntentSafely(
     } catch (_: SecurityException) {
         fallbackErrorMessage
     }
+
+private object DomainSpoofSignalDetector {
+    fun collect(host: String): List<UrlRiskSignal> =
+        buildList {
+            if (host.split('.').any { it.startsWith("xn--") }) {
+                add(UrlRiskSignal.PUNYCODE_HOST)
+            }
+            if (host.any { it.code > MAX_ASCII_CODE }) {
+                add(UrlRiskSignal.HOMOGLYPH_HOST)
+            }
+        }
+}
+
+private data class LinkSafetyDialogCopy(
+    val titleResId: Int,
+    val bodyResId: Int,
+    val openLabelResId: Int,
+    val copyLabelResId: Int,
+    val destinationHostLabelResId: Int,
+) {
+    companion object {
+        fun forKind(kind: DetectedLinkKind): LinkSafetyDialogCopy =
+            when (kind) {
+                DetectedLinkKind.URL ->
+                    LinkSafetyDialogCopy(
+                        titleResId = R.string.inbox_url_safety_title,
+                        bodyResId = R.string.inbox_url_safety_body,
+                        openLabelResId = R.string.inbox_url_safety_open,
+                        copyLabelResId = R.string.inbox_url_safety_copy,
+                        destinationHostLabelResId = R.string.inbox_url_safety_destination_host_label,
+                    )
+
+                DetectedLinkKind.PHONE ->
+                    LinkSafetyDialogCopy(
+                        titleResId = R.string.inbox_phone_safety_title,
+                        bodyResId = R.string.inbox_phone_safety_body,
+                        openLabelResId = R.string.inbox_phone_safety_open,
+                        copyLabelResId = R.string.inbox_phone_safety_copy,
+                        destinationHostLabelResId = R.string.inbox_url_safety_destination_host_label,
+                    )
+
+                DetectedLinkKind.EMAIL ->
+                    LinkSafetyDialogCopy(
+                        titleResId = R.string.inbox_email_safety_title,
+                        bodyResId = R.string.inbox_email_safety_body,
+                        openLabelResId = R.string.inbox_email_safety_open,
+                        copyLabelResId = R.string.inbox_email_safety_copy,
+                        destinationHostLabelResId = R.string.inbox_email_safety_destination_host_label,
+                    )
+            }
+    }
+}

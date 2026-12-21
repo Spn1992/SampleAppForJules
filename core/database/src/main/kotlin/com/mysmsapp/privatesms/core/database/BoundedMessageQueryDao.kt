@@ -3,7 +3,10 @@ package com.mysmsapp.privatesms.core.database
 import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Embedded
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 
 data class ProviderBackedSearchRow(
@@ -23,6 +26,81 @@ data class ProviderBackedSearchRow(
 @Dao
 @Suppress("TooManyFunctions")
 interface BoundedMessageQueryDao {
+    @Query(SEARCH_PROVIDER_BACKED_FTS_FOR_THREAD_PAGE_SQL)
+    @Suppress("LongParameterList")
+    suspend fun searchProviderBackedFtsForThreadPage(
+        ftsQuery: String,
+        threadId: Long,
+        rawAddress: String? = null,
+        normalizedAddress: String? = null,
+        cursorTimestampMillis: Long? = null,
+        cursorMessageMetaId: Long = Long.MAX_VALUE,
+        limit: Int = DEFAULT_PAGE_LIMIT,
+    ): List<MessageMetaEntity>
+
+    @Query(
+        """
+        UPDATE message_meta
+        SET attachment_count = :attachmentCount,
+            mms_photo_count = :mmsPhotoCount,
+            preview_summary = :previewSummary,
+            updated_at_millis = :updatedAtMillis
+        WHERE message_meta_id = :messageMetaId
+          AND storage_state = 'PROVIDER_BACKED'
+        """,
+    )
+    suspend fun updateProviderBackedMmsMetadata(
+        messageMetaId: Long,
+        attachmentCount: Int,
+        mmsPhotoCount: Int,
+        previewSummary: String,
+        updatedAtMillis: Long,
+    )
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertFtsEntry(entry: MessageSearchFtsEntity)
+
+    @Query("DELETE FROM message_meta WHERE message_meta_id = :messageMetaId AND storage_state = 'PROVIDER_BACKED'")
+    suspend fun deleteProviderBackedMessageMetaById(messageMetaId: Long)
+
+    @Query("DELETE FROM message_search_fts WHERE rowid = :messageMetaId")
+    suspend fun deleteFtsEntryById(messageMetaId: Long)
+
+    @Transaction
+    @Suppress("LongParameterList")
+    suspend fun updateProviderBackedMmsMetaAndFts(
+        messageMetaId: Long,
+        attachmentCount: Int,
+        mmsPhotoCount: Int,
+        previewSummary: String,
+        senderAddress: String,
+        displayTitle: String,
+        searchableBody: String,
+        updatedAtMillis: Long,
+    ) {
+        updateProviderBackedMmsMetadata(
+            messageMetaId = messageMetaId,
+            attachmentCount = attachmentCount,
+            mmsPhotoCount = mmsPhotoCount,
+            previewSummary = previewSummary,
+            updatedAtMillis = updatedAtMillis,
+        )
+        upsertFtsEntry(
+            MessageSearchFtsEntity(
+                rowId = messageMetaId,
+                senderAddress = senderAddress,
+                displayTitle = displayTitle,
+                searchableBody = searchableBody,
+            ),
+        )
+    }
+
+    @Transaction
+    suspend fun deleteProviderBackedMmsMetaAndFts(messageMetaId: Long) {
+        deleteProviderBackedMessageMetaById(messageMetaId)
+        deleteFtsEntryById(messageMetaId)
+    }
+
     @Query(SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL)
     @Suppress("LongParameterList")
     suspend fun searchProviderBackedFtsPage(
@@ -232,6 +310,37 @@ interface BoundedMessageQueryDao {
         ORDER BY +timestamp_millis DESC, message_meta_id DESC
         """
 
+        internal const val SEARCH_PROVIDER_BACKED_FTS_FOR_THREAD_PAGE_SQL =
+            """
+        SELECT m.* FROM message_search_fts AS fts
+        CROSS JOIN message_meta AS m ON m.message_meta_id = fts.rowid
+        WHERE message_search_fts MATCH :ftsQuery
+          AND m.storage_state = 'PROVIDER_BACKED'
+          AND (
+              (:threadId > 0 AND m.thread_id = :threadId)
+              OR (
+                  :threadId <= 0
+                  AND (
+                      (:rawAddress IS NOT NULL AND m.address = :rawAddress COLLATE NOCASE)
+                      OR (
+                          :normalizedAddress IS NOT NULL
+                          AND (
+                              m.address = :normalizedAddress COLLATE NOCASE
+                              OR REPLACE(REPLACE(REPLACE(REPLACE(TRIM(m.address), ' ', ''), '-', ''), '(', ''), ')', '') = :normalizedAddress COLLATE NOCASE
+                          )
+                      )
+                  )
+              )
+          )
+          AND (
+              :cursorTimestampMillis IS NULL
+              OR m.timestamp_millis < :cursorTimestampMillis
+              OR (m.timestamp_millis = :cursorTimestampMillis AND m.message_meta_id < :cursorMessageMetaId)
+          )
+        ORDER BY m.timestamp_millis DESC, m.message_meta_id DESC
+        LIMIT :limit
+        """
+
         internal const val SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL =
             """
         SELECT m.* FROM message_search_fts AS fts
@@ -249,7 +358,7 @@ interface BoundedMessageQueryDao {
                   AND m.subscription_id IN (:fallbackSubIds)
               )
           )
-          AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
+          AND (:attachmentsOnly = 0 OR m.attachment_count > 0 OR m.mms_photo_count > 0)
           AND (:imagesOnly = 0 OR m.mms_photo_count > 0)
           AND (:unreadOnly = 0 OR m.is_read = 0)
           AND (
@@ -302,7 +411,7 @@ interface BoundedMessageQueryDao {
                   AND m.subscription_id IN (:fallbackSubIds)
               )
           )
-          AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
+          AND (:attachmentsOnly = 0 OR m.attachment_count > 0 OR m.mms_photo_count > 0)
           AND (:imagesOnly = 0 OR m.mms_photo_count > 0)
           AND (:unreadOnly = 0 OR m.is_read = 0)
           AND (
@@ -358,7 +467,7 @@ interface BoundedMessageQueryDao {
                   AND m.subscription_id IN (:fallbackSubIds)
               )
           )
-          AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
+          AND (:attachmentsOnly = 0 OR m.attachment_count > 0 OR m.mms_photo_count > 0)
           AND (:imagesOnly = 0 OR m.mms_photo_count > 0)
           AND (:unreadOnly = 0 OR m.is_read = 0)
           AND (
@@ -436,7 +545,7 @@ interface BoundedMessageQueryDao {
                   AND m.subscription_id IN (:fallbackSubIds)
               )
           )
-          AND (:attachmentsOnly = 0 OR m.protocol = 'MMS' OR m.attachment_count > 0 OR m.mms_photo_count > 0)
+          AND (:attachmentsOnly = 0 OR m.attachment_count > 0 OR m.mms_photo_count > 0)
           AND (:imagesOnly = 0 OR m.mms_photo_count > 0)
           AND (:unreadOnly = 0 OR m.is_read = 0)
           AND (

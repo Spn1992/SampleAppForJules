@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.model.RuleScope
@@ -57,6 +58,7 @@ import com.mysmsapp.privatesms.core.telephony.SmsSimpleCharacterTransliterator
 import com.mysmsapp.privatesms.core.telephony.SubscriptionIdExtractor
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
+import com.mysmsapp.privatesms.core.telephony.ThreadMessageCursor
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
@@ -262,6 +264,7 @@ class LiveConversationViewModel(
     private var galleryLoadJob: Job? = null
     private var threadSearchJob: Job? = null
     private var searchJumpJob: Job? = null
+    private var nextThreadSearchScanCursor: ThreadMessageCursor? = null
     private var pendingSendCountdownJob: Job? = null
     private val pendingDelayedSendRef = AtomicReference<PendingDelayedSmsSend?>(null)
     private var manualSelectedSubscriptionId: Int? = null
@@ -303,6 +306,7 @@ class LiveConversationViewModel(
             onSendDelayedNow = { sendPendingDelayedSendNow() },
             onFlushDelayedSendOnExit = { flushPendingDelayedSendOnExit() },
             onDeleteGalleryParts = { parts -> deleteSelectedGalleryMmsParts(parts) },
+            onContinueThreadSearch = { continueThreadSearchHistory() },
         )
     private var cachedUnansweredNudgesEnabled: Boolean = true
     private var cachedUnansweredNudgeSuppression: UnansweredNudgeSuppression? = null
@@ -366,11 +370,6 @@ class LiveConversationViewModel(
                     }
                 }
         }
-    }
-
-    fun setSmsSendDelaySeconds(seconds: Int) {
-        val normalized = parseSmsSendDelaySeconds(seconds.toString())
-        _uiState.update { it.copy(smsSendDelaySeconds = normalized) }
     }
 
     private fun resolveMmsErrorMessage(error: MmsUiErrorState): String = appContext?.let { error.resolveMessage(it) } ?: error.userMessage
@@ -609,6 +608,7 @@ class LiveConversationViewModel(
         resolvedGroupContactCache.clear()
         hasMoreOlderMessages = false
         isLoadingOlderMessages = false
+        nextThreadSearchScanCursor = null
         lastThreadSignature = null
         hasCapturedInitialUnread = false
         initialFirstUnreadMessageId = null
@@ -627,57 +627,66 @@ class LiveConversationViewModel(
         val unknownSenderLabel = resolveText(R.string.inbox_unknown_sender, "Unknown sender")
         val initialHeaderDisplay = normalized.ifBlank { unknownSenderLabel }
         _uiState.update { current ->
-            current.copy(
-                threadHeader = TraiHeaderParser.parse(initialHeaderDisplay),
-                contactDisplayName = null,
-                contactPhotoUri = null,
-                contactLookupKey = null,
-                messages = emptyList(),
-                outboundMetaByMessageId = emptyMap(),
-                mmsMetaByMessageId = emptyMap(),
-                messageSimLabelByMessageId = emptyMap(),
-                messageSubIdByMessageId = emptyMap(),
-                isThreadGalleryOpen = false,
-                isThreadGalleryLoading = false,
-                threadGalleryContent = ThreadGalleryContent(),
-                selectedMessageId = null,
-                activeSheetMode = ActiveSheetMode.NONE,
-                replyDraft = "",
-                isDraftSaved = false,
-                selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
-                highlightedMessageId = normalizedHighlight,
-                hasMoreOlderMessages = false,
-                isLoadingOlderMessages = false,
-                isInitialLoading = true,
-                isGroupMmsThread = false,
-                groupParticipants = emptyList(),
-                senderDisplayNamesByAddress = emptyMap(),
-                isGroupMmsSupportedByCarrier = true,
-                isThreadSearchOpen = false,
-                threadSearchQuery = "",
-                threadSearchMatchIds = emptyList(),
-                activeThreadSearchMatchIndex = -1,
-                isSearchingThreadHistory = false,
-                selectedMessageIds = emptySet(),
-                pendingUndoAction = null,
-                pendingDelayedSend = null,
-                isMarkedNotSpam = false,
-                snoozedUntilEpochMillis = null,
-                isSpamThread = false,
-                pendingScheduledMessages = emptyList(),
-                isChatMuted = false,
-                chatNotificationMode = ChatNotificationMode.DEFAULT,
-                firstUnreadMessageId = null,
-                unreadMessageCount = 0,
-                threadId = -1L,
-                chatThemeColor = ChatThemeColor.DEFAULT,
-                showIphoneReactionsAsEmoji = true,
-                activeUnansweredNudge = null,
-                customGroupName = null,
-            )
+            buildInitialConversationUiState(current, initialHeaderDisplay, normalizedHighlight)
         }
         cachedThreadArchived = false
     }
+
+    private fun buildInitialConversationUiState(
+        current: ConversationMoveUiState,
+        initialHeaderDisplay: String,
+        normalizedHighlight: String?,
+    ): ConversationMoveUiState =
+        current.copy(
+            threadHeader = TraiHeaderParser.parse(initialHeaderDisplay),
+            contactDisplayName = null,
+            contactPhotoUri = null,
+            contactLookupKey = null,
+            messages = emptyList(),
+            outboundMetaByMessageId = emptyMap(),
+            mmsMetaByMessageId = emptyMap(),
+            messageSimLabelByMessageId = emptyMap(),
+            messageSubIdByMessageId = emptyMap(),
+            isThreadGalleryOpen = false,
+            isThreadGalleryLoading = false,
+            threadGalleryContent = ThreadGalleryContent(),
+            selectedMessageId = null,
+            activeSheetMode = ActiveSheetMode.NONE,
+            replyDraft = "",
+            isDraftSaved = false,
+            selectedSubscriptionId = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+            highlightedMessageId = normalizedHighlight,
+            hasMoreOlderMessages = false,
+            isLoadingOlderMessages = false,
+            isInitialLoading = true,
+            isGroupMmsThread = false,
+            groupParticipants = emptyList(),
+            senderDisplayNamesByAddress = emptyMap(),
+            isGroupMmsSupportedByCarrier = true,
+            isThreadSearchOpen = false,
+            threadSearchQuery = "",
+            threadSearchMatchIds = emptyList(),
+            activeThreadSearchMatchIndex = -1,
+            isSearchingThreadHistory = false,
+            isThreadSearchTruncated = false,
+            isThreadSearchJumpCapped = false,
+            selectedMessageIds = emptySet(),
+            pendingUndoAction = null,
+            pendingDelayedSend = null,
+            isMarkedNotSpam = false,
+            snoozedUntilEpochMillis = null,
+            isSpamThread = false,
+            pendingScheduledMessages = emptyList(),
+            isChatMuted = false,
+            chatNotificationMode = ChatNotificationMode.DEFAULT,
+            firstUnreadMessageId = null,
+            unreadMessageCount = 0,
+            threadId = -1L,
+            chatThemeColor = ChatThemeColor.DEFAULT,
+            showIphoneReactionsAsEmoji = true,
+            activeUnansweredNudge = null,
+            customGroupName = null,
+        )
 
     private suspend fun runInitialThreadBind(
         normalized: String,
@@ -2925,11 +2934,14 @@ class LiveConversationViewModel(
             if (current.isThreadSearchOpen) {
                 current
             } else {
+                nextThreadSearchScanCursor = null
                 current.copy(
                     isThreadSearchOpen = true,
                     threadSearchQuery = "",
                     threadSearchMatchIds = emptyList(),
                     activeThreadSearchMatchIndex = -1,
+                    isThreadSearchTruncated = false,
+                    isThreadSearchJumpCapped = false,
                 )
             }
         }
@@ -2938,6 +2950,7 @@ class LiveConversationViewModel(
     fun closeThreadSearch() {
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
+        nextThreadSearchScanCursor = null
         _uiState.update { current ->
             if (!current.isThreadSearchOpen && current.threadSearchQuery.isEmpty() && !current.isSearchingThreadHistory) {
                 current
@@ -2948,6 +2961,8 @@ class LiveConversationViewModel(
                     threadSearchMatchIds = emptyList(),
                     activeThreadSearchMatchIndex = -1,
                     isSearchingThreadHistory = false,
+                    isThreadSearchTruncated = false,
+                    isThreadSearchJumpCapped = false,
                     highlightedMessageId = deepLinkHighlightedMessageId,
                 )
             }
@@ -2957,6 +2972,7 @@ class LiveConversationViewModel(
     fun onThreadSearchQueryChange(query: String) {
         threadSearchJob?.cancel()
         searchJumpJob?.cancel()
+        nextThreadSearchScanCursor = null
         val trimmed = query.trim()
         val shouldSearchHistory = trimmed.isNotEmpty() && (boundedMessageQueryDao != null || hasMoreOlderMessages)
 
@@ -2970,6 +2986,8 @@ class LiveConversationViewModel(
                 threadSearchMatchIds = matches,
                 activeThreadSearchMatchIndex = activeIndex,
                 isSearchingThreadHistory = shouldSearchHistory,
+                isThreadSearchTruncated = false,
+                isThreadSearchJumpCapped = false,
                 highlightedMessageId = highlighted,
             )
         }
@@ -2996,15 +3014,17 @@ class LiveConversationViewModel(
             )
         threadSearchJob =
             viewModelScope.launch {
-                val mergedMatches =
+                val searchResult =
                     withContext(ioDispatcher) {
-                        ThreadFullHistorySearchHelper.searchFullThreadHistory(
+                        ThreadFullHistorySearchHelper.searchFullThreadHistoryWithMetadata(
                             request = request,
                             boundedMessageQueryDao = boundedMessageQueryDao,
                             telephonyThreadRepository = telephonyThreadRepository,
                         )
                     }
                 if (bindGeneration.get() != expectedGeneration) return@launch
+                nextThreadSearchScanCursor = searchResult.nextTelephonyScanCursor
+                val mergedMatches = searchResult.matchIds
                 var activeMatchToLoad: String? = null
                 _uiState.update { current ->
                     if (!current.isThreadSearchOpen || current.threadSearchQuery != query) {
@@ -3015,11 +3035,15 @@ class LiveConversationViewModel(
                         val activeIndex = resolveNextActiveSearchIndex(previousActiveId, mergedMatches)
                         val activeId = mergedMatches.getOrNull(activeIndex)
                         activeMatchToLoad = activeId
+                        val loadedHighlight =
+                            activeId?.takeIf { hasLoadedRecordWithId(loadedThreadRecords, it) }
                         current.copy(
                             threadSearchMatchIds = mergedMatches,
                             activeThreadSearchMatchIndex = activeIndex,
                             isSearchingThreadHistory = false,
-                            highlightedMessageId = activeId,
+                            isThreadSearchTruncated = searchResult.isTruncated,
+                            isThreadSearchJumpCapped = false,
+                            highlightedMessageId = loadedHighlight,
                         )
                     }
                 }
@@ -3028,6 +3052,73 @@ class LiveConversationViewModel(
                     ensureSearchMatchLoaded(targetMessageId = targetId, expectedGeneration = expectedGeneration)
                 }
             }
+    }
+
+    fun continueThreadSearchHistory() {
+        val currentState = _uiState.value
+        val query = currentState.threadSearchQuery
+        val trimmed = query.trim()
+        val startCursor = nextThreadSearchScanCursor
+        if (!currentState.isThreadSearchOpen || trimmed.isEmpty() || startCursor == null) return
+
+        val expectedGeneration = bindGeneration.get()
+        threadSearchJob?.cancel()
+        _uiState.update { it.copy(isSearchingThreadHistory = true, isThreadSearchJumpCapped = false) }
+        val request =
+            ThreadFullHistorySearchRequest(
+                threadId = boundThreadId,
+                fallbackAddress = boundSenderAddress.orEmpty(),
+                query = trimmed,
+                inMemoryMessages = emptyList(),
+                oldestLoadedCursor = loadedThreadRecords.firstOrNull()?.toCursor(),
+                hasMoreOlderMessages = true,
+                pageSize = initialPageSize,
+                telephonyStartCursor = startCursor,
+                includeInMemory = false,
+                includeFts = false,
+            )
+        threadSearchJob =
+            viewModelScope.launch {
+                val continuedResult =
+                    withContext(ioDispatcher) {
+                        ThreadFullHistorySearchHelper.searchFullThreadHistoryWithMetadata(
+                            request = request,
+                            boundedMessageQueryDao = boundedMessageQueryDao,
+                            telephonyThreadRepository = telephonyThreadRepository,
+                        )
+                    }
+                if (bindGeneration.get() != expectedGeneration) return@launch
+                nextThreadSearchScanCursor = continuedResult.nextTelephonyScanCursor
+                applyContinuedThreadSearchResult(query = query, continuedResult = continuedResult)
+            }
+    }
+
+    private fun applyContinuedThreadSearchResult(
+        query: String,
+        continuedResult: ThreadFullHistorySearchResult,
+    ) {
+        _uiState.update { current ->
+            if (!current.isThreadSearchOpen || current.threadSearchQuery != query) {
+                return@update current
+            }
+            val combined =
+                LinkedHashSet<String>(continuedResult.matchIds.size + current.threadSearchMatchIds.size)
+                    .apply {
+                        addAll(continuedResult.matchIds)
+                        addAll(current.threadSearchMatchIds)
+                    }.toList()
+            val previousActiveId =
+                current.threadSearchMatchIds.getOrNull(current.activeThreadSearchMatchIndex)
+            val activeIndex = resolveNextActiveSearchIndex(previousActiveId, combined)
+            val activeId = combined.getOrNull(activeIndex)
+            current.copy(
+                threadSearchMatchIds = combined,
+                activeThreadSearchMatchIndex = activeIndex,
+                isSearchingThreadHistory = false,
+                isThreadSearchTruncated = continuedResult.isTruncated,
+                highlightedMessageId = activeId?.takeIf { hasLoadedRecordWithId(loadedThreadRecords, it) },
+            )
+        }
     }
 
     fun navigateToPreviousThreadMatch() {
@@ -3042,10 +3133,13 @@ class LiveConversationViewModel(
                 } else {
                     currentIdx - 1
                 }
-            targetMatchId = matches[nextIdx]
+            val nextId = matches[nextIdx]
+            targetMatchId = nextId
+            val loadedHighlight = nextId.takeIf { hasLoadedRecordWithId(loadedThreadRecords, it) }
             current.copy(
                 activeThreadSearchMatchIndex = nextIdx,
-                highlightedMessageId = matches[nextIdx],
+                isThreadSearchJumpCapped = false,
+                highlightedMessageId = loadedHighlight,
             )
         }
         val matchId = targetMatchId ?: return
@@ -3066,10 +3160,13 @@ class LiveConversationViewModel(
                 } else {
                     currentIdx + 1
                 }
-            targetMatchId = matches[nextIdx]
+            val nextId = matches[nextIdx]
+            targetMatchId = nextId
+            val loadedHighlight = nextId.takeIf { hasLoadedRecordWithId(loadedThreadRecords, it) }
             current.copy(
                 activeThreadSearchMatchIndex = nextIdx,
-                highlightedMessageId = matches[nextIdx],
+                isThreadSearchJumpCapped = false,
+                highlightedMessageId = loadedHighlight,
             )
         }
         val matchId = targetMatchId ?: return
@@ -3086,7 +3183,7 @@ class LiveConversationViewModel(
         val targetThreadId = boundThreadId
         val targetSender = boundSenderAddress.orEmpty()
         searchJumpJob?.cancel()
-        _uiState.update { it.copy(isSearchingThreadHistory = true) }
+        _uiState.update { it.copy(isSearchingThreadHistory = true, isThreadSearchJumpCapped = false) }
         searchJumpJob =
             viewModelScope.launch {
                 val (updatedRecords, remainingMoreOlder) =
@@ -3111,15 +3208,19 @@ class LiveConversationViewModel(
                     isLoadingOlder = false,
                     expectedGeneration = expectedGeneration,
                 )
+                val targetNowLoaded = hasLoadedRecordWithId(updatedRecords, targetMessageId)
                 _uiState.update { current ->
                     val preservedHighlight =
-                        if (current.isThreadSearchOpen && targetMessageId in current.threadSearchMatchIds) {
+                        if (targetNowLoaded && current.isThreadSearchOpen && targetMessageId in current.threadSearchMatchIds) {
                             targetMessageId
+                        } else if (!targetNowLoaded) {
+                            null
                         } else {
                             current.highlightedMessageId
                         }
                     current.copy(
                         isSearchingThreadHistory = false,
+                        isThreadSearchJumpCapped = !targetNowLoaded && remainingMoreOlder,
                         highlightedMessageId = preservedHighlight,
                     )
                 }
@@ -3382,12 +3483,12 @@ class LiveConversationViewModel(
         CoroutineScope(SupervisorJob() + ioDispatcher).launch {
             val result =
                 runCatching {
-                    outboundSmsCustodyHandler.sendAndPersistSms(
+                    outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
                         recipients = listOf(pending.recipient),
                         body = pending.bodyToSend,
                         subId = pending.subscriptionId,
                     )
-                }.getOrNull()
+                }.onFailure { if (it is CancellationException) throw it }.getOrNull()
             if (result is OutboundSmsResult.Sent) {
                 runCatching {
                     val resolvedTid =
@@ -3435,7 +3536,7 @@ class LiveConversationViewModel(
             val sendResult =
                 runCatching {
                     withContext(ioDispatcher) {
-                        outboundSmsCustodyHandler.sendAndPersistSms(
+                        outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
                             recipients = listOf(recipient),
                             body = bodyToSend,
                             subId = subId,
@@ -3897,10 +3998,18 @@ class LiveConversationViewModel(
         _uiState.update { it.copy(mmsStatusMessage = null) }
         viewModelScope.launch {
             val result =
-                withContext(ioDispatcher) {
-                    outboundSmsCustodyHandler.retryFailedSms(
-                        smsUri = uri,
-                        subIdOverride = subIdOverride,
+                runCatching {
+                    withContext(ioDispatcher) {
+                        outboundSmsCustodyHandler.retryFailedSmsSuspend(
+                            smsUri = uri,
+                            subIdOverride = subIdOverride,
+                        )
+                    }
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    OutboundSmsResult.Failed(
+                        failedUris = listOf(uri),
+                        reason = error.message.orEmpty(),
                     )
                 }
             if (result is OutboundSmsResult.Failed) {
@@ -4689,7 +4798,8 @@ class LiveConversationViewModel(
         if (!roleHeld) return GalleryPartDeleteResult(blockedBySmsRole = true)
         if (parts.isEmpty()) return GalleryPartDeleteResult()
 
-        val gallery = _uiState.value.threadGalleryContent
+        val snapshot = _uiState.value
+        val gallery = snapshot.threadGalleryContent
         val sizeByUri =
             buildMap<String, Long> {
                 gallery.media.forEach { put(it.part.partUri.toString(), (it.sizeBytes ?: 0L).coerceAtLeast(0L)) }
@@ -4707,37 +4817,209 @@ class LiveConversationViewModel(
                     ?: 0
             }
 
+        var deletedParentMmsMessageIds: Set<String> = emptySet()
         if (deletedUris.isNotEmpty()) {
-            applyDeletedGalleryParts(deletedUris)
+            deletedParentMmsMessageIds =
+                reconcileDeletedGalleryMmsMessages(
+                    gallery = gallery,
+                    deletedUris = deletedUris,
+                    senderAddress = boundSenderAddress?.trim().orEmpty().ifEmpty { snapshot.threadHeader.rawSender },
+                    displayTitle = snapshot.headerDisplayTitle,
+                )
+            applyDeletedGalleryParts(
+                deletedUris = deletedUris,
+                deletedParentMmsMessageIds = deletedParentMmsMessageIds,
+            )
+            backgroundInboxSorter?.refreshInboxIfAuthorized()
         }
         return GalleryPartDeleteResult(
             deletedCount = deletedUris.size,
             failedCount = failedCount,
             reclaimedBytes = reclaimedBytes,
             blockedBySmsRole = false,
+            deletedPartUris = deletedUris,
+            deletedParentMmsMessageIds = deletedParentMmsMessageIds,
         )
     }
 
-    private fun applyDeletedGalleryParts(deletedUris: Set<String>) {
-        loadedThreadRecords = ThreadGalleryStorageHelpers.pruneDeletedPartsFromRecords(loadedThreadRecords, deletedUris)
-        _uiState.update { current ->
-            val updatedMedia = current.threadGalleryContent.media.filterNot { it.part.partUri.toString() in deletedUris }
-            val updatedFiles = current.threadGalleryContent.files.filterNot { it.part.partUri.toString() in deletedUris }
-            val updatedSummary = ThreadGalleryStorageHelpers.computeStorageSummary(updatedMedia, updatedFiles)
-            val updatedMmsMeta =
-                current.mmsMetaByMessageId.mapValues { (_, meta) ->
-                    meta.copy(parts = meta.parts.filterNot { it.partUri.toString() in deletedUris })
+    private suspend fun reconcileDeletedGalleryMmsMessages(
+        gallery: ThreadGalleryContent,
+        deletedUris: Set<String>,
+        senderAddress: String,
+        displayTitle: String,
+    ): Set<String> {
+        val allPartsByMessageId = collectBinaryPartsByMessageId(gallery)
+        val affectedMessageIds =
+            allPartsByMessageId.entries
+                .filter { (_, msgParts) -> msgParts.any { it.partUri.toString() in deletedUris } }
+                .map { it.key }
+        if (affectedMessageIds.isEmpty()) return emptySet()
+
+        val loadedById = loadedThreadRecords.associateBy { it.stableMessageId }
+        val deletedParents = LinkedHashSet<String>()
+        val affectedMmsIds = affectedMessageIds.mapNotNull { it.removePrefix("mms:").toLongOrNull() }
+
+        withContext(ioDispatcher) {
+            val metaByProviderId = fetchProviderBackedMmsMetaById(affectedMmsIds)
+            val nowMs = System.currentTimeMillis()
+            for (messageId in affectedMessageIds) {
+                val mmsId = messageId.removePrefix("mms:").toLongOrNull() ?: continue
+                val record = loadedById[messageId]
+                val meta = metaByProviderId[mmsId]
+                val remainingBinaryParts =
+                    allPartsByMessageId[messageId].orEmpty().filterNot { it.partUri.toString() in deletedUris }
+                val hasTextCaption = gallery.hasTextCaptionByMessageId[messageId] ?: record?.body?.isNotBlank() ?: false
+                if (!hasTextCaption && remainingBinaryParts.isEmpty()) {
+                    if (deleteOrphanedMmsParentAndIndex(mmsId, meta)) {
+                        deletedParents += messageId
+                    }
+                } else if (meta != null) {
+                    updateRetainedMmsMetaAndFts(
+                        meta = meta,
+                        record = record,
+                        remainingBinaryParts = remainingBinaryParts,
+                        fallbackSender = senderAddress,
+                        fallbackDisplayTitle = displayTitle,
+                        nowMs = nowMs,
+                    )
                 }
+            }
+        }
+        return deletedParents
+    }
+
+    private fun collectBinaryPartsByMessageId(gallery: ThreadGalleryContent): Map<String, List<ThreadMmsPart>> {
+        val result = LinkedHashMap<String, MutableList<ThreadMmsPart>>()
+        gallery.media.forEach { item -> result.getOrPut(item.messageId) { ArrayList() }.add(item.part) }
+        gallery.files.forEach { item -> result.getOrPut(item.messageId) { ArrayList() }.add(item.part) }
+        loadedThreadRecords
+            .asSequence()
+            .filter { it.isMms && it.mmsParts.isNotEmpty() }
+            .forEach { record ->
+                val bucket = result.getOrPut(record.stableMessageId) { ArrayList() }
+                val existingUris = bucket.mapTo(HashSet()) { it.partUri.toString() }
+                record.mmsParts
+                    .filter { ThreadGalleryStorageHelpers.isSafeDeletableTelephonyMmsPart(it) }
+                    .forEach { part ->
+                        if (existingUris.add(part.partUri.toString())) bucket.add(part)
+                    }
+            }
+        return result
+    }
+
+    private suspend fun fetchProviderBackedMmsMetaById(
+        affectedMmsIds: List<Long>,
+    ): Map<Long?, com.mysmsapp.privatesms.core.database.MessageMetaEntity> =
+        runCatching {
+            boundedMessageQueryDao
+                ?.getProviderBackedByProtocolAndProviderIds(MessageProtocol.MMS, affectedMmsIds)
+                .orEmpty()
+                .associateBy { it.providerMessageId }
+        }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyMap())
+
+    private suspend fun deleteOrphanedMmsParentAndIndex(
+        mmsId: Long,
+        meta: com.mysmsapp.privatesms.core.database.MessageMetaEntity?,
+    ): Boolean {
+        val parentUri = Uri.parse("content://mms/$mmsId")
+        val deletedRows =
+            runCatching {
+                mmsPartDeleter?.invoke(parentUri)
+                    ?: appContext?.contentResolver?.delete(parentUri, null, null)
+                    ?: 0
+            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(0)
+        if (meta != null) {
+            runCatching {
+                boundedMessageQueryDao?.deleteProviderBackedMmsMetaAndFts(meta.messageMetaId)
+            }.onFailure { if (it is CancellationException) throw it }
+        }
+        return deletedRows > 0
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun updateRetainedMmsMetaAndFts(
+        meta: com.mysmsapp.privatesms.core.database.MessageMetaEntity,
+        record: ThreadSmsRecord?,
+        remainingBinaryParts: List<ThreadMmsPart>,
+        fallbackSender: String,
+        fallbackDisplayTitle: String,
+        nowMs: Long,
+    ) {
+        val attachmentCount = remainingBinaryParts.size
+        val mmsPhotoCount =
+            remainingBinaryParts.count { it.contentType.lowercase(Locale.ROOT).startsWith("image/") }
+        val updatedSnippet = formatRemainingMmsSnippet(record?.body, attachmentCount, mmsPhotoCount)
+        runCatching {
+            boundedMessageQueryDao?.updateProviderBackedMmsMetaAndFts(
+                messageMetaId = meta.messageMetaId,
+                attachmentCount = attachmentCount,
+                mmsPhotoCount = mmsPhotoCount,
+                previewSummary = updatedSnippet,
+                senderAddress = meta.address.ifBlank { record?.address?.takeIf { it.isNotBlank() } ?: fallbackSender },
+                displayTitle = meta.displayTitle.ifBlank { fallbackDisplayTitle },
+                searchableBody = updatedSnippet,
+                updatedAtMillis = nowMs,
+            )
+        }.onFailure { if (it is CancellationException) throw it }
+    }
+
+    private fun formatRemainingMmsSnippet(
+        body: String?,
+        attachmentCount: Int,
+        mmsPhotoCount: Int,
+    ): String {
+        val trimmedBody = body?.trim().orEmpty()
+        if (trimmedBody.isNotEmpty()) return trimmedBody
+        return when {
+            attachmentCount == 0 -> ""
+            mmsPhotoCount == attachmentCount -> if (mmsPhotoCount == 1) "Photo" else "$mmsPhotoCount photos"
+            else -> if (attachmentCount == 1) "Attachment" else "$attachmentCount attachments"
+        }
+    }
+
+    private fun applyDeletedGalleryParts(
+        deletedUris: Set<String>,
+        deletedParentMmsMessageIds: Set<String> = emptySet(),
+    ) {
+        loadedThreadRecords =
+            ThreadGalleryStorageHelpers.pruneDeletedPartsFromRecords(
+                records = loadedThreadRecords,
+                deletedPartUris = deletedUris,
+                deletedParentMmsMessageIds = deletedParentMmsMessageIds,
+            )
+        _uiState.update { current ->
+            val updatedGallery = pruneGalleryContent(current.threadGalleryContent, deletedUris, deletedParentMmsMessageIds)
+            val updatedMmsMeta =
+                current.mmsMetaByMessageId
+                    .filterKeys { it !in deletedParentMmsMessageIds }
+                    .mapValues { (_, meta) ->
+                        meta.copy(parts = meta.parts.filterNot { it.partUri.toString() in deletedUris })
+                    }
             current.copy(
+                messages = current.messages.filterNot { it.sms.messageId in deletedParentMmsMessageIds },
                 mmsMetaByMessageId = updatedMmsMeta,
-                threadGalleryContent =
-                    current.threadGalleryContent.copy(
-                        media = updatedMedia,
-                        files = updatedFiles,
-                        storageSummary = updatedSummary,
-                    ),
+                outboundMetaByMessageId = current.outboundMetaByMessageId.filterKeys { it !in deletedParentMmsMessageIds },
+                threadGalleryContent = updatedGallery,
             )
         }
+    }
+
+    private fun pruneGalleryContent(
+        gallery: ThreadGalleryContent,
+        deletedUris: Set<String>,
+        deletedParentIds: Set<String>,
+    ): ThreadGalleryContent {
+        val updatedMedia =
+            gallery.media.filterNot { it.part.partUri.toString() in deletedUris || it.messageId in deletedParentIds }
+        val updatedFiles =
+            gallery.files.filterNot { it.part.partUri.toString() in deletedUris || it.messageId in deletedParentIds }
+        return gallery.copy(
+            media = updatedMedia,
+            files = updatedFiles,
+            links = gallery.links.filterNot { it.messageId in deletedParentIds },
+            starred = gallery.starred.filterNot { it.messageId in deletedParentIds },
+            storageSummary = ThreadGalleryStorageHelpers.computeStorageSummary(updatedMedia, updatedFiles),
+        )
     }
 
     fun closeThreadGallery() {

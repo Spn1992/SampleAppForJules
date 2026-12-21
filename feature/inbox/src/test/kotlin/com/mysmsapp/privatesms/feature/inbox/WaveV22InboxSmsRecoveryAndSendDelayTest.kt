@@ -352,6 +352,26 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
             assertEquals("Retry me", gateway.sentMessages.first().body)
         }
 
+    private suspend fun seedSendDelayAndAwait(
+        viewModel: LiveConversationViewModel,
+        seconds: Int,
+    ) {
+        db.appMetadataDao().upsert(
+            AppMetadataEntity(
+                metadataKey = KEY_SMS_SEND_DELAY_SECONDS,
+                metadataValue = seconds.toString(),
+                createdAtEpochMillis = 1L,
+                updatedAtEpochMillis = 1L,
+            ),
+        )
+        repeat(20) {
+            if (viewModel.uiState.value.smsSendDelaySeconds == seconds) return
+            delay(10L)
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+        }
+        assertEquals(seconds, viewModel.uiState.value.smsSendDelaySeconds)
+    }
+
     @Test
     fun liveConversationViewModel_sendDelayCountdownCanBeCancelledAndRestoresDraft() =
         runBlocking {
@@ -379,7 +399,7 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
                 )
 
             viewModel.bindConversation(senderAddress = "+15559876543", threadId = 9L)
-            viewModel.setSmsSendDelaySeconds(3)
+            seedSendDelayAndAwait(viewModel, 3)
             viewModel.onReplyDraftChanged("Hold on")
             viewModel.onSendReply()
 
@@ -417,7 +437,7 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
                 )
 
             viewModel.bindConversation(senderAddress = "+15550001111", threadId = 11L)
-            viewModel.setSmsSendDelaySeconds(3)
+            seedSendDelayAndAwait(viewModel, 3)
             viewModel.onReplyDraftChanged("Send after delay")
             viewModel.onSendReply()
 
@@ -455,7 +475,7 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
                 )
 
             viewModel.bindConversation(senderAddress = "+15550002222", threadId = 12L)
-            viewModel.setSmsSendDelaySeconds(3)
+            seedSendDelayAndAwait(viewModel, 3)
             viewModel.onReplyDraftChanged("Deliver to original thread")
             viewModel.onSendReply()
             assertNotNull(viewModel.uiState.value.pendingDelayedSend)
@@ -492,7 +512,7 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
                 )
 
             viewModel.bindConversation(senderAddress = "+15550004444", threadId = 14L)
-            viewModel.setSmsSendDelaySeconds(5)
+            seedSendDelayAndAwait(viewModel, 5)
             viewModel.onReplyDraftChanged("Send immediately")
             viewModel.onSendReply()
             assertNotNull(viewModel.uiState.value.pendingDelayedSend)
@@ -529,7 +549,7 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
                 )
 
             viewModel.bindConversation(senderAddress = "+15550005555", threadId = 15L)
-            viewModel.setSmsSendDelaySeconds(5)
+            seedSendDelayAndAwait(viewModel, 5)
             viewModel.onReplyDraftChanged("Back during countdown")
             viewModel.onSendReply()
             assertNotNull(viewModel.uiState.value.pendingDelayedSend)
@@ -572,7 +592,7 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
             val viewModel = ViewModelProvider(store, factory)[LiveConversationViewModel::class.java]
 
             viewModel.bindConversation(senderAddress = "+15550006666", threadId = 16L)
-            viewModel.setSmsSendDelaySeconds(5)
+            seedSendDelayAndAwait(viewModel, 5)
             viewModel.onReplyDraftChanged("Clear during countdown")
             viewModel.onSendReply()
             assertNotNull(viewModel.uiState.value.pendingDelayedSend)
@@ -620,7 +640,7 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
                 )
 
             viewModel.bindConversation(senderAddress = "+15550007777", threadId = 20L)
-            viewModel.setSmsSendDelaySeconds(5)
+            seedSendDelayAndAwait(viewModel, 5)
             viewModel.onReplyDraftChanged("Process death safe reply")
             viewModel.onSendReply()
 

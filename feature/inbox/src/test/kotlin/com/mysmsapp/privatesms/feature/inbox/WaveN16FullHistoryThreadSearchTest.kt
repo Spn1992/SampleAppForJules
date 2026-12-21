@@ -330,6 +330,173 @@ class WaveN16FullHistoryThreadSearchTest {
         fixtures.forEach { spec -> insertIndexedRow(vaultDao, spec) }
     }
 
+    @Test
+    fun fullHistorySearch_findsOlderThreadMatchDespiteCrossThreadFtsSaturation() =
+        runBlocking {
+            val activeThreadId = 90L
+            val sender = "+919820144120"
+            val vaultDao = db.vaultTrashDao()
+
+            // Seed an older match in the active thread
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(
+                    threadId = activeThreadId,
+                    address = sender,
+                    providerId = 10L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMs = 1_700_000_010_000L,
+                    body = "Old invoice statement from January",
+                ),
+            )
+            // Saturate global FTS with 2,100 newer matches in other threads
+            val baseTs = 1_700_001_000_000L
+            for (i in 1..2_100) {
+                insertIndexedRow(
+                    vaultDao,
+                    IndexedRowSpec(
+                        threadId = 500L + (i % 50),
+                        address = "+919800000${i % 99}",
+                        providerId = 10_000L + i,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMs = baseTs + i * 1_000L,
+                        body = "Other thread invoice #$i",
+                    ),
+                )
+            }
+
+            val records =
+                (1..60).map { idx ->
+                    ThreadSmsRecord(
+                        providerId = idx.toLong(),
+                        threadId = activeThreadId,
+                        address = sender,
+                        body = if (idx == 10) "Old invoice statement from January" else "Chat #$idx",
+                        timestampEpochMs = 1_700_000_000_000L + idx * 1_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    )
+                }
+
+            val vm = createViewModel(repo = MultiPageFakeTelephonyRepo(records), includeDao = true)
+            vm.bindConversation(senderAddress = sender, threadId = activeThreadId)
+            vm.openThreadSearch()
+            vm.onThreadSearchQueryChange("invoice")
+
+            assertEquals(listOf("sms:10"), vm.uiState.value.threadSearchMatchIds)
+            assertEquals("sms:10", vm.uiState.value.highlightedMessageId)
+        }
+
+    @Test
+    fun fullHistorySearch_mergesFtsHitsWithOlderUnindexedMidTokenTelephonyMatches() =
+        runBlocking {
+            val threadId = 91L
+            val sender = "+919820144120"
+            val vaultDao = db.vaultTrashDao()
+            // Only index recent message #55 in FTS; older message #5 is unindexed and mid-token
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(
+                    threadId = threadId,
+                    address = sender,
+                    providerId = 55L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMs = 1_700_000_055_000L,
+                    body = "Tracking REF99123 now",
+                ),
+            )
+            val records =
+                (1..60).map { idx ->
+                    val body =
+                        when (idx) {
+                            5 -> "Order code ABC-REF99123-XYZ confirmed"
+                            55 -> "Tracking REF99123 now"
+                            else -> "Regular message #$idx"
+                        }
+                    ThreadSmsRecord(
+                        providerId = idx.toLong(),
+                        threadId = threadId,
+                        address = sender,
+                        body = body,
+                        timestampEpochMs = 1_700_000_000_000L + idx * 1_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    )
+                }
+
+            val vm = createViewModel(repo = MultiPageFakeTelephonyRepo(records), includeDao = true)
+            vm.bindConversation(senderAddress = sender, threadId = threadId)
+            vm.openThreadSearch()
+            vm.onThreadSearchQueryChange("REF99123")
+
+            assertEquals(listOf("sms:5", "sms:55"), vm.uiState.value.threadSearchMatchIds)
+        }
+
+    @Test
+    fun fullHistorySearch_jumpCapClearsUnloadedHighlightAndShowsTruncationNotice(): Unit =
+        runBlocking {
+            val threadId = 92L
+            val sender = "+919820144120"
+            val vaultDao = db.vaultTrashDao()
+            // 1,600 messages exceeds MAX_IN_MEMORY_SEARCH_RECORDS (1,500)
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(
+                    threadId = threadId,
+                    address = sender,
+                    providerId = 1L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMs = 1_700_000_001_000L,
+                    body = "Ancient needle message",
+                ),
+            )
+            val records =
+                (1..1_600).map { idx ->
+                    ThreadSmsRecord(
+                        providerId = idx.toLong(),
+                        threadId = threadId,
+                        address = sender,
+                        body = if (idx == 1) "Ancient needle message" else "Filler #$idx",
+                        timestampEpochMs = 1_700_000_000_000L + idx * 1_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    )
+                }
+
+            val vm = createViewModel(repo = MultiPageFakeTelephonyRepo(records), includeDao = true)
+            vm.bindConversation(senderAddress = sender, threadId = threadId)
+            vm.openThreadSearch()
+            vm.onThreadSearchQueryChange("needle")
+
+            assertEquals(listOf("sms:1"), vm.uiState.value.threadSearchMatchIds)
+            assertTrue(vm.uiState.value.isThreadSearchJumpCapped)
+            assertEquals(null, vm.uiState.value.highlightedMessageId)
+
+            composeRule.setContent {
+                MySmsTheme {
+                    ConversationThreadSearchTopBar(
+                        query = "needle",
+                        matchCount = 1,
+                        activeMatchIndex = 0,
+                        hasMoreOlderMessages = true,
+                        isLoadingOlderMessages = false,
+                        onQueryChange = {},
+                        onCloseClick = {},
+                        onPreviousMatchClick = {},
+                        onNextMatchClick = {},
+                        onLoadOlderClick = {},
+                        isFullHistorySearchSupported = true,
+                        isJumpLoadCapped = true,
+                    )
+                }
+            }
+            composeRule.onNodeWithTag("conversation_thread_search_truncated").assertIsDisplayed()
+            composeRule.onNodeWithTag("conversation_thread_search_continue").assertIsDisplayed()
+        }
+
     private data class IndexedRowSpec(
         val threadId: Long,
         val address: String,

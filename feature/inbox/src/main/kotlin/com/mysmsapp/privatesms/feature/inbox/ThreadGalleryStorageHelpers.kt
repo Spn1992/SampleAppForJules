@@ -35,6 +35,8 @@ data class GalleryPartDeleteResult(
     val failedCount: Int = 0,
     val reclaimedBytes: Long = 0L,
     val blockedBySmsRole: Boolean = false,
+    val deletedPartUris: Set<String> = emptySet(),
+    val deletedParentMmsMessageIds: Set<String> = emptySet(),
 )
 
 internal object ThreadGalleryStorageHelpers {
@@ -234,10 +236,13 @@ internal object ThreadGalleryStorageHelpers {
     fun pruneDeletedPartsFromRecords(
         records: List<ThreadSmsRecord>,
         deletedPartUris: Set<String>,
+        deletedParentMmsMessageIds: Set<String> = emptySet(),
     ): List<ThreadSmsRecord> {
-        if (deletedPartUris.isEmpty()) return records
-        return records.map { record ->
-            if (!record.isMms || record.mmsParts.isEmpty()) {
+        if (deletedPartUris.isEmpty() && deletedParentMmsMessageIds.isEmpty()) return records
+        return records.mapNotNull { record ->
+            if (record.stableMessageId in deletedParentMmsMessageIds) {
+                null
+            } else if (!record.isMms || record.mmsParts.isEmpty()) {
                 record
             } else {
                 val remainingParts = record.mmsParts.filterNot { it.partUri.toString() in deletedPartUris }
