@@ -1,10 +1,10 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -31,12 +30,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleListEmptyState
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsChipRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipRow
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
 @Composable
@@ -94,21 +93,16 @@ internal fun BlockRulesHeaderSection(
         }
 
         // Rule type filter row
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .selectableGroup()
-                    .testTag("blocking_rule_kind_filter_row"),
+        PrivateSmsSingleSelectChipRow(
+            layout = PrivateSmsChipRowLayout.HorizontalScroll,
+            contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.testTag("blocking_rule_kind_filter_row"),
         ) {
             val isAllSelected = selectedKind == null
-            PrivateSmsFilterChip(
+            Chip(
                 selected = isAllSelected,
                 onClick = { onSelectRuleKindFilter(null) },
-                role = Role.RadioButton,
                 label = {
                     Text(
                         text = stringResource(R.string.blocking_filter_all),
@@ -119,10 +113,9 @@ internal fun BlockRulesHeaderSection(
             )
             for (ruleKind in BlockingRuleKind.entries) {
                 val isSelected = selectedKind == ruleKind
-                PrivateSmsFilterChip(
+                Chip(
                     selected = isSelected,
                     onClick = { onSelectRuleKindFilter(ruleKind) },
-                    role = Role.RadioButton,
                     label = {
                         Text(
                             text = stringResource(ruleKind.labelRes),

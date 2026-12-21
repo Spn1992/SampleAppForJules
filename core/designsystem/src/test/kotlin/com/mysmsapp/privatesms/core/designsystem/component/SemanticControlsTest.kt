@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.core.designsystem.component
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
@@ -26,6 +27,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -36,6 +38,7 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -355,6 +358,90 @@ class SemanticControlsTest {
         // Override chip renders caller-supplied selectedLeadingIcon instead of default checkmark
         composeRule.onNodeWithTag("override_filter_chip").assertIsSelected()
         composeRule.onNodeWithTag("custom_selected_icon", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun privateSmsSingleSelectChipRow_allLayouts_exposeSelectableGroupRadioRoleCheckmarkAndTouchTargets() {
+        val groupMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
+        val radioMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        composeRule.setContent { SingleSelectChipRowTestHarness() }
+        composeRule.waitForIdle()
+
+        listOf("flow", "scroll", "lazy").forEach { mode ->
+            composeRule.onNodeWithTag("chip_row_$mode").assert(groupMatcher)
+            val first = composeRule.onNode(hasTestTag("chip_${mode}_0") and hasAnyAncestor(groupMatcher))
+            val second = composeRule.onNode(hasTestTag("chip_${mode}_1") and hasAnyAncestor(groupMatcher))
+            first.assert(radioMatcher).assertIsSelected().assertHeightIsAtLeast(48.dp)
+            second.assert(radioMatcher).assertIsNotSelected().assertHeightIsAtLeast(48.dp)
+            assertNull(
+                "Selected checkmark must remain decorative without polluting chip contentDescription",
+                first.fetchSemanticsNode().config.getOrElseNullable(SemanticsProperties.ContentDescription) { null },
+            )
+            second.performClick()
+            composeRule.waitForIdle()
+            second.assertIsSelected()
+            first.assertIsNotSelected()
+        }
+        composeRule
+            .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
+            .assertCountEquals(3)
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun SingleSelectChipRowTestHarness() {
+        val options = listOf("All", "Work")
+        var flowSelected by remember { mutableStateOf(0) }
+        var scrollSelected by remember { mutableStateOf(0) }
+        var lazySelected by remember { mutableStateOf(0) }
+        Column {
+            MySmsTheme(themePreference = ThemePreference.LIGHT) {
+                PrivateSmsSingleSelectChipRow(
+                    layout = PrivateSmsChipRowLayout.Flow,
+                    modifier = Modifier.testTag("chip_row_flow"),
+                ) {
+                    options.forEachIndexed { idx, label ->
+                        Chip(
+                            selected = flowSelected == idx,
+                            onClick = { flowSelected = idx },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("chip_flow_$idx"),
+                        )
+                    }
+                }
+            }
+            MySmsTheme(themePreference = ThemePreference.DARK) {
+                PrivateSmsSingleSelectChipRow(
+                    layout = PrivateSmsChipRowLayout.HorizontalScroll,
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    modifier = Modifier.testTag("chip_row_scroll"),
+                ) {
+                    options.forEachIndexed { idx, label ->
+                        Chip(
+                            selected = scrollSelected == idx,
+                            onClick = { scrollSelected = idx },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("chip_scroll_$idx"),
+                        )
+                    }
+                }
+            }
+            MySmsTheme(themePreference = ThemePreference.AMOLED) {
+                PrivateSmsSingleSelectChipRow(
+                    items = options,
+                    key = { it },
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    modifier = Modifier.testTag("chip_row_lazy"),
+                ) { option ->
+                    val idx = options.indexOf(option)
+                    Chip(
+                        selected = lazySelected == idx,
+                        onClick = { lazySelected = idx },
+                        label = { Text(option) },
+                        modifier = Modifier.testTag("chip_lazy_$idx"),
+                    )
+                }
+            }
+        }
     }
 
     @Test

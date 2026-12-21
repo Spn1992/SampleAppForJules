@@ -1,5 +1,9 @@
 package com.mysmsapp.privatesms.feature.blocking
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -7,13 +11,21 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.database.BlockRuleType
 import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -122,32 +134,54 @@ class WaveJm1BlockingAccessibilityFixesTest {
 
     @Test
     fun blockRulesHeaderSection_ruleKindFilterRowHasSelectableGroupRadioRoleAndCheckmark() {
+        val groupMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
+        val radioMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        var themePref by mutableStateOf(ThemePreference.LIGHT)
         composeRule.setContent {
-            MySmsTheme {
+            var activeFilter by remember { mutableStateOf<BlockRuleType?>(BlockRuleType.KEYWORD) }
+            MySmsTheme(themePreference = themePref) {
                 BlockingScreen(
                     state =
                         BlockingUiState(
                             selectedTab = BlockingTab.BLOCK_RULES,
-                            selectedFilter = BlockRuleType.KEYWORD,
+                            selectedFilter = activeFilter,
                             contentState = BlockingContentState.Empty,
                         ),
+                    onSelectFilter = { activeFilter = it },
                 )
             }
         }
         composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag("blocking_rule_kind_filter_row")
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+        listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED).forEach { theme ->
+            themePref = theme
+            composeRule.waitForIdle()
 
-        composeRule
-            .onNodeWithTag("blocking_filter_ALL")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
-        composeRule
-            .onNodeWithTag("blocking_filter_KEYWORD")
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            composeRule
+                .onNodeWithTag("blocking_rule_kind_filter_row")
+                .assertIsDisplayed()
+                .assert(groupMatcher)
 
+            composeRule
+                .onNode(hasTestTag("blocking_filter_ALL") and hasAnyAncestor(groupMatcher))
+                .assert(radioMatcher)
+                .assertHeightIsAtLeast(48.dp)
+            composeRule
+                .onNode(hasTestTag("blocking_filter_KEYWORD") and hasAnyAncestor(groupMatcher))
+                .assert(radioMatcher)
+                .assertHeightIsAtLeast(48.dp)
+                .assertIsSelected()
+
+            composeRule
+                .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
+                .assertCountEquals(1)
+        }
+
+        // Switching to All moves selection and keeps exactly one decorative checkmark
+        composeRule.onNodeWithTag("blocking_filter_ALL").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("blocking_filter_ALL").assertIsSelected()
+        composeRule.onNodeWithTag("blocking_filter_KEYWORD").assertIsNotSelected()
         composeRule
             .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
             .assertCountEquals(1)

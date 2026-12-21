@@ -7,18 +7,34 @@ import android.provider.Settings
 import android.provider.Telephony
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
@@ -267,6 +283,76 @@ class InboxActiveInsightsRegressionTest {
 
         composeRule.onNodeWithTag("all_messages_persistence_notice").assertIsDisplayed()
         composeRule.onNodeWithText("SIM1 message").assertIsDisplayed()
+    }
+
+    @Test
+    fun `all messages dual SIM filter row exposes SelectableGroup, RadioButton role, decorative checkmark, and 48dp targets`() {
+        val sim1 = ActiveSimSlot(subscriptionId = 1, simSlotIndex = 0, displayName = "Jio", carrierName = "Jio")
+        val sim2 = ActiveSimSlot(subscriptionId = 2, simSlotIndex = 1, displayName = "Airtel", carrierName = "Airtel")
+        val msg1 = samplePassbookRecord(id = "10", sender = "+919800000001", body = "SIM1 message", simSlot = 1, category = "Personal")
+        val msg2 = samplePassbookRecord(id = "20", sender = "+919800000002", body = "SIM2 message", simSlot = 2, category = "Personal")
+        var themePref by mutableStateOf(ThemePreference.LIGHT)
+
+        composeRule.setContent {
+            MySmsTheme(themePreference = themePref) {
+                AllMessagesScreen(
+                    messages = listOf(msg1, msg2),
+                    highlightedSmsId = null,
+                    availableSims = listOf(sim1, sim2),
+                    messageSubIdBySmsId = mapOf("10" to 1, "20" to 2),
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val groupMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
+        val radioMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+
+        listOf(ThemePreference.LIGHT, ThemePreference.DARK, ThemePreference.AMOLED).forEach { theme ->
+            themePref = theme
+            composeRule.waitForIdle()
+
+            composeRule
+                .onNodeWithTag("all_messages_sim_filter_row")
+                .assertIsDisplayed()
+                .assert(groupMatcher)
+
+            composeRule
+                .onNode(hasTestTag("all_messages_sim_filter_all") and hasAnyAncestor(groupMatcher))
+                .assert(radioMatcher)
+                .assertIsSelected()
+                .assertHeightIsAtLeast(48.dp)
+
+            composeRule
+                .onNode(hasTestTag("all_messages_sim_filter_1") and hasAnyAncestor(groupMatcher))
+                .assert(radioMatcher)
+                .assertIsNotSelected()
+                .assertHeightIsAtLeast(48.dp)
+
+            composeRule
+                .onNode(hasTestTag("all_messages_sim_filter_2") and hasAnyAncestor(groupMatcher))
+                .assert(radioMatcher)
+                .assertIsNotSelected()
+                .assertHeightIsAtLeast(48.dp)
+
+            composeRule
+                .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
+                .assertCountEquals(1)
+        }
+
+        // Switching to SIM 1 moves selected state and decorative checkmark cleanly without polluting contentDescription
+        composeRule.onNodeWithTag("all_messages_sim_filter_1").performClick()
+        composeRule.waitForIdle()
+        val sim1Node = composeRule.onNodeWithTag("all_messages_sim_filter_1")
+        sim1Node.assertIsSelected()
+        composeRule.onNodeWithTag("all_messages_sim_filter_all").assertIsNotSelected()
+        composeRule
+            .onAllNodesWithTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG, useUnmergedTree = true)
+            .assertCountEquals(1)
+        assertNull(
+            "SIM checkmark icon must be decorative with no duplicate contentDescription",
+            sim1Node.fetchSemanticsNode().config.getOrElseNullable(SemanticsProperties.ContentDescription) { null },
+        )
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.core.designsystem.component
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -258,6 +263,157 @@ fun PrivateSmsFilterChip(
         colors = colors,
         border = border,
     )
+}
+
+/**
+ * Non-lazy container layout mode for [PrivateSmsSingleSelectChipRow].
+ */
+enum class PrivateSmsChipRowLayout {
+    Flow,
+    HorizontalScroll,
+}
+
+/**
+ * Receiver scope for [PrivateSmsSingleSelectChipRow] that renders [PrivateSmsFilterChip] items
+ * with [Role.RadioButton] inside a `Modifier.selectableGroup()` container.
+ */
+interface PrivateSmsSingleSelectChipRowScope {
+    @Suppress("LongParameterList")
+    @Composable
+    fun Chip(
+        selected: Boolean,
+        onClick: () -> Unit,
+        label: @Composable () -> Unit,
+        modifier: Modifier = Modifier,
+        enabled: Boolean = true,
+        leadingIcon: (@Composable () -> Unit)? = null,
+        trailingIcon: (@Composable () -> Unit)? = null,
+        shape: Shape = FilterChipDefaults.shape,
+        colors: SelectableChipColors = FilterChipDefaults.filterChipColors(),
+        border: BorderStroke? = null,
+    )
+}
+
+private object DefaultPrivateSmsSingleSelectChipRowScope : PrivateSmsSingleSelectChipRowScope {
+    @Suppress("LongParameterList")
+    @Composable
+    override fun Chip(
+        selected: Boolean,
+        onClick: () -> Unit,
+        label: @Composable () -> Unit,
+        modifier: Modifier,
+        enabled: Boolean,
+        leadingIcon: (@Composable () -> Unit)?,
+        trailingIcon: (@Composable () -> Unit)?,
+        shape: Shape,
+        colors: SelectableChipColors,
+        border: BorderStroke?,
+    ) {
+        if (border != null) {
+            PrivateSmsFilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                enabled = enabled,
+                leadingIcon = leadingIcon,
+                trailingIcon = trailingIcon,
+                role = Role.RadioButton,
+                shape = shape,
+                colors = colors,
+                border = border,
+            )
+        } else {
+            PrivateSmsFilterChip(
+                selected = selected,
+                onClick = onClick,
+                label = label,
+                modifier = modifier,
+                enabled = enabled,
+                leadingIcon = leadingIcon,
+                trailingIcon = trailingIcon,
+                role = Role.RadioButton,
+                shape = shape,
+                colors = colors,
+            )
+        }
+    }
+}
+
+/**
+ * Shared accessible single-select filter chip row satisfying WCAG 2.2 SC 1.3.1 (Info and
+ * Relationships) and SC 1.4.1 (Use of Color).
+ *
+ * Applies [Modifier.selectableGroup] to the container ([FlowRow] or horizontally scrollable [Row])
+ * and exposes [PrivateSmsSingleSelectChipRowScope.Chip] backed by [PrivateSmsFilterChip] with
+ * [Role.RadioButton], a decorative checkmark leading icon, and a `1.5.dp` selected border.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun PrivateSmsSingleSelectChipRow(
+    modifier: Modifier = Modifier,
+    layout: PrivateSmsChipRowLayout = PrivateSmsChipRowLayout.Flow,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
+    verticalArrangement: Arrangement.Vertical = Arrangement.spacedBy(6.dp),
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    content: @Composable PrivateSmsSingleSelectChipRowScope.() -> Unit,
+) {
+    when (layout) {
+        PrivateSmsChipRowLayout.Flow -> {
+            FlowRow(
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .padding(contentPadding)
+                        .selectableGroup(),
+                horizontalArrangement = horizontalArrangement,
+                verticalArrangement = verticalArrangement,
+            ) {
+                DefaultPrivateSmsSingleSelectChipRowScope.content()
+            }
+        }
+
+        PrivateSmsChipRowLayout.HorizontalScroll -> {
+            Row(
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(contentPadding)
+                        .selectableGroup(),
+                horizontalArrangement = horizontalArrangement,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                DefaultPrivateSmsSingleSelectChipRowScope.content()
+            }
+        }
+    }
+}
+
+/**
+ * Lazy-row overload of [PrivateSmsSingleSelectChipRow] for horizontally scrolling option lists
+ * backed by [LazyRow] with [Modifier.selectableGroup] and [Role.RadioButton] chips.
+ */
+@Suppress("LongParameterList")
+@Composable
+fun <T> PrivateSmsSingleSelectChipRow(
+    items: List<T>,
+    modifier: Modifier = Modifier,
+    key: ((item: T) -> Any)? = null,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(8.dp),
+    itemContent: @Composable PrivateSmsSingleSelectChipRowScope.(item: T) -> Unit,
+) {
+    LazyRow(
+        modifier = modifier.selectableGroup(),
+        contentPadding = contentPadding,
+        horizontalArrangement = horizontalArrangement,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(items = items, key = key) { item ->
+            DefaultPrivateSmsSingleSelectChipRowScope.itemContent(item)
+        }
+    }
 }
 
 /**
