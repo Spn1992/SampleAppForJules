@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -127,5 +128,54 @@ class ThemePreferenceStoreTest {
             assertEquals(4, attempts.get())
             assertEquals(ThemePreference.SYSTEM, store.currentThemeStateSync().themePreference)
             assertFalse(store.currentThemeStateSync().dynamicColor)
+        }
+
+    @Test
+    fun `does not mutate in-memory state when dataStore edit throws IOException`() =
+        runTest {
+            val failingWriteStore =
+                object : DataStore<Preferences> {
+                    override val data: Flow<Preferences> =
+                        flow {
+                            emit(
+                                preferencesOf(
+                                    stringPreferencesKey("theme_preference") to ThemePreference.LIGHT.name,
+                                    booleanPreferencesKey("dynamic_color") to false,
+                                ),
+                            )
+                        }
+
+                    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+                        throw IOException("simulated disk write failure")
+                }
+
+            val store =
+                DataStoreThemePreferenceStore(
+                    dataStore = failingWriteStore,
+                    ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                )
+
+            assertEquals(ThemePreference.LIGHT, store.currentThemeStateSync().themePreference)
+            assertFalse(store.currentThemeStateSync().dynamicColor)
+
+            var themeWriteError: IOException? = null
+            try {
+                store.setThemePreference(ThemePreference.DARK)
+            } catch (error: IOException) {
+                themeWriteError = error
+            }
+            assertTrue(themeWriteError is IOException)
+            assertEquals(ThemePreference.LIGHT, store.currentThemeStateSync().themePreference)
+            assertEquals(ThemePreference.LIGHT, store.themeState.value.themePreference)
+
+            var dynamicColorWriteError: IOException? = null
+            try {
+                store.setDynamicColor(true)
+            } catch (error: IOException) {
+                dynamicColorWriteError = error
+            }
+            assertTrue(dynamicColorWriteError is IOException)
+            assertFalse(store.currentThemeStateSync().dynamicColor)
+            assertFalse(store.themeState.value.dynamicColor)
         }
 }

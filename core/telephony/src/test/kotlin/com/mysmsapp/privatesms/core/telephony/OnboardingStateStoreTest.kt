@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -68,6 +69,41 @@ class OnboardingStateStoreTest {
                 )
 
             assertEquals(4, attempts.get())
+            assertEquals(OnboardingCompletionState.Incomplete, store.completionStateSync())
+            assertEquals(OnboardingCompletionState.Incomplete, store.completionState.value)
+        }
+
+    @Test
+    fun `does not mutate in-memory state when dataStore edit throws IOException`() =
+        runTest {
+            val failingWriteStore =
+                object : DataStore<Preferences> {
+                    override val data: Flow<Preferences> =
+                        flow {
+                            emit(preferencesOf(booleanPreferencesKey("onboarding_completed") to false))
+                        }
+
+                    override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
+                        throw IOException("simulated disk write failure")
+                }
+
+            val store =
+                DataStoreOnboardingStateStore(
+                    dataStore = failingWriteStore,
+                    ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+                )
+
+            assertEquals(OnboardingCompletionState.Incomplete, store.completionStateSync())
+            assertEquals(OnboardingCompletionState.Incomplete, store.completionState.value)
+
+            var thrown: IOException? = null
+            try {
+                store.markOnboardingCompleted()
+            } catch (error: IOException) {
+                thrown = error
+            }
+
+            assertEquals(IOException::class.java, thrown?.javaClass)
             assertEquals(OnboardingCompletionState.Incomplete, store.completionStateSync())
             assertEquals(OnboardingCompletionState.Incomplete, store.completionState.value)
         }

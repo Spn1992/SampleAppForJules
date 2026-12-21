@@ -6,3 +6,8 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.core.common"
 }
+
+dependencies {
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.kotlinx.coroutines.core)
+}
