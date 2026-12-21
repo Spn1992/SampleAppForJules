@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.inbox
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -245,11 +246,22 @@ internal fun ChatThemeColorPickerSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
+                            val swatchBorderColor =
+                                if (isSelected) {
+                                    colors.onSecondaryContainer
+                                } else {
+                                    colors.outline
+                                }
                             Box(
                                 modifier =
                                     Modifier
                                         .size(28.dp)
-                                        .background(color = swatch, shape = CircleShape),
+                                        .background(color = swatch, shape = CircleShape)
+                                        .border(
+                                            width = if (isSelected) 2.dp else 1.5.dp,
+                                            color = swatchBorderColor,
+                                            shape = CircleShape,
+                                        ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 if (isSelected) {

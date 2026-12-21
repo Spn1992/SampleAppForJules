@@ -679,6 +679,73 @@ class ThemeBoundaryAndOverlayContrastTest {
         }
     }
 
+    @Test
+    fun `chat theme swatch border tokens meet WCAG 2_2 AA across Light, Dark, and AMOLED`() {
+        matrices.forEach { (name, scheme, _) ->
+            assertEquals(1f, scheme.outline.alpha, "$name outline must be opaque")
+            assertEquals(1f, scheme.onSecondaryContainer.alpha, "$name onSecondaryContainer must be opaque")
+            assertEquals(1f, scheme.onSurface.alpha, "$name onSurface must be opaque")
+            assertContrast(
+                "$name: swatch unselected border (outline) on surfaceContainerLow",
+                scheme.outline,
+                scheme.surfaceContainerLow,
+                3.0,
+            )
+            assertContrast(
+                "$name: swatch selected border (onSecondaryContainer) on secondaryContainer",
+                scheme.onSecondaryContainer,
+                scheme.secondaryContainer,
+                3.0,
+            )
+            assertContrast(
+                "$name: swatch border fallback (onSurface) on surfaceContainerLow",
+                scheme.onSurface,
+                scheme.surfaceContainerLow,
+                3.0,
+            )
+            assertContrast(
+                "$name: swatch border fallback (onSurface) on secondaryContainer",
+                scheme.onSurface,
+                scheme.secondaryContainer,
+                3.0,
+            )
+        }
+    }
+
+    @Test
+    fun `thread gallery checkbox scrim and icon meet WCAG 2_2 AA over white and black photos`() {
+        val checkboxScrim = Color.Black.copy(alpha = 0.55f)
+        val scrimOverWhite = checkboxScrim.compositeOver(Color.White)
+        val scrimOverBlack = checkboxScrim.compositeOver(Color.Black)
+
+        matrices.forEach { (name, scheme, _) ->
+            assertContrast(
+                "$name: gallery checkbox scrim boundary over #FFFFFF photo",
+                scrimOverWhite,
+                Color.White,
+                3.0,
+            )
+            assertContrast(
+                "$name: gallery checkbox icon (White) on dark scrim over #FFFFFF photo",
+                Color.White,
+                scrimOverWhite,
+                3.0,
+            )
+            assertContrast(
+                "$name: gallery checkbox icon (White) on dark scrim over #000000 photo",
+                Color.White,
+                scrimOverBlack,
+                3.0,
+            )
+            assertContrast(
+                "$name: primary badge content (onPrimary) on solid primary",
+                scheme.onPrimary,
+                scheme.primary,
+                3.0,
+            )
+        }
+    }
+
     private fun assertContrast(
         label: String,
         foreground: Color,

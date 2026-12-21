@@ -1103,17 +1103,27 @@ private fun androidx.compose.foundation.layout.BoxScope.ThreadGalleryMediaTileCo
     }
 
     if (isSelectionMode) {
-        Icon(
-            imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-            contentDescription = if (isSelected) selectedStateLabel else notSelectedStateLabel,
-            tint = if (isSelected) colors.primary else Color.White,
+        Surface(
+            color = Color.Black.copy(alpha = 0.55f),
+            shape = CircleShape,
             modifier =
                 Modifier
                     .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(24.dp)
-                    .testTag("thread_gallery_media_checkbox_$index"),
-        )
+                    .padding(4.dp)
+                    .size(28.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                    contentDescription = if (isSelected) selectedStateLabel else notSelectedStateLabel,
+                    tint = Color.White,
+                    modifier =
+                        Modifier
+                            .size(20.dp)
+                            .testTag("thread_gallery_media_checkbox_$index"),
+                )
+            }
+        }
     } else {
         Surface(
             color = Color.Black.copy(alpha = 0.55f),
