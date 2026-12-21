@@ -3257,27 +3257,6 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     }
 }
 
-private fun Cursor.getStringOrEmpty(column: String): String {
-    val idx = getColumnIndex(column)
-    return if (idx >= 0 && !isNull(idx)) getString(idx).orEmpty() else ""
-}
-
-private fun Cursor.getLongOrDefault(
-    column: String,
-    default: Long,
-): Long {
-    val idx = getColumnIndex(column)
-    return if (idx >= 0 && !isNull(idx)) getLong(idx) else default
-}
-
-private fun Cursor.getIntOrDefault(
-    column: String,
-    default: Int,
-): Int {
-    val idx = getColumnIndex(column)
-    return if (idx >= 0 && !isNull(idx)) getInt(idx) else default
-}
-
 interface BackgroundInboxSorter {
     val sortingState: StateFlow<InboxSortingState>
     val threads: StateFlow<List<InboxThreadSummary>>

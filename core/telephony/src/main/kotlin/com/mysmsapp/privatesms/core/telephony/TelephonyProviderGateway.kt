@@ -249,7 +249,7 @@ class AndroidTelephonyProviderGateway(
                             providerId = id,
                             dateEpochMillis = cursor.readSmsDate().value,
                             isRead = cursor.getIntOrDefault(Telephony.Sms.READ, 0) != 0,
-                            status = cursor.getNullableInt(Telephony.Sms.STATUS),
+                            status = cursor.getIntOrNull(Telephony.Sms.STATUS),
                             subId = cursor.getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1),
                         )
                 }
@@ -275,7 +275,7 @@ class AndroidTelephonyProviderGateway(
                             providerId = id,
                             dateEpochMillis = cursor.readMmsDate().value,
                             isRead = cursor.getIntOrDefault(Telephony.Mms.READ, 0) != 0,
-                            status = cursor.getNullableInt(Telephony.Mms.STATUS),
+                            status = cursor.getIntOrNull(Telephony.Mms.STATUS),
                             subId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
                         )
                 }
@@ -1050,15 +1050,15 @@ private fun Cursor.toProviderMmsPartDescriptor(seqOrder: Int): ProviderMmsPartDe
         seqOrder = seqOrder,
         seq = getIntOrDefault(Telephony.Mms.Part.SEQ, 0),
         contentType = getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE),
-        name = getNullableString(Telephony.Mms.Part.NAME),
-        charset = getNullableInt(Telephony.Mms.Part.CHARSET),
-        contentDisposition = getNullableString(Telephony.Mms.Part.CONTENT_DISPOSITION),
-        fileName = getNullableString(Telephony.Mms.Part.FILENAME),
-        contentId = getNullableString(Telephony.Mms.Part.CONTENT_ID),
-        contentLocation = getNullableString(Telephony.Mms.Part.CONTENT_LOCATION),
-        contentTransferEncoding = getNullableString(Telephony.Mms.Part.CT_TYPE),
-        textContent = getNullableString(Telephony.Mms.Part.TEXT),
-        dataPath = getNullableString(Telephony.Mms.Part._DATA),
+        name = getStringOrNull(Telephony.Mms.Part.NAME),
+        charset = getIntOrNull(Telephony.Mms.Part.CHARSET),
+        contentDisposition = getStringOrNull(Telephony.Mms.Part.CONTENT_DISPOSITION),
+        fileName = getStringOrNull(Telephony.Mms.Part.FILENAME),
+        contentId = getStringOrNull(Telephony.Mms.Part.CONTENT_ID),
+        contentLocation = getStringOrNull(Telephony.Mms.Part.CONTENT_LOCATION),
+        contentTransferEncoding = getStringOrNull(Telephony.Mms.Part.CT_TYPE),
+        textContent = getStringOrNull(Telephony.Mms.Part.TEXT),
+        dataPath = getStringOrNull(Telephony.Mms.Part._DATA),
     )
 
 private fun Cursor.toSmsEnvelope(): SmsEnvelope =
@@ -1073,15 +1073,15 @@ private fun Cursor.toSmsEnvelope(): SmsEnvelope =
         read = getIntOrDefault(Telephony.Sms.READ, 0) != 0,
         seen = getIntOrDefault(Telephony.Sms.SEEN, 0) != 0,
         status = getIntOrDefault(Telephony.Sms.STATUS, Telephony.Sms.STATUS_NONE),
-        subject = getNullableString(Telephony.Sms.SUBJECT),
-        serviceCenter = getNullableString(Telephony.Sms.SERVICE_CENTER),
-        protocolId = getNullableInt(Telephony.Sms.PROTOCOL),
+        subject = getStringOrNull(Telephony.Sms.SUBJECT),
+        serviceCenter = getStringOrNull(Telephony.Sms.SERVICE_CENTER),
+        protocolId = getIntOrNull(Telephony.Sms.PROTOCOL),
         replyPathPresent = getIntOrDefault(Telephony.Sms.REPLY_PATH_PRESENT, 0) != 0,
         locked = getIntOrDefault(Telephony.Sms.LOCKED, 0) != 0,
         subId = getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1),
         errorCode = getIntOrDefault(Telephony.Sms.ERROR_CODE, 0),
-        creator = getNullableString(Telephony.Sms.CREATOR),
-        person = getNullableInt(Telephony.Sms.PERSON),
+        creator = getStringOrNull(Telephony.Sms.CREATOR),
+        person = getIntOrNull(Telephony.Sms.PERSON),
     )
 
 private fun Cursor.toMmsPduHeader(): MmsPduHeader =
@@ -1093,64 +1093,37 @@ private fun Cursor.toMmsPduHeader(): MmsPduHeader =
         dateSentSeconds = getLongOrDefault(Telephony.Mms.DATE_SENT, 0L),
         read = getIntOrDefault(Telephony.Mms.READ, 0) != 0,
         seen = getIntOrDefault(Telephony.Mms.SEEN, 0) != 0,
-        messageIdHeader = getNullableString(Telephony.Mms.MESSAGE_ID),
-        subject = getNullableString(Telephony.Mms.SUBJECT),
-        subjectCharset = getNullableInt(Telephony.Mms.SUBJECT_CHARSET),
+        messageIdHeader = getStringOrNull(Telephony.Mms.MESSAGE_ID),
+        subject = getStringOrNull(Telephony.Mms.SUBJECT),
+        subjectCharset = getIntOrNull(Telephony.Mms.SUBJECT_CHARSET),
         contentType =
-            getNullableString(Telephony.Mms.CONTENT_TYPE)
+            getStringOrNull(Telephony.Mms.CONTENT_TYPE)
                 ?: "application/vnd.wap.multipart.related",
-        contentLocation = getNullableString(Telephony.Mms.CONTENT_LOCATION),
-        expiry = getNullableLong(Telephony.Mms.EXPIRY),
-        messageClass = getNullableString(Telephony.Mms.MESSAGE_CLASS),
+        contentLocation = getStringOrNull(Telephony.Mms.CONTENT_LOCATION),
+        expiry = getLongOrNull(Telephony.Mms.EXPIRY),
+        messageClass = getStringOrNull(Telephony.Mms.MESSAGE_CLASS),
         pduMessageType = getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 132),
         mmsVersion = getIntOrDefault(Telephony.Mms.MMS_VERSION, 18),
-        messageSize = getNullableLong(Telephony.Mms.MESSAGE_SIZE),
+        messageSize = getLongOrNull(Telephony.Mms.MESSAGE_SIZE),
         priority = getIntOrDefault(Telephony.Mms.PRIORITY, 129),
-        readReport = getNullableInt(Telephony.Mms.READ_REPORT),
-        reportAllowed = getNullableInt(Telephony.Mms.REPORT_ALLOWED),
-        responseStatus = getNullableInt(Telephony.Mms.RESPONSE_STATUS),
-        status = getNullableInt(Telephony.Mms.STATUS),
-        transactionId = getNullableString(Telephony.Mms.TRANSACTION_ID),
-        retrieveStatus = getNullableInt(Telephony.Mms.RETRIEVE_STATUS),
-        retrieveText = getNullableString(Telephony.Mms.RETRIEVE_TEXT),
-        retrieveTextCharset = getNullableInt(Telephony.Mms.RETRIEVE_TEXT_CHARSET),
-        readStatus = getNullableInt(Telephony.Mms.READ_STATUS),
-        contentClass = getNullableInt(Telephony.Mms.CONTENT_CLASS),
-        responseText = getNullableString(Telephony.Mms.RESPONSE_TEXT),
-        deliveryTime = getNullableLong(Telephony.Mms.DELIVERY_TIME),
-        deliveryReport = getNullableInt(Telephony.Mms.DELIVERY_REPORT),
+        readReport = getIntOrNull(Telephony.Mms.READ_REPORT),
+        reportAllowed = getIntOrNull(Telephony.Mms.REPORT_ALLOWED),
+        responseStatus = getIntOrNull(Telephony.Mms.RESPONSE_STATUS),
+        status = getIntOrNull(Telephony.Mms.STATUS),
+        transactionId = getStringOrNull(Telephony.Mms.TRANSACTION_ID),
+        retrieveStatus = getIntOrNull(Telephony.Mms.RETRIEVE_STATUS),
+        retrieveText = getStringOrNull(Telephony.Mms.RETRIEVE_TEXT),
+        retrieveTextCharset = getIntOrNull(Telephony.Mms.RETRIEVE_TEXT_CHARSET),
+        readStatus = getIntOrNull(Telephony.Mms.READ_STATUS),
+        contentClass = getIntOrNull(Telephony.Mms.CONTENT_CLASS),
+        responseText = getStringOrNull(Telephony.Mms.RESPONSE_TEXT),
+        deliveryTime = getLongOrNull(Telephony.Mms.DELIVERY_TIME),
+        deliveryReport = getIntOrNull(Telephony.Mms.DELIVERY_REPORT),
         locked = getIntOrDefault(Telephony.Mms.LOCKED, 0) != 0,
         subId = getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
         textOnly = getIntOrDefault(Telephony.Mms.TEXT_ONLY, 0) != 0,
-        creator = getNullableString(Telephony.Mms.CREATOR),
+        creator = getStringOrNull(Telephony.Mms.CREATOR),
     )
-
-private fun Cursor.getNullableString(col: String): String? {
-    val idx = getColumnIndex(col)
-    return if (idx < 0 || isNull(idx)) null else getString(idx)
-}
-
-private fun Cursor.getStringOrEmpty(col: String): String = getNullableString(col).orEmpty()
-
-private fun Cursor.getNullableInt(col: String): Int? {
-    val idx = getColumnIndex(col)
-    return if (idx < 0 || isNull(idx)) null else getInt(idx)
-}
-
-private fun Cursor.getIntOrDefault(
-    col: String,
-    default: Int,
-): Int = getNullableInt(col) ?: default
-
-private fun Cursor.getNullableLong(col: String): Long? {
-    val idx = getColumnIndex(col)
-    return if (idx < 0 || isNull(idx)) null else getLong(idx)
-}
-
-private fun Cursor.getLongOrDefault(
-    col: String,
-    default: Long,
-): Long = getNullableLong(col) ?: default
 
 private object ProviderMetadataQueries {
     private data class Spec(
@@ -1258,7 +1231,7 @@ private object ProviderMetadataQueries {
             providerId = id,
             dateEpochMillis = readSmsDate().value,
             isRead = getIntOrDefault(Telephony.Sms.READ, 0) != 0,
-            status = getNullableInt(Telephony.Sms.STATUS),
+            status = getIntOrNull(Telephony.Sms.STATUS),
             subId = getIntOrDefault(Telephony.Sms.SUBSCRIPTION_ID, -1),
         )
 
@@ -1267,7 +1240,7 @@ private object ProviderMetadataQueries {
             providerId = id,
             dateEpochMillis = readMmsDate().value,
             isRead = getIntOrDefault(Telephony.Mms.READ, 0) != 0,
-            status = getNullableInt(Telephony.Mms.STATUS),
+            status = getIntOrNull(Telephony.Mms.STATUS),
             subId = getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
         )
 }

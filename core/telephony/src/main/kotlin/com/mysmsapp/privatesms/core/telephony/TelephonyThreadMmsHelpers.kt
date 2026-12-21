@@ -76,8 +76,8 @@ internal fun readMmsHeaderRow(
     beforeCursor: ThreadMessageCursor? = null,
     pendingOnly: Boolean,
 ): RawThreadMmsHeader? {
-    val mmsId = cursor.getMmsLongOrDefault(BaseColumns._ID, 0L)
-    val rowThreadId = cursor.getMmsLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
+    val mmsId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
+    val rowThreadId = cursor.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
     if (mmsId <= 0L || (threadIdFilter > 0L && rowThreadId != threadIdFilter)) return null
 
     val timestamps = cursor.readMmsTimestamps()
@@ -90,11 +90,11 @@ internal fun readMmsHeaderRow(
         }
     if (outsideKeyset) return null
 
-    val msgBox = cursor.getMmsIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
-    val mmsType = cursor.getMmsIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
-    val status = cursor.getMmsIntOrDefault(Telephony.Mms.STATUS, 0)
+    val msgBox = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
+    val mmsType = cursor.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
+    val status = cursor.getIntOrDefault(Telephony.Mms.STATUS, 0)
     val isOutboundBox = msgBox in OUTBOUND_MMS_BOXES
-    val contentLocation = cursor.getMmsStringOrEmpty(Telephony.Mms.CONTENT_LOCATION).trim().takeIf { it.isNotEmpty() }
+    val contentLocation = cursor.getStringOrEmpty(Telephony.Mms.CONTENT_LOCATION).trim().takeIf { it.isNotEmpty() }
 
     if (pendingOnly) {
         val state = resolveMmsDownloadStateModel(mmsType, status)
@@ -113,12 +113,12 @@ internal fun readMmsHeaderRow(
         status = status,
         isOutboundBox = isOutboundBox,
         effectiveDate = effectiveDate,
-        subId = cursor.getMmsIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
-        isRead = cursor.getMmsIntOrDefault(Telephony.Mms.READ, 1) != 0,
-        subject = cursor.getMmsStringOrEmpty(Telephony.Mms.SUBJECT).trim().takeIf { it.isNotEmpty() },
-        messageSize = cursor.getMmsLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L),
+        subId = cursor.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1),
+        isRead = cursor.getIntOrDefault(Telephony.Mms.READ, 1) != 0,
+        subject = cursor.getStringOrEmpty(Telephony.Mms.SUBJECT).trim().takeIf { it.isNotEmpty() },
+        messageSize = cursor.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L),
         contentLocation = contentLocation,
-        transactionId = cursor.getMmsStringOrEmpty(Telephony.Mms.TRANSACTION_ID).trim().takeIf { it.isNotEmpty() },
+        transactionId = cursor.getStringOrEmpty(Telephony.Mms.TRANSACTION_ID).trim().takeIf { it.isNotEmpty() },
     )
 }
 
@@ -171,12 +171,12 @@ internal fun readBatchAddrRowsInto(
 ): Boolean {
     var sawMatchingRow = false
     while (cursor.moveToNext()) {
-        val mmsId = cursor.getMmsLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
+        val mmsId = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
         if (mmsId !in idSet) continue
         sawMatchingRow = true
-        val addr = cursor.getMmsStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
+        val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
         if (addr.isEmpty() || addr.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) continue
-        val type = cursor.getMmsIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
+        val type = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
         when (type) {
             MMS_ADDR_TYPE_FROM -> accumulators.fromById.putIfAbsent(mmsId, addr)
             MMS_ADDR_TYPE_TO,
@@ -244,15 +244,15 @@ internal fun readBatchPartRowsInto(
     attachmentsById: MutableMap<Long, MutableList<ThreadMmsPart>>,
 ) {
     while (cursor.moveToNext()) {
-        val mmsId = cursor.getMmsLongOrDefault(Telephony.Mms.Part.MSG_ID, -1L)
+        val mmsId = cursor.getLongOrDefault(Telephony.Mms.Part.MSG_ID, -1L)
         if (mmsId !in idSet) continue
-        val partId = cursor.getMmsLongOrDefault(BaseColumns._ID, 0L)
+        val partId = cursor.getLongOrDefault(BaseColumns._ID, 0L)
         val contentType =
-            cursor.getMmsStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE).trim().lowercase(Locale.ROOT)
+            cursor.getStringOrEmpty(Telephony.Mms.Part.CONTENT_TYPE).trim().lowercase(Locale.ROOT)
         if (contentType.isEmpty() || contentType == MMS_MIME_SMIL) continue
 
         if (contentType == MMS_MIME_TEXT_PLAIN) {
-            val txt = cursor.getMmsStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
+            val txt = cursor.getStringOrEmpty(Telephony.Mms.Part.TEXT).trim()
             if (txt.isNotEmpty()) {
                 textById.getOrPut(mmsId) { ArrayList() } += txt
             }
@@ -271,10 +271,10 @@ internal fun readBatchPartRowsInto(
 
 internal fun readMmsPartFilename(cursor: Cursor): String? =
     cursor
-        .getMmsStringOrEmpty(Telephony.Mms.Part.FILENAME)
+        .getStringOrEmpty(Telephony.Mms.Part.FILENAME)
         .trim()
-        .ifEmpty { cursor.getMmsStringOrEmpty(Telephony.Mms.Part.NAME).trim() }
-        .ifEmpty { cursor.getMmsStringOrEmpty(Telephony.Mms.Part.CONTENT_LOCATION).trim() }
+        .ifEmpty { cursor.getStringOrEmpty(Telephony.Mms.Part.NAME).trim() }
+        .ifEmpty { cursor.getStringOrEmpty(Telephony.Mms.Part.CONTENT_LOCATION).trim() }
         .takeIf { it.isNotEmpty() }
 
 internal fun mapMmsMessageBoxToSmsType(messageBox: Int): Int =
