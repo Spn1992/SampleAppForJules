@@ -602,8 +602,6 @@ jobs:
         run: |
           set -euo pipefail
           PROMOTE_ARGS=(
-            "$RELEASE_TAG"
-            --draft=false
             --repo "$REPO"
           )
           if [ "$IS_PRERELEASE" = "true" ]; then
@@ -611,4 +609,4 @@ jobs:
           else
             PROMOTE_ARGS+=(--prerelease=false)
           fi
-          gh release edit "${PROMOTE_ARGS[@]}"
+          gh release edit "$RELEASE_TAG" --draft=false "${PROMOTE_ARGS[@]}"
