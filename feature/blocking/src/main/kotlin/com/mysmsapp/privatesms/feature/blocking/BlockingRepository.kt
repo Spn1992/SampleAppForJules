@@ -5,22 +5,22 @@ import com.mysmsapp.privatesms.core.database.BlockRuleDao
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
-import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.QuarantineCandidateMessageProjection
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
-import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.AndroidContactsResolver
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsResult
+import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -37,7 +37,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import java.util.Locale
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -85,6 +84,7 @@ data class BatchDeleteResult(
     val affectedCount: Int,
     val movedToRecycleBinCount: Int,
     val permanentlyDeletedCount: Int,
+    val orphanedCount: Int = 0,
 )
 
 sealed interface Report1909DispatchResult {
@@ -135,6 +135,7 @@ class BlockingRepository internal constructor(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val scanConfig: QuarantinedScanConfig = QuarantinedScanConfig(),
     private val trustedSenderDao: TrustedSenderDao? = null,
+    private val reconcileProviderUri: (suspend (String) -> Unit)? = null,
 ) {
     private val fallbackQuarantineUnknownSenders = MutableStateFlow(false)
     private val restoredOverrideVersion = MutableStateFlow(0L)
@@ -161,6 +162,7 @@ class BlockingRepository internal constructor(
         vaultTrashStateMachine: VaultTrashStateMachine,
         contactsResolver: ContactsResolver,
         trustedSenderDao: TrustedSenderDao,
+        telephonySyncReconciler: Lazy<TelephonySyncReconciler>,
     ) : this(
         blockRuleDao = blockRuleDao,
         passbookDao = passbookDao,
@@ -172,6 +174,12 @@ class BlockingRepository internal constructor(
         contactsResolver = contactsResolver,
         scanConfig = QuarantinedScanConfig(),
         trustedSenderDao = trustedSenderDao,
+        reconcileProviderUri = { uri ->
+            telephonySyncReconciler.get().reconcileWithProvider(
+                triggeredUri = uri,
+                includeHiddenCounts = false,
+            )
+        },
     )
 
     constructor(
@@ -463,7 +471,12 @@ class BlockingRepository internal constructor(
     }
 
     suspend fun deleteQuarantinedMessage(smsId: String) {
-        val meta = resolveVaultTrashMeta(smsId)
+        val meta =
+            resolveVaultTrashMetasWithReconciliation(
+                smsIds = listOf(smsId),
+                vaultTrashDao = vaultTrashDao,
+                reconcileProviderUri = reconcileProviderUri,
+            )[smsId]
 
         if (meta != null) {
             val stateMachine =
@@ -501,6 +514,7 @@ class BlockingRepository internal constructor(
                 affectedCount = 0,
                 movedToRecycleBinCount = 0,
                 permanentlyDeletedCount = 0,
+                orphanedCount = 0,
             )
         }
         val partition = partitionQuarantinedMetaIds(uniqueIds)
@@ -517,20 +531,32 @@ class BlockingRepository internal constructor(
         val providerBackedMetaIds: List<Long>,
         val trashOwnedMetaIds: List<Long>,
         val vaultOwnedMetaIds: List<Long>,
+        val orphanedCount: Int,
     ) {
+        val trackedMetaCount: Int
+            get() = providerBackedMetaIds.size + trashOwnedMetaIds.size + vaultOwnedMetaIds.size
+
         val hasTrackedMetas: Boolean
-            get() =
-                providerBackedMetaIds.isNotEmpty() ||
-                    trashOwnedMetaIds.isNotEmpty() ||
-                    vaultOwnedMetaIds.isNotEmpty()
+            get() = trackedMetaCount > 0
     }
 
     private suspend fun partitionQuarantinedMetaIds(uniqueIds: List<String>): QuarantinedMetaPartition {
-        val providerBackedMetaIds = mutableListOf<Long>()
-        val trashOwnedMetaIds = mutableListOf<Long>()
-        val vaultOwnedMetaIds = mutableListOf<Long>()
+        val resolvedMetasBySmsId =
+            resolveVaultTrashMetasWithReconciliation(
+                smsIds = uniqueIds,
+                vaultTrashDao = vaultTrashDao,
+                reconcileProviderUri = reconcileProviderUri,
+            )
+        val providerBackedMetaIds = LinkedHashSet<Long>()
+        val trashOwnedMetaIds = LinkedHashSet<Long>()
+        val vaultOwnedMetaIds = LinkedHashSet<Long>()
+        var orphanedCount = 0
         for (smsId in uniqueIds) {
-            val meta = resolveVaultTrashMeta(smsId) ?: continue
+            val meta = resolvedMetasBySmsId[smsId]
+            if (meta == null) {
+                orphanedCount++
+                continue
+            }
             when (meta.storageState) {
                 MessageStorageState.PROVIDER_BACKED -> providerBackedMetaIds += meta.messageMetaId
                 MessageStorageState.TRASH_OWNED -> trashOwnedMetaIds += meta.messageMetaId
@@ -538,9 +564,10 @@ class BlockingRepository internal constructor(
             }
         }
         return QuarantinedMetaPartition(
-            providerBackedMetaIds = providerBackedMetaIds,
-            trashOwnedMetaIds = trashOwnedMetaIds,
-            vaultOwnedMetaIds = vaultOwnedMetaIds,
+            providerBackedMetaIds = providerBackedMetaIds.toList(),
+            trashOwnedMetaIds = trashOwnedMetaIds.toList(),
+            vaultOwnedMetaIds = vaultOwnedMetaIds.toList(),
+            orphanedCount = orphanedCount,
         )
     }
 
@@ -561,7 +588,8 @@ class BlockingRepository internal constructor(
         return BatchDeleteResult(
             affectedCount = uniqueIds.size,
             movedToRecycleBinCount = movedCount,
-            permanentlyDeletedCount = uniqueIds.size - movedCount,
+            permanentlyDeletedCount = 0,
+            orphanedCount = partition.orphanedCount,
         )
     }
 
@@ -589,17 +617,9 @@ class BlockingRepository internal constructor(
         return BatchDeleteResult(
             affectedCount = uniqueIds.size,
             movedToRecycleBinCount = 0,
-            permanentlyDeletedCount = uniqueIds.size,
+            permanentlyDeletedCount = partition.trackedMetaCount,
+            orphanedCount = partition.orphanedCount,
         )
-    }
-
-    private suspend fun resolveVaultTrashMeta(smsId: String): MessageMetaEntity? {
-        val canonicalKey = parseCanonicalProviderMessageId(smsId) ?: return null
-        val trashDao = vaultTrashDao ?: return null
-        return trashDao.findByProviderMessage(canonicalKey.protocol, canonicalKey.providerId)
-            ?: trashDao
-                .findTombstoneByProviderId(canonicalKey.protocol, canonicalKey.providerId)
-                ?.let { tombstone -> trashDao.getMessageMetaById(tombstone.messageMetaId) }
     }
 
     suspend fun addRule(
@@ -731,26 +751,6 @@ class BlockingRepository internal constructor(
         const val KEY_QUARANTINE_UNKNOWN_SENDERS = "blocking_quarantine_unknown_senders"
         const val MIN_KEYWORD_RULE_LENGTH = 2
     }
-}
-
-private data class CanonicalProviderMessageKey(
-    val protocol: MessageProtocol,
-    val providerId: Long,
-)
-
-private fun parseCanonicalProviderMessageId(smsId: String): CanonicalProviderMessageKey? {
-    val trimmed = smsId.trim()
-    val colonIndex = trimmed.indexOf(':')
-    if (colonIndex <= 0 || colonIndex >= trimmed.lastIndex) return null
-    val prefix = trimmed.substring(0, colonIndex).lowercase(Locale.ROOT)
-    val protocol =
-        when (prefix) {
-            "sms" -> MessageProtocol.SMS
-            "mms" -> MessageProtocol.MMS
-            else -> return null
-        }
-    val providerId = trimmed.substring(colonIndex + 1).toLongOrNull() ?: return null
-    return CanonicalProviderMessageKey(protocol = protocol, providerId = providerId)
 }
 
 private fun BlockRuleEntity.toDomainOrNull(): BlockRuleItem? {

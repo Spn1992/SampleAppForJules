@@ -196,6 +196,10 @@
         <item quantity="one">Moved %1$d quarantined message to Recycle Bin.</item>
         <item quantity="other">Moved %1$d quarantined messages to Recycle Bin.</item>
     </plurals>
+    <plurals name="blocking_status_bulk_removed_orphaned">
+        <item quantity="one">Removed %1$d orphaned quarantined message.</item>
+        <item quantity="other">Removed %1$d orphaned quarantined messages.</item>
+    </plurals>
     <plurals name="blocking_status_bulk_deleted_permanently">
         <item quantity="one">Permanently deleted %1$d quarantined message.</item>
         <item quantity="other">Permanently deleted %1$d quarantined messages.</item>
