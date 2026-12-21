@@ -61,6 +61,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -238,6 +239,8 @@ object ComposeTestTags {
     const val FORCE_SMS_OVERRIDE_CHIP = "compose_force_sms_override_chip"
     const val SEND_DELAY_COUNTDOWN_BANNER = "compose_send_delay_countdown_banner"
     const val SEND_DELAY_CANCEL_BUTTON = "compose_send_delay_cancel_button"
+    const val SEND_DELAY_PAUSE_RESUME_BUTTON = "compose_send_delay_pause_resume_button"
+    const val SEND_DELAY_EXTEND_BUTTON = "compose_send_delay_extend_button"
     const val SEND_DELAY_SEND_NOW_BUTTON = "compose_send_delay_send_now_button"
 
     fun contactSuggestionRow(index: Int): String = "compose_contact_suggestion_$index"
@@ -373,6 +376,7 @@ data class ComposeUiState(
     val forceSmsForLongDraft: Boolean = false,
     val smsSendDelaySeconds: Int = 0,
     val pendingSmsSendCountdownSeconds: Int? = null,
+    val isPendingSmsSendPaused: Boolean = false,
 ) {
     val isSendCountdownActive: Boolean
         get() = (pendingSmsSendCountdownSeconds ?: 0) > 0
@@ -650,6 +654,7 @@ class ComposeViewModel(
         )
     private var draftPersistJob: Job? = null
     private var pendingSmsSendJob: Job? = null
+    private var accessibilityRecommendedSendDelayMillis: Long? = null
     private val pendingSmsSendSnapshot = AtomicReference<PendingSmsSendSnapshot?>(null)
 
     @Volatile
@@ -2055,6 +2060,10 @@ class ComposeViewModel(
         }
     }
 
+    fun onAccessibilityRecommendedSendDelayMillisChanged(recommendedMillis: Long?) {
+        accessibilityRecommendedSendDelayMillis = recommendedMillis
+    }
+
     private fun sendSms(
         snapshot: ComposeUiState,
         recipientList: List<String>,
@@ -2065,7 +2074,11 @@ class ComposeViewModel(
                 body = snapshot.effectiveBodyWithSignature,
                 subId = snapshot.selectedSubscriptionId,
             )
-        val observedDelaySeconds = snapshot.smsSendDelaySeconds
+        val observedDelaySeconds =
+            resolveAccessibleSmsSendDelaySeconds(
+                baseDelaySeconds = snapshot.smsSendDelaySeconds,
+                recommendedTimeoutMillis = accessibilityRecommendedSendDelayMillis,
+            )
         if (observedDelaySeconds > 0) {
             startSmsSendCountdown(payload, observedDelaySeconds)
             return
@@ -2088,11 +2101,16 @@ class ComposeViewModel(
                             ?: 0
                     }
                 hasLoadedSmsSendDelay = true
-                if (resolvedDelaySeconds > 0) {
+                val accessibleDelaySeconds =
+                    resolveAccessibleSmsSendDelaySeconds(
+                        baseDelaySeconds = resolvedDelaySeconds,
+                        recommendedTimeoutMillis = accessibilityRecommendedSendDelayMillis,
+                    )
+                if (accessibleDelaySeconds > 0) {
                     if (pendingSmsSendSnapshot.get() !== payload) return@launch
                     _uiState.update { it.copy(smsSendDelaySeconds = resolvedDelaySeconds) }
                     persistDraftImmediately()
-                    runSmsSendCountdownLoop(payload, resolvedDelaySeconds)
+                    runSmsSendCountdownLoop(payload, accessibleDelaySeconds)
                 } else {
                     if (!pendingSmsSendSnapshot.compareAndSet(payload, null)) return@launch
                     pendingSmsSendJob = null
@@ -2110,6 +2128,7 @@ class ComposeViewModel(
         _uiState.update {
             it.copy(
                 pendingSmsSendCountdownSeconds = delaySeconds,
+                isPendingSmsSendPaused = false,
                 statusMessage = null,
                 statusText = null,
                 isStatusError = false,
@@ -2125,24 +2144,66 @@ class ComposeViewModel(
 
     private suspend fun runSmsSendCountdownLoop(
         payload: PendingSmsSendSnapshot,
-        delaySeconds: Int,
+        initialDelaySeconds: Int,
     ) {
-        for (remaining in delaySeconds downTo 1) {
+        var remaining = initialDelaySeconds.coerceAtLeast(1)
+        _uiState.update {
+            it.copy(
+                pendingSmsSendCountdownSeconds = remaining,
+                isPendingSmsSendPaused = false,
+                statusMessage = null,
+                statusText = null,
+                isStatusError = false,
+                lastFailedAction = null,
+            )
+        }
+        while (remaining > 0) {
             if (pendingSmsSendSnapshot.get() !== payload) return
-            _uiState.update {
-                it.copy(
-                    pendingSmsSendCountdownSeconds = remaining,
-                    statusMessage = null,
-                    statusText = null,
-                    isStatusError = false,
-                    lastFailedAction = null,
-                )
-            }
             delay(sendDelayTickMillis)
+            if (pendingSmsSendSnapshot.get() !== payload) return
+            val updated =
+                _uiState.updateAndGet { state ->
+                    val current = state.pendingSmsSendCountdownSeconds
+                    if (current == null || state.isPendingSmsSendPaused) {
+                        state
+                    } else {
+                        state.copy(pendingSmsSendCountdownSeconds = (current - 1).coerceAtLeast(0))
+                    }
+                }
+            if (updated.isPendingSmsSendPaused) return
+            remaining = updated.pendingSmsSendCountdownSeconds ?: 0
         }
         if (!pendingSmsSendSnapshot.compareAndSet(payload, null)) return
         pendingSmsSendJob = null
         dispatchSmsNow(payload)
+    }
+
+    fun onTogglePausePendingSmsSend() {
+        val payload = pendingSmsSendSnapshot.get() ?: return
+        val state = _uiState.value
+        val remaining = state.pendingSmsSendCountdownSeconds?.takeIf { it > 0 } ?: return
+        if (state.isPendingSmsSendPaused) {
+            _uiState.update { it.copy(isPendingSmsSendPaused = false) }
+            pendingSmsSendJob?.cancel()
+            pendingSmsSendJob =
+                viewModelScope.launch {
+                    runSmsSendCountdownLoop(payload, remaining)
+                }
+        } else {
+            pendingSmsSendJob?.cancel()
+            pendingSmsSendJob = null
+            _uiState.update { it.copy(isPendingSmsSendPaused = true) }
+        }
+    }
+
+    fun onExtendPendingSmsSend(extraSeconds: Int = SEND_DELAY_EXTEND_SECONDS) {
+        if (extraSeconds <= 0 || pendingSmsSendSnapshot.get() == null) return
+        _uiState.update { state ->
+            val current = state.pendingSmsSendCountdownSeconds ?: return@update state
+            state.copy(
+                pendingSmsSendCountdownSeconds = (current + extraSeconds).coerceAtMost(MAX_SMS_SEND_DELAY_SECONDS),
+            )
+        }
     }
 
     fun onCancelPendingSmsSend() {
@@ -2157,6 +2218,7 @@ class ComposeViewModel(
         _uiState.update {
             it.copy(
                 pendingSmsSendCountdownSeconds = null,
+                isPendingSmsSendPaused = false,
                 isSending = false,
                 statusMessage = null,
                 statusText = ComposeUiText.Resource(R.string.compose_send_delay_cancelled_status),
@@ -2185,6 +2247,7 @@ class ComposeViewModel(
         _uiState.update {
             it.copy(
                 pendingSmsSendCountdownSeconds = null,
+                isPendingSmsSendPaused = false,
                 isSending = false,
             )
         }
@@ -2207,6 +2270,7 @@ class ComposeViewModel(
         _uiState.update {
             it.copy(
                 pendingSmsSendCountdownSeconds = null,
+                isPendingSmsSendPaused = false,
                 isSending = true,
                 statusMessage = null,
                 statusText = null,
@@ -2611,6 +2675,24 @@ fun ComposeRoute(
     var pendingContactPickAction by remember { mutableStateOf(PendingContactPickAction.NONE) }
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
+    val accessibilityManager = LocalAccessibilityManager.current
+    val baseSendDelayMillis = uiState.smsSendDelaySeconds.toLong() * DEFAULT_SMS_SEND_DELAY_TICK_MS
+    val recommendedSendDelayMillis =
+        remember(accessibilityManager, baseSendDelayMillis) {
+            if (baseSendDelayMillis > 0L) {
+                accessibilityManager?.calculateRecommendedTimeoutMillis(
+                    originalTimeoutMillis = baseSendDelayMillis,
+                    containsIcons = false,
+                    containsText = true,
+                    containsControls = true,
+                )
+            } else {
+                null
+            }
+        }
+    LaunchedEffect(viewModel, recommendedSendDelayMillis) {
+        viewModel.onAccessibilityRecommendedSendDelayMillisChanged(recommendedSendDelayMillis)
+    }
     val vcardAttachError = stringResource(R.string.compose_attach_vcard_error)
 
     val phoneStatePermissionLauncher =
@@ -2792,6 +2874,8 @@ fun ComposeRoute(
         onForceSmsForLongDraftClick = viewModel::onForceSmsForLongDraftClicked,
         onCancelPendingSmsSend = viewModel::onCancelPendingSmsSend,
         onSendPendingSmsNow = viewModel::onSendPendingSmsNow,
+        onTogglePausePendingSmsSend = viewModel::onTogglePausePendingSmsSend,
+        onExtendPendingSmsSend = { viewModel.onExtendPendingSmsSend() },
     )
 }
 
@@ -2948,6 +3032,8 @@ fun ComposeScreen(
     onForceSmsForLongDraftClick: (() -> Unit)? = null,
     onCancelPendingSmsSend: () -> Unit = {},
     onSendPendingSmsNow: (() -> Unit)? = null,
+    onTogglePausePendingSmsSend: (() -> Unit)? = null,
+    onExtendPendingSmsSend: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -3297,6 +3383,9 @@ fun ComposeScreen(
                         remainingSeconds = remainingSeconds,
                         onCancelClick = onCancelPendingSmsSend,
                         onSendNowClick = onSendPendingSmsNow,
+                        isPaused = uiState.isPendingSmsSendPaused,
+                        onTogglePauseClick = onTogglePausePendingSmsSend,
+                        onExtendClick = onExtendPendingSmsSend,
                     )
                 }
 

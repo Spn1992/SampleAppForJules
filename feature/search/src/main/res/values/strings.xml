@@ -27,8 +27,8 @@
     <string name="offline_search_filter_reset">Reset</string>
     <string name="offline_search_filters_button">Filters</string>
     <string name="offline_search_filters_button_count">Filters (%1$d)</string>
-    <string name="offline_search_filters_button_cd_none">Open search filters, no filters active</string>
-    <string name="offline_search_filters_button_cd_count">Open search filters, %1$d active</string>
+    <string name="offline_search_filters_button_cd_none">Filters, no filters active</string>
+    <string name="offline_search_filters_button_cd_count">%1$s, open search filters</string>
     <string name="offline_search_remove_filter_action">Remove %1$s filter</string>
     <string name="offline_search_filters_sheet_title">Search filters</string>
     <string name="offline_search_filters_sheet_done">Done</string>

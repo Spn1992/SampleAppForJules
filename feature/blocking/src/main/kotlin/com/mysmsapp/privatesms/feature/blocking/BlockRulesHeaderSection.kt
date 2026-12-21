@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -102,13 +104,22 @@ internal fun BlockRulesHeaderSection(
                 Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 16.dp)
+                    .selectableGroup()
+                    .testTag("blocking_rule_kind_filter_row"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            val isAllSelected = selectedKind == null
             PrivateSmsFilterChip(
-                selected = selectedKind == null,
+                selected = isAllSelected,
                 onClick = { onSelectRuleKindFilter(null) },
-                label = { Text(stringResource(R.string.blocking_filter_all)) },
+                role = Role.RadioButton,
+                label = {
+                    Text(
+                        text = stringResource(R.string.blocking_filter_all),
+                        fontWeight = if (isAllSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                },
                 modifier = Modifier.testTag("blocking_filter_ALL"),
             )
             for (ruleKind in BlockingRuleKind.entries) {
@@ -116,7 +127,13 @@ internal fun BlockRulesHeaderSection(
                 PrivateSmsFilterChip(
                     selected = isSelected,
                     onClick = { onSelectRuleKindFilter(ruleKind) },
-                    label = { Text(stringResource(ruleKind.labelRes)) },
+                    role = Role.RadioButton,
+                    label = {
+                        Text(
+                            text = stringResource(ruleKind.labelRes),
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        )
+                    },
                     modifier = Modifier.testTag("blocking_filter_${ruleKind.name}"),
                 )
             }

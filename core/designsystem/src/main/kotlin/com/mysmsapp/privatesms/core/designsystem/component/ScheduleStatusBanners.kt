@@ -112,7 +112,7 @@ fun ExactTimingPausedBanner(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.WarningAmber,
-                    contentDescription = stringResource(R.string.schedule_exact_timing_warning_cd),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.error,
                     modifier =
                         Modifier
