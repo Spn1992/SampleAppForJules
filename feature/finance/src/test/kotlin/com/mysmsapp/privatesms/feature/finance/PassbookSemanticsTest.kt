@@ -13,10 +13,12 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.AccountKind
@@ -350,5 +352,63 @@ class PassbookSemanticsTest {
             .onNodeWithTag("passbook_lazy_list")
             .performScrollToNode(hasTestTag("txn_row_SMS-59"))
         composeRule.onNodeWithTag("txn_row_SMS-59").assertIsDisplayed()
+    }
+
+    @Test
+    fun categoryOverrideSelector_keepsAddAndDeleteActionsOutsideSelectableGroup() {
+        val petsCategory = PassbookCustomCategory(id = "custom-pets", label = "Pets")
+        composeRule.setContent {
+            MySmsTheme {
+                PassbookScreen(
+                    state =
+                        PassbookUiState(
+                            messages = emptyList(),
+                            summary = sampleSummary(),
+                            selectedTransactionId = "txn-1",
+                            customCategories = listOf(petsCategory),
+                        ),
+                    onToggleHideBalances = {},
+                    onHeaderLockClick = {},
+                    onUnlockWithBiometrics = {},
+                    onUnlockWithPin = {},
+                    onSelectTransaction = {},
+                    onApplyOverride = { _, _, _ -> },
+                    onOpenSourceSms = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        val selectableGroupMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
+
+        // Auto, built-in, and custom category chips sit inside SelectableGroup with Role.RadioButton
+        listOf(
+            "category_chip_AUTO",
+            "category_chip_FOOD_AND_DINING",
+            "category_chip_${petsCategory.key.rawKey}",
+        ).forEach { tag ->
+            composeRule
+                .onNode(hasTestTag(tag) and hasAnyAncestor(selectableGroupMatcher))
+                .performScrollTo()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        }
+
+        // + Custom category chip sits outside SelectableGroup with Role.Button
+        composeRule
+            .onNodeWithTag("category_add_custom_chip")
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        composeRule
+            .onNode(hasTestTag("category_add_custom_chip") and hasAnyAncestor(selectableGroupMatcher))
+            .assertDoesNotExist()
+
+        // Custom-category delete IconButton sits outside SelectableGroup with Role.Button
+        composeRule
+            .onNodeWithTag("category_delete_${petsCategory.id}")
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        composeRule
+            .onNode(hasTestTag("category_delete_${petsCategory.id}") and hasAnyAncestor(selectableGroupMatcher))
+            .assertDoesNotExist()
     }
 }

@@ -26,6 +26,8 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -344,5 +346,129 @@ class SemanticControlsTest {
         // Override chip renders caller-supplied selectedLeadingIcon instead of default checkmark
         composeRule.onNodeWithTag("override_filter_chip").assertIsSelected()
         composeRule.onNodeWithTag("custom_selected_icon", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun privateSmsSingleSelectChipGroup_horizontalScroll_enforcesRadioRoleAndIsolatesAccessories() {
+        assertSingleSelectChipGroupSemantics(
+            layout = SingleSelectChipLayout.HorizontalScroll,
+            prefix = "h",
+            includeLeadingAccessory = true,
+        )
+    }
+
+    @Test
+    fun privateSmsSingleSelectChipGroup_flowWrap_enforcesRadioRoleAndIsolatesAccessories() {
+        assertSingleSelectChipGroupSemantics(
+            layout = SingleSelectChipLayout.FlowWrap,
+            prefix = "f",
+            includeLeadingAccessory = false,
+        )
+    }
+
+    private fun assertSingleSelectChipGroupSemantics(
+        layout: SingleSelectChipLayout,
+        prefix: String,
+        includeLeadingAccessory: Boolean,
+    ) {
+        var leadingClicked = false
+        var trailingClicked = false
+        setSingleSelectChipGroupContent(
+            layout = layout,
+            prefix = prefix,
+            includeLeadingAccessory = includeLeadingAccessory,
+            onLeadingClick = { leadingClicked = true },
+            onTrailingClick = { trailingClicked = true },
+        )
+
+        val groupMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
+        composeRule.onNodeWithTag("${prefix}_radio_group").assert(groupMatcher)
+        composeRule
+            .onNode(hasTestTag("${prefix}_chip_0") and hasAnyAncestor(groupMatcher))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsSelected()
+        composeRule
+            .onNode(hasTestTag("${prefix}_chip_1") and hasAnyAncestor(groupMatcher))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+            .assertIsNotSelected()
+
+        composeRule.onNodeWithTag("${prefix}_chip_1").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("${prefix}_chip_1").assertIsSelected()
+        composeRule.onNodeWithTag("${prefix}_chip_0").assertIsNotSelected()
+
+        if (includeLeadingAccessory) {
+            assertAccessoryOutsideGroup("${prefix}_leading_btn", groupMatcher)
+            assertTrue(leadingClicked)
+        }
+        assertAccessoryOutsideGroup("${prefix}_trailing_btn", groupMatcher)
+        assertTrue(trailingClicked)
+    }
+
+    private fun setSingleSelectChipGroupContent(
+        layout: SingleSelectChipLayout,
+        prefix: String,
+        includeLeadingAccessory: Boolean,
+        onLeadingClick: () -> Unit,
+        onTrailingClick: () -> Unit,
+    ) {
+        composeRule.setContent {
+            var selectedIndex by remember { mutableStateOf(0) }
+            MySmsTheme {
+                PrivateSmsSingleSelectChipGroup(
+                    layout = layout,
+                    groupModifier = Modifier.testTag("${prefix}_radio_group"),
+                    leadingAccessory =
+                        if (includeLeadingAccessory) {
+                            {
+                                PrivateSmsFilterChip(
+                                    selected = false,
+                                    onClick = onLeadingClick,
+                                    label = { Text("Brand") },
+                                    role = Role.Button,
+                                    modifier = Modifier.testTag("${prefix}_leading_btn"),
+                                )
+                            }
+                        } else {
+                            null
+                        },
+                    trailingAccessory = {
+                        PrivateSmsFilterChip(
+                            selected = false,
+                            onClick = onTrailingClick,
+                            label = { Text("+ Custom") },
+                            role = Role.Button,
+                            modifier = Modifier.testTag("${prefix}_trailing_btn"),
+                        )
+                    },
+                ) {
+                    RadioChip(
+                        selected = selectedIndex == 0,
+                        onClick = { selectedIndex = 0 },
+                        label = { Text("All") },
+                        modifier = Modifier.testTag("${prefix}_chip_0"),
+                    )
+                    RadioChip(
+                        selected = selectedIndex == 1,
+                        onClick = { selectedIndex = 1 },
+                        label = { Text("Bills") },
+                        modifier = Modifier.testTag("${prefix}_chip_1"),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    private fun assertAccessoryOutsideGroup(
+        tag: String,
+        groupMatcher: SemanticsMatcher,
+    ) {
+        composeRule
+            .onNodeWithTag(tag)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(hasTestTag(tag) and hasAnyAncestor(groupMatcher)).assertDoesNotExist()
     }
 }

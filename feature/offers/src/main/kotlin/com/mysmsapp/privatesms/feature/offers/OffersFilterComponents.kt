@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.offers
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,7 +38,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -124,58 +125,41 @@ internal fun OffersSecondaryFilterRow(
 ) {
     val selectedBrandDisplayName =
         brands.firstOrNull { it.normalizedKey == selectedBrand }?.displayName
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .selectableGroup()
-                .testTag(OffersTestTags.CATEGORY_FILTERS_ROW),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (brands.isNotEmpty()) {
-            val brandChipLabel =
-                if (selectedBrandDisplayName != null) {
-                    stringResource(R.string.offers_filter_brand_selected, selectedBrandDisplayName)
-                } else {
-                    stringResource(R.string.offers_filter_brand_chip)
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.HorizontalScroll,
+        modifier = modifier.testTag(OffersTestTags.CATEGORY_FILTERS_ROW),
+        leadingAccessory =
+            if (brands.isNotEmpty()) {
+                {
+                    val brandChipLabel =
+                        if (selectedBrandDisplayName != null) {
+                            stringResource(R.string.offers_filter_brand_selected, selectedBrandDisplayName)
+                        } else {
+                            stringResource(R.string.offers_filter_brand_chip)
+                        }
+                    PrivateSmsFilterChip(
+                        selected = selectedBrand != null,
+                        onClick = onOpenBrandPicker,
+                        label = { Text(text = brandChipLabel) },
+                        role = Role.Button,
+                        modifier = Modifier.testTag(OffersTestTags.BRAND_FILTER_CHIP),
+                    )
                 }
-            OffersOptionFilterChip(
-                selected = selectedBrand != null,
-                onClick = onOpenBrandPicker,
-                label = brandChipLabel,
-                testTag = OffersTestTags.BRAND_FILTER_CHIP,
-            )
-        }
+            } else {
+                null
+            },
+    ) {
         categories.forEach { category ->
             val isSelected = selectedCategory == category
             val label = offerCategoryLabel(category)
-            OffersOptionFilterChip(
+            RadioChip(
                 selected = isSelected,
                 onClick = { onSelectCategory(category) },
-                label = label,
-                testTag = OffersTestTags.categoryFilterChip(category),
+                label = { Text(text = label) },
+                modifier = Modifier.testTag(OffersTestTags.categoryFilterChip(category)),
             )
         }
     }
-}
-
-@Composable
-private fun OffersOptionFilterChip(
-    selected: Boolean,
-    onClick: () -> Unit,
-    label: String,
-    testTag: String,
-) {
-    PrivateSmsFilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = {
-            Text(text = label)
-        },
-        modifier = Modifier.testTag(testTag),
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
