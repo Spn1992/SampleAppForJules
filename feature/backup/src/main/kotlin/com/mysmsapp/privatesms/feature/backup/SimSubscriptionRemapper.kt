@@ -1,16 +1,13 @@
 package com.mysmsapp.privatesms.feature.backup
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import android.telephony.SubscriptionManager
-import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashMmsRecord
 import com.mysmsapp.privatesms.core.model.VaultTrashSmsRecord
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.core.telephony.AndroidActiveSimProvider
 import kotlinx.serialization.Serializable
 import java.util.Locale
 
@@ -116,83 +113,47 @@ fun interface BackupSimMetadataProvider {
 }
 
 /**
- * Android [SubscriptionManager]-backed implementation of [BackupSimMetadataProvider].
+ * [ActiveSimProvider]-backed implementation of [BackupSimMetadataProvider].
  *
  * Returns an empty list gracefully when `READ_PHONE_STATE` is not granted or when the device has
  * no active SIMs, and exposes permission status via [loadActiveSimSubscriptionsSnapshot].
  * Never logs ICCIDs or phone numbers.
  */
 class AndroidBackupSimMetadataProvider(
-    private val context: Context,
+    private val activeSimProvider: ActiveSimProvider,
 ) : BackupSimMetadataProvider {
+    constructor(context: Context) : this(AndroidActiveSimProvider(context))
+
     override fun loadActiveSimSubscriptions(): List<SimSubscriptionBackupRecord> = loadActiveSimSubscriptionsSnapshot().activeSims
 
-    @SuppressLint("MissingPermission")
     override fun loadActiveSimSubscriptionsSnapshot(): BackupSimSubscriptionsSnapshot {
-        val hasPermission =
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_PHONE_STATE,
-            ) == PackageManager.PERMISSION_GRANTED
-        if (!hasPermission) {
+        if (!activeSimProvider.hasReadPhoneStatePermission()) {
             return BackupSimSubscriptionsSnapshot(
                 activeSims = emptyList(),
                 hasPhoneStatePermission = false,
             )
         }
-
-        val subscriptionManager =
-            context.getSystemService(SubscriptionManager::class.java)
-                ?: return BackupSimSubscriptionsSnapshot(
-                    activeSims = emptyList(),
-                    hasPhoneStatePermission = true,
-                )
-        val defaultSubId =
-            runCatching { SubscriptionManager.getDefaultSmsSubscriptionId() }
-                .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-
         val activeSims =
-            runCatching {
-                subscriptionManager.activeSubscriptionInfoList
-                    .orEmpty()
-                    .sortedBy { it.simSlotIndex }
-                    .map { info -> info.toBackupRecord(defaultSubId) }
-            }.getOrDefault(emptyList())
+            activeSimProvider
+                .getActiveSims()
+                .map { slot -> slot.toBackupRecord() }
         return BackupSimSubscriptionsSnapshot(
             activeSims = activeSims,
             hasPhoneStatePermission = true,
         )
     }
 
-    private fun android.telephony.SubscriptionInfo.toBackupRecord(defaultSubId: Int): SimSubscriptionBackupRecord {
-        val normalizedIccId =
-            runCatching { iccId }
-                .getOrNull()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-        val normalizedCountry =
-            runCatching { countryIso }
-                .getOrNull()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
-                ?.uppercase(Locale.ROOT)
-        val embedded =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                runCatching { isEmbedded }.getOrDefault(false)
-            } else {
-                false
-            }
-        return SimSubscriptionBackupRecord(
+    private fun ActiveSimSlot.toBackupRecord(): SimSubscriptionBackupRecord =
+        SimSubscriptionBackupRecord(
             subscriptionId = subscriptionId,
             simSlotIndex = simSlotIndex,
-            carrierName = carrierName?.toString().orEmpty().trim(),
-            displayName = displayName?.toString().orEmpty().trim(),
-            iccId = normalizedIccId,
-            countryIso = normalizedCountry,
-            isEmbedded = embedded,
-            isDefaultSms = subscriptionId == defaultSubId,
+            carrierName = carrierName,
+            displayName = displayName,
+            iccId = iccId,
+            countryIso = countryIso,
+            isEmbedded = isEmbedded,
+            isDefaultSms = isDefaultSms,
         )
-    }
 }
 
 /**

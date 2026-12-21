@@ -1,11 +1,13 @@
 package com.mysmsapp.privatesms
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.UriPermission
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
+import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSwipeAction
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
@@ -202,6 +205,71 @@ class WaveV16AppSecurityAndSkippabilityTest {
             "Expected WCAG AA text contrast >= 4.5:1",
             SimColorResolver.contrastRatio(resolved.contentColor, resolved.containerColor) >= 4.5,
         )
+    }
+
+    @Test
+    fun `AppSimColorResolver disambiguates colliding OEM tints identically to SimColorResolver across themes`() {
+        val collidingTint = 0xFF1976D2.toInt()
+        val sim1 = ActiveSimSlot(1, 0, "Airtel", "Airtel", iconTintArgb = collidingTint)
+        val sim2 = ActiveSimSlot(2, 1, "Jio", "Jio", iconTintArgb = collidingTint)
+        val sims = listOf(sim1, sim2)
+        val options =
+            listOf(
+                SimSelectorOption(1, sim1.chipLabel, collidingTint, 0),
+                SimSelectorOption(2, sim2.chipLabel, collidingTint, 1),
+            )
+        val themeSurfaces =
+            listOf(
+                Triple("Light", Color(0xFFFCFBF8), false),
+                Triple("Dark", Color(0xFF121413), true),
+                Triple("AMOLED", Color(0xFF000000), true),
+            )
+
+        for ((themeName, surface, isDark) in themeSurfaces) {
+            val expectedMap = SimColorResolver.resolveColorsForOptions(options, surface, isDark)
+            val appMap = AppSimColorResolver.resolveColorsForSims(sims, isDarkTheme = isDark, surfaceColor = surface)
+            assertEquals("$themeName: AppSimColorResolver map must match SimColorResolver", expectedMap, appMap)
+
+            val badge1 = AppSimColorResolver.resolveColorsForSimBadgeLabel("SIM 1", sims, isDarkTheme = isDark, surfaceColor = surface)
+            val badge2 = AppSimColorResolver.resolveColorsForSimBadgeLabel("SIM 2", sims, isDarkTheme = isDark, surfaceColor = surface)
+            assertEquals("$themeName: SIM 1 badge must match disambiguated map", expectedMap[1], badge1)
+            assertEquals("$themeName: SIM 2 badge must match disambiguated map", expectedMap[2], badge2)
+            assertTrue("$themeName: colliding SIMs must produce distinct containers", badge1!!.containerColor != badge2!!.containerColor)
+            assertTrue(
+                "$themeName SIM 1 text contrast >= 4.5",
+                SimColorResolver.contrastRatio(badge1.contentColor, badge1.containerColor) >= SimColorResolver.MIN_TEXT_CONTRAST_RATIO,
+            )
+            assertTrue(
+                "$themeName SIM 2 border contrast >= 3.0",
+                SimColorResolver.contrastRatio(badge2.borderColor, surface) >= SimColorResolver.MIN_BORDER_CONTRAST_RATIO,
+            )
+        }
+    }
+
+    @Test(expected = CancellationException::class)
+    fun `AppSimColorResolver readSubscriptionTintMap propagates CancellationException`() {
+        val baseContext = RuntimeEnvironment.getApplication()
+        val cancellingContext =
+            object : ContextWrapper(baseContext) {
+                override fun checkPermission(
+                    permission: String,
+                    pid: Int,
+                    uid: Int,
+                ): Int =
+                    if (permission == Manifest.permission.READ_PHONE_STATE) {
+                        PackageManager.PERMISSION_GRANTED
+                    } else {
+                        super.checkPermission(permission, pid, uid)
+                    }
+
+                override fun getSystemService(name: String): Any? {
+                    if (name == Context.TELEPHONY_SUBSCRIPTION_SERVICE) {
+                        throw CancellationException("cancelled")
+                    }
+                    return super.getSystemService(name)
+                }
+            }
+        AppSimColorResolver.readSubscriptionTintMap(cancellingContext)
     }
 
     @Test(expected = CancellationException::class)

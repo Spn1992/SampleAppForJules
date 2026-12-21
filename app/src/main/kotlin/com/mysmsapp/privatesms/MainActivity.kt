@@ -4884,6 +4884,16 @@ private fun InboxDualSimFilterRow(
     val subscriptionTints = simTintPalette.subscriptionTints
     val rowDescription = stringResource(R.string.inbox_sim_filter_row_cd)
     val extended = LocalPrivateSmsExtendedColors.current
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val simColorsBySubscriptionId =
+        remember(availableSims, subscriptionTints, isDarkTheme, surfaceColor) {
+            AppSimColorResolver.resolveColorsForSims(
+                availableSims = availableSims,
+                subscriptionTints = subscriptionTints,
+                isDarkTheme = isDarkTheme,
+                surfaceColor = surfaceColor,
+            )
+        }
     Row(
         modifier =
             Modifier
@@ -4906,12 +4916,13 @@ private fun InboxDualSimFilterRow(
         availableSims.forEach { sim ->
             val isSelected = selectedSimSubscriptionId == sim.subscriptionId
             val simColors =
-                AppSimColorResolver.resolveColorsForSim(
-                    sim = sim,
-                    subscriptionTints = subscriptionTints,
-                    isDarkTheme = isDarkTheme,
-                    surfaceColor = MaterialTheme.colorScheme.surface,
-                )
+                simColorsBySubscriptionId[sim.subscriptionId]
+                    ?: AppSimColorResolver.resolveColorsForSim(
+                        sim = sim,
+                        subscriptionTints = subscriptionTints,
+                        isDarkTheme = isDarkTheme,
+                        surfaceColor = surfaceColor,
+                    )
             Surface(
                 shape = CircleShape,
                 color = if (isSelected) simColors.containerColor else MaterialTheme.colorScheme.surfaceContainerLow,

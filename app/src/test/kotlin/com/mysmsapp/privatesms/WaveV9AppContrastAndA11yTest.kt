@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
@@ -127,7 +128,7 @@ class WaveV9AppContrastAndA11yTest {
 
     private fun assertSimColorsMeetContrast(
         label: String,
-        resolved: AppSimBadgeColors,
+        resolved: SimChipColors,
         surface: androidx.compose.ui.graphics.Color,
     ) {
         val textRatio = SimColorResolver.contrastRatio(resolved.contentColor, resolved.containerColor)

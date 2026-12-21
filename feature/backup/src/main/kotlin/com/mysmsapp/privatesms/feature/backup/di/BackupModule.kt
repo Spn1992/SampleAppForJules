@@ -9,6 +9,7 @@ import com.mysmsapp.privatesms.core.logging.PrivacySafeLogger
 import com.mysmsapp.privatesms.core.security.BackupCredentialStore
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
@@ -71,9 +72,8 @@ object BackupModule {
 
     @Provides
     @Singleton
-    fun provideBackupSimMetadataProvider(
-        @ApplicationContext context: Context,
-    ): BackupSimMetadataProvider = AndroidBackupSimMetadataProvider(context)
+    fun provideBackupSimMetadataProvider(activeSimProvider: ActiveSimProvider): BackupSimMetadataProvider =
+        AndroidBackupSimMetadataProvider(activeSimProvider)
 
     @Provides
     @Singleton
