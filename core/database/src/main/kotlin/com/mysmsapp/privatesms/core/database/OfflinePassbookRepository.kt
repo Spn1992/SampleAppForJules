@@ -10,7 +10,10 @@ import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SmartReminderItem
 import com.mysmsapp.privatesms.core.model.UserTransactionOverride
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import java.time.YearMonth
+import java.time.format.DateTimeParseException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -38,6 +41,40 @@ class OfflinePassbookRepository
         fun observeAccounts(): Flow<List<FinancialAccountRef>> = dao.observeAccounts().map { list -> list.map { it.toDomain() } }
 
         fun observeTransactions(): Flow<List<FinancialTransaction>> = dao.observeTransactions().map { list -> list.map { it.toDomain() } }
+
+        fun observeTransactionsInWindow(
+            startInclusiveMillis: Long,
+            endExclusiveMillis: Long,
+        ): Flow<List<FinancialTransaction>> =
+            dao
+                .observeTransactionsInWindow(
+                    startInclusiveMillis = startInclusiveMillis,
+                    endExclusiveMillis = endExclusiveMillis,
+                ).map { list -> list.map { it.toDomain() } }
+
+        fun observeActiveMandates(): Flow<List<FinancialTransaction>> =
+            dao.observeActiveMandates().map { list -> list.map { it.toDomain() } }
+
+        fun observeTransactionTimeBounds(): Flow<Pair<Long?, Long?>> =
+            dao
+                .observeTransactionTimeBounds()
+                .map { bounds -> bounds.minTimestampMillis to bounds.maxTimestampMillis }
+                .distinctUntilChanged()
+
+        fun observeDistinctTransactionYearMonths(): Flow<List<YearMonth>> =
+            dao
+                .observeDistinctTransactionYearMonths()
+                .map { rawMonths ->
+                    rawMonths.mapNotNull { value ->
+                        try {
+                            YearMonth.parse(value)
+                        } catch (_: DateTimeParseException) {
+                            null
+                        }
+                    }
+                }.distinctUntilChanged()
+
+        suspend fun getTransactionById(transactionId: String): FinancialTransaction? = dao.getTransactionById(transactionId)?.toDomain()
 
         fun observeReminders(): Flow<List<SmartReminderItem>> = dao.observeReminders().map { list -> list.map { it.toDomain() } }
 

@@ -885,7 +885,12 @@ open class PassbookLedgerEngine(
         summaryAcc.derivedReminders.sortBy { it.dueAtEpochMillis }
 
         val derivedAccounts = deriveAccountSnapshots(rows)
-        val accounts = mergePersistedAccounts(derivedAccounts, persistedAccounts)
+        val accountsWithStateOverride =
+            rows
+                .asSequence()
+                .filter { it.userOverridden }
+                .mapTo(HashSet()) { it.accountId }
+        val accounts = mergePersistedAccounts(derivedAccounts, persistedAccounts, accountsWithStateOverride)
         val reminders =
             if (summaryAcc.derivedReminders.isEmpty() && !persistedReminders.isNullOrEmpty()) {
                 persistedReminders.sortedBy { it.dueAtEpochMillis }
@@ -992,6 +997,7 @@ open class PassbookLedgerEngine(
     private fun mergePersistedAccounts(
         derivedAccounts: List<FinancialAccountRef>,
         persistedAccounts: List<FinancialAccountRef>?,
+        accountsWithStateOverride: Set<String> = emptySet(),
     ): List<FinancialAccountRef> {
         if (persistedAccounts.isNullOrEmpty()) return derivedAccounts
         if (derivedAccounts.isEmpty()) return sortAccountRefs(persistedAccounts)
@@ -1006,6 +1012,12 @@ open class PassbookLedgerEngine(
                                 persisted.availableCreditLimitPaise != derived.availableCreditLimitPaise ||
                                     persisted.reportedBalancePaise != derived.reportedBalancePaise
                             )
+                    val resolvedCycleUpiSpendPaise =
+                        if (derived.accountId !in accountsWithStateOverride) {
+                            maxOf(derived.cycleUpiSpendPaise, persisted.cycleUpiSpendPaise)
+                        } else {
+                            derived.cycleUpiSpendPaise
+                        }
                     derived.copy(
                         reportedBalancePaise =
                             if (usePersistedAnchor) {
@@ -1019,6 +1031,7 @@ open class PassbookLedgerEngine(
                             } else {
                                 derived.availableCreditLimitPaise ?: persisted.availableCreditLimitPaise
                             },
+                        cycleUpiSpendPaise = resolvedCycleUpiSpendPaise,
                         lastSmsTimestampMillis =
                             if (usePersistedAnchor) {
                                 persisted.lastSmsTimestampMillis

@@ -1804,6 +1804,27 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v25 -> v26: Add sort indexes on `financial_accounts (accountKind, displayName)` and
+     * `smart_reminders (dueAtEpochMillis)` to eliminate SQLite temp B-tree sorts for
+     * Passbook account and reminder observation queries.
+     */
+    val MIGRATION_25_26: Migration =
+        object : Migration(25, 26) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_financial_accounts_accountKind_displayName` " +
+                        "ON `financial_accounts` (`accountKind`, `displayName`)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS " +
+                        "`index_smart_reminders_dueAtEpochMillis` " +
+                        "ON `smart_reminders` (`dueAtEpochMillis`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1830,6 +1851,7 @@ object DatabaseMigrations {
             MIGRATION_22_23,
             MIGRATION_23_24,
             MIGRATION_24_25,
+            MIGRATION_25_26,
         )
 }
 
@@ -1869,7 +1891,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 25,
+    version = 26,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

@@ -2195,6 +2195,140 @@ class PrivateSmsDatabaseMigrationTest {
             }
         }
 
+    @Test
+    fun `migrates v25 database to v26 adding passbook sort indexes without data loss`() =
+        runTest {
+            assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
+            val v25DbName = "migration_v25_to_v26_test.db"
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            context.deleteDatabase(v25DbName)
+            seedVersion25DatabaseForMigrationTest(context, v25DbName)
+
+            val migratedDb =
+                Room
+                    .databaseBuilder(context, PrivateSmsDatabase::class.java, v25DbName)
+                    .addMigrations(*DatabaseMigrations.allMigrations)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .build()
+
+            try {
+                val sqliteDb = migratedDb.openHelper.writableDatabase
+                val indexes = queryAllIndexNames(sqliteDb)
+                assertTrue(
+                    "Expected index_financial_accounts_accountKind_displayName in $indexes",
+                    "index_financial_accounts_accountKind_displayName" in indexes,
+                )
+                assertTrue(
+                    "Expected index_smart_reminders_dueAtEpochMillis in $indexes",
+                    "index_smart_reminders_dueAtEpochMillis" in indexes,
+                )
+
+                val accounts = migratedDb.passbookDao().observeAccounts().first()
+                assertEquals(1, accounts.size)
+                assertEquals("bank_hdfc_1234", accounts.first().accountId)
+                assertEquals(1500000L, accounts.first().reportedBalancePaise)
+
+                val reminders = migratedDb.passbookDao().observeReminders().first()
+                assertEquals(1, reminders.size)
+                assertEquals("rem_v25_1", reminders.first().reminderId)
+                assertEquals(64900L, reminders.first().amountPaise)
+
+                // Verify idempotency: running MIGRATION_25_26 again must not fail
+                DatabaseMigrations.MIGRATION_25_26.migrate(sqliteDb)
+
+                val accountsPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "SELECT * FROM financial_accounts ORDER BY accountKind ASC, displayName ASC",
+                    )
+                assertFalse(
+                    "observeAccounts must not use temp B-tree sort: $accountsPlan",
+                    accountsPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+
+                val remindersPlan =
+                    explainQueryPlan(
+                        sqliteDb,
+                        "SELECT * FROM smart_reminders ORDER BY dueAtEpochMillis ASC",
+                    )
+                assertFalse(
+                    "observeReminders must not use temp B-tree sort: $remindersPlan",
+                    remindersPlan.contains("USE TEMP B-TREE FOR ORDER BY"),
+                )
+            } finally {
+                migratedDb.close()
+                context.deleteDatabase(v25DbName)
+            }
+        }
+
+    private fun seedVersion25DatabaseForMigrationTest(
+        context: Context,
+        v25DbName: String,
+    ) {
+        val pre26Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 25 }
+        val v25Config =
+            SupportSQLiteOpenHelper.Configuration
+                .builder(context)
+                .name(v25DbName)
+                .callback(
+                    object : SupportSQLiteOpenHelper.Callback(25) {
+                        override fun onCreate(db: SupportSQLiteDatabase) {
+                            db.execSQL(
+                                """
+                                CREATE TABLE IF NOT EXISTS `app_metadata` (
+                                    `metadata_key` TEXT NOT NULL,
+                                    `metadata_value` TEXT NOT NULL,
+                                    `created_at_epoch_millis` INTEGER NOT NULL,
+                                    `updated_at_epoch_millis` INTEGER NOT NULL,
+                                    PRIMARY KEY(`metadata_key`)
+                                )
+                                """.trimIndent(),
+                            )
+                            db.execSQL(
+                                "CREATE INDEX IF NOT EXISTS `index_app_metadata_updated_at_epoch_millis` ON `app_metadata` (`updated_at_epoch_millis`)",
+                            )
+                            pre26Migrations.forEach { it.migrate(db) }
+                            db.execSQL(
+                                """
+                                INSERT INTO `financial_accounts` (
+                                    `accountId`, `institution`, `displayName`, `accountKind`, `last4`,
+                                    `reportedBalancePaise`, `availableCreditLimitPaise`, `cycleUpiSpendPaise`,
+                                    `lastSmsTimestampMillis`, `lastSmsId`, `createdAt`, `updatedAt`
+                                ) VALUES (
+                                    'bank_hdfc_1234', 'HDFC Bank', 'HDFC Savings', 'BANK_ACCOUNT', '1234',
+                                    1500000, NULL, 0, 1730000000000, 'sms_v25_1', 1730000000000, 1730000000000
+                                )
+                                """.trimIndent(),
+                            )
+                            db.execSQL(
+                                """
+                                INSERT INTO `smart_reminders` (
+                                    `reminderId`, `sourceSmsId`, `linkedTransactionId`, `title`, `provider`,
+                                    `amountPaise`, `dueAtEpochMillis`, `umnOrMandateRef`, `accountLast4`,
+                                    `state`, `createdAt`, `updatedAt`
+                                ) VALUES (
+                                    'rem_v25_1', 'sms_v25_1', 'txn_v25_1', 'Netflix AutoPay', 'Netflix',
+                                    64900, 1732000000000, 'umn_v25_1', '1234',
+                                    'ACTIVE', 1730000000000, 1730000000000
+                                )
+                                """.trimIndent(),
+                            )
+                        }
+
+                        override fun onUpgrade(
+                            db: SupportSQLiteDatabase,
+                            oldVersion: Int,
+                            newVersion: Int,
+                        ) = Unit
+                    },
+                ).build()
+        FrameworkSQLiteOpenHelperFactory().create(v25Config).use { helper ->
+            helper.writableDatabase.close()
+        }
+    }
+
     private fun assertWaveAr1MessageMetaQueryPlans(sqliteDb: SupportSQLiteDatabase) {
         val providerQueries =
             listOf(

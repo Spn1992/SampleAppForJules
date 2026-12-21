@@ -198,6 +198,11 @@ interface ClassificationAuditDao {
     suspend fun countAll(): Int
 }
 
+data class TransactionTimeBoundsProjection(
+    val minTimestampMillis: Long?,
+    val maxTimestampMillis: Long?,
+)
+
 @Dao
 @Suppress("TooManyFunctions", "LargeClass")
 interface PassbookDao {
@@ -622,6 +627,49 @@ interface PassbookDao {
 
     @Query("SELECT * FROM financial_transactions ORDER BY occurredAtEpochMillis DESC")
     fun observeTransactions(): Flow<List<FinancialTransactionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM financial_transactions
+        WHERE occurredAtEpochMillis >= :startInclusiveMillis
+          AND occurredAtEpochMillis < :endExclusiveMillis
+        ORDER BY occurredAtEpochMillis DESC
+        """,
+    )
+    fun observeTransactionsInWindow(
+        startInclusiveMillis: Long,
+        endExclusiveMillis: Long,
+    ): Flow<List<FinancialTransactionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM financial_transactions
+        WHERE state = 'UPCOMING_MANDATE'
+          AND mandateStatus IN ('OPEN', 'EXPIRED')
+        """,
+    )
+    fun observeActiveMandates(): Flow<List<FinancialTransactionEntity>>
+
+    @Query(
+        """
+        SELECT MIN(occurredAtEpochMillis) AS minTimestampMillis,
+               MAX(occurredAtEpochMillis) AS maxTimestampMillis
+        FROM financial_transactions
+        """,
+    )
+    fun observeTransactionTimeBounds(): Flow<TransactionTimeBoundsProjection>
+
+    @Query(
+        """
+        SELECT DISTINCT strftime('%Y-%m', (occurredAtEpochMillis + 19800000) / 1000, 'unixepoch')
+        FROM financial_transactions
+        ORDER BY 1 ASC
+        """,
+    )
+    fun observeDistinctTransactionYearMonths(): Flow<List<String>>
+
+    @Query("SELECT * FROM financial_transactions WHERE id = :transactionId LIMIT 1")
+    suspend fun getTransactionById(transactionId: String): FinancialTransactionEntity?
 
     @Query("SELECT * FROM user_transaction_overrides")
     fun observeUserOverrides(): Flow<List<UserTransactionOverrideEntity>>
