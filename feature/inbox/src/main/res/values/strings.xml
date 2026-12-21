@@ -199,8 +199,17 @@
     <string name="inbox_schedule_unavailable">Message scheduling isn\'t available right now.</string>
     <string name="inbox_schedule_failed">Couldn\'t schedule this message. Please try again.</string>
     <string name="inbox_schedule_confirmed_format">Scheduled SMS for %1$s.</string>
+    <string name="inbox_schedule_mms_confirmed_format">Scheduled MMS for %1$s.</string>
     <string name="inbox_inline_scheduled_meta">Scheduled · %1$s</string>
     <string name="inbox_inline_scheduled_meta_with_sim">Scheduled · %1$s · %2$s</string>
+    <string name="inbox_inline_scheduled_mms_meta">Scheduled MMS · %1$s</string>
+    <string name="inbox_inline_scheduled_mms_meta_with_sim">Scheduled MMS · %1$s · %2$s</string>
+    <string name="inbox_inline_scheduled_subject_format">Subject: %1$s</string>
+    <string name="inbox_inline_scheduled_group_recipients_format">Group MMS · %1$d recipients</string>
+    <plurals name="inbox_inline_scheduled_attachments_count">
+        <item quantity="one">%1$d attachment</item>
+        <item quantity="other">%1$d attachments</item>
+    </plurals>
     <string name="inbox_inline_scheduled_edit_cta">Edit</string>
     <string name="inbox_inline_scheduled_send_now_cta">Send now</string>
     <string name="inbox_inline_scheduled_cancel_cta">Cancel</string>

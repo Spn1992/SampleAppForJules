@@ -119,6 +119,7 @@ data class PendingActiveReminderSchedule(
             value = ["state", "conversation_id", "scheduled_for_epoch_millis"],
             name = "idx_sched_state_conv_time",
         ),
+        Index(value = ["provider_mms_id"], name = "idx_sched_provider_mms_id"),
     ],
 )
 data class ScheduledMessageEntity(
@@ -153,6 +154,142 @@ data class ScheduledMessageEntity(
     val updatedAtEpochMillis: Long,
     @ColumnInfo(name = "recurrence_rule")
     val recurrenceRule: String? = null,
+    @ColumnInfo(name = "is_mms", defaultValue = "0")
+    val isMms: Boolean = false,
+    @ColumnInfo(name = "mms_subject")
+    val mmsSubject: String? = null,
+    @ColumnInfo(name = "group_recipients_json")
+    val groupRecipientsJson: String? = null,
+    @ColumnInfo(name = "attachment_count", defaultValue = "0")
+    val attachmentCount: Int = 0,
+    @ColumnInfo(name = "mms_transfer_id")
+    val mmsTransferId: String? = null,
+    @ColumnInfo(name = "provider_mms_id")
+    val providerMmsId: Long? = null,
+) {
+    fun resolvedRecipients(): List<String> {
+        val parsed = ScheduledMessageRecipientsCodec.decode(groupRecipientsJson)
+        if (parsed.isNotEmpty()) return parsed
+        return recipientAddress
+            .trim()
+            .takeIf { it.isNotEmpty() }
+            ?.let(::listOf)
+            .orEmpty()
+    }
+}
+
+/**
+ * Pure-Kotlin JSON string array codec for ordered scheduled Group MMS recipient addresses.
+ */
+object ScheduledMessageRecipientsCodec {
+    fun encode(recipients: List<String>): String? {
+        val cleaned = recipients.map { it.trim() }.filter { it.isNotEmpty() }
+        if (cleaned.isEmpty()) return null
+        return buildString {
+            append('[')
+            cleaned.forEachIndexed { index, value ->
+                if (index > 0) append(',')
+                append('"')
+                for (ch in value) {
+                    when (ch) {
+                        '\\' -> append("\\\\")
+                        '"' -> append("\\\"")
+                        '\n' -> append("\\n")
+                        '\r' -> append("\\r")
+                        '\t' -> append("\\t")
+                        else -> append(ch)
+                    }
+                }
+                append('"')
+            }
+            append(']')
+        }
+    }
+
+    @Suppress("NestedBlockDepth", "CyclomaticComplexMethod")
+    fun decode(rawJson: String?): List<String> {
+        val input = rawJson?.trim().orEmpty()
+        if (input.length < 2 || !input.startsWith('[') || !input.endsWith(']')) {
+            return emptyList()
+        }
+        val result = ArrayList<String>()
+        var i = 1
+        val end = input.length - 1
+        while (i < end) {
+            while (i < end && (input[i].isWhitespace() || input[i] == ',')) i++
+            if (i >= end || input[i] != '"') break
+            i++
+            val sb = StringBuilder()
+            var escaped = false
+            while (i < end) {
+                val ch = input[i++]
+                if (escaped) {
+                    when (ch) {
+                        'n' -> sb.append('\n')
+                        'r' -> sb.append('\r')
+                        't' -> sb.append('\t')
+                        else -> sb.append(ch)
+                    }
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    break
+                } else {
+                    sb.append(ch)
+                }
+            }
+            val item = sb.toString().trim()
+            if (item.isNotEmpty()) {
+                result += item
+            }
+        }
+        return result
+    }
+}
+
+/**
+ * Metadata for an encrypted staged MMS attachment belonging to a scheduled message.
+ * Binary payloads reside in app-private files storage encrypted via `TinkStreamingAttachmentCrypto`.
+ */
+@Entity(
+    tableName = "scheduled_message_attachments",
+    foreignKeys = [
+        ForeignKey(
+            entity = ScheduledMessageEntity::class,
+            parentColumns = ["schedule_uuid"],
+            childColumns = ["schedule_uuid"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["schedule_uuid"], name = "idx_sched_att_uuid"),
+    ],
+)
+data class ScheduledMessageAttachmentEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "attachment_uuid")
+    val attachmentUuid: String,
+    @ColumnInfo(name = "schedule_uuid")
+    val scheduleUuid: String,
+    @ColumnInfo(name = "sort_order")
+    val sortOrder: Int,
+    @ColumnInfo(name = "content_type")
+    val contentType: String,
+    @ColumnInfo(name = "display_name")
+    val displayName: String,
+    @ColumnInfo(name = "relative_file_path")
+    val relativeFilePath: String,
+    @ColumnInfo(name = "plaintext_sha256")
+    val plaintextSha256: String,
+    @ColumnInfo(name = "ciphertext_sha256")
+    val ciphertextSha256: String,
+    @ColumnInfo(name = "plaintext_byte_size")
+    val plaintextByteSize: Long,
+    @ColumnInfo(name = "associated_data")
+    val associatedData: String,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
 )
 
 /**
@@ -218,9 +355,17 @@ data class ScheduledMessageWithParts(
         entityColumn = "schedule_uuid",
     )
     val parts: List<ScheduledMessagePartEntity>,
+    @Relation(
+        parentColumn = "schedule_uuid",
+        entityColumn = "schedule_uuid",
+    )
+    val attachments: List<ScheduledMessageAttachmentEntity> = emptyList(),
 ) {
     val orderedParts: List<ScheduledMessagePartEntity>
         get() = parts.sortedBy { it.partIndex }
+
+    val orderedAttachments: List<ScheduledMessageAttachmentEntity>
+        get() = attachments.sortedBy { it.sortOrder }
 
     fun slicePartText(part: ScheduledMessagePartEntity): String {
         val start = part.charStartOffset.coerceIn(0, message.bodyText.length)
@@ -649,8 +794,17 @@ interface ScheduledMessageLedgerDao {
     @Upsert
     suspend fun upsertParts(parts: List<ScheduledMessagePartEntity>)
 
+    @Upsert
+    suspend fun upsertAttachments(attachments: List<ScheduledMessageAttachmentEntity>)
+
     @Query("DELETE FROM scheduled_message_parts WHERE schedule_uuid = :scheduleUuid")
     suspend fun deletePartsForMessage(scheduleUuid: String)
+
+    @Query("DELETE FROM scheduled_message_attachments WHERE schedule_uuid = :scheduleUuid")
+    suspend fun deleteAttachmentsForMessage(scheduleUuid: String)
+
+    @Query("SELECT * FROM scheduled_message_attachments WHERE schedule_uuid = :scheduleUuid ORDER BY sort_order ASC")
+    suspend fun getAttachmentsForMessage(scheduleUuid: String): List<ScheduledMessageAttachmentEntity>
 
     @Transaction
     suspend fun insertScheduledMessageWithParts(
@@ -662,6 +816,19 @@ interface ScheduledMessageLedgerDao {
     }
 
     @Transaction
+    suspend fun insertScheduledMessageWithPartsAndAttachments(
+        message: ScheduledMessageEntity,
+        parts: List<ScheduledMessagePartEntity>,
+        attachments: List<ScheduledMessageAttachmentEntity>,
+    ) {
+        upsertMessage(message)
+        upsertParts(parts)
+        if (attachments.isNotEmpty()) {
+            upsertAttachments(attachments)
+        }
+    }
+
+    @Transaction
     suspend fun replaceScheduledMessageWithParts(
         message: ScheduledMessageEntity,
         parts: List<ScheduledMessagePartEntity>,
@@ -669,6 +836,21 @@ interface ScheduledMessageLedgerDao {
         upsertMessage(message)
         deletePartsForMessage(message.scheduleUuid)
         upsertParts(parts)
+    }
+
+    @Transaction
+    suspend fun replaceScheduledMessageWithPartsAndAttachments(
+        message: ScheduledMessageEntity,
+        parts: List<ScheduledMessagePartEntity>,
+        attachments: List<ScheduledMessageAttachmentEntity>,
+    ) {
+        upsertMessage(message)
+        deletePartsForMessage(message.scheduleUuid)
+        upsertParts(parts)
+        deleteAttachmentsForMessage(message.scheduleUuid)
+        if (attachments.isNotEmpty()) {
+            upsertAttachments(attachments)
+        }
     }
 
     @Transaction
@@ -725,6 +907,10 @@ interface ScheduledMessageLedgerDao {
     @Transaction
     @Query("SELECT * FROM scheduled_messages WHERE schedule_uuid = :scheduleUuid LIMIT 1")
     suspend fun getWithParts(scheduleUuid: String): ScheduledMessageWithParts?
+
+    @Transaction
+    @Query("SELECT * FROM scheduled_messages WHERE provider_mms_id = :providerMmsId LIMIT 1")
+    suspend fun getWithPartsByProviderMmsId(providerMmsId: Long): ScheduledMessageWithParts?
 
     suspend fun getMessageWithParts(scheduleUuid: String): ScheduledMessageWithParts? = getWithParts(scheduleUuid)
 
@@ -788,6 +974,22 @@ interface ScheduledMessageLedgerDao {
     suspend fun updateProviderMessageUri(
         scheduleUuid: String,
         providerMessageUri: String?,
+        updatedAtEpochMillis: Long,
+    )
+
+    @Query(
+        """
+        UPDATE scheduled_messages
+        SET mms_transfer_id = :mmsTransferId,
+            provider_mms_id = :providerMmsId,
+            updated_at_epoch_millis = :updatedAtEpochMillis
+        WHERE schedule_uuid = :scheduleUuid
+        """,
+    )
+    suspend fun updateMmsTransferCorrelation(
+        scheduleUuid: String,
+        mmsTransferId: String?,
+        providerMmsId: Long?,
         updatedAtEpochMillis: Long,
     )
 

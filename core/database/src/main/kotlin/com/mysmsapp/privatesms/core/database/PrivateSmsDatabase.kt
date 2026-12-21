@@ -1873,6 +1873,81 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v28 -> v29: Extend `scheduled_messages` with MMS mode, optional subject, ordered group
+     * recipients JSON, attachment count, and MMS transport correlation columns, and create the
+     * `scheduled_message_attachments` child table for encrypted staged attachment metadata.
+     */
+    val MIGRATION_28_29: Migration =
+        object : Migration(28, 29) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`scheduled_messages`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("is_mms" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `is_mms` INTEGER NOT NULL DEFAULT 0",
+                    )
+                }
+                if ("mms_subject" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `mms_subject` TEXT",
+                    )
+                }
+                if ("group_recipients_json" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `group_recipients_json` TEXT",
+                    )
+                }
+                if ("attachment_count" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `attachment_count` INTEGER NOT NULL DEFAULT 0",
+                    )
+                }
+                if ("mms_transfer_id" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `mms_transfer_id` TEXT",
+                    )
+                }
+                if ("provider_mms_id" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `scheduled_messages` ADD COLUMN `provider_mms_id` INTEGER",
+                    )
+                }
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_sched_provider_mms_id` ON `scheduled_messages` (`provider_mms_id`)",
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `scheduled_message_attachments` (
+                        `attachment_uuid` TEXT NOT NULL,
+                        `schedule_uuid` TEXT NOT NULL,
+                        `sort_order` INTEGER NOT NULL,
+                        `content_type` TEXT NOT NULL,
+                        `display_name` TEXT NOT NULL,
+                        `relative_file_path` TEXT NOT NULL,
+                        `plaintext_sha256` TEXT NOT NULL,
+                        `ciphertext_sha256` TEXT NOT NULL,
+                        `plaintext_byte_size` INTEGER NOT NULL,
+                        `associated_data` TEXT NOT NULL,
+                        `created_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`attachment_uuid`),
+                        FOREIGN KEY(`schedule_uuid`) REFERENCES `scheduled_messages`(`schedule_uuid`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `idx_sched_att_uuid` ON `scheduled_message_attachments` (`schedule_uuid`)",
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1902,6 +1977,7 @@ object DatabaseMigrations {
             MIGRATION_25_26,
             MIGRATION_26_27,
             MIGRATION_27_28,
+            MIGRATION_28_29,
         )
 }
 
@@ -1928,6 +2004,7 @@ object DatabaseMigrations {
         ReminderScheduleEntity::class,
         ScheduledMessageEntity::class,
         ScheduledMessagePartEntity::class,
+        ScheduledMessageAttachmentEntity::class,
         BlockRuleEntity::class,
         CustomFolderEntity::class,
         RecentSearchQueryEntity::class,
@@ -1941,7 +2018,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 28,
+    version = 29,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

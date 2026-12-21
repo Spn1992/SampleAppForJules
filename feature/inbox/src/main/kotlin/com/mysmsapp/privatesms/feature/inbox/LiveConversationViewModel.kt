@@ -93,6 +93,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
 import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
 import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
 import com.mysmsapp.privatesms.core.telephony.schedule.ReminderRecurrenceCalculator
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledMmsAttachmentStagingException
 import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
 import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThresholdResolver
@@ -885,6 +886,10 @@ class LiveConversationViewModel(
                                     simLabel = msg.simLabel,
                                     exactAlarmGranted = msg.exactAlarmGranted,
                                     recurrenceRule = msg.recurrenceRule,
+                                    isMms = msg.isMms,
+                                    mmsSubject = msg.mmsSubject,
+                                    attachmentCount = msg.attachmentCount,
+                                    groupRecipientCount = msg.resolvedRecipients().size,
                                 )
                             }.toList()
                     }.flowOn(ioDispatcher)
@@ -2361,10 +2366,7 @@ class LiveConversationViewModel(
         val canSchedule =
             snapshot.isSmsRoleHeld &&
                 !snapshot.isSendingReply &&
-                activeDraft.isNotBlank() &&
-                snapshot.pendingAttachments.isEmpty() &&
-                !snapshot.isGroupMmsThread &&
-                !hasSubject
+                (activeDraft.isNotBlank() || snapshot.pendingAttachments.isNotEmpty() || hasSubject)
         if (!canSchedule) return
         val canExact = exactAlarmCapability?.canScheduleExactAlarms() ?: true
         val defaultCustom =
@@ -2639,36 +2641,15 @@ class LiveConversationViewModel(
     fun onConfirmScheduleReply(nowEpochMillis: Long = System.currentTimeMillis()) {
         val recipient = boundSenderAddress?.trim().orEmpty()
         val snapshot = _uiState.value
-        if (snapshot.isGroupMmsThread || snapshot.groupParticipants.size > 1) {
-            _uiState.update {
-                it.copy(
-                    showScheduleSheet = false,
-                    scheduleValidationError = null,
-                    mmsStatusMessage =
-                        resolveText(
-                            R.string.inbox_schedule_group_mms_unsupported,
-                            GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE,
-                        ),
-                )
-            }
-            return
-        }
-        if (normalizeMmsSubjectForSend(currentActiveSubject(snapshot)) != null) {
-            _uiState.update {
-                it.copy(
-                    showScheduleSheet = false,
-                    scheduleValidationError = null,
-                    mmsStatusMessage =
-                        resolveText(
-                            R.string.inbox_schedule_subject_unsupported,
-                            SUBJECT_SCHEDULE_UNSUPPORTED_MESSAGE,
-                        ),
-                )
-            }
-            return
-        }
+        val normalizedSubject = normalizeMmsSubjectForSend(currentActiveSubject(snapshot))
         val draft = currentActiveDraft(snapshot).trim()
-        if (recipient.isEmpty() || draft.isEmpty() || snapshot.isSendingReply || !snapshot.isSmsRoleHeld) {
+        val resolvedRecipients =
+            snapshot.groupParticipants
+                .map { it.address.trim() }
+                .filter { it.isNotEmpty() }
+                .ifEmpty { if (recipient.isNotEmpty()) listOf(recipient) else emptyList() }
+        val hasContent = draft.isNotEmpty() || snapshot.pendingAttachments.isNotEmpty() || normalizedSubject != null
+        if (resolvedRecipients.isEmpty() || !hasContent || snapshot.isSendingReply || !snapshot.isSmsRoleHeld) {
             return
         }
         val dispatcher = scheduledSmsRadioDispatcher
@@ -2705,6 +2686,11 @@ class LiveConversationViewModel(
                 .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID && it >= 0 }
         val simLabel = snapshot.selectedSim?.chipLabel
         val conversationId = boundThreadId.coerceAtLeast(0L)
+        val isMmsSchedule =
+            snapshot.isGroupMmsThread ||
+                resolvedRecipients.size > 1 ||
+                snapshot.pendingAttachments.isNotEmpty() ||
+                normalizedSubject != null
 
         _uiState.update {
             it.copy(
@@ -2714,32 +2700,63 @@ class LiveConversationViewModel(
             )
         }
         val signedScheduledBody =
-            SmsSignatureResolver.applySignatureToBody(
-                body = draft,
-                activeSignature = snapshot.activeSignature,
-            )
+            if (draft.isNotEmpty()) {
+                SmsSignatureResolver.applySignatureToBody(
+                    body = draft,
+                    activeSignature = snapshot.activeSignature,
+                )
+            } else {
+                ""
+            }
         val effectiveScheduledBody =
-            if (snapshot.simpleCharactersEnabled) {
+            if (!isMmsSchedule && snapshot.simpleCharactersEnabled) {
                 SmsSimpleCharacterTransliterator.transliterate(signedScheduledBody)
             } else {
                 signedScheduledBody
             }
+        val recipientDisplayName =
+            if (resolvedRecipients.size > 1) {
+                snapshot.groupParticipants
+                    .map { participant -> participant.displayName?.takeIf { it.isNotBlank() } ?: participant.address }
+                    .joinToString(", ")
+                    .ifBlank { resolvedRecipients.joinToString(", ") }
+            } else {
+                resolvedRecipients.first()
+            }
         val selectedRecurrenceRule = _selectedScheduleRecurrenceRule.value
+        val attachmentsToStage = snapshot.pendingAttachments
         viewModelScope.launch {
             val outcome =
                 runCatching {
                     withContext(ioDispatcher) {
-                        dispatcher.scheduleMessage(
-                            conversationId = conversationId,
-                            recipientAddress = recipient,
-                            recipientDisplayName = recipient,
-                            bodyText = effectiveScheduledBody,
-                            subId = effectiveSubId,
-                            simLabel = simLabel,
-                            scheduledForEpochMillis = targetEpochMillis,
-                            nowEpochMillis = nowEpochMillis,
-                            recurrenceRule = selectedRecurrenceRule,
-                        )
+                        if (isMmsSchedule) {
+                            dispatcher.scheduleMmsMessage(
+                                conversationId = conversationId,
+                                recipientAddresses = resolvedRecipients,
+                                recipientDisplayName = recipientDisplayName,
+                                bodyText = effectiveScheduledBody,
+                                mmsSubject = normalizedSubject,
+                                attachments = attachmentsToStage,
+                                attachmentUriLoader = mmsAttachmentUriLoader,
+                                subId = effectiveSubId,
+                                simLabel = simLabel,
+                                scheduledForEpochMillis = targetEpochMillis,
+                                nowEpochMillis = nowEpochMillis,
+                                recurrenceRule = selectedRecurrenceRule,
+                            )
+                        } else {
+                            dispatcher.scheduleMessage(
+                                conversationId = conversationId,
+                                recipientAddress = resolvedRecipients.first(),
+                                recipientDisplayName = recipientDisplayName,
+                                bodyText = effectiveScheduledBody,
+                                subId = effectiveSubId,
+                                simLabel = simLabel,
+                                scheduledForEpochMillis = targetEpochMillis,
+                                nowEpochMillis = nowEpochMillis,
+                                recurrenceRule = selectedRecurrenceRule,
+                            )
+                        }
                     }
                 }
             outcome.exceptionOrNull()?.let { if (it is CancellationException) throw it }
@@ -2751,24 +2768,37 @@ class LiveConversationViewModel(
                     it.copy(
                         isSendingReply = false,
                         replyDraft = "",
+                        pendingAttachments = emptyList(),
+                        isSubjectFieldVisible = false,
                         isDraftSaved = false,
                         scheduleConfirmationMessage =
-                            resolveText(
-                                R.string.inbox_schedule_confirmed_format,
-                                "Scheduled SMS for $formatted.",
-                                formatted,
-                            ),
+                            if (isMmsSchedule) {
+                                resolveText(
+                                    R.string.inbox_schedule_mms_confirmed_format,
+                                    "Scheduled MMS for $formatted.",
+                                    formatted,
+                                )
+                            } else {
+                                resolveText(
+                                    R.string.inbox_schedule_confirmed_format,
+                                    "Scheduled SMS for $formatted.",
+                                    formatted,
+                                )
+                            },
                     )
                 }
             } else {
+                val stagingError =
+                    (outcome.exceptionOrNull() as? ScheduledMmsAttachmentStagingException)?.userMessage
                 _uiState.update {
                     it.copy(
                         isSendingReply = false,
                         mmsStatusMessage =
-                            resolveText(
-                                R.string.inbox_schedule_failed,
-                                "Couldn't schedule this message. Please try again.",
-                            ),
+                            stagingError
+                                ?: resolveText(
+                                    R.string.inbox_schedule_failed,
+                                    "Couldn't schedule this message. Please try again.",
+                                ),
                     )
                 }
             }

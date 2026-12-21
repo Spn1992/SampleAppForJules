@@ -16,6 +16,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.codec.NotificationIndPdu
 import com.mysmsapp.privatesms.core.telephony.mms.codec.RetrieveConfPdu
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.MmsProviderPersistenceAdapter
 import com.mysmsapp.privatesms.core.telephony.mms.persistence.PersistedMmsTransferRow
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -26,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.lang.ref.WeakReference
 import javax.inject.Inject
+import javax.inject.Provider
 import javax.inject.Singleton
 
 /**
@@ -221,6 +223,13 @@ data class OutboundMmsFailedEvent(
     val error: MmsUiErrorState,
 )
 
+data class OutboundMmsCompletedEvent(
+    val mmsId: Long,
+    val mmsUri: Uri,
+    val subscriptionId: Int,
+    val completedAtEpochMs: Long,
+)
+
 /**
  * Post-completion and failure callbacks invoked by [DefaultMmsTransportCoordinator] after
  * persisting MMS outcomes to `Telephony.Mms`.
@@ -238,6 +247,10 @@ interface MmsTransferLifecycleHooks {
 
     suspend fun onInboundMmsDownloadFailedSuspend(event: InboundMmsDownloadFailedEvent) = onInboundMmsDownloadFailed(event)
 
+    fun onOutboundMmsCompleted(event: OutboundMmsCompletedEvent) = Unit
+
+    suspend fun onOutboundMmsCompletedSuspend(event: OutboundMmsCompletedEvent) = onOutboundMmsCompleted(event)
+
     fun onOutboundMmsFailed(event: OutboundMmsFailedEvent) = Unit
 
     suspend fun onOutboundMmsFailedSuspend(event: OutboundMmsFailedEvent) = onOutboundMmsFailed(event)
@@ -248,14 +261,15 @@ object NoOpMmsTransferLifecycleHooks : MmsTransferLifecycleHooks
 /**
  * Default production implementation of [MmsTransferLifecycleHooks] matching
  * `InboundMmsPersistenceHandler` semantics: vault sync/reconciliation, privacy-filtered
- * notifications, failed-message alerts, and debounced inbox refresh.
+ * notifications, failed-message alerts, scheduled MMS outcome correlation, and debounced inbox refresh.
  */
 @Singleton
 class DefaultMmsTransferLifecycleHooks internal constructor(
     private val notificationDispatcher: SmsNotificationDispatcher,
     private val backgroundInboxSorter: BackgroundInboxSorter,
     private val postPersistenceCoordinator: InboundMessagePostPersistenceCoordinator,
-    private val hookDispatcher: CoroutineDispatcher,
+    private val hookDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scheduledSmsRadioDispatcherProvider: Provider<ScheduledSmsRadioDispatcher>? = null,
 ) : MmsTransferLifecycleHooks {
     private val legacyHookScope =
         CoroutineScope(SupervisorJob() + hookDispatcher + CoroutineExceptionHandler { _, _ -> })
@@ -265,11 +279,13 @@ class DefaultMmsTransferLifecycleHooks internal constructor(
         notificationDispatcher: SmsNotificationDispatcher,
         backgroundInboxSorter: BackgroundInboxSorter,
         postPersistenceCoordinator: InboundMessagePostPersistenceCoordinator,
+        scheduledSmsRadioDispatcherProvider: Provider<ScheduledSmsRadioDispatcher>,
     ) : this(
         notificationDispatcher = notificationDispatcher,
         backgroundInboxSorter = backgroundInboxSorter,
         postPersistenceCoordinator = postPersistenceCoordinator,
         hookDispatcher = Dispatchers.IO,
+        scheduledSmsRadioDispatcherProvider = scheduledSmsRadioDispatcherProvider,
     )
 
     override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) {
@@ -338,12 +354,39 @@ class DefaultMmsTransferLifecycleHooks internal constructor(
         )
     }
 
+    override fun onOutboundMmsCompleted(event: OutboundMmsCompletedEvent) {
+        legacyHookScope.launch {
+            onOutboundMmsCompletedSuspend(event)
+        }
+    }
+
+    override suspend fun onOutboundMmsCompletedSuspend(event: OutboundMmsCompletedEvent) {
+        runCatching {
+            scheduledSmsRadioDispatcherProvider?.get()?.onMmsTransferOutcome(
+                mmsId = event.mmsId,
+                succeeded = true,
+                failureReason = null,
+                nowEpochMillis = event.completedAtEpochMs,
+            )
+        }.onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+        backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
+    }
+
     override fun onOutboundMmsFailed(event: OutboundMmsFailedEvent) {
         runCatching {
             notificationDispatcher.notifyFailedMessage(
                 messageUri = event.mmsUri,
                 recipient = event.recipientSummary.ifBlank { "MMS recipient" },
             )
+        }
+        legacyHookScope.launch {
+            runCatching {
+                scheduledSmsRadioDispatcherProvider?.get()?.onMmsTransferOutcome(
+                    mmsId = event.mmsId,
+                    succeeded = false,
+                    failureReason = event.error.userMessage,
+                )
+            }.onFailure { throwable -> if (throwable is CancellationException) throw throwable }
         }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
     }
@@ -353,6 +396,13 @@ class DefaultMmsTransferLifecycleHooks internal constructor(
             notificationDispatcher.notifyFailedMessageSuspend(
                 messageUri = event.mmsUri,
                 recipient = event.recipientSummary.ifBlank { "MMS recipient" },
+            )
+        }.onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+        runCatching {
+            scheduledSmsRadioDispatcherProvider?.get()?.onMmsTransferOutcome(
+                mmsId = event.mmsId,
+                succeeded = false,
+                failureReason = event.error.userMessage,
             )
         }.onFailure { throwable -> if (throwable is CancellationException) throw throwable }
         backgroundInboxSorter.requestDebouncedRefreshIfAuthorized()
@@ -485,6 +535,39 @@ internal object MmsTransferHookDispatcher {
                 notificationRow = notificationRow,
             )
         runCatching { lifecycleHooks.onInboundMmsDownloadFailedSuspend(event) }
+            .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
+    }
+
+    fun dispatchOutboundCompleted(
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        mmsId: Long,
+        subscriptionId: Int,
+        completedAtEpochMs: Long,
+    ) {
+        val event =
+            OutboundMmsCompletedEvent(
+                mmsId = mmsId,
+                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId.coerceAtLeast(0L)),
+                subscriptionId = subscriptionId,
+                completedAtEpochMs = completedAtEpochMs,
+            )
+        runCatching { lifecycleHooks.onOutboundMmsCompleted(event) }
+    }
+
+    suspend fun dispatchOutboundCompletedSuspend(
+        lifecycleHooks: MmsTransferLifecycleHooks,
+        mmsId: Long,
+        subscriptionId: Int,
+        completedAtEpochMs: Long,
+    ) {
+        val event =
+            OutboundMmsCompletedEvent(
+                mmsId = mmsId,
+                mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, mmsId.coerceAtLeast(0L)),
+                subscriptionId = subscriptionId,
+                completedAtEpochMs = completedAtEpochMs,
+            )
+        runCatching { lifecycleHooks.onOutboundMmsCompletedSuspend(event) }
             .onFailure { throwable -> if (throwable is CancellationException) throw throwable }
     }
 
