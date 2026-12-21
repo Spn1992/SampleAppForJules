@@ -6,8 +6,9 @@ import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
-import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
+import com.mysmsapp.privatesms.core.database.UnreadInboxThreadSummaryProjection
 import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.notifications.IncomingNotificationCandidate
 import com.mysmsapp.privatesms.core.notifications.MessageNotificationPrivacyFilter
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
@@ -61,11 +62,7 @@ internal suspend fun loadInboxUnreadWidgetState(
             authSessionManager.hasPinStorageReadError.value
     if (mustRedact) return InboxUnreadWidgetState.Locked
 
-    val unreadSummaries =
-        inboxThreadSummaryDao
-            .getAll()
-            .filter { it.unreadCount > 0 && it.senderAddress.isNotBlank() }
-            .sortedByDescending { it.timestampEpochMs }
+    val unreadSummaries = inboxThreadSummaryDao.getUnreadSummaries()
 
     val visibleUnread =
         filterVisibleUnreadSummaries(
@@ -105,30 +102,33 @@ internal suspend fun loadInboxUnreadWidgetState(
 }
 
 private suspend fun filterVisibleUnreadSummaries(
-    unreadSummaries: List<InboxThreadSummaryEntity>,
+    unreadSummaries: List<UnreadInboxThreadSummaryProjection>,
     privacyFilter: MessageNotificationPrivacyFilter,
-): List<InboxThreadSummaryEntity> {
-    val visible = ArrayList<InboxThreadSummaryEntity>(unreadSummaries.size)
-    for (entity in unreadSummaries) {
-        val canonicalUri = buildSummaryCanonicalMessageUri(entity)
-        val allowed =
-            privacyFilter.shouldPostIncomingNotification(
-                threadId = entity.threadId.takeIf { it > 0L },
-                senderAddress = entity.senderAddress,
-                providerMessageUri = canonicalUri,
-                messageBody = entity.snippet,
+): List<UnreadInboxThreadSummaryProjection> {
+    if (unreadSummaries.isEmpty()) return emptyList()
+    val candidates =
+        unreadSummaries.map { summary ->
+            IncomingNotificationCandidate(
+                threadId = summary.threadId.takeIf { it > 0L },
+                senderAddress = summary.senderAddress,
+                providerMessageUri = buildSummaryCanonicalMessageUri(summary),
+                messageBody = summary.snippet,
             )
-        if (allowed) {
-            visible += entity
+        }
+    val allowedFlags = privacyFilter.evaluateIncomingNotifications(candidates)
+    val visible = ArrayList<UnreadInboxThreadSummaryProjection>(unreadSummaries.size)
+    unreadSummaries.forEachIndexed { index, summary ->
+        if (allowedFlags.getOrElse(index) { false }) {
+            visible += summary
         }
     }
     return visible
 }
 
-private fun buildSummaryCanonicalMessageUri(entity: InboxThreadSummaryEntity): String? {
-    if (entity.latestMessageRowId <= 0L) return null
-    val protocol = if (entity.latestMessageIsMms) MessageProtocol.MMS else MessageProtocol.SMS
-    return buildCanonicalProviderMessageUri(protocol, entity.latestMessageRowId)
+private fun buildSummaryCanonicalMessageUri(summary: UnreadInboxThreadSummaryProjection): String? {
+    if (summary.latestMessageRowId <= 0L) return null
+    val protocol = if (summary.latestMessageIsMms) MessageProtocol.MMS else MessageProtocol.SMS
+    return buildCanonicalProviderMessageUri(protocol, summary.latestMessageRowId)
 }
 
 internal object InboxUnreadWidgetRenderer {

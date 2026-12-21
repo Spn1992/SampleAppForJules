@@ -19,6 +19,17 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
+ * Input candidate for batched incoming notification / widget privacy evaluation via
+ * [MessageNotificationPrivacyFilter.evaluateIncomingNotifications].
+ */
+data class IncomingNotificationCandidate(
+    val threadId: Long? = null,
+    val senderAddress: String? = null,
+    val providerMessageUri: String? = null,
+    val messageBody: String? = null,
+)
+
+/**
  * Enforces `SPEC.md` Sections 4.12, 4.15 & 5.3:
  * `VAULT_OWNED` and `TRASH_OWNED` messages (and any conversation locked in `vaulted_thread_rule`),
  * muted threads (`thread_triage_state.is_muted = 1`), and senders/messages matching saved
@@ -181,6 +192,24 @@ class MessageNotificationPrivacyFilter private constructor(
         }
         return true
     }
+
+    /**
+     * Batched equivalent of [shouldPostIncomingNotification] that preloads vaulted threads,
+     * block rules, trusted senders, muted triage states, snooze/mode metadata, conversation
+     * preferences, and message tombstones/storage states once per batch instead of per thread.
+     *
+     * Preserves exact parity with [shouldPostIncomingNotification], including expired snooze
+     * cleanup for non-vaulted candidates whose preloaded snooze timestamps have expired.
+     */
+    suspend fun evaluateIncomingNotifications(candidates: List<IncomingNotificationCandidate>): List<Boolean> =
+        BatchedNotificationPrivacyEvaluator(
+            dao = dao,
+            threadTriageStateDao = threadTriageStateDao,
+            blockRuleMatcher = blockRuleMatcher,
+            conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+            appMetadataDao = appMetadataDao,
+            clockMillis = clockMillis,
+        ).evaluate(candidates)
 
     /**
      * Evaluates whether an opt-in discreet Vault alert is permitted for a vaulted conversation.

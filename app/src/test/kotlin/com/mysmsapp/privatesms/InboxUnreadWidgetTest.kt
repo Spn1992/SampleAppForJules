@@ -15,6 +15,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BlockRuleType
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -42,6 +43,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
@@ -244,6 +246,135 @@ class InboxUnreadWidgetTest {
         assertEquals(42L, conversationIntent.getLongExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, -1L))
         assertEquals("+15551234567", conversationIntent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
     }
+
+    @Test
+    @Suppress("LongMethod")
+    fun loadStateUsesBoundedConstantSqlQueriesAndNeverCallsGetAllAt2000ReadAnd100UnreadThreads() =
+        runBlocking {
+            val sqlCount = AtomicInteger(0)
+            val dmlPrefixes = listOf("SELECT", "INSERT", "UPDATE", "DELETE")
+            val countingDb =
+                Room
+                    .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                    .allowMainThreadQueries()
+                    .setQueryExecutor(Runnable::run)
+                    .setTransactionExecutor(Runnable::run)
+                    .setQueryCallback(
+                        { sql, _ ->
+                            val normalized = sql.trim().uppercase()
+                            if (dmlPrefixes.any { normalized.startsWith(it) }) {
+                                sqlCount.incrementAndGet()
+                            }
+                        },
+                        Runnable::run,
+                    ).build()
+            try {
+                val now = 1_760_000_000_000L
+                val auth = newUnlockedAuthSession(appLockEnabled = false)
+                val readSummaries =
+                    (1..2_000).map { i ->
+                        sampleSummary(
+                            threadId = 10_000L + i,
+                            sender = "+1555100${i.toString().padStart(4, '0')}",
+                            snippet = "Read message #$i",
+                            timestampMs = now - i * 1_000L,
+                            unreadCount = 0,
+                        )
+                    }
+                countingDb.inboxThreadSummaryDao().upsertInChunks(readSummaries)
+
+                val initialTenUnread =
+                    (1..10).map { i ->
+                        sampleSummary(
+                            threadId = i.toLong(),
+                            sender = "+1555200${i.toString().padStart(4, '0')}",
+                            snippet = "Unread message #$i",
+                            timestampMs = now + i * 1_000L,
+                            unreadCount = 1,
+                        )
+                    }
+                countingDb.inboxThreadSummaryDao().upsertInChunks(initialTenUnread)
+
+                val realSummaryDao = countingDb.inboxThreadSummaryDao()
+                val noGetAllSummaryDao =
+                    object : InboxThreadSummaryDao by realSummaryDao {
+                        override suspend fun getAll(): List<InboxThreadSummaryEntity> =
+                            throw AssertionError("loadInboxUnreadWidgetState must not call inboxThreadSummaryDao.getAll()")
+
+                        override suspend fun getUnreadSummaries() = realSummaryDao.getUnreadSummaries()
+                    }
+                val filter =
+                    MessageNotificationPrivacyFilter(
+                        dao = countingDb.vaultTrashDao(),
+                        threadTriageStateDao = countingDb.threadTriageStateDao(),
+                        blockRuleMatcher = BlockRuleMatcher(countingDb.blockRuleDao(), countingDb.trustedSenderDao()),
+                        conversationNotificationPreferenceDao = countingDb.conversationNotificationPreferenceDao(),
+                        appMetadataDao = countingDb.appMetadataDao(),
+                        clockMillis = { now },
+                    )
+
+                sqlCount.set(0)
+                val state10 =
+                    loadInboxUnreadWidgetState(
+                        isUserUnlocked = true,
+                        authSessionManager = auth,
+                        inboxThreadSummaryDao = noGetAllSummaryDao,
+                        privacyFilter = filter,
+                    )
+                val queriesAt10Unread = sqlCount.get()
+                assertTrue(state10 is InboxUnreadWidgetState.Content)
+                assertEquals(10, (state10 as InboxUnreadWidgetState.Content).totalUnreadThreads)
+                assertTrue("Expected <= 12 SQL queries at 10 unread, got $queriesAt10Unread", queriesAt10Unread <= 12)
+
+                // Seed 90 more unread threads (total: 2,000 read + 100 unread, including SMS + MMS + restricted)
+                val extraNinetyUnread =
+                    (11..100).map { i ->
+                        sampleSummary(
+                            threadId = i.toLong(),
+                            sender = "+1555200${i.toString().padStart(4, '0')}",
+                            snippet = "Unread message #$i",
+                            timestampMs = now + i * 1_000L,
+                            unreadCount = 2,
+                        ).copy(latestMessageIsMms = i % 10 == 0)
+                    }
+                countingDb.inboxThreadSummaryDao().upsertInChunks(extraNinetyUnread)
+                countingDb.vaultTrashDao().upsertVaultedThread(VaultedThreadEntity(100L, "+15552000100", now))
+                countingDb.threadTriageStateDao().upsert(ThreadTriageStateEntity("thread:99", isMuted = true, updatedAtMillis = now))
+                countingDb.blockRuleDao().upsertRule(
+                    BlockRuleEntity(
+                        ruleId = "block-98",
+                        ruleType = BlockRuleType.SENDER.name,
+                        pattern = "+15552000098",
+                        normalizedPattern = "+15552000098",
+                        createdAtEpochMillis = now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+
+                sqlCount.set(0)
+                val startNs = System.nanoTime()
+                val state100 =
+                    loadInboxUnreadWidgetState(
+                        isUserUnlocked = true,
+                        authSessionManager = auth,
+                        inboxThreadSummaryDao = noGetAllSummaryDao,
+                        privacyFilter = filter,
+                    )
+                val elapsedMs = (System.nanoTime() - startNs) / 1_000_000L
+                val queriesAt100Unread = sqlCount.get()
+
+                assertTrue(state100 is InboxUnreadWidgetState.Content)
+                val content100 = state100 as InboxUnreadWidgetState.Content
+                assertEquals(97, content100.totalUnreadThreads)
+                assertEquals(listOf(97L, 96L, 95L, 94L, 93L), content100.rows.map { it.threadId })
+                assertTrue(
+                    "Expected <= 12 SQL queries at 100 unread (got $queriesAt100Unread, 10-unread was $queriesAt10Unread, ${elapsedMs}ms)",
+                    queriesAt100Unread <= 12,
+                )
+            } finally {
+                countingDb.close()
+            }
+        }
 
     private fun newUnlockedAuthSession(appLockEnabled: Boolean): VaultAuthSessionManager =
         VaultAuthSessionManager(
