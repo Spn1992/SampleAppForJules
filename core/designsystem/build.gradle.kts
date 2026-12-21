@@ -7,6 +7,10 @@ plugins {
 android {
     namespace = "com.mysmsapp.privatesms.core.designsystem"
 
+    testFixtures {
+        enable = true
+    }
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
