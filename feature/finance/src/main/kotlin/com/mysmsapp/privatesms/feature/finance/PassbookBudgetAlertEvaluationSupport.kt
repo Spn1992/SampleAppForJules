@@ -1,0 +1,152 @@
+package com.mysmsapp.privatesms.feature.finance
+
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.PassbookCategoryOverrideDao
+import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetDao
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import java.time.Instant
+import java.time.YearMonth
+import java.time.ZoneId
+
+data class PassbookBudgetEvaluationDaos(
+    val budgetDao: PassbookMonthlyBudgetDao,
+    val categoryOverrideDao: PassbookCategoryOverrideDao,
+    val appMetadataDao: AppMetadataDao,
+)
+
+/**
+ * Offline evaluator that computes monthly overall and per-category budget summaries directly from
+ * SQLCipher Passbook stores (budgets, category overrides, custom categories, merchant rules, and
+ * spend annotations/refund links) using [PassbookExpenseCategorizer] and
+ * [PassbookBudgetCalculator.computeSummaryByCategoryKey].
+ */
+object PassbookBudgetAlertEvaluationSupport {
+    fun yearMonthOf(
+        epochMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): YearMonth = YearMonth.from(Instant.ofEpochMilli(epochMillis).atZone(zoneId))
+
+    fun monthEpochBounds(
+        yearMonth: YearMonth,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Pair<Long, Long> {
+        val startMs =
+            yearMonth
+                .atDay(1)
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        val endMs =
+            yearMonth
+                .plusMonths(1)
+                .atDay(1)
+                .atStartOfDay(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        return startMs to endMs
+    }
+
+    suspend fun evaluateCurrentMonthSummary(
+        yearMonth: YearMonth,
+        monthTransactions: List<FinancialTransaction>,
+        daos: PassbookBudgetEvaluationDaos,
+        monthBounds: Pair<Long, Long> = monthEpochBounds(yearMonth),
+    ): PassbookBudgetSummary {
+        val budgets = loadBudgetConfigs(daos.budgetDao)
+        if (budgets.isEmpty()) {
+            return PassbookBudgetSummary(activeYearMonth = yearMonth.toString())
+        }
+        val customMeta = PassbookCustomCategoryCodec.readSnapshot(daos.appMetadataDao)
+        val localMeta = PassbookLocalMetadataCodec.readSnapshot(daos.appMetadataDao)
+        val validCustomIds = customMeta.customCategories.mapTo(HashSet(customMeta.customCategories.size)) { it.id }
+        val categoryKeyOverrides = loadCategoryKeyOverrides(daos.categoryOverrideDao, validCustomIds)
+        val (netSpendPaise, categoryTotalsByKeyPaise) =
+            aggregateMonthlySpend(
+                monthTransactions = monthTransactions,
+                monthBounds = monthBounds,
+                customMeta = customMeta,
+                localMeta = localMeta,
+                categoryKeyOverrides = categoryKeyOverrides,
+                validCustomIds = validCustomIds,
+            )
+
+        return PassbookBudgetCalculator.computeSummaryByCategoryKey(
+            activeYearMonth = yearMonth.toString(),
+            netSpendPaise = netSpendPaise,
+            categoryTotalsByKeyPaise = categoryTotalsByKeyPaise,
+            budgets = budgets,
+            customCategories = customMeta.customCategories,
+        )
+    }
+
+    private suspend fun loadBudgetConfigs(budgetDao: PassbookMonthlyBudgetDao): List<PassbookBudgetConfig> =
+        budgetDao.getAllSnapshot().map { entity ->
+            PassbookBudgetConfig(
+                scopeKey = entity.scopeKey,
+                yearMonth = entity.yearMonth,
+                limitPaise = entity.limitPaise,
+                dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
+            )
+        }
+
+    private suspend fun loadCategoryKeyOverrides(
+        categoryOverrideDao: PassbookCategoryOverrideDao,
+        validCustomIds: Set<String>,
+    ): Map<String, PassbookCategoryKey> =
+        categoryOverrideDao
+            .getAllSnapshot()
+            .mapNotNull { entity ->
+                val key = PassbookCategoryKey.fromPersistedOrNull(entity.categoryName) ?: return@mapNotNull null
+                if (key.isCustom && key.customIdOrNull !in validCustomIds) return@mapNotNull null
+                entity.transactionId to key
+            }.toMap()
+
+    @Suppress("LongParameterList")
+    private fun aggregateMonthlySpend(
+        monthTransactions: List<FinancialTransaction>,
+        monthBounds: Pair<Long, Long>,
+        customMeta: PersistedPassbookCustomCategoryMetadata,
+        localMeta: PersistedPassbookLocalMetadata,
+        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        validCustomIds: Set<String>,
+    ): Pair<Long, Map<PassbookCategoryKey, Long>> {
+        val window = monthBounds.first until monthBounds.second
+        val manualMonthTransactions =
+            localMeta.expenses
+                .asSequence()
+                .filter { it.occurredAtEpochMillis in window }
+                .map { it.toFinancialTransaction() }
+                .toList()
+        val manualCategories =
+            localMeta.expenses
+                .mapNotNull { exp -> exp.category?.let { exp.id to it } }
+                .toMap()
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(localMeta.refundLinks)
+
+        var netSpendPaise = 0L
+        val categoryTotalsByKeyPaise = LinkedHashMap<PassbookCategoryKey, Long>()
+        for (txn in monthTransactions + manualMonthTransactions) {
+            if (!txn.isInr || txn.occurredAtEpochMillis !in window || txn.accountId in localMeta.hiddenAccountIds) {
+                continue
+            }
+            val spend =
+                effectiveSpendPaise(
+                    transaction = txn,
+                    annotation = localMeta.annotations[txn.id],
+                    linkedRefundPaise = refundTotalsByDebitId[txn.id] ?: 0L,
+                )
+            if (spend <= 0L) continue
+            netSpendPaise += spend
+            val overrideKey = categoryKeyOverrides[txn.id] ?: manualCategories[txn.id]?.let(PassbookCategoryKey::of)
+            val resolvedKey =
+                PassbookExpenseCategorizer.categorizeKey(
+                    txn = txn,
+                    categoryOverrideKey = overrideKey,
+                    merchantRules = customMeta.merchantRules,
+                    validCustomCategoryIds = validCustomIds,
+                )
+            categoryTotalsByKeyPaise[resolvedKey] = (categoryTotalsByKeyPaise[resolvedKey] ?: 0L) + spend
+        }
+        return netSpendPaise to categoryTotalsByKeyPaise
+    }
+}

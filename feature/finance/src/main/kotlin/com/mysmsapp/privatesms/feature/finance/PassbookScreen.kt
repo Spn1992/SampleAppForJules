@@ -199,6 +199,7 @@ fun PassbookScreen(
     onLinkRefund: ((String, String, Long) -> Unit)? = null,
     onUnlinkRefund: ((String, String) -> Unit)? = null,
     onToggleCurrencyFilter: ((String) -> Unit)? = null,
+    onSetBudgetAlertNotificationsEnabled: ((Boolean) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -271,6 +272,10 @@ fun PassbookScreen(
     val effectiveOnDismissBudgetAlert: (String, String, BudgetAlertLevel) -> Unit =
         onDismissBudgetAlert ?: { scopeKey, yearMonth, level ->
             PassbookBudgetStoreRegistry.getOrCreate(context).dismissAlert(scopeKey, yearMonth, level)
+        }
+    val effectiveOnSetBudgetAlertNotificationsEnabled: (Boolean) -> Unit =
+        onSetBudgetAlertNotificationsEnabled ?: { enabled ->
+            PassbookBudgetStoreRegistry.getOrCreate(context).setBudgetAlertNotificationsEnabled(enabled)
         }
     val effectiveOnSaveManualCashExpense: (ManualCashExpense) -> Unit =
         onSaveManualCashExpense ?: { expense ->
@@ -1286,6 +1291,8 @@ fun PassbookScreen(
                 onClear = effectiveOnClearBudget,
                 onSaveByKey = effectiveOnSaveBudgetForKey,
                 onClearByKey = effectiveOnClearBudgetForKey,
+                budgetAlertNotificationsEnabled = state.budgetAlertNotificationsEnabled,
+                onSetBudgetAlertNotificationsEnabled = effectiveOnSetBudgetAlertNotificationsEnabled,
             )
         }
 

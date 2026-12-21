@@ -101,6 +101,10 @@
     <string name="passbook_budget_dialog_save">Save budget</string>
     <string name="passbook_budget_dialog_clear">Clear budget</string>
     <string name="passbook_budget_month_badge">%1$s only</string>
+    <string name="passbook_budget_alerts_toggle_title">Budget alert notifications</string>
+    <string name="passbook_budget_alerts_toggle_subtitle" formatted="false">Notify when incoming debits reach 80% or 100% of a monthly budget.</string>
+    <string name="passbook_budget_alerts_toggle_on_cd">Budget alert notifications enabled. Double tap to turn off.</string>
+    <string name="passbook_budget_alerts_toggle_off_cd">Budget alert notifications disabled. Double tap to turn on.</string>
     <string name="passbook_direction_all">All</string>
     <string name="passbook_direction_debit">Debits</string>
     <string name="passbook_direction_credit">Credits</string>

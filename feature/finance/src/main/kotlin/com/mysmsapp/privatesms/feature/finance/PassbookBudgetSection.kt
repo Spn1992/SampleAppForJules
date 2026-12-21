@@ -29,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,6 +71,7 @@ object PassbookBudgetTestTags {
     const val BUDGET_AMOUNT_REVEAL_BUTTON = "passbook_budget_amount_reveal_button"
     const val BUDGET_AMOUNT_PRIVACY_HINT = "passbook_budget_amount_privacy_hint"
     const val BUDGET_MONTH_ONLY_CHECKBOX = "passbook_budget_month_only_checkbox"
+    const val BUDGET_ALERT_NOTIFICATIONS_TOGGLE = "passbook_budget_alert_notifications_toggle"
     const val BUDGET_SAVE_BUTTON = "passbook_budget_save_button"
     const val BUDGET_CANCEL_BUTTON = "passbook_budget_cancel_button"
     const val BUDGET_CLEAR_BUTTON = "passbook_budget_clear_button"
@@ -457,6 +459,8 @@ internal fun PassbookBudgetEditorDialog(
     customCategories: List<PassbookCustomCategory> = emptyList(),
     onSaveByKey: ((PassbookCategoryKey?, Long, Boolean) -> Unit)? = null,
     onClearByKey: ((PassbookCategoryKey?, Boolean) -> Unit)? = null,
+    budgetAlertNotificationsEnabled: Boolean = true,
+    onSetBudgetAlertNotificationsEnabled: ((Boolean) -> Unit)? = null,
 ) {
     var selectedCategoryKey by remember(initialCategoryKey) { mutableStateOf(initialCategoryKey) }
     val selectedScopeKey =
@@ -488,6 +492,9 @@ internal fun PassbookBudgetEditorDialog(
             monthOnly,
         )
     var showAmountError by remember(selectedScopeKey, monthOnly) { mutableStateOf(false) }
+    var alertsEnabled by remember(budgetAlertNotificationsEnabled) {
+        mutableStateOf(budgetAlertNotificationsEnabled)
+    }
     var showClearConfirm by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
 
@@ -620,6 +627,53 @@ internal fun PassbookBudgetEditorDialog(
                     text = stringResource(R.string.passbook_budget_dialog_recurring_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            val alertsToggleCd =
+                stringResource(
+                    if (alertsEnabled) {
+                        R.string.passbook_budget_alerts_toggle_on_cd
+                    } else {
+                        R.string.passbook_budget_alerts_toggle_off_cd
+                    },
+                )
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = alertsEnabled,
+                            onValueChange = { nextEnabled ->
+                                alertsEnabled = nextEnabled
+                                onSetBudgetAlertNotificationsEnabled?.invoke(nextEnabled)
+                            },
+                            role = Role.Switch,
+                        ).semantics(mergeDescendants = true) {
+                            contentDescription = alertsToggleCd
+                        }.testTag(PassbookBudgetTestTags.BUDGET_ALERT_NOTIFICATIONS_TOGGLE),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_budget_alerts_toggle_title),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_budget_alerts_toggle_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = alertsEnabled,
+                    onCheckedChange = null,
                 )
             }
 

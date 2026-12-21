@@ -62,6 +62,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     private val contactsResolver: ContactsResolver = EmptyContactsResolver,
     private val activeSimProvider: ActiveSimProvider = EmptyActiveSimProvider,
     private val threadTriageStateDao: ThreadTriageStateDao? = null,
+    private val budgetAlertEvaluator: PassbookBudgetAlertEvaluator? = null,
 ) : TelephonySmsBatchIngestor {
     @Inject
     constructor(
@@ -72,6 +73,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         contactsResolver: ContactsResolver,
         activeSimProvider: ActiveSimProvider,
         threadTriageStateDao: ThreadTriageStateDao,
+        budgetAlertEvaluator: PassbookBudgetAlertEvaluator,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -84,6 +86,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         contactsResolver = contactsResolver,
         activeSimProvider = activeSimProvider,
         threadTriageStateDao = threadTriageStateDao,
+        budgetAlertEvaluator = budgetAlertEvaluator,
     )
 
     private val passbookDirty = AtomicBoolean(false)
@@ -382,8 +385,15 @@ class SqlCipherTelephonySmsBatchIngestor(
         val isInitialBootstrap = !hasCompletedInitialSnapshot.get()
         val missingBaselineState = isInitialBootstrap || existingAccounts.isEmpty()
         if (needsFullRebuild || missingBaselineState || drainedDirtyIds.isEmpty()) {
-            runFullPassbookRebuild(nowMs)
+            val settledTransactions = runFullPassbookRebuild(nowMs)
             hasCompletedInitialSnapshot.set(true)
+            if (!isInitialBootstrap && drainedDirtyIds.isNotEmpty()) {
+                evaluateBudgetAlertsIfApplicable(
+                    nowMs = nowMs,
+                    updatedTransactions = settledTransactions,
+                    dirtySmsIds = drainedDirtyIds,
+                )
+            }
             return
         }
         runIncrementalPassbookDeltaSync(
@@ -393,7 +403,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         )
     }
 
-    private suspend fun runFullPassbookRebuild(nowMs: Long) {
+    private suspend fun runFullPassbookRebuild(nowMs: Long): List<FinancialTransaction> {
         val financialMessages = offlinePassbookRepository.getFinancialEligibleMessagesSnapshot()
         val overrides = offlinePassbookRepository.getUserOverridesSnapshot()
         val referenceTime = financialMessages.maxOfOrNull { it.timestampEpochMillis } ?: nowMs
@@ -414,6 +424,7 @@ class SqlCipherTelephonySmsBatchIngestor(
             settledTransactions = summary.allTransactions,
             nowMs = nowMs,
         )
+        return summary.allTransactions
     }
 
     private suspend fun runIncrementalPassbookDeltaSync(
@@ -439,7 +450,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                 maxPersistedTransactionTimestampMillis = maxPersistedTransactionTs,
             )
         ) {
-            runFullPassbookRebuild(nowMs)
+            evaluateBudgetAlertsIfApplicable(nowMs, runFullPassbookRebuild(nowMs), dirtySmsIds)
             return
         }
 
@@ -472,6 +483,25 @@ class SqlCipherTelephonySmsBatchIngestor(
             )
         if (!delta.isEmpty) {
             persistIncrementalDeltaAndReconcile(delta = delta, nowMs = nowMs)
+            evaluateBudgetAlertsIfApplicable(nowMs, delta.upsertedTransactions, dirtySmsIds)
+        }
+    }
+
+    private suspend fun evaluateBudgetAlertsIfApplicable(
+        nowMs: Long,
+        updatedTransactions: List<FinancialTransaction>,
+        dirtySmsIds: List<String>,
+    ) {
+        val evaluator = budgetAlertEvaluator ?: return
+        if (updatedTransactions.isEmpty() || dirtySmsIds.isEmpty()) return
+        runCatching {
+            evaluator.evaluateAndNotifyForUpdatedDebits(
+                nowEpochMillis = nowMs,
+                updatedTransactions = updatedTransactions,
+                dirtySmsIds = dirtySmsIds,
+            )
+        }.onFailure { throwable ->
+            if (throwable is CancellationException) throw throwable
         }
     }
 
