@@ -49,6 +49,7 @@ internal fun settingsSubScreenItemKeys(
                 add("msg_mms_auto_download")
                 add("msg_drilldown_sms_signatures")
                 add("msg_drilldown_quick_replies")
+                add("msg_drilldown_auto_reply")
             }
 
         SettingsSubScreen.NOTIFICATIONS_PRIVACY ->
@@ -82,6 +83,7 @@ internal fun settingsSubScreenItemKeys(
         SettingsSubScreen.BACKUP_STORAGE,
         SettingsSubScreen.SMS_SIGNATURES,
         SettingsSubScreen.QUICK_REPLIES,
+        SettingsSubScreen.AUTO_REPLY,
         SettingsSubScreen.AUTO_DELETE_CLEANUP,
         SettingsSubScreen.SMART_SORTING_RULES,
         -> emptyList()
@@ -116,6 +118,7 @@ internal fun LazyListScope.messagingAppearanceSubScreenItems(
     onToggleGroupMmsDefault: (Boolean) -> Unit,
     onOpenSmsSignatures: () -> Unit,
     onOpenQuickReplies: () -> Unit,
+    onOpenAutoReply: () -> Unit,
 ) {
     item(key = "msg_default_sms") {
         SettingsDefaultSmsRoleCard(
@@ -170,10 +173,11 @@ internal fun LazyListScope.messagingAppearanceSubScreenItems(
         onToggleGroupMmsDefault = onToggleGroupMmsDefault,
         onOpenSmsSignatures = onOpenSmsSignatures,
         onOpenQuickReplies = onOpenQuickReplies,
+        onOpenAutoReply = onOpenAutoReply,
     )
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 private fun LazyListScope.messagingDeliveryAndShortcutsItems(
     uiState: SettingsUiState,
     summaries: SettingsHubSummaryTexts,
@@ -191,6 +195,7 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
     onToggleGroupMmsDefault: (Boolean) -> Unit,
     onOpenSmsSignatures: () -> Unit,
     onOpenQuickReplies: () -> Unit,
+    onOpenAutoReply: () -> Unit,
 ) {
     item(key = "msg_default_tab") {
         SettingsDefaultInboxTabCard(
@@ -248,6 +253,7 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
         summaries = summaries,
         onOpenSmsSignatures = onOpenSmsSignatures,
         onOpenQuickReplies = onOpenQuickReplies,
+        onOpenAutoReply = onOpenAutoReply,
     )
 }
 
@@ -255,6 +261,7 @@ private fun LazyListScope.messagingDrilldownShortcutItems(
     summaries: SettingsHubSummaryTexts,
     onOpenSmsSignatures: () -> Unit,
     onOpenQuickReplies: () -> Unit,
+    onOpenAutoReply: () -> Unit,
 ) {
     item(key = "msg_drilldown_sms_signatures") {
         SettingsSubScreenDrillDownCard(
@@ -270,6 +277,14 @@ private fun LazyListScope.messagingDrilldownShortcutItems(
             summary = summaries.quickReplies,
             testTag = SettingsTestTags.SETTINGS_DRILLDOWN_QUICK_REPLIES,
             onClick = onOpenQuickReplies,
+        )
+    }
+    item(key = "msg_drilldown_auto_reply") {
+        SettingsSubScreenDrillDownCard(
+            title = stringResource(R.string.settings_auto_reply_title),
+            summary = summaries.autoReply,
+            testTag = SettingsTestTags.SETTINGS_DRILLDOWN_AUTO_REPLY,
+            onClick = onOpenAutoReply,
         )
     }
 }

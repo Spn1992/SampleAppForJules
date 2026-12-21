@@ -99,6 +99,8 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -186,6 +188,7 @@ object SettingsTestTags {
     const val SETTINGS_HUB_CARD_ABOUT_SUPPORT = "settings_hub_card_about_support"
     const val SETTINGS_DRILLDOWN_SMS_SIGNATURES = "settings_drilldown_sms_signatures"
     const val SETTINGS_DRILLDOWN_QUICK_REPLIES = "settings_drilldown_quick_replies"
+    const val SETTINGS_DRILLDOWN_AUTO_REPLY = "settings_drilldown_auto_reply"
     const val SETTINGS_DRILLDOWN_AUTO_DELETE = "settings_drilldown_auto_delete"
     const val SETTINGS_DRILLDOWN_SMART_SORTING = "settings_drilldown_smart_sorting"
     const val SETTINGS_SUBSCREEN_BACK_BUTTON = "settings_subscreen_back_button"
@@ -661,6 +664,17 @@ fun SettingsRoute(
             onSelectInboxPreviewLineDensity = viewModel::onSelectInboxPreviewLineDensity,
             onToggleShowIphoneReactionsAsEmoji = viewModel::onToggleShowIphoneReactionsAsEmoji,
             onToggleUnansweredNudges = viewModel::onToggleUnansweredNudges,
+            onToggleAwayModeEnabled = viewModel::onToggleAwayModeEnabled,
+            onConfirmAwayModeCarrierCostAndEnable = viewModel::onConfirmAwayModeCarrierCostAndEnable,
+            onSelectAwayModePreset = viewModel::onSelectAwayModePreset,
+            onSaveAwayModePresetMessage = viewModel::onSaveAwayModePresetMessage,
+            onSetAwayModeExpiryDurationMinutes = viewModel::onSetAwayModeExpiryDurationMinutes,
+            onSelectAwayModeAudienceScope = viewModel::onSelectAwayModeAudienceScope,
+            onAddAwayModeDoNotReplyExclusion = viewModel::onAddAwayModeDoNotReplyExclusion,
+            onRemoveAwayModeDoNotReplyExclusion = viewModel::onRemoveAwayModeDoNotReplyExclusion,
+            onSelectAwayModeCooldownMinutes = viewModel::onSelectAwayModeCooldownMinutes,
+            onToggleAwayModePauseWhileRoaming = viewModel::onToggleAwayModePauseWhileRoaming,
+            onToggleAwayModeSimEnabled = viewModel::onToggleAwayModeSimEnabled,
             onSnackbarEventConsumed = viewModel::onSnackbarEventConsumed,
         )
 
@@ -797,6 +811,17 @@ fun SettingsScreen(
     onSelectInboxPreviewLineDensity: (InboxPreviewLineDensityOption) -> Unit = {},
     onToggleShowIphoneReactionsAsEmoji: (Boolean) -> Unit = {},
     onToggleUnansweredNudges: (Boolean) -> Unit = {},
+    onToggleAwayModeEnabled: (Boolean) -> Unit = {},
+    onConfirmAwayModeCarrierCostAndEnable: () -> Unit = {},
+    onSelectAwayModePreset: (AwayModePreset) -> Unit = {},
+    onSaveAwayModePresetMessage: (AwayModePreset, String) -> Unit = { _, _ -> },
+    onSetAwayModeExpiryDurationMinutes: (Int?) -> Unit = {},
+    onSelectAwayModeAudienceScope: (AwayModeAudienceScope) -> Unit = {},
+    onAddAwayModeDoNotReplyExclusion: (String) -> Unit = {},
+    onRemoveAwayModeDoNotReplyExclusion: (String) -> Unit = {},
+    onSelectAwayModeCooldownMinutes: (Int) -> Unit = {},
+    onToggleAwayModePauseWhileRoaming: (Boolean) -> Unit = {},
+    onToggleAwayModeSimEnabled: (subscriptionId: Int, enabled: Boolean) -> Unit = { _, _ -> },
     onSnackbarEventConsumed: (Long) -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -1176,6 +1201,12 @@ fun SettingsScreen(
                                 from = SettingsSubScreen.MESSAGING_APPEARANCE,
                             )
                         },
+                        onOpenAutoReply = {
+                            navigateToSubScreen(
+                                target = SettingsSubScreen.AUTO_REPLY,
+                                from = SettingsSubScreen.MESSAGING_APPEARANCE,
+                            )
+                        },
                     )
                 }
 
@@ -1287,6 +1318,26 @@ fun SettingsScreen(
                             onResetQuickRepliesToDefaults = onResetQuickRepliesToDefaults,
                             initialExpanded = true,
                             showTitle = false,
+                        )
+                    }
+                }
+
+                SettingsSubScreen.AUTO_REPLY -> {
+                    item(key = "subscreen_auto_reply") {
+                        SettingsAwayModeCard(
+                            settings = uiState.awayModeSettings,
+                            activeSims = uiState.activeSims,
+                            onToggleEnabled = onToggleAwayModeEnabled,
+                            onConfirmCarrierCostAndEnable = onConfirmAwayModeCarrierCostAndEnable,
+                            onSelectPreset = onSelectAwayModePreset,
+                            onSavePresetMessage = onSaveAwayModePresetMessage,
+                            onSetExpiryDurationMinutes = onSetAwayModeExpiryDurationMinutes,
+                            onSelectAudienceScope = onSelectAwayModeAudienceScope,
+                            onAddDoNotReplyExclusion = onAddAwayModeDoNotReplyExclusion,
+                            onRemoveDoNotReplyExclusion = onRemoveAwayModeDoNotReplyExclusion,
+                            onSelectCooldownMinutes = onSelectAwayModeCooldownMinutes,
+                            onTogglePauseWhileRoaming = onToggleAwayModePauseWhileRoaming,
+                            onToggleSimEnabled = onToggleAwayModeSimEnabled,
                         )
                     }
                 }

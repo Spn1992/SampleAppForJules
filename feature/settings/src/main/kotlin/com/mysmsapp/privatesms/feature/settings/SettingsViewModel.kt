@@ -42,6 +42,11 @@ import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.InstallSourceDetector
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonySyncReconciler
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreferencesStore
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeSettings
+import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeStatusNotifier
 import dagger.Lazy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -130,6 +135,7 @@ data class SettingsUiState(
     val showIphoneReactionsAsEmoji: Boolean = InboxPreferencesStore.DEFAULT_SHOW_IPHONE_REACTIONS_AS_EMOJI,
     val unansweredNudgesEnabled: Boolean = InboxPreferencesStore.DEFAULT_UNANSWERED_NUDGES_ENABLED,
     val inboxPreviewLineDensity: InboxPreviewLineDensityOption = InboxPreviewLineDensityOption.DEFAULT,
+    val awayModeSettings: AwayModeSettings = AwayModeSettings(),
 )
 
 sealed interface SettingsEffect {
@@ -196,6 +202,8 @@ class SettingsViewModel private constructor(
     private val batteryOptimizationChecker: BatteryOptimizationChecker? = null,
     private val customQuickRepliesStore: CustomQuickRepliesStore? = null,
     private val inboxPreferencesStore: InboxPreferencesStore? = null,
+    private val awayModePreferencesStore: AwayModePreferencesStore? = null,
+    private val awayModeStatusNotifier: AwayModeStatusNotifier? = null,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     @Inject
@@ -231,6 +239,8 @@ class SettingsViewModel private constructor(
         batteryOptimizationChecker: BatteryOptimizationChecker,
         customQuickRepliesStore: CustomQuickRepliesStore,
         inboxPreferencesStore: InboxPreferencesStore,
+        awayModePreferencesStore: AwayModePreferencesStore,
+        awayModeStatusNotifier: AwayModeStatusNotifier,
     ) : this(
         context = context,
         installSourceDetector = installSourceDetector,
@@ -265,6 +275,8 @@ class SettingsViewModel private constructor(
         batteryOptimizationChecker = batteryOptimizationChecker,
         customQuickRepliesStore = customQuickRepliesStore,
         inboxPreferencesStore = inboxPreferencesStore,
+        awayModePreferencesStore = awayModePreferencesStore,
+        awayModeStatusNotifier = awayModeStatusNotifier,
         ioDispatcher = Dispatchers.IO,
     )
 
@@ -366,6 +378,8 @@ class SettingsViewModel private constructor(
         batteryOptimizationChecker: BatteryOptimizationChecker? = null,
         customQuickRepliesStore: CustomQuickRepliesStore? = null,
         inboxPreferencesStore: InboxPreferencesStore? = null,
+        awayModePreferencesStore: AwayModePreferencesStore? = null,
+        awayModeStatusNotifier: AwayModeStatusNotifier? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) : this(
         context = context,
@@ -404,6 +418,8 @@ class SettingsViewModel private constructor(
         batteryOptimizationChecker = batteryOptimizationChecker,
         customQuickRepliesStore = customQuickRepliesStore,
         inboxPreferencesStore = inboxPreferencesStore,
+        awayModePreferencesStore = awayModePreferencesStore,
+        awayModeStatusNotifier = awayModeStatusNotifier,
         ioDispatcher = ioDispatcher,
     )
 
@@ -515,6 +531,14 @@ class SettingsViewModel private constructor(
             viewModelScope.launch {
                 smsDeliveryReportPreferencesStore.observeEnabled().collect { enabled ->
                     _uiState.update { it.copy(smsDeliveryReportsEnabled = enabled) }
+                }
+            }
+        }
+        if (awayModePreferencesStore != null) {
+            viewModelScope.launch {
+                awayModePreferencesStore.observeSettings().collect { awaySettings ->
+                    _uiState.update { it.copy(awayModeSettings = awaySettings) }
+                    awayModeStatusNotifier?.showOrUpdate(awaySettings)
                 }
             }
         }
@@ -2437,6 +2461,188 @@ class SettingsViewModel private constructor(
             it.copy(snackbarEvent = newSnackbarEvent(context.getString(R.string.settings_status_resorting_inbox)))
         }
     }
+
+    fun onToggleAwayModeEnabled(enabled: Boolean) {
+        val current = _uiState.value.awayModeSettings
+        if (enabled && !current.carrierCostAcknowledged) return
+        val updated =
+            if (enabled) {
+                current.copy(isEnabled = true)
+            } else {
+                current.copy(isEnabled = false, expiresAtEpochMillis = null)
+            }
+        _uiState.update {
+            it.copy(
+                awayModeSettings = updated,
+                snackbarEvent = newSnackbarEvent(awayModeStatusMessage(updated)),
+            )
+        }
+        awayModeStatusNotifier?.showOrUpdate(updated)
+        viewModelScope.launch(ioDispatcher) {
+            if (enabled) {
+                awayModePreferencesStore?.setEnabled(true)
+            } else {
+                awayModePreferencesStore?.deactivateAwayMode()
+            }
+        }
+    }
+
+    fun onConfirmAwayModeCarrierCostAndEnable() {
+        val updated =
+            _uiState.value.awayModeSettings.copy(
+                carrierCostAcknowledged = true,
+                isEnabled = true,
+            )
+        _uiState.update {
+            it.copy(
+                awayModeSettings = updated,
+                snackbarEvent = newSnackbarEvent(awayModeStatusMessage(updated)),
+            )
+        }
+        awayModeStatusNotifier?.showOrUpdate(updated)
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.setCarrierCostAcknowledged(true)
+            awayModePreferencesStore?.setEnabled(true)
+        }
+    }
+
+    fun onSelectAwayModePreset(preset: AwayModePreset) {
+        val updated = _uiState.value.awayModeSettings.copy(activePreset = preset)
+        _uiState.update { it.copy(awayModeSettings = updated) }
+        if (updated.isEnabled) {
+            awayModeStatusNotifier?.showOrUpdate(updated)
+        }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.setActivePreset(preset)
+        }
+    }
+
+    fun onSaveAwayModePresetMessage(
+        preset: AwayModePreset,
+        message: String,
+    ) {
+        val cleaned = message.trim().take(AwayModeSettings.MAX_REPLY_MESSAGE_LENGTH)
+        val effective = cleaned.ifEmpty { preset.defaultReplyText }
+        val updatedMessages =
+            _uiState.value.awayModeSettings.presetMessages.toMutableMap().apply {
+                put(preset, effective)
+            }
+        val updated = _uiState.value.awayModeSettings.copy(presetMessages = updatedMessages)
+        _uiState.update {
+            it.copy(
+                awayModeSettings = updated,
+                snackbarEvent =
+                    newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_message_saved)),
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.setPresetMessage(preset, effective)
+        }
+    }
+
+    fun onSetAwayModeExpiryDurationMinutes(durationMinutes: Int?) {
+        val nowMillis = System.currentTimeMillis()
+        val expiresAt = durationMinutes?.takeIf { it > 0 }?.let { nowMillis + it * 60_000L }
+        val updated = _uiState.value.awayModeSettings.copy(expiresAtEpochMillis = expiresAt)
+        _uiState.update { it.copy(awayModeSettings = updated) }
+        if (updated.isEnabled) {
+            awayModeStatusNotifier?.showOrUpdate(updated, nowMillis)
+        }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.setExpiresAtEpochMillis(expiresAt, nowMillis)
+        }
+    }
+
+    fun onSelectAwayModeAudienceScope(scope: AwayModeAudienceScope) {
+        val updated = _uiState.value.awayModeSettings.copy(audienceScope = scope)
+        _uiState.update { it.copy(awayModeSettings = updated) }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.setAudienceScope(scope)
+        }
+    }
+
+    fun onAddAwayModeDoNotReplyExclusion(rawAddress: String) {
+        val normalized = AwayModePreferencesStore.normalizeExclusionEntry(rawAddress) ?: return
+        val updatedList = (_uiState.value.awayModeSettings.doNotReplyExclusions + normalized).distinct()
+        val updated = _uiState.value.awayModeSettings.copy(doNotReplyExclusions = updatedList)
+        _uiState.update {
+            it.copy(
+                awayModeSettings = updated,
+                snackbarEvent =
+                    newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_exclusion_added)),
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.addDoNotReplyExclusion(rawAddress)
+        }
+    }
+
+    fun onRemoveAwayModeDoNotReplyExclusion(entry: String) {
+        val normalized = AwayModePreferencesStore.normalizeExclusionEntry(entry) ?: entry.trim()
+        val updatedList =
+            _uiState.value.awayModeSettings.doNotReplyExclusions
+                .filterNot { it == entry || it == normalized }
+        val updated = _uiState.value.awayModeSettings.copy(doNotReplyExclusions = updatedList)
+        _uiState.update {
+            it.copy(
+                awayModeSettings = updated,
+                snackbarEvent =
+                    newSnackbarEvent(context.getString(R.string.settings_status_auto_reply_exclusion_removed)),
+            )
+        }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.removeDoNotReplyExclusion(entry)
+        }
+    }
+
+    fun onSelectAwayModeCooldownMinutes(minutes: Int) {
+        val clamped = AwayModeSettings.clampCooldownMinutes(minutes)
+        val updated = _uiState.value.awayModeSettings.copy(cooldownMinutes = clamped)
+        _uiState.update { it.copy(awayModeSettings = updated) }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.setCooldownMinutes(clamped)
+        }
+    }
+
+    fun onToggleAwayModePauseWhileRoaming(enabled: Boolean) {
+        val updated = _uiState.value.awayModeSettings.copy(pauseWhileRoaming = enabled)
+        _uiState.update { it.copy(awayModeSettings = updated) }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.setPauseWhileRoaming(enabled)
+        }
+    }
+
+    fun onToggleAwayModeSimEnabled(
+        subscriptionId: Int,
+        enabled: Boolean,
+    ) {
+        val currentDisabled =
+            _uiState.value.awayModeSettings.disabledSubscriptionIds
+                .toMutableSet()
+        if (enabled) {
+            currentDisabled.remove(subscriptionId)
+        } else {
+            currentDisabled.add(subscriptionId)
+        }
+        val updated = _uiState.value.awayModeSettings.copy(disabledSubscriptionIds = currentDisabled)
+        _uiState.update { it.copy(awayModeSettings = updated) }
+        viewModelScope.launch(ioDispatcher) {
+            awayModePreferencesStore?.setSimEnabled(subscriptionId, enabled)
+        }
+    }
+
+    private fun awayModeStatusMessage(settings: AwayModeSettings): String =
+        if (settings.isEnabled) {
+            val presetLabel =
+                when (settings.activePreset) {
+                    AwayModePreset.DRIVING -> context.getString(R.string.settings_auto_reply_preset_driving)
+                    AwayModePreset.MEETING -> context.getString(R.string.settings_auto_reply_preset_meeting)
+                    AwayModePreset.VACATION -> context.getString(R.string.settings_auto_reply_preset_vacation)
+                }
+            context.getString(R.string.settings_status_auto_reply_enabled_format, presetLabel)
+        } else {
+            context.getString(R.string.settings_status_auto_reply_disabled)
+        }
 
     fun buildRequestSmsRoleIntent() = smsRoleController.createRequestSmsRoleIntent()
 
