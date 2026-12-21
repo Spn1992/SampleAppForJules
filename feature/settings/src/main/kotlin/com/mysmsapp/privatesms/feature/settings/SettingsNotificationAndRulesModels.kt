@@ -6,6 +6,9 @@ import android.content.Intent
 import android.provider.Settings
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.NotificationChannelRouter
+import com.mysmsapp.privatesms.core.notifications.NotificationChannelSupport
+import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 
 /**
  * Trigger invoked from Settings to enqueue an immediate one-time retention cleanup job.
@@ -139,49 +142,100 @@ object NotificationChannelStatusReader {
 
         return categoryChannelRes.map { (id, titleRes) ->
             val title = context.getString(titleRes)
-            val channel = runCatching { manager.getNotificationChannel(id) }.getOrNull()
-            if (channel == null) {
-                val defaultStatusRes =
-                    if (id == CHANNEL_PROMOTIONS) {
-                        R.string.settings_notification_status_silent
-                    } else {
-                        R.string.settings_notification_status_alerting
-                    }
-                NotificationChannelStatus(
-                    channelId = id,
-                    title = title,
-                    statusLabel = context.getString(defaultStatusRes),
-                    isMuted = false,
-                )
-            } else {
-                when (channel.importance) {
-                    NotificationManager.IMPORTANCE_NONE ->
-                        NotificationChannelStatus(
-                            channelId = id,
-                            title = title,
-                            statusLabel = context.getString(R.string.settings_notification_status_muted),
-                            isMuted = true,
-                        )
+            readChannelStatus(
+                context = context,
+                manager = manager,
+                channelId = id,
+                title = title,
+                defaultSilent = id == CHANNEL_PROMOTIONS,
+            )
+        }
+    }
 
-                    NotificationManager.IMPORTANCE_MIN,
-                    NotificationManager.IMPORTANCE_LOW,
-                    ->
-                        NotificationChannelStatus(
-                            channelId = id,
-                            title = title,
-                            statusLabel = context.getString(R.string.settings_notification_status_silent),
-                            isMuted = false,
-                        )
-
-                    else ->
-                        NotificationChannelStatus(
-                            channelId = id,
-                            title = title,
-                            statusLabel = context.getString(R.string.settings_notification_status_alerting),
-                            isMuted = false,
-                        )
+    fun readSimSlotChannels(
+        context: Context,
+        activeSims: List<ActiveSimSlot>,
+    ): List<NotificationChannelStatus> {
+        if (activeSims.isEmpty()) return emptyList()
+        val manager = runCatching { context.getSystemService(NotificationManager::class.java) }.getOrNull()
+        return activeSims
+            .sortedBy { it.simSlotIndex }
+            .distinctBy { it.slotNumber }
+            .mapNotNull { sim ->
+                val channelId = NotificationChannelRouter.simSlotChannelId(sim.slotNumber) ?: return@mapNotNull null
+                val title =
+                    NotificationChannelSupport.buildSimSlotChannelDisplayName(
+                        context = context,
+                        slotNumber = sim.slotNumber,
+                        carrierLabel = sim.carrierName.ifBlank { sim.displayName },
+                    )
+                if (manager == null) {
+                    NotificationChannelStatus(
+                        channelId = channelId,
+                        title = title,
+                        statusLabel = context.getString(R.string.settings_notification_status_alerting),
+                        isMuted = false,
+                    )
+                } else {
+                    readChannelStatus(
+                        context = context,
+                        manager = manager,
+                        channelId = channelId,
+                        title = title,
+                        defaultSilent = false,
+                    )
                 }
             }
+    }
+
+    private fun readChannelStatus(
+        context: Context,
+        manager: NotificationManager,
+        channelId: String,
+        title: String,
+        defaultSilent: Boolean,
+    ): NotificationChannelStatus {
+        val channel = runCatching { manager.getNotificationChannel(channelId) }.getOrNull()
+        if (channel == null) {
+            val defaultStatusRes =
+                if (defaultSilent) {
+                    R.string.settings_notification_status_silent
+                } else {
+                    R.string.settings_notification_status_alerting
+                }
+            return NotificationChannelStatus(
+                channelId = channelId,
+                title = title,
+                statusLabel = context.getString(defaultStatusRes),
+                isMuted = false,
+            )
+        }
+        return when (channel.importance) {
+            NotificationManager.IMPORTANCE_NONE ->
+                NotificationChannelStatus(
+                    channelId = channelId,
+                    title = title,
+                    statusLabel = context.getString(R.string.settings_notification_status_muted),
+                    isMuted = true,
+                )
+
+            NotificationManager.IMPORTANCE_MIN,
+            NotificationManager.IMPORTANCE_LOW,
+            ->
+                NotificationChannelStatus(
+                    channelId = channelId,
+                    title = title,
+                    statusLabel = context.getString(R.string.settings_notification_status_silent),
+                    isMuted = false,
+                )
+
+            else ->
+                NotificationChannelStatus(
+                    channelId = channelId,
+                    title = title,
+                    statusLabel = context.getString(R.string.settings_notification_status_alerting),
+                    isMuted = false,
+                )
         }
     }
 }

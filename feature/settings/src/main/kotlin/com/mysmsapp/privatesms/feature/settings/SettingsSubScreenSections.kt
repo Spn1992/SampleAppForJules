@@ -113,6 +113,7 @@ internal fun LazyListScope.messagingAppearanceSubScreenItems(
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit,
     onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit,
     onSelectSmsSendDelay: (SmsSendDelayOption) -> Unit,
+    onToggleAskSimEveryTime: (Boolean) -> Unit = {},
     onToggleAutoDownloadMms: (Boolean) -> Unit,
     onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit,
     onToggleGroupMmsDefault: (Boolean) -> Unit,
@@ -168,6 +169,7 @@ internal fun LazyListScope.messagingAppearanceSubScreenItems(
         onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
         onSelectLongSmsToMmsCustomThreshold = onSelectLongSmsToMmsCustomThreshold,
         onSelectSmsSendDelay = onSelectSmsSendDelay,
+        onToggleAskSimEveryTime = onToggleAskSimEveryTime,
         onToggleAutoDownloadMms = onToggleAutoDownloadMms,
         onToggleAutoDownloadMmsWhenRoaming = onToggleAutoDownloadMmsWhenRoaming,
         onToggleGroupMmsDefault = onToggleGroupMmsDefault,
@@ -190,6 +192,7 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
     onSelectLongSmsToMmsMode: (LongSmsToMmsModeOption) -> Unit,
     onSelectLongSmsToMmsCustomThreshold: (Int) -> Unit,
     onSelectSmsSendDelay: (SmsSendDelayOption) -> Unit,
+    onToggleAskSimEveryTime: (Boolean) -> Unit = {},
     onToggleAutoDownloadMms: (Boolean) -> Unit,
     onToggleAutoDownloadMmsWhenRoaming: (Boolean) -> Unit,
     onToggleGroupMmsDefault: (Boolean) -> Unit,
@@ -237,6 +240,12 @@ private fun LazyListScope.messagingDeliveryAndShortcutsItems(
         SettingsSmsSendDelayCard(
             selectedDelay = uiState.smsSendDelay,
             onSelectDelay = onSelectSmsSendDelay,
+        )
+    }
+    item(key = "msg_ask_sim_every_time") {
+        SettingsAskSimEveryTimeCard(
+            enabled = uiState.askSimEveryTimeEnabled,
+            onToggleEnabled = onToggleAskSimEveryTime,
         )
     }
     item(key = "msg_mms_auto_download") {
@@ -297,6 +306,7 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
     onToggleHideNotificationPreviews: (Boolean) -> Unit,
     onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
     onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
+    onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
     onSelectOemSkin: (OemSkin) -> Unit,
     onOpenBatteryOptimizationSettingsClick: () -> Unit,
     onRequestContactsPermissionClick: () -> Unit,
@@ -320,6 +330,9 @@ internal fun LazyListScope.notificationsPrivacySubScreenItems(
             repeatUnreadMaxCount = uiState.repeatUnreadMaxCount,
             onSelectRepeatUnreadIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
             onSelectRepeatUnreadMaxCount = onSelectRepeatUnreadMaxCount,
+            perSimNotificationChannelsEnabled = uiState.perSimNotificationChannelsEnabled,
+            simNotificationChannels = uiState.simNotificationChannels,
+            onTogglePerSimNotificationChannels = onTogglePerSimNotificationChannels,
         )
     }
     item(key = "np_battery_exemption") {

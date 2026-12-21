@@ -69,6 +69,7 @@ object NotificationActionContract {
     const val METADATA_KEY_DISCREET_VAULT_NOTIFICATION_LABEL = "vault_discreet_notification_label"
     const val METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES = "notification_repeat_unread_interval_minutes"
     const val METADATA_KEY_REPEAT_UNREAD_MAX_COUNT = "notification_repeat_unread_max_count"
+    const val METADATA_KEY_PER_SIM_NOTIFICATION_CHANNELS_ENABLED = "notification_per_sim_channels_enabled"
     const val METADATA_KEY_CONVERSATION_REPEAT_INTERVAL_PREFIX = "chat_repeat_interval_minutes:"
     const val DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES = 0
     const val DEFAULT_REPEAT_UNREAD_MAX_COUNT = 3
