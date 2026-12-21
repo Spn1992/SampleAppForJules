@@ -393,6 +393,7 @@ class SettingsDataMaintenanceController internal constructor(
                 TELEPHONY_RECONCILER_WATERMARKS_PREFS,
                 TELEPHONY_SYNC_WATERMARKS_PREFS,
                 SharedPreferencesOutboundSmsTrackerStore.PREFS_NAME,
+                SharedPreferencesOutboundSmsTrackerStore.FAILURE_PREFS_NAME,
                 SharedPreferencesMmsTransferJournal.PREFS_NAME,
             )
 
