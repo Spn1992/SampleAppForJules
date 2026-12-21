@@ -16,8 +16,11 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.testing.WorkManagerTestInitHelper
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.ThreadUnreadStatusProjection
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -36,6 +39,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class WaveN17RepeatingUnreadAlertsTest {
     private lateinit var db: PrivateSmsDatabase
 
@@ -541,4 +545,245 @@ class WaveN17RepeatingUnreadAlertsTest {
                 dispatcher.unregisterDataErasureListener()
             }
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `production routing stores repeat unread checks never call getAll and handle unread, read, sender fallback, and missing-row fallback`() =
+        runBlocking {
+            val context = prepareContext()
+            val appMetadataDao = db.appMetadataDao()
+            appMetadataDao.upsertValue(NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_INTERVAL_MINUTES, "2", 1_000L)
+            appMetadataDao.upsertValue(NotificationActionContract.METADATA_KEY_REPEAT_UNREAD_MAX_COUNT, "3", 1_000L)
+
+            val realSummaryDao = db.inboxThreadSummaryDao()
+            val noGetAllSummaryDao =
+                object : InboxThreadSummaryDao by realSummaryDao {
+                    override suspend fun getAll(): List<InboxThreadSummaryEntity> =
+                        throw AssertionError("isThreadStillUnreadForRepeatSuspend must not call inboxThreadSummaryDao.getAll()")
+
+                    override suspend fun findUnreadStatusByThreadId(threadId: Long): ThreadUnreadStatusProjection? =
+                        realSummaryDao.findUnreadStatusByThreadId(threadId)
+
+                    override suspend fun findUnreadStatusBySenderAddress(senderAddress: String): ThreadUnreadStatusProjection? =
+                        realSummaryDao.findUnreadStatusBySenderAddress(senderAddress)
+                }
+
+            val scheduler = RecordingRepeatScheduler()
+            val dispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter =
+                        MessageNotificationPrivacyFilter(
+                            dao = db.vaultTrashDao(),
+                            threadTriageStateDao = db.threadTriageStateDao(),
+                            blockRuleDao = db.blockRuleDao(),
+                        ),
+                    routingStores =
+                        NotificationRoutingStores(
+                            appMetadataDao = appMetadataDao,
+                            inboxThreadSummaryDao = noGetAllSummaryDao,
+                        ),
+                    repeatAlertScheduler = scheduler,
+                    unreadThreadChecker = null,
+                )
+
+            try {
+                // 1. Positive threadId path: unread -> fires, read -> stops and cancels.
+                realSummaryDao.upsertAll(
+                    listOf(
+                        summaryEntity(
+                            threadKey = "thread:700",
+                            threadId = 700L,
+                            senderAddress = "+15557001111",
+                            timestampEpochMs = 10_000L,
+                            unreadCount = 1,
+                            latestMessageIsRead = false,
+                        ),
+                    ),
+                )
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/inbox/701"),
+                    sender = "+15557001111",
+                    body = "Unread thread check",
+                    subId = 1,
+                    threadId = 700L,
+                    senderDisplayName = "Casey",
+                    category = SmsCategory.PERSONAL,
+                    otpMetadata = OtpNotificationMetadata(),
+                    smartRepliesEnabled = false,
+                    isScamFlagged = false,
+                )
+                val threadSchedule = scheduler.scheduled.last()
+                assertTrue(
+                    "Unread thread summary must fire repeat alert without calling getAll()",
+                    dispatcher.handleRepeatingUnreadAlertSuspend(
+                        notificationId = threadSchedule.notificationId,
+                        threadId = 700L,
+                        attemptIndex = 1,
+                        maxRepeats = 3,
+                        intervalMinutes = 2,
+                    ),
+                )
+
+                // Mark unread_count = 0 but latest_message_is_read = false -> still unread.
+                realSummaryDao.upsertAll(
+                    listOf(
+                        summaryEntity(
+                            threadKey = "thread:700",
+                            threadId = 700L,
+                            senderAddress = "+15557001111",
+                            timestampEpochMs = 11_000L,
+                            unreadCount = 0,
+                            latestMessageIsRead = false,
+                        ),
+                    ),
+                )
+                assertTrue(
+                    "latestMessageIsRead=false must still be treated as unread",
+                    dispatcher.handleRepeatingUnreadAlertSuspend(
+                        notificationId = threadSchedule.notificationId,
+                        threadId = 700L,
+                        attemptIndex = 2,
+                        maxRepeats = 3,
+                        intervalMinutes = 2,
+                    ),
+                )
+
+                // Mark thread read (unread_count = 0 and latest_message_is_read = true) -> stops and cancels.
+                realSummaryDao.updateUnreadCount(
+                    threadKey = "thread:700",
+                    unreadCount = 0,
+                    updatedAtEpochMs = 12_000L,
+                )
+                assertFalse(
+                    "Read thread summary must stop repeating alerts",
+                    dispatcher.handleRepeatingUnreadAlertSuspend(
+                        notificationId = threadSchedule.notificationId,
+                        threadId = 700L,
+                        attemptIndex = 3,
+                        maxRepeats = 3,
+                        intervalMinutes = 2,
+                    ),
+                )
+                assertTrue(scheduler.cancelledIds.contains(threadSchedule.notificationId))
+
+                // 2. Case-insensitive sender fallback when threadId is null.
+                realSummaryDao.upsertAll(
+                    listOf(
+                        summaryEntity(
+                            threadKey = "sender:case-fallback",
+                            threadId = 0L,
+                            senderAddress = "alex.sender@example.com",
+                            timestampEpochMs = 20_000L,
+                            unreadCount = 2,
+                            latestMessageIsRead = false,
+                        ),
+                    ),
+                )
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/inbox/702"),
+                    sender = "  ALEX.SENDER@EXAMPLE.COM  ",
+                    body = "Sender fallback message",
+                    subId = 1,
+                    threadId = null,
+                    senderDisplayName = "Alex",
+                    category = SmsCategory.PERSONAL,
+                    otpMetadata = OtpNotificationMetadata(),
+                    smartRepliesEnabled = false,
+                    isScamFlagged = false,
+                )
+                val senderSchedule = scheduler.scheduled.last()
+                assertTrue(
+                    "Case-insensitive sender fallback must detect unread summary",
+                    dispatcher.handleRepeatingUnreadAlertSuspend(
+                        notificationId = senderSchedule.notificationId,
+                        threadId = null,
+                        attemptIndex = 1,
+                        maxRepeats = 3,
+                        intervalMinutes = 2,
+                    ),
+                )
+                realSummaryDao.updateUnreadCount(
+                    threadKey = "sender:case-fallback",
+                    unreadCount = 0,
+                    updatedAtEpochMs = 21_000L,
+                )
+                assertFalse(
+                    "Case-insensitive sender fallback must detect read summary",
+                    dispatcher.handleRepeatingUnreadAlertSuspend(
+                        notificationId = senderSchedule.notificationId,
+                        threadId = null,
+                        attemptIndex = 2,
+                        maxRepeats = 3,
+                        intervalMinutes = 2,
+                    ),
+                )
+
+                // 3. Missing-row fallback uses NotificationManager.activeNotifications.
+                dispatcher.notifyIncomingSmsSuspend(
+                    messageUri = Uri.parse("content://sms/inbox/703"),
+                    sender = "+15559998877",
+                    body = "No summary row in database",
+                    subId = 1,
+                    threadId = 909L,
+                    senderDisplayName = "Jordan",
+                    category = SmsCategory.PERSONAL,
+                    otpMetadata = OtpNotificationMetadata(),
+                    smartRepliesEnabled = false,
+                    isScamFlagged = false,
+                )
+                val missingRowSchedule = scheduler.scheduled.last()
+                assertTrue(
+                    "Missing summary row must fall back to active NotificationManager entry while posted",
+                    dispatcher.handleRepeatingUnreadAlertSuspend(
+                        notificationId = missingRowSchedule.notificationId,
+                        threadId = 909L,
+                        attemptIndex = 1,
+                        maxRepeats = 3,
+                        intervalMinutes = 2,
+                    ),
+                )
+                val manager = context.getSystemService(NotificationManager::class.java)!!
+                manager.cancel(missingRowSchedule.notificationId)
+                assertFalse(
+                    "Missing summary row must stop repeating once NotificationManager entry is dismissed",
+                    dispatcher.handleRepeatingUnreadAlertSuspend(
+                        notificationId = missingRowSchedule.notificationId,
+                        threadId = 909L,
+                        attemptIndex = 2,
+                        maxRepeats = 3,
+                        intervalMinutes = 2,
+                    ),
+                )
+            } finally {
+                dispatcher.unregisterDataErasureListener()
+            }
+        }
+
+    @Suppress("LongParameterList")
+    private fun summaryEntity(
+        threadKey: String,
+        threadId: Long,
+        senderAddress: String,
+        timestampEpochMs: Long,
+        unreadCount: Int,
+        latestMessageIsRead: Boolean,
+    ): InboxThreadSummaryEntity =
+        InboxThreadSummaryEntity(
+            threadKey = threadKey,
+            threadId = threadId,
+            latestMessageRowId = threadId * 10L + 1L,
+            latestMessageIsMms = false,
+            senderAddress = senderAddress,
+            snippet = "Snippet for $threadKey",
+            timestampEpochMs = timestampEpochMs,
+            latestMessageIsRead = latestMessageIsRead,
+            subId = 1,
+            mmsDownloadState = "DOWNLOADED",
+            unreadCount = unreadCount,
+            isOtp = false,
+            hasAutoPayNotice = false,
+            category = "PERSONAL",
+            updatedAtEpochMs = timestampEpochMs,
+        )
 }
