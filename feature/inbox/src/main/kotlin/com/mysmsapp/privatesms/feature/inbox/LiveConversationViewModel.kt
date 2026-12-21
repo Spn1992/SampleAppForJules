@@ -12,6 +12,7 @@ import com.mysmsapp.privatesms.core.common.SmsSignatureResolver
 import com.mysmsapp.privatesms.core.common.VoiceTypingSupport
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BlockRuleDao
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
@@ -29,6 +30,8 @@ import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.TrustedSenderDao
+import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendPreset
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleSendTimeCalculator
 import com.mysmsapp.privatesms.core.model.IncomingSms
@@ -183,6 +186,7 @@ class LiveConversationViewModel(
     private val boundedMessageQueryDao: BoundedMessageQueryDao? = null,
     private val mmsPartSizeResolver: (suspend (ThreadMmsPart) -> Long?)? = null,
     private val mmsPartDeleter: (suspend (Uri) -> Int)? = null,
+    private val trustedSenderDao: TrustedSenderDao? = null,
 ) : ViewModel() {
     @Inject
     @Suppress("LongParameterList")
@@ -213,6 +217,7 @@ class LiveConversationViewModel(
         @ApplicationContext appContext: Context,
         mmsSmsManagerGateway: MmsSmsManagerGateway,
         boundedMessageQueryDao: BoundedMessageQueryDao,
+        trustedSenderDao: TrustedSenderDao,
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
@@ -241,6 +246,7 @@ class LiveConversationViewModel(
         directBootScheduleCoordinator = directBootScheduleCoordinator,
         mmsSmsManagerGateway = mmsSmsManagerGateway,
         boundedMessageQueryDao = boundedMessageQueryDao,
+        trustedSenderDao = trustedSenderDao,
     )
 
     private var observeJob: Job? = null
@@ -1639,8 +1645,12 @@ class LiveConversationViewModel(
             messages = messages,
             nowEpochMs = System.currentTimeMillis(),
             outboundMessageIds = outboundMessageIds,
+            persistDerivedLedger = false,
+            extractInMemoryTransactions = true,
         )
     }
+
+    fun currentThreadSmsIds(): List<String> = _uiState.value.messages.map { it.sms.messageId }
 
     private fun currentOutboundMessageIds(): Set<String> =
         loadedThreadRecords
@@ -4303,9 +4313,7 @@ class LiveConversationViewModel(
                     },
                 )
             } else {
-                for (messageId in messageIds) {
-                    dao.unstar(messageId)
-                }
+                dao.unstarAll(messageIds.toList())
             }
         }
     }
@@ -4754,26 +4762,126 @@ class LiveConversationViewModel(
         }
     }
 
-    fun reportNotSpam() {
+    fun reportNotSpam(selectedMessageIds: Set<String> = _uiState.value.selectedMessageIds) {
+        val snapshot = _uiState.value
         val sender =
             boundSenderAddress?.trim().orEmpty().ifEmpty {
-                _uiState.value.threadHeader.rawSender
+                snapshot.threadHeader.rawSender
                     .trim()
             }
-        val normalized = SenderAddressNormalizer.DEFAULT.normalize(sender)
+        val normalizedBlockPattern = SenderAddressNormalizer.DEFAULT.normalize(sender)
+        val normalizedTrustedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress(sender)
+        val rescuedMessages =
+            if (selectedMessageIds.isNotEmpty()) {
+                snapshot.messages.filter { it.sms.messageId in selectedMessageIds }
+            } else {
+                snapshot.messages
+                    .filter { it.decision.category == SmsCategory.SPAM || it.decision.phishingBanner != null }
+                    .ifEmpty {
+                        if (snapshot.isSpamThread) snapshot.messages else emptyList()
+                    }
+            }
+        val rescuedIds = rescuedMessages.mapTo(HashSet(rescuedMessages.size)) { it.sms.messageId }
         _uiState.update { current ->
+            val updatedMessages =
+                if (rescuedIds.isEmpty()) {
+                    current.messages
+                } else {
+                    current.messages.map { item ->
+                        if (item.sms.messageId in rescuedIds) {
+                            item.copy(
+                                decision =
+                                    item.decision.copy(
+                                        category = SmsCategory.PERSONAL,
+                                        phishingBanner = null,
+                                        customFolderName = null,
+                                    ),
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                }
             current.copy(
+                messages = updatedMessages,
+                selectedMessageIds = current.selectedMessageIds - selectedMessageIds,
                 isMarkedNotSpam = true,
                 isSpamThread = false,
                 actionFeedbackMessage =
                     resolveText(R.string.inbox_feedback_marked_not_spam, "Marked as not spam"),
             )
         }
-        val dao = blockRuleDao ?: return
-        if (normalized.isEmpty()) return
         viewModelScope.launch(ioDispatcher) {
-            dao.deleteByTypeAndPattern(BLOCK_RULE_TYPE_SENDER, normalized)
-            dao.deleteByTypeAndPattern(BLOCK_RULE_TYPE_NUMBER, normalized)
+            persistNotSpamRescue(
+                sender = sender,
+                normalizedBlockPattern = normalizedBlockPattern,
+                normalizedTrustedAddress = normalizedTrustedAddress,
+                rescuedMessages = rescuedMessages,
+                rescuedIds = rescuedIds,
+            )
+        }
+    }
+
+    private suspend fun persistNotSpamRescue(
+        sender: String,
+        normalizedBlockPattern: String,
+        normalizedTrustedAddress: String,
+        rescuedMessages: List<EvaluatedSmsMessage>,
+        rescuedIds: Set<String>,
+    ) {
+        val now = System.currentTimeMillis()
+        if (normalizedTrustedAddress.isNotEmpty()) {
+            trustedSenderDao?.upsert(
+                TrustedSenderEntity(
+                    trustedId = "trusted_${normalizedTrustedAddress.lowercase(Locale.ROOT)}",
+                    displayAddress = sender.ifBlank { normalizedTrustedAddress },
+                    normalizedAddress = normalizedTrustedAddress,
+                    note = "Marked not spam",
+                    createdAtEpochMillis = now,
+                    updatedAtEpochMillis = now,
+                ),
+            )
+        }
+        deleteMatchingSenderBlockRules(
+            sender = sender,
+            normalizedBlockPattern = normalizedBlockPattern,
+            normalizedTrustedAddress = normalizedTrustedAddress,
+        )
+        if (rescuedMessages.isNotEmpty()) {
+            scopedInboxRepository.persistNotSpamMessageRescues(
+                rescuedMessages = rescuedMessages,
+                nowEpochMs = now,
+            )
+            evaluationMutex.withLock {
+                for (id in rescuedIds) {
+                    evaluatedCacheByMessageId.remove(id)
+                }
+            }
+        }
+        backgroundInboxSorter?.refreshInboxIfAuthorized()
+    }
+
+    private suspend fun deleteMatchingSenderBlockRules(
+        sender: String,
+        normalizedBlockPattern: String,
+        normalizedTrustedAddress: String,
+    ) {
+        val dao = blockRuleDao ?: return
+        val candidatePatterns =
+            buildSet {
+                if (normalizedBlockPattern.isNotEmpty()) add(normalizedBlockPattern)
+                if (normalizedTrustedAddress.isNotEmpty()) add(normalizedTrustedAddress)
+                val trimmed = sender.trim()
+                if (trimmed.isNotEmpty()) add(trimmed)
+                val digitsOnly = trimmed.filter(Char::isDigit)
+                if (digitsOnly.length >= 10) {
+                    add(digitsOnly)
+                    add(digitsOnly.takeLast(10))
+                }
+            }
+        for (pattern in candidatePatterns) {
+            dao.deleteByTypeAndPattern(BLOCK_RULE_TYPE_SENDER, pattern)
+            dao.deleteByTypeAndPattern(BLOCK_RULE_TYPE_NUMBER, pattern)
         }
     }
 
@@ -5400,19 +5508,24 @@ class LiveConversationViewModel(
             withContext(ioDispatcher) {
                 loadRestoredChatSettings(threadId = threadId, address = address, nowMillis = now)
             }
+        val isTrustedSender =
+            withContext(ioDispatcher) {
+                isAddressTrustedInDao(address)
+            }
         if (bindGeneration.get() != expectedGeneration) return
         cachedUnansweredNudgesEnabled = restored.unansweredNudgesEnabled
         cachedUnansweredNudgeSuppression = restored.unansweredNudgeSuppression
         cachedThreadArchived = restored.isArchived
         _uiState.update { current ->
             val threadKey = resolveCanonicalNotificationThreadKey(threadId, address)
+            val effectiveIsSpamThread = if (isTrustedSender) false else current.isSpamThread
             val evaluatedNudge =
                 computeActiveUnansweredNudge(
                     threadKey = threadKey,
                     messages = current.messages,
                     outboundMetaByMessageId = current.outboundMetaByMessageId,
                     isMuted = restored.isMuted || (restored.snoozedUntilEpochMillis != null && restored.snoozedUntilEpochMillis > 0L),
-                    isSpamThread = current.isSpamThread,
+                    isSpamThread = effectiveIsSpamThread,
                     hasDraft = _replyDraftState.value.draft.isNotBlank() || current.replyDraft.isNotBlank(),
                     nowMillis = now,
                 )
@@ -5424,7 +5537,20 @@ class LiveConversationViewModel(
                 showIphoneReactionsAsEmoji = restored.showIphoneReactionsAsEmoji,
                 activeUnansweredNudge = evaluatedNudge,
                 customGroupName = restored.customGroupName,
+                isMarkedNotSpam = current.isMarkedNotSpam || isTrustedSender,
+                isSpamThread = effectiveIsSpamThread,
             )
+        }
+    }
+
+    private suspend fun isAddressTrustedInDao(address: String): Boolean {
+        val dao = trustedSenderDao ?: return false
+        val normalized = BlockRuleMatcher.normalizeTrustedSenderAddress(address)
+        if (normalized.isEmpty()) return false
+        if (dao.existsByNormalizedAddress(normalized)) return true
+        return dao.getAll().any { entry ->
+            BlockRuleMatcher.normalizeTrustedSenderAddress(entry.normalizedAddress) == normalized ||
+                BlockRuleMatcher.normalizeTrustedSenderAddress(entry.displayAddress) == normalized
         }
     }
 

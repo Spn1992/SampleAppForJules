@@ -281,6 +281,11 @@ data class ThreadDraftSummary(
     val draftRowId: Long,
 )
 
+data class ThreadReadTarget(
+    val threadId: Long,
+    val fallbackAddress: String? = null,
+)
+
 interface TelephonyInboxThreadLoader {
     val draftsByThreadKey: StateFlow<Map<String, ThreadDraftSummary>>
         get() = MutableStateFlow(emptyMap())
@@ -295,6 +300,17 @@ interface TelephonyInboxThreadLoader {
         threadId: Long,
         fallbackAddress: String? = null,
     ): List<InboxThreadSummary>? = null
+
+    fun markThreadsReadInPlace(targets: List<ThreadReadTarget>): List<InboxThreadSummary>? {
+        var latest: List<InboxThreadSummary>? = null
+        for (target in targets) {
+            markThreadReadInPlace(
+                threadId = target.threadId,
+                fallbackAddress = target.fallbackAddress,
+            )?.let { latest = it }
+        }
+        return latest
+    }
 
     suspend fun persistPendingUnreadUpdates() {}
 }
@@ -476,20 +492,44 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
     override fun markThreadReadInPlace(
         threadId: Long,
         fallbackAddress: String?,
-    ): List<InboxThreadSummary>? {
-        val normalizedFallback = fallbackAddress?.trim().orEmpty()
-        val normalizedKey =
-            normalizedFallback
-                .takeIf { it.isNotEmpty() }
-                ?.let(::normalizeSenderForGrouping)
-                .orEmpty()
+    ): List<InboxThreadSummary>? =
+        markThreadsReadInPlace(
+            listOf(
+                ThreadReadTarget(
+                    threadId = threadId,
+                    fallbackAddress = fallbackAddress,
+                ),
+            ),
+        )
+
+    override fun markThreadsReadInPlace(targets: List<ThreadReadTarget>): List<InboxThreadSummary>? {
+        if (targets.isEmpty()) return null
+        val normalizedTargets =
+            targets.mapNotNull { target ->
+                val normalizedFallback = target.fallbackAddress?.trim().orEmpty()
+                if (target.threadId <= 0L && normalizedFallback.isEmpty()) {
+                    null
+                } else {
+                    val normalizedKey =
+                        normalizedFallback
+                            .takeIf { it.isNotEmpty() }
+                            ?.let(::normalizeSenderForGrouping)
+                            .orEmpty()
+                    Triple(target.threadId, normalizedFallback, normalizedKey)
+                }
+            }
+        if (normalizedTargets.isEmpty()) return null
         val nowMs = clockMillisProvider()
         val hasContactsPermission = contactsResolver.hasReadContactsPermission()
-        val matchedThreadKeys = HashSet<String>()
+        val matchedThreadKeys = HashSet<String>(normalizedTargets.size)
         val patchedSummaries: List<InboxThreadSummary>? =
             synchronized(threadCacheLock) {
                 for (acc in threadAccumulators.values) {
-                    if (acc.matchesThread(threadId, normalizedFallback, normalizedKey)) {
+                    val matched =
+                        normalizedTargets.any { (threadId, normalizedFallback, normalizedKey) ->
+                            acc.matchesThread(threadId, normalizedFallback, normalizedKey)
+                        }
+                    if (matched) {
                         acc.markReadInPlace()
                         pendingPersistThreadKeys += acc.threadKey
                         matchedThreadKeys += acc.threadKey
@@ -584,13 +624,10 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         withContext(ioDispatcher) {
             val dao = inboxThreadSummaryDaoLazy.get() ?: return@withContext
             runCatching {
-                for ((threadKey, unreadCount) in updates) {
-                    dao.updateUnreadCount(
-                        threadKey = threadKey,
-                        unreadCount = unreadCount,
-                        updatedAtEpochMs = nowMs,
-                    )
-                }
+                dao.updateUnreadCounts(
+                    updates = updates,
+                    updatedAtEpochMs = nowMs,
+                )
             }
         }
     }
@@ -3268,10 +3305,20 @@ interface BackgroundInboxSorter {
     ) {
         refreshInboxIfAuthorized()
     }
+
+    fun markThreadsReadInPlace(targets: List<ThreadReadTarget>) {
+        if (targets.isEmpty()) return
+        for (target in targets) {
+            markThreadReadInPlace(
+                threadId = target.threadId,
+                fallbackAddress = target.fallbackAddress,
+            )
+        }
+    }
 }
 
 @Singleton
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "TooManyFunctions")
 class DefaultBackgroundInboxSorter(
     private val onboardingStateStore: OnboardingStateStore,
     private val smsRoleController: SmsRoleController,
@@ -3401,14 +3448,21 @@ class DefaultBackgroundInboxSorter(
         threadId: Long,
         fallbackAddress: String?,
     ) {
-        if (!accessGuard.canReadHistoricalTelephony()) {
+        markThreadsReadInPlace(
+            listOf(
+                ThreadReadTarget(
+                    threadId = threadId,
+                    fallbackAddress = fallbackAddress,
+                ),
+            ),
+        )
+    }
+
+    override fun markThreadsReadInPlace(targets: List<ThreadReadTarget>) {
+        if (!accessGuard.canReadHistoricalTelephony() || targets.isEmpty()) {
             return
         }
-        val updatedFromLoader =
-            threadLoader.markThreadReadInPlace(
-                threadId = threadId,
-                fallbackAddress = fallbackAddress,
-            )
+        val updatedFromLoader = threadLoader.markThreadsReadInPlace(targets)
         if (updatedFromLoader != null) {
             _threads.value = updatedFromLoader
             scope.launch {
@@ -3416,14 +3470,22 @@ class DefaultBackgroundInboxSorter(
             }
             return
         }
-        val normalizedFallback = fallbackAddress?.trim().orEmpty()
+        val normalizedTargets =
+            targets.map { target ->
+                target.threadId to target.fallbackAddress?.trim().orEmpty()
+            }
         val currentThreads = _threads.value
         var changed = false
         val updated =
             currentThreads.map { thread ->
                 val matches =
-                    (threadId > 0L && thread.threadId == threadId) ||
-                        (normalizedFallback.isNotEmpty() && thread.senderAddress.equals(normalizedFallback, ignoreCase = true))
+                    normalizedTargets.any { (threadId, normalizedFallback) ->
+                        (threadId > 0L && thread.threadId == threadId) ||
+                            (
+                                normalizedFallback.isNotEmpty() &&
+                                    thread.senderAddress.equals(normalizedFallback, ignoreCase = true)
+                            )
+                    }
                 if (matches && thread.unreadCount > 0) {
                     changed = true
                     thread.copy(unreadCount = 0)

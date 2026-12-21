@@ -89,6 +89,9 @@ class BubbleConversationActivity : FragmentActivity() {
     lateinit var telephonySyncReconciler: Lazy<TelephonySyncReconciler>
 
     @Inject
+    lateinit var smsBatchIngestor: Lazy<SqlCipherTelephonySmsBatchIngestor>
+
+    @Inject
     lateinit var foregroundActivityTracker: AppForegroundActivityTracker
 
     private data class BubbleConversationTarget(
@@ -193,6 +196,11 @@ class BubbleConversationActivity : FragmentActivity() {
         BubbleConversationHostActions(
             onClose = ::finish,
             onRefreshInbox = backgroundInboxSorter::refreshInboxIfAuthorized,
+            onReconcilePassbook = { smsIds ->
+                runCatching {
+                    smsBatchIngestor.get().reconcilePassbookForSmsIds(smsIds)
+                }
+            },
             onCopyOtp = { otpCode ->
                 SensitiveClipboardCopier.copyOtp(
                     context = this,
@@ -409,6 +417,7 @@ private fun startBubbleMainActivityHandoff(
 internal data class BubbleConversationHostActions(
     val onClose: () -> Unit,
     val onRefreshInbox: () -> Unit,
+    val onReconcilePassbook: suspend (List<String>) -> Unit = {},
     val onCopyOtp: (otpCode: String) -> String,
     val onCopyMessage: (messageBody: String, isOtp: Boolean) -> String,
     val onMoveMessagesToTrashBatch: suspend (List<String>) -> Map<String, List<Long>>,
@@ -556,16 +565,40 @@ internal fun BubbleConversationContent(
             }
         }
     val onApplyScopedMove =
-        remember(conversationViewModel, actions) {
-            { conversationViewModel.applyScopedMove(actions.onRefreshInbox) }
+        remember(conversationViewModel, coroutineScope, actions) {
+            {
+                conversationViewModel.applyScopedMove {
+                    val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
+                    coroutineScope.launch(Dispatchers.IO) {
+                        actions.onReconcilePassbook(affectedSmsIds)
+                    }
+                    actions.onRefreshInbox()
+                }
+            }
         }
     val onJustThisMessageClick =
-        remember(conversationViewModel, actions) {
-            { conversationViewModel.applyJustThisMessageMove(actions.onRefreshInbox) }
+        remember(conversationViewModel, coroutineScope, actions) {
+            {
+                conversationViewModel.applyJustThisMessageMove {
+                    val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
+                    coroutineScope.launch(Dispatchers.IO) {
+                        actions.onReconcilePassbook(affectedSmsIds)
+                    }
+                    actions.onRefreshInbox()
+                }
+            }
         }
     val onDeleteActiveRule =
-        remember(conversationViewModel, actions) {
-            { ruleId: String -> conversationViewModel.removeRule(ruleId, actions.onRefreshInbox) }
+        remember(conversationViewModel, coroutineScope, actions) {
+            { ruleId: String ->
+                conversationViewModel.removeRule(ruleId) {
+                    val affectedSmsIds = conversationViewModel.currentThreadSmsIds()
+                    coroutineScope.launch(Dispatchers.IO) {
+                        actions.onReconcilePassbook(affectedSmsIds)
+                    }
+                    actions.onRefreshInbox()
+                }
+            }
         }
     val onAttachDocumentClick =
         remember(mmsDocumentLauncher) {

@@ -1771,8 +1771,8 @@ fun ConversationMoveRuleScreen(
                                         null
                                     },
                                 onReportNotSpam = {
-                                    handleClearSelection()
                                     handleReportNotSpam()
+                                    handleClearSelection()
                                 },
                             ),
                     )

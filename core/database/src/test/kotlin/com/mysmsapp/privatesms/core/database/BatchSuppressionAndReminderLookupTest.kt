@@ -91,6 +91,7 @@ class BatchSuppressionAndReminderLookupTest {
                 nowEpochMs = now,
                 suppressedSmsIds = precomputedSuppressed,
                 pruneHiddenSuppressed = false,
+                persistDerivedLedger = true,
             )
 
             assertEquals(
