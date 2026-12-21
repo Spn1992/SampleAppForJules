@@ -6,6 +6,9 @@ package com.mysmsapp.privatesms.core.model
  */
 enum class OtpRetentionWindow(
     val days: Int?,
+    @Deprecated(
+        message = "Use labelRes() or localizedLabel() from :core:designsystem for localized UI text.",
+    )
     val label: String,
 ) {
     OFF(null, "Off"),
@@ -37,6 +40,9 @@ enum class OtpRetentionWindow(
  */
 enum class FolderRetentionWindow(
     val days: Int?,
+    @Deprecated(
+        message = "Use labelRes() or localizedLabel() from :core:designsystem for localized UI text.",
+    )
     val label: String,
 ) {
     OFF(null, "Off"),

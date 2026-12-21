@@ -2,9 +2,11 @@
 
 package com.mysmsapp.privatesms.feature.search
 
+import android.content.Context
 import android.content.res.Resources
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
@@ -30,18 +32,33 @@ data class SavedSearchPreset(
 @Singleton
 class SearchPreferencesAndSavedSearchStore private constructor(
     private val appMetadataDao: AppMetadataDao?,
+    private val resources: Resources?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
     constructor(
         appMetadataDao: AppMetadataDao,
+        @ApplicationContext context: Context,
     ) : this(
         appMetadataDao = appMetadataDao,
+        resources = context.resources,
         internalMarker = 0,
     )
 
-    constructor() : this(
+    constructor(
+        appMetadataDao: AppMetadataDao,
+        resources: Resources? = null,
+    ) : this(
+        appMetadataDao = appMetadataDao,
+        resources = resources,
+        internalMarker = 0,
+    )
+
+    constructor(
+        resources: Resources? = null,
+    ) : this(
         appMetadataDao = null,
+        resources = resources,
         internalMarker = 0,
     )
 
@@ -101,7 +118,8 @@ class SearchPreferencesAndSavedSearchStore private constructor(
                 ?.trim()
                 ?.take(MAX_PRESET_NAME_LENGTH)
                 ?.takeIf { it.isNotEmpty() }
-                ?: buildDefaultSavedSearchName(trimmedQuery, filters)
+                ?: resources?.let { buildDefaultSavedSearchName(it, trimmedQuery, filters) }
+                ?: trimmedQuery.take(MAX_PRESET_NAME_LENGTH)
         val normalizedQuery = trimmedQuery.lowercase(Locale.ROOT)
         val current = getSavedSearches()
         val existingMatch =
@@ -310,23 +328,6 @@ internal fun buildDefaultSavedSearchName(
     return raw.take(SearchPreferencesAndSavedSearchStore.MAX_PRESET_NAME_LENGTH)
 }
 
-internal fun buildDefaultSavedSearchName(
-    query: String,
-    filters: SearchFilterCriteria,
-): String {
-    val trimmedQuery = query.trim()
-    val filterTokens = collectSavedSearchFilterTokens(filters)
-    val raw =
-        when {
-            trimmedQuery.isNotEmpty() && filterTokens.isNotEmpty() ->
-                "$trimmedQuery · ${filterTokens.take(2).joinToString(", ")}"
-            trimmedQuery.isNotEmpty() -> trimmedQuery
-            filterTokens.isNotEmpty() -> filterTokens.take(3).joinToString(" · ")
-            else -> "Saved search"
-        }
-    return raw.take(SearchPreferencesAndSavedSearchStore.MAX_PRESET_NAME_LENGTH)
-}
-
 internal fun formatSavedSearchSubtitle(
     resources: Resources,
     preset: SavedSearchPreset,
@@ -336,15 +337,6 @@ internal fun formatSavedSearchSubtitle(
         parts += "\"${preset.query.trim()}\""
     }
     parts += collectSavedSearchFilterTokens(resources, preset.filters)
-    return parts.joinToString(" · ")
-}
-
-internal fun formatSavedSearchSubtitle(preset: SavedSearchPreset): String {
-    val parts = mutableListOf<String>()
-    if (preset.query.isNotBlank()) {
-        parts += "\"${preset.query.trim()}\""
-    }
-    parts += collectSavedSearchFilterTokens(preset.filters)
     return parts.joinToString(" · ")
 }
 
@@ -416,41 +408,3 @@ private fun resolveDateFilterToken(
         filters.dateRange == SearchDateRange.LAST_90_DAYS -> resources.getString(R.string.offline_search_filter_date_90d)
         else -> null
     }
-
-@Suppress("CyclomaticComplexMethod")
-private fun collectSavedSearchFilterTokens(filters: SearchFilterCriteria): List<String> {
-    val tokens = mutableListOf<String>()
-    if (filters.starredOnly) tokens += "Starred"
-    if (filters.unreadOnly) tokens += "Unread"
-    if (filters.linksOnly) tokens += "Links"
-    if (filters.mediaFilter != SearchMediaFilter.ANY) {
-        tokens += filters.mediaFilter.label
-    } else if (filters.attachmentsOnly) {
-        tokens += "Files"
-    }
-    if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY) {
-        tokens += filters.senderTypeFilter.label
-    }
-    filters.category?.let { category ->
-        tokens +=
-            when (category) {
-                SmsCategory.TRANSACTIONS -> "Transactions"
-                SmsCategory.PROMOTIONS -> "Promotions"
-                SmsCategory.PERSONAL -> "Personal"
-                SmsCategory.SPAM -> "Spam"
-                SmsCategory.GENERAL -> "General"
-                SmsCategory.CUSTOM_FOLDER -> "Custom"
-            }
-    }
-    if (filters.amountOnly) tokens += "Amounts"
-    if (filters.simFilter != SearchSimFilter.ANY) tokens += filters.simFilter.label
-    if (filters.hasCustomDateRange) {
-        tokens += "Custom dates"
-    } else if (filters.dateRange != SearchDateRange.ANY) {
-        tokens += filters.dateRange.label
-    }
-    if (filters.contactFilter.isNotBlank()) {
-        tokens += "Sender: ${filters.contactFilter.trim()}"
-    }
-    return tokens
-}

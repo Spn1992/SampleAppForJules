@@ -581,9 +581,4 @@ private fun SwipeActionSelectorRow(
 }
 
 @Composable
-private fun swipeActionUiLabel(option: SwipeActionUiOption): String =
-    when (option) {
-        SwipeActionUiOption.OFF -> stringResource(R.string.settings_swipe_action_off)
-        SwipeActionUiOption.PIN -> stringResource(R.string.settings_swipe_action_pin)
-        else -> option.label
-    }
+private fun swipeActionUiLabel(option: SwipeActionUiOption): String = option.localizedLabel()

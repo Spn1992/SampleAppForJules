@@ -1705,16 +1705,8 @@ internal fun SettingsAppearanceCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     ChatFontSizeOption.entries.forEach { option ->
-                        val label =
-                            when (option) {
-                                ChatFontSizeOption.SMALL -> stringResource(R.string.settings_chat_font_size_small)
-                                ChatFontSizeOption.NORMAL -> stringResource(R.string.settings_chat_font_size_normal)
-                                ChatFontSizeOption.LARGE -> stringResource(R.string.settings_chat_font_size_large)
-                                ChatFontSizeOption.EXTRA_LARGE ->
-                                    stringResource(R.string.settings_chat_font_size_extra_large)
-                            }
                         SettingsSelectablePill(
-                            label = label,
+                            label = option.localizedLabel(),
                             selected = option == selectedChatFontSize,
                             onClick = { onSelectChatFontSize(option) },
                             testTag = SettingsTestTags.chatFontSizeOption(option),

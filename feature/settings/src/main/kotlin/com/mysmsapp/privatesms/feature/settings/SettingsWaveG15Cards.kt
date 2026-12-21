@@ -81,17 +81,8 @@ internal fun SettingsInboxExperienceCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     InboxPreviewLineDensityOption.entries.forEach { option ->
-                        val label =
-                            when (option) {
-                                InboxPreviewLineDensityOption.COMPACT ->
-                                    stringResource(R.string.settings_inbox_preview_density_compact)
-                                InboxPreviewLineDensityOption.BALANCED ->
-                                    stringResource(R.string.settings_inbox_preview_density_balanced)
-                                InboxPreviewLineDensityOption.COMFORTABLE ->
-                                    stringResource(R.string.settings_inbox_preview_density_comfortable)
-                            }
                         SettingsSelectablePill(
-                            label = label,
+                            label = option.localizedLabel(),
                             selected = option == selectedPreviewDensity,
                             onClick = { onSelectPreviewDensity(option) },
                             testTag = SettingsWaveG15TestTags.inboxPreviewDensityOption(option),

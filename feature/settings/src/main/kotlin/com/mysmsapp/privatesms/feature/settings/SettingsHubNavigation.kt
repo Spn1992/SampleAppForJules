@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.localizedLabel
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 
@@ -570,14 +571,8 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
             ThemePreference.DARK -> stringResource(R.string.settings_appearance_mode_dark)
             ThemePreference.AMOLED -> stringResource(R.string.settings_appearance_mode_amoled)
         }
-    val fontSizeLabel =
-        when (uiState.chatFontSize) {
-            ChatFontSizeOption.SMALL -> stringResource(R.string.settings_chat_font_size_small)
-            ChatFontSizeOption.NORMAL -> stringResource(R.string.settings_chat_font_size_normal)
-            ChatFontSizeOption.LARGE -> stringResource(R.string.settings_chat_font_size_large)
-            ChatFontSizeOption.EXTRA_LARGE -> stringResource(R.string.settings_chat_font_size_extra_large)
-        }
-    val tabLabel = uiState.defaultInboxTab.label
+    val fontSizeLabel = uiState.chatFontSize.localizedLabel()
+    val tabLabel = uiState.defaultInboxTab.localizedLabel()
     val onLabel = stringResource(R.string.settings_hub_status_on)
     val offLabel = stringResource(R.string.settings_hub_status_off)
     val versionDisplay =
@@ -610,7 +605,7 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
         backupStorage =
             stringResource(
                 R.string.settings_hub_backup_summary_plural_format,
-                uiState.retentionPreferences.otp.label,
+                uiState.retentionPreferences.otp.localizedLabel(),
                 rulesCountLabel,
             ),
         advanced = stringResource(R.string.settings_hub_advanced_summary),
@@ -639,8 +634,8 @@ internal fun SettingsHubSummaries(uiState: SettingsUiState): SettingsHubSummaryT
         autoDelete =
             stringResource(
                 R.string.settings_subscreen_auto_delete_summary_format,
-                uiState.retentionPreferences.otp.label,
-                uiState.retentionPreferences.promotions.label,
+                uiState.retentionPreferences.otp.localizedLabel(),
+                uiState.retentionPreferences.promotions.localizedLabel(),
             ),
         smartSorting =
             stringResource(

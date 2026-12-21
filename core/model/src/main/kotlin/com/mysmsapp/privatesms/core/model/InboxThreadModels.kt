@@ -6,6 +6,9 @@ package com.mysmsapp.privatesms.core.model
  * immediately reachable (`SPEC.md` Section 4 Golden Rule).
  */
 enum class InboxFilterTab(
+    @Deprecated(
+        message = "Use labelRes() or localizedLabel() from :core:designsystem for localized UI text.",
+    )
     val label: String,
 ) {
     ALL_MESSAGES("All Messages"),
@@ -32,6 +35,9 @@ enum class InboxFilterTab(
  * Persisted in `AppMetadataDao` so users can match Microsoft SMS Organizer or Google Messages habits.
  */
 enum class InboxSwipeAction(
+    @Deprecated(
+        message = "Use labelRes() or localizedLabel() from :core:designsystem for localized UI text.",
+    )
     val label: String,
 ) {
     OFF("Off"),
