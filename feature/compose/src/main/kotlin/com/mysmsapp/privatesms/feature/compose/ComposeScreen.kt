@@ -2286,7 +2286,9 @@ class ComposeViewModel(
         _uiState.update { state ->
             val current = state.pendingSmsSendCountdownSeconds ?: return@update state
             state.copy(
-                pendingSmsSendCountdownSeconds = (current + extraSeconds).coerceAtMost(MAX_SMS_SEND_DELAY_SECONDS),
+                pendingSmsSendCountdownSeconds =
+                    com.mysmsapp.privatesms.core.common
+                        .extendSmsSendDelaySeconds(current, extraSeconds),
             )
         }
     }

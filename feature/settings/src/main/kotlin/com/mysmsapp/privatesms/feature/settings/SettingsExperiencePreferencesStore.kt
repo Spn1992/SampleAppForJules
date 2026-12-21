@@ -110,6 +110,7 @@ enum class SmsSendDelayOption(
     OFF(delaySeconds = 0, storageValue = "0"),
     THREE_SECONDS(delaySeconds = 3, storageValue = "3"),
     FIVE_SECONDS(delaySeconds = 5, storageValue = "5"),
+    THIRTY_SECONDS(delaySeconds = 30, storageValue = "30"),
     ;
 
     val delayMillis: Long
@@ -127,6 +128,7 @@ enum class SmsSendDelayOption(
 
         fun fromSeconds(seconds: Int): SmsSendDelayOption =
             when {
+                seconds >= THIRTY_SECONDS.delaySeconds -> THIRTY_SECONDS
                 seconds >= FIVE_SECONDS.delaySeconds -> FIVE_SECONDS
                 seconds >= THREE_SECONDS.delaySeconds -> THREE_SECONDS
                 else -> OFF

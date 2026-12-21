@@ -143,10 +143,18 @@ class WaveV13SettingsCopyLocalizationAndDelayTest {
             assertEquals(SmsSendDelayOption.FIVE_SECONDS, store.observeSmsSendDelay().first())
             assertEquals(5_000L, SmsSendDelayOption.FIVE_SECONDS.delayMillis)
 
+            store.setSmsSendDelay(SmsSendDelayOption.THIRTY_SECONDS, nowMillis = 300L)
+            assertEquals(SmsSendDelayOption.THIRTY_SECONDS, store.observePreferences().first().smsSendDelay)
+            assertEquals(SmsSendDelayOption.THIRTY_SECONDS, store.observeSmsSendDelay().first())
+            assertEquals(30_000L, SmsSendDelayOption.THIRTY_SECONDS.delayMillis)
+
             assertEquals(SmsSendDelayOption.OFF, SmsSendDelayOption.fromStorageValue(null))
             assertEquals(SmsSendDelayOption.OFF, SmsSendDelayOption.fromStorageValue("unknown"))
             assertEquals(SmsSendDelayOption.THREE_SECONDS, SmsSendDelayOption.fromStorageValue("THREE_SECONDS"))
             assertEquals(SmsSendDelayOption.FIVE_SECONDS, SmsSendDelayOption.fromStorageValue("5"))
+            assertEquals(SmsSendDelayOption.THIRTY_SECONDS, SmsSendDelayOption.fromStorageValue("30"))
+            assertEquals(SmsSendDelayOption.THIRTY_SECONDS, SmsSendDelayOption.fromStorageValue("THIRTY_SECONDS"))
+            assertEquals(SmsSendDelayOption.THIRTY_SECONDS, SmsSendDelayOption.fromSeconds(45))
         }
 
     @Test
@@ -179,6 +187,17 @@ class WaveV13SettingsCopyLocalizationAndDelayTest {
                     .orEmpty()
                     .contains("5 seconds", ignoreCase = true),
             )
+
+            viewModel.onSelectSmsSendDelay(SmsSendDelayOption.THIRTY_SECONDS)
+            advanceUntilIdle()
+            assertEquals(SmsSendDelayOption.THIRTY_SECONDS, viewModel.uiState.value.smsSendDelay)
+            assertTrue(
+                viewModel.uiState.value.snackbarEvent
+                    ?.message
+                    .orEmpty()
+                    .contains("30 seconds", ignoreCase = true),
+            )
+            assertEquals(SmsSendDelayOption.THIRTY_SECONDS, store.observeSmsSendDelay().first())
 
             viewModel.onSelectSmsSendDelay(SmsSendDelayOption.OFF)
             advanceUntilIdle()
@@ -223,6 +242,17 @@ class WaveV13SettingsCopyLocalizationAndDelayTest {
         assertEquals(SmsSendDelayOption.FIVE_SECONDS, selected)
         composeRule
             .onNodeWithTag(SettingsWaveV13TestTags.smsSendDelayOption(SmsSendDelayOption.FIVE_SECONDS))
+            .assertIsSelected()
+
+        composeRule
+            .onNodeWithTag(SettingsWaveV13TestTags.smsSendDelayOption(SmsSendDelayOption.THIRTY_SECONDS))
+            .assertIsNotSelected()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(SmsSendDelayOption.THIRTY_SECONDS, selected)
+        composeRule
+            .onNodeWithTag(SettingsWaveV13TestTags.smsSendDelayOption(SmsSendDelayOption.THIRTY_SECONDS))
             .assertIsSelected()
     }
 

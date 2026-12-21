@@ -111,6 +111,9 @@ class WaveV21ComposeSmsSendDelayTest {
         assertEquals(5, parseSmsSendDelaySeconds("5"))
         assertEquals(5, parseSmsSendDelaySeconds("FIVE_SECONDS"))
         assertEquals(5, parseSmsSendDelaySeconds("8"))
+        assertEquals(30, parseSmsSendDelaySeconds("30"))
+        assertEquals(30, parseSmsSendDelaySeconds("THIRTY_SECONDS"))
+        assertEquals(30, parseSmsSendDelaySeconds("45"))
     }
 
     @Test

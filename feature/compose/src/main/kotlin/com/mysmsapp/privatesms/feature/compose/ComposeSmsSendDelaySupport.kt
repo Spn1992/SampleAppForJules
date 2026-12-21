@@ -31,18 +31,22 @@ import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.AttachmentPickerMenu
+import com.mysmsapp.privatesms.core.common.DEFAULT_SMS_SEND_DELAY_TICK_MS as SHARED_DEFAULT_SMS_SEND_DELAY_TICK_MS
+import com.mysmsapp.privatesms.core.common.KEY_SMS_SEND_DELAY_SECONDS as SHARED_KEY_SMS_SEND_DELAY_SECONDS
+import com.mysmsapp.privatesms.core.common.MAX_SMS_SEND_DELAY_SECONDS as SHARED_MAX_SMS_SEND_DELAY_SECONDS
+import com.mysmsapp.privatesms.core.common.SEND_DELAY_EXTEND_SECONDS as SHARED_SEND_DELAY_EXTEND_SECONDS
+import com.mysmsapp.privatesms.core.common.parseSmsSendDelaySeconds as parseSharedSmsSendDelaySeconds
+import com.mysmsapp.privatesms.core.common.resolveAccessibleSmsSendDelaySeconds as resolveSharedAccessibleSmsSendDelaySeconds
+import com.mysmsapp.privatesms.core.common.shouldAnnounceSendDelayCountdown as shouldAnnounceSharedSendDelayCountdown
 
 /**
  * Encrypted `AppMetadataDao` key matching `SettingsExperiencePreferencesStore.KEY_SMS_SEND_DELAY_SECONDS`.
  */
-const val KEY_SMS_SEND_DELAY_SECONDS: String = "sms_send_delay_seconds"
+const val KEY_SMS_SEND_DELAY_SECONDS: String = SHARED_KEY_SMS_SEND_DELAY_SECONDS
 
-internal const val DEFAULT_SMS_SEND_DELAY_TICK_MS: Long = 1_000L
-internal const val SEND_DELAY_EXTEND_SECONDS: Int = 10
-internal const val MAX_SMS_SEND_DELAY_SECONDS: Int = 120
-private const val SEND_DELAY_THREE_SECONDS: Int = 3
-private const val SEND_DELAY_FIVE_SECONDS: Int = 5
-private const val SEND_DELAY_MILESTONE_SECONDS: Int = 5
+internal const val DEFAULT_SMS_SEND_DELAY_TICK_MS: Long = SHARED_DEFAULT_SMS_SEND_DELAY_TICK_MS
+internal const val SEND_DELAY_EXTEND_SECONDS: Int = SHARED_SEND_DELAY_EXTEND_SECONDS
+internal const val MAX_SMS_SEND_DELAY_SECONDS: Int = SHARED_MAX_SMS_SEND_DELAY_SECONDS
 
 /**
  * Frozen plain-SMS payload captured when a cancelable send-delay countdown begins so that
@@ -55,28 +59,10 @@ internal data class PendingSmsSendSnapshot(
 )
 
 /**
- * Parses persisted `sms_send_delay_seconds` values stored by Settings (`0` / `3` / `5` or
- * `OFF` / `THREE_SECONDS` / `FIVE_SECONDS`) into normalized countdown seconds.
+ * Parses persisted `sms_send_delay_seconds` values stored by Settings (`0` / `3` / `5` / `30` or
+ * `OFF` / `THREE_SECONDS` / `FIVE_SECONDS` / `THIRTY_SECONDS`) into normalized countdown seconds.
  */
-internal fun parseSmsSendDelaySeconds(raw: String?): Int {
-    val trimmed = raw?.trim().orEmpty()
-    if (trimmed.isEmpty()) return 0
-    return when {
-        trimmed.equals("0", ignoreCase = true) || trimmed.equals("OFF", ignoreCase = true) -> 0
-        trimmed.equals("3", ignoreCase = true) || trimmed.equals("THREE_SECONDS", ignoreCase = true) ->
-            SEND_DELAY_THREE_SECONDS
-        trimmed.equals("5", ignoreCase = true) || trimmed.equals("FIVE_SECONDS", ignoreCase = true) ->
-            SEND_DELAY_FIVE_SECONDS
-        else -> {
-            val numeric = trimmed.toIntOrNull() ?: return 0
-            when {
-                numeric >= SEND_DELAY_FIVE_SECONDS -> SEND_DELAY_FIVE_SECONDS
-                numeric >= SEND_DELAY_THREE_SECONDS -> SEND_DELAY_THREE_SECONDS
-                else -> 0
-            }
-        }
-    }
-}
+internal fun parseSmsSendDelaySeconds(raw: String?): Int = parseSharedSmsSendDelaySeconds(raw)
 
 /**
  * Scales a non-zero send-delay window upward when Android's `AccessibilityManager` recommends a
@@ -85,19 +71,11 @@ internal fun parseSmsSendDelaySeconds(raw: String?): Int {
 internal fun resolveAccessibleSmsSendDelaySeconds(
     baseDelaySeconds: Int,
     recommendedTimeoutMillis: Long?,
-): Int {
-    if (baseDelaySeconds <= 0) return 0
-    val baseMillis = baseDelaySeconds.toLong() * DEFAULT_SMS_SEND_DELAY_TICK_MS
-    val recommended = recommendedTimeoutMillis ?: return baseDelaySeconds
-    if (recommended <= baseMillis) return baseDelaySeconds
-    val recommendedSeconds =
-        if (recommended >= MAX_SMS_SEND_DELAY_SECONDS.toLong() * DEFAULT_SMS_SEND_DELAY_TICK_MS) {
-            MAX_SMS_SEND_DELAY_SECONDS
-        } else {
-            ((recommended + DEFAULT_SMS_SEND_DELAY_TICK_MS - 1L) / DEFAULT_SMS_SEND_DELAY_TICK_MS).toInt()
-        }
-    return maxOf(baseDelaySeconds, recommendedSeconds).coerceAtMost(MAX_SMS_SEND_DELAY_SECONDS)
-}
+): Int =
+    resolveSharedAccessibleSmsSendDelaySeconds(
+        baseDelaySeconds = baseDelaySeconds,
+        recommendedTimeoutMillis = recommendedTimeoutMillis,
+    )
 
 /**
  * Returns `true` only on key countdown transitions (initial start, pause/resume toggle, extension,
@@ -110,15 +88,12 @@ internal fun shouldAnnounceSendDelayCountdown(
     wasPaused: Boolean,
     isPaused: Boolean,
 ): Boolean =
-    when {
-        previousRemainingSeconds == null -> true
-        wasPaused != isPaused -> true
-        currentRemainingSeconds > previousRemainingSeconds -> true
-        !isPaused &&
-            previousRemainingSeconds > SEND_DELAY_MILESTONE_SECONDS &&
-            currentRemainingSeconds == SEND_DELAY_MILESTONE_SECONDS -> true
-        else -> false
-    }
+    shouldAnnounceSharedSendDelayCountdown(
+        previousRemainingSeconds = previousRemainingSeconds,
+        currentRemainingSeconds = currentRemainingSeconds,
+        wasPaused = wasPaused,
+        isPaused = isPaused,
+    )
 
 @Composable
 private fun rememberSendDelayAnnouncement(

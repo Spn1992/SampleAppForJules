@@ -292,6 +292,9 @@ class WaveV22InboxSmsRecoveryAndSendDelayTest {
         assertEquals(5, parseSmsSendDelaySeconds("FIVE_SECONDS"))
         assertEquals(0, parseSmsSendDelaySeconds("invalid"))
         assertEquals(5, parseSmsSendDelaySeconds("9"))
+        assertEquals(30, parseSmsSendDelaySeconds("30"))
+        assertEquals(30, parseSmsSendDelaySeconds("THIRTY_SECONDS"))
+        assertEquals(30, parseSmsSendDelaySeconds("45"))
     }
 
     @Test
