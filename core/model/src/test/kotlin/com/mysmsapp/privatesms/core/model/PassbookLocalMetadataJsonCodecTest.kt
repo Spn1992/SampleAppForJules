@@ -261,4 +261,127 @@ class PassbookLocalMetadataJsonCodecTest {
         assertTrue(PassbookLocalMetadataJsonCodec.decodeAccountNicknames("[]").isEmpty())
         assertTrue(PassbookLocalMetadataJsonCodec.decodeAccountNicknames("{broken").isEmpty())
     }
+
+    @Test
+    fun decodeAndEncodeAnnotations_roundTripsExcludedFromSpendAndPersonalShareWithLegacyCompatibility() {
+        val records =
+            listOf(
+                PassbookTransactionAnnotationWireRecord(
+                    transactionId = "txn_excluded_only",
+                    note = "",
+                    tags = emptyList(),
+                    updatedAtEpochMillis = 1000L,
+                    excludedFromSpend = true,
+                    personalSharePaise = null,
+                ),
+                PassbookTransactionAnnotationWireRecord(
+                    transactionId = "txn_split_only",
+                    note = "",
+                    tags = emptyList(),
+                    updatedAtEpochMillis = 2000L,
+                    excludedFromSpend = false,
+                    personalSharePaise = 45000L,
+                ),
+                PassbookTransactionAnnotationWireRecord(
+                    transactionId = "txn_full",
+                    note = "Split dinner",
+                    tags = listOf("friends"),
+                    updatedAtEpochMillis = 3000L,
+                    excludedFromSpend = false,
+                    personalSharePaise = 25000L,
+                ),
+            )
+
+        val encoded = PassbookLocalMetadataJsonCodec.encodeTransactionAnnotations(records)
+        val decoded = PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(encoded)
+        assertEquals(3, decoded.size)
+
+        val byId = decoded.associateBy { it.transactionId }
+        assertTrue(byId.getValue("txn_excluded_only").excludedFromSpend)
+        assertNull(byId.getValue("txn_excluded_only").personalSharePaise)
+
+        assertEquals(false, byId.getValue("txn_split_only").excludedFromSpend)
+        assertEquals(45000L, byId.getValue("txn_split_only").personalSharePaise)
+
+        assertEquals(false, byId.getValue("txn_full").excludedFromSpend)
+        assertEquals(25000L, byId.getValue("txn_full").personalSharePaise)
+        assertEquals("Split dinner", byId.getValue("txn_full").note)
+        assertEquals(listOf("friends"), byId.getValue("txn_full").tags)
+
+        // Non-positive personalSharePaise is ignored on decode
+        val invalidShare =
+            PassbookLocalMetadataJsonCodec.decodeTransactionAnnotations(
+                """[{"transactionId":"txn_bad_share","personalSharePaise":0},{"transactionId":"txn_neg","personalSharePaise":-100}]""",
+            )
+        assertTrue(invalidShare.isEmpty())
+    }
+
+    @Test
+    fun financialTransaction_countsTowardMonthlyIncome_includesSettledCreditsAndExcludesRefundsTransfersAndMandates() {
+        fun sampleTxn(
+            direction: TransactionDirection,
+            state: FinancialTransactionState,
+            merchantRaw: String = "ACME CORP SALARY",
+            amountPaise: Long = 100_000_00L,
+        ) = FinancialTransaction(
+            id = "txn_test",
+            sourceSmsId = "sms_1",
+            accountId = "hdfc_4321",
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = "4321",
+            state = state,
+            merchantRaw = merchantRaw,
+            merchantNormalized = merchantRaw,
+            merchantDisplayName = merchantRaw,
+            amountPaise = amountPaise,
+            occurredAtEpochMillis = 1_700_000_000_000L,
+            paymentRail = PaymentRail.UPI,
+            direction = direction,
+        )
+
+        assertTrue(
+            sampleTxn(TransactionDirection.CREDIT, FinancialTransactionState.POSTED_EXPENSE).countsTowardMonthlyIncome,
+        )
+        assertEquals(
+            false,
+            sampleTxn(TransactionDirection.DEBIT, FinancialTransactionState.POSTED_EXPENSE).countsTowardMonthlyIncome,
+        )
+        assertEquals(
+            false,
+            sampleTxn(TransactionDirection.CREDIT, FinancialTransactionState.INTERNAL_TRANSFER).countsTowardMonthlyIncome,
+        )
+        assertEquals(
+            false,
+            sampleTxn(TransactionDirection.CREDIT, FinancialTransactionState.UPCOMING_MANDATE).countsTowardMonthlyIncome,
+        )
+        assertEquals(
+            false,
+            sampleTxn(TransactionDirection.CREDIT, FinancialTransactionState.MANDATE_REGISTRATION).countsTowardMonthlyIncome,
+        )
+        assertEquals(
+            false,
+            sampleTxn(
+                TransactionDirection.CREDIT,
+                FinancialTransactionState.POSTED_EXPENSE,
+                merchantRaw = "AMAZON REFUND",
+            ).countsTowardMonthlyIncome,
+        )
+        assertEquals(
+            false,
+            sampleTxn(
+                TransactionDirection.CREDIT,
+                FinancialTransactionState.POSTED_EXPENSE,
+                merchantRaw = "UPI REVERSAL TXN",
+            ).countsTowardMonthlyIncome,
+        )
+        assertEquals(
+            false,
+            sampleTxn(
+                TransactionDirection.CREDIT,
+                FinancialTransactionState.POSTED_EXPENSE,
+                amountPaise = 0L,
+            ).countsTowardMonthlyIncome,
+        )
+    }
 }

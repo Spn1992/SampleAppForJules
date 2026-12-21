@@ -68,6 +68,10 @@ object PassbookAccountCardsTestTags {
     fun accountNicknameSaveButton(accountId: String): String = "passbook_account_nickname_save_$accountId"
 
     fun accountNicknameClearButton(accountId: String): String = "passbook_account_nickname_clear_$accountId"
+
+    fun cardBillSummary(accountId: String): String = "card_bill_summary_$accountId"
+
+    fun cardViewBillButton(accountId: String): String = "card_view_bill_$accountId"
 }
 
 @Suppress("LongParameterList")
@@ -80,6 +84,9 @@ internal fun AccountAndCardGrid(
     hiddenAccounts: List<FinancialAccountRef> = emptyList(),
     accountNicknames: Map<String, String> = emptyMap(),
     onOpenManageAccounts: (() -> Unit)? = null,
+    cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
+    referenceTimeMillis: Long = System.currentTimeMillis(),
+    onOpenBillReminder: (String) -> Unit = {},
 ) {
     if (accounts.isEmpty() && hiddenAccounts.isEmpty()) return
 
@@ -135,6 +142,9 @@ internal fun AccountAndCardGrid(
                                 isSelected = isSelected,
                                 hideBalances = hideBalances,
                                 legacyTestTag = if (account.accountId == firstRuPayId) "rupay_card_tile" else null,
+                                billDue = cardBillDueByAccountId[account.accountId],
+                                referenceTimeMillis = referenceTimeMillis,
+                                onOpenBillReminder = onOpenBillReminder,
                                 onClick = { onToggleAccountFilter(account.accountId) },
                             )
 
@@ -398,7 +408,7 @@ private fun BankAccountCarouselCard(
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 @Composable
 private fun RuPayCardCarouselCard(
     account: FinancialAccountRef,
@@ -406,6 +416,9 @@ private fun RuPayCardCarouselCard(
     isSelected: Boolean,
     hideBalances: Boolean,
     legacyTestTag: String?,
+    billDue: CardBillDueSummary? = null,
+    referenceTimeMillis: Long = System.currentTimeMillis(),
+    onOpenBillReminder: (String) -> Unit = {},
     onClick: () -> Unit,
 ) {
     val originalDisplayLabel = formatAccountDisplayLabel(account)
@@ -460,75 +473,186 @@ private fun RuPayCardCarouselCard(
             modifier =
                 Modifier
                     .widthIn(min = 168.dp, max = 260.dp)
-                    .heightIn(min = 128.dp)
-                    .clickable(onClick = onClick)
-                    .semantics(mergeDescendants = true) {
-                        role = Role.Button
-                        selected = isSelected
-                        contentDescription = cardDescription
-                    }.testTag("account_card_${account.accountId}"),
+                    .heightIn(min = 128.dp),
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = displayLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (hasCustomNickname) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onClick)
+                            .semantics(mergeDescendants = true) {
+                                role = Role.Button
+                                selected = isSelected
+                                contentDescription = cardDescription
+                            }.testTag("account_card_${account.accountId}"),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = originalDisplayLabel,
+                            text = displayLabel,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (hasCustomNickname) {
+                            Text(
+                                text = originalDisplayLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        StateBadgePill(
+                            text = stringResource(R.string.passbook_account_card_liability),
+                            backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+                            textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        val upiSpendPrefix = stringResource(R.string.passbook_account_upi_spend_prefix)
+                        Text(
+                            text =
+                                buildAnnotatedString {
+                                    append(upiSpendPrefix)
+                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) {
+                                        append(upiSpendText)
+                                    }
+                                },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = stringResource(R.string.passbook_account_avl_limit, limitText),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = dateDisclosure,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    StateBadgePill(
-                        text = stringResource(R.string.passbook_account_card_liability),
-                        backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
-                        textColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    val upiSpendPrefix = stringResource(R.string.passbook_account_upi_spend_prefix)
-                    Text(
-                        text =
-                            buildAnnotatedString {
-                                append(upiSpendPrefix)
-                                withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) {
-                                    append(upiSpendText)
-                                }
-                            },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                if (billDue != null) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        thickness = 1.dp,
                     )
-                    Text(
-                        text = stringResource(R.string.passbook_account_avl_limit, limitText),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = dateDisclosure,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
+                    CardBillDueSection(
+                        accountId = account.accountId,
+                        displayLabel = displayLabel,
+                        billDue = billDue,
+                        hideBalances = hideBalances,
+                        referenceTimeMillis = referenceTimeMillis,
+                        onOpenBillReminder = onOpenBillReminder,
                     )
                 }
             }
         }
     }
 }
+
+@Composable
+private fun CardBillDueSection(
+    accountId: String,
+    displayLabel: String,
+    billDue: CardBillDueSummary,
+    hideBalances: Boolean,
+    referenceTimeMillis: Long,
+    onOpenBillReminder: (String) -> Unit,
+) {
+    val dueDaysDelta =
+        remember(billDue.dueEpochMillis, referenceTimeMillis) {
+            PassbookCardBillDueMatcher.computeDueDaysDelta(
+                dueEpochMillis = billDue.dueEpochMillis,
+                nowEpochMillis = referenceTimeMillis,
+            )
+        }
+    val countdownText = formatCardBillDueCountdown(dueDaysDelta)
+    val isUrgent = dueDaysDelta <= 0L
+    val viewBillCd = stringResource(R.string.passbook_card_bill_view_cd, displayLabel)
+
+    Column(
+        modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardBillSummary(accountId)),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        billDue.totalDuePaise?.let { totalDue ->
+            Text(
+                text =
+                    stringResource(
+                        R.string.passbook_card_bill_total_due,
+                        InrCurrencyFormatter.formatMaskedOrValue(totalDue, hideBalances),
+                    ),
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        billDue.minimumDuePaise?.let { minDue ->
+            Text(
+                text =
+                    stringResource(
+                        R.string.passbook_card_bill_min_due,
+                        InrCurrencyFormatter.formatMaskedOrValue(minDue, hideBalances),
+                    ),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = countdownText,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        OutlinedButton(
+            onClick = { onOpenBillReminder(billDue.reminderId) },
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics {
+                        contentDescription = viewBillCd
+                    }.testTag(PassbookAccountCardsTestTags.cardViewBillButton(accountId)),
+        ) {
+            Text(
+                text = stringResource(R.string.passbook_card_bill_view_action),
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun formatCardBillDueCountdown(dueDaysDelta: Long): String =
+    when {
+        dueDaysDelta == 0L -> stringResource(R.string.passbook_card_bill_due_today)
+        dueDaysDelta > 0L -> {
+            val days = dueDaysDelta.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            pluralStringResource(R.plurals.passbook_card_bill_due_in_days, days, days)
+        }
+        else -> {
+            val overdueDays = (-dueDaysDelta).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            pluralStringResource(R.plurals.passbook_card_bill_overdue_days, overdueDays, overdueDays)
+        }
+    }
 
 @Composable
 private fun WalletAccountStrip(

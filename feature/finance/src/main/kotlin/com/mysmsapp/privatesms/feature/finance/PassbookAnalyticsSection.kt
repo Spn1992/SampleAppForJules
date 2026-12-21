@@ -47,6 +47,8 @@ object PassbookAnalyticsTestTags {
     const val RECURRING_BILLS_CARD = "passbook_recurring_bills_card"
     const val RECURRING_BILLS_EMPTY = "passbook_recurring_bills_empty"
     const val RECURRING_BILLS_TOTAL = "passbook_recurring_bills_total"
+    const val CASHFLOW_TREND_CARD = "passbook_cashflow_trend_card"
+    const val CASHFLOW_TREND_EMPTY = "passbook_cashflow_trend_empty"
 
     fun categoryRow(category: PassbookExpenseCategory): String = "passbook_breakdown_category_${category.name}"
 
@@ -55,6 +57,8 @@ object PassbookAnalyticsTestTags {
     fun merchantRow(index: Int): String = "passbook_top_merchant_$index"
 
     fun trendMonthRow(yearMonth: String): String = "passbook_trend_month_$yearMonth"
+
+    fun cashflowMonthRow(yearMonth: String): String = "passbook_cashflow_month_$yearMonth"
 
     fun recurringBillRow(index: Int): String = "passbook_recurring_bill_$index"
 }

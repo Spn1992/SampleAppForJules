@@ -35,6 +35,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -65,6 +66,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
@@ -92,6 +94,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -118,6 +121,7 @@ import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
 import com.mysmsapp.privatesms.core.model.SpendBreakdownBucket
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FlagSecureScreenEffect
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
 import kotlinx.coroutines.Dispatchers
@@ -187,6 +191,8 @@ fun PassbookScreen(
     onToggleMerchantFilter: ((String, String?) -> Unit)? = null,
     onToggleTrendMonthFilter: ((YearMonth) -> Unit)? = null,
     onToggleRecurringBillFilter: ((String, String?) -> Unit)? = null,
+    onSaveTransactionSpendAnnotation: ((String, String, List<String>, Boolean, Long?) -> Unit)? = null,
+    onOpenBillReminder: (String) -> Unit = {},
 ) {
     FlagSecureScreenEffect(enabled = true)
     val context = LocalContext.current
@@ -290,6 +296,25 @@ fun PassbookScreen(
     val effectiveOnSaveTransactionAnnotation: (String, String, List<String>) -> Unit =
         onSaveTransactionAnnotation ?: { txnId, note, tags ->
             PassbookLocalMetadataStoreRegistry.getOrCreate(context).setAnnotation(txnId, note, tags)
+        }
+    val effectiveOnSaveTransactionSpendAnnotation: (String, String, List<String>, Boolean, Long?) -> Unit =
+        onSaveTransactionSpendAnnotation ?: { txnId, note, tags, excludedFromSpend, personalSharePaise ->
+            if (onSaveTransactionAnnotation != null && !excludedFromSpend && personalSharePaise == null) {
+                onSaveTransactionAnnotation(txnId, note, tags)
+            } else {
+                PassbookLocalMetadataStoreRegistry
+                    .getOrCreate(context)
+                    .setAnnotation(
+                        transactionId = txnId,
+                        note = note,
+                        tags = tags,
+                        excludedFromSpend = excludedFromSpend,
+                        personalSharePaise = personalSharePaise,
+                    )
+                if (onSaveTransactionAnnotation != null) {
+                    onSaveTransactionAnnotation(txnId, note, tags)
+                }
+            }
         }
     val effectiveOnSetAccountHidden: (String, Boolean) -> Unit =
         onSetAccountHidden ?: { accountId, hidden ->
@@ -934,6 +959,8 @@ fun PassbookScreen(
                             monthLabel = summary.monthLabel,
                             periodScope = effectiveState.periodScope,
                             netSpendPaise = effectiveState.activePeriodNetSpendPaise,
+                            totalIncomePaise = effectiveState.activePeriodTotalIncomePaise,
+                            netCashflowPaise = effectiveState.activePeriodNetCashflowPaise,
                             excludedTransfersPaise = effectiveState.activePeriodExcludedInternalTransferPaise,
                             excludedMandateCapsPaise = effectiveState.activePeriodExcludedMandateCapPaise,
                             buckets = effectiveState.activePeriodSpendChartBuckets,
@@ -987,6 +1014,9 @@ fun PassbookScreen(
                                 hiddenAccounts = state.hiddenAccounts,
                                 accountNicknames = state.accountNicknames,
                                 onOpenManageAccounts = { showManageAccountsSheet = true },
+                                cardBillDueByAccountId = effectiveState.cardBillDueByAccountId,
+                                referenceTimeMillis = effectiveState.referenceTimeMillis,
+                                onOpenBillReminder = onOpenBillReminder,
                             )
                         }
                     }
@@ -1149,6 +1179,17 @@ fun PassbookScreen(
                                 .padding(top = 12.dp),
                     )
                 }
+
+                item(key = "cashflow_trend_card") {
+                    PassbookCashflowTrendCard(
+                        trend = effectiveState.cashflowTrendSummary,
+                        hideBalances = hideBalances,
+                        modifier =
+                            Modifier
+                                .padding(horizontal = 16.dp)
+                                .padding(top = 12.dp),
+                    )
+                }
             }
         }
 
@@ -1286,6 +1327,15 @@ fun PassbookScreen(
                 onDeleteCustomCategory = effectiveOnDeleteCustomCategory,
                 onSaveAnnotation = { note, tags ->
                     effectiveOnSaveTransactionAnnotation(selectedTxn.id, note, tags)
+                },
+                onSaveSpendAnnotation = { note, tags, excludedFromSpend, personalSharePaise ->
+                    effectiveOnSaveTransactionSpendAnnotation(
+                        selectedTxn.id,
+                        note,
+                        tags,
+                        excludedFromSpend,
+                        personalSharePaise,
+                    )
                 },
                 onEditManualCash =
                     selectedManualExpense?.let { _ ->
@@ -1783,6 +1833,8 @@ private fun NetSpendHeroCard(
     monthLabel: String,
     periodScope: PassbookPeriodScope = PassbookPeriodScope.Month,
     netSpendPaise: Long,
+    totalIncomePaise: Long = 0L,
+    netCashflowPaise: Long = totalIncomePaise - netSpendPaise,
     excludedTransfersPaise: Long,
     excludedMandateCapsPaise: Long,
     buckets: List<SpendBreakdownBucket>,
@@ -1852,6 +1904,14 @@ private fun NetSpendHeroCard(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.testTag("net_spend_value"),
             )
+            if (totalIncomePaise > 0L) {
+                CashflowSummaryRow(
+                    totalIncomePaise = totalIncomePaise,
+                    totalSpendPaise = netSpendPaise,
+                    netCashflowPaise = netCashflowPaise,
+                    hideBalances = hideBalances,
+                )
+            }
             Text(
                 text =
                     stringResource(
@@ -2173,6 +2233,12 @@ internal fun ActivityTransactionRow(
                         modifier = Modifier.testTag("txn_category_badge_${txn.sourceSmsId}"),
                     )
                 }
+
+                SpendAdjustmentBadge(
+                    txn = txn,
+                    annotation = annotation,
+                    hideBalances = hideBalances,
+                )
             }
 
             Text(
@@ -2207,6 +2273,35 @@ internal fun ActivityTransactionRow(
                 },
             style = MaterialTheme.typography.titleMedium,
             color = amountColor,
+        )
+    }
+}
+
+@Composable
+private fun SpendAdjustmentBadge(
+    txn: FinancialTransaction,
+    annotation: TransactionAnnotation?,
+    hideBalances: Boolean,
+) {
+    if (txn.direction != TransactionDirection.DEBIT || annotation == null) return
+    if (annotation.excludedFromSpend) {
+        StateBadgePill(
+            text = stringResource(R.string.passbook_badge_excluded_from_spend),
+            backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            textColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.testTag("txn_excluded_badge_${txn.id}"),
+        )
+    } else if (annotation.personalSharePaise != null && annotation.personalSharePaise > 0L) {
+        val effectiveShare = effectiveSpendPaise(txn, annotation)
+        StateBadgePill(
+            text =
+                stringResource(
+                    R.string.passbook_badge_split_share,
+                    InrCurrencyFormatter.formatMaskedOrValue(effectiveShare, hideBalances),
+                ),
+            backgroundColor = MaterialTheme.colorScheme.secondaryContainer,
+            textColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = Modifier.testTag("txn_split_share_badge_${txn.id}"),
         )
     }
 }
@@ -2257,6 +2352,7 @@ private fun TransactionDetailOverlay(
     },
     onDeleteCustomCategory: (String) -> Unit = {},
     onSaveAnnotation: (String, List<String>) -> Unit = { _, _ -> },
+    onSaveSpendAnnotation: ((String, List<String>, Boolean, Long?) -> Unit)? = null,
     onEditManualCash: ((ManualCashExpense) -> Unit)? = null,
     onDeleteManualCash: (() -> Unit)? = null,
     onDismiss: () -> Unit,
@@ -2272,6 +2368,23 @@ private fun TransactionDetailOverlay(
     var noteInput by remember(transaction.id, annotation?.note) { mutableStateOf(annotation?.note.orEmpty()) }
     var tagsInput by remember(transaction.id, annotation?.tags) {
         mutableStateOf(annotation?.tags?.let(::formatTransactionTags).orEmpty())
+    }
+    val isDebitTransaction = transaction.direction == TransactionDirection.DEBIT
+    var excludedFromSpendInput by remember(transaction.id, annotation?.excludedFromSpend) {
+        mutableStateOf(if (isDebitTransaction) annotation?.excludedFromSpend == true else false)
+    }
+    var personalShareInput by remember(transaction.id, annotation?.personalSharePaise) {
+        mutableStateOf(
+            if (isDebitTransaction && annotation?.excludedFromSpend != true) {
+                annotation
+                    ?.personalSharePaise
+                    ?.takeIf { it > 0L }
+                    ?.let(PassbookBudgetCalculator::formatPaiseForInput)
+                    .orEmpty()
+            } else {
+                ""
+            },
+        )
     }
     var pendingUnsavedAction by remember(transaction.id) { mutableStateOf<PendingDetailUnsavedAction?>(null) }
     var isSheetRevealed by remember(transaction.id, hideBalances) { mutableStateOf(false) }
@@ -2289,33 +2402,69 @@ private fun TransactionDetailOverlay(
         merchantInput.trim().ifBlank { transaction.merchantDisplayName.ifBlank { transaction.merchantNormalized } }
 
     val parsedTags = remember(tagsInput) { parseTransactionTags(tagsInput) }
+    val trimmedPersonalShareInput = personalShareInput.trim()
+    val parsedPersonalSharePaise: Long? =
+        if (!isDebitTransaction || excludedFromSpendInput || trimmedPersonalShareInput.isEmpty()) {
+            null
+        } else {
+            PassbookBudgetCalculator.parseRupeeInputToPaise(trimmedPersonalShareInput)
+        }
+    val personalShareError: String? =
+        when {
+            !isDebitTransaction || excludedFromSpendInput || trimmedPersonalShareInput.isEmpty() -> null
+            parsedPersonalSharePaise == null || parsedPersonalSharePaise <= 0L ->
+                stringResource(R.string.passbook_detail_personal_share_error_invalid)
+            parsedPersonalSharePaise > transaction.amountPaise ->
+                stringResource(
+                    R.string.passbook_detail_personal_share_error_exceeds,
+                    InrCurrencyFormatter.formatRupeesFromPaise(transaction.amountPaise),
+                )
+            else -> null
+        }
     val initialNote = annotation?.note.orEmpty()
     val initialTags = annotation?.tags.orEmpty()
+    val initialExcluded = if (isDebitTransaction) annotation?.excludedFromSpend == true else false
+    val initialPersonalShare =
+        if (isDebitTransaction && !initialExcluded) {
+            annotation?.personalSharePaise?.takeIf { it > 0L }
+        } else {
+            null
+        }
     val categoryChanged = selectedCategoryKeyOverride != currentCategoryKeyOverride
     val merchantRuleChanged =
         applyToMerchant &&
             effectiveMerchantRuleKey.isNotEmpty() &&
             selectedCategoryKeyOverride != null
-    val annotationChanged = noteInput.trim() != initialNote.trim() || parsedTags != initialTags
+    val annotationChanged =
+        noteInput.trim() != initialNote.trim() ||
+            parsedTags != initialTags ||
+            excludedFromSpendInput != initialExcluded ||
+            parsedPersonalSharePaise != initialPersonalShare
     val overrideChanged =
         selectedState != transaction.state ||
             merchantInput.trim() != transaction.merchantDisplayName.trim()
     val hasUnsavedChanges = categoryChanged || merchantRuleChanged || annotationChanged || overrideChanged
 
     val commitBufferedChanges: (dismissAfter: Boolean) -> Unit = { dismissAfter ->
-        if (categoryChanged) {
-            onSelectCategoryKeyOverride(selectedCategoryKeyOverride)
-        }
-        if (merchantRuleChanged) {
-            onSetMerchantCategoryRule(effectiveMerchantRuleKey, selectedCategoryKeyOverride)
-        }
-        if (annotationChanged) {
-            onSaveAnnotation(noteInput, parsedTags)
-        }
-        if (overrideChanged) {
-            onSaveOverride(selectedState, merchantInput)
-        } else if (dismissAfter) {
-            onDismiss()
+        if (personalShareError == null) {
+            if (categoryChanged) {
+                onSelectCategoryKeyOverride(selectedCategoryKeyOverride)
+            }
+            if (merchantRuleChanged) {
+                onSetMerchantCategoryRule(effectiveMerchantRuleKey, selectedCategoryKeyOverride)
+            }
+            if (annotationChanged) {
+                if (onSaveSpendAnnotation != null) {
+                    onSaveSpendAnnotation(noteInput, parsedTags, excludedFromSpendInput, parsedPersonalSharePaise)
+                } else {
+                    onSaveAnnotation(noteInput, parsedTags)
+                }
+            }
+            if (overrideChanged) {
+                onSaveOverride(selectedState, merchantInput)
+            } else if (dismissAfter) {
+                onDismiss()
+            }
         }
     }
 
@@ -2733,8 +2882,25 @@ private fun TransactionDetailOverlay(
                         .testTag("detail_tags_input"),
             )
 
+            if (isDebitTransaction) {
+                DebitSpendAdjustmentControls(
+                    transactionAmountPaise = transaction.amountPaise,
+                    excludedFromSpend = excludedFromSpendInput,
+                    personalShareInput = personalShareInput,
+                    personalShareError = personalShareError,
+                    onExcludedFromSpendChange = { excluded ->
+                        excludedFromSpendInput = excluded
+                        if (excluded) {
+                            personalShareInput = ""
+                        }
+                    },
+                    onPersonalShareInputChange = { personalShareInput = it },
+                )
+            }
+
             Button(
                 onClick = { commitBufferedChanges(true) },
+                enabled = personalShareError == null,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 modifier =
                     Modifier
@@ -3292,6 +3458,168 @@ private fun PassbookLockHeaderButton(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun CashflowSummaryRow(
+    totalIncomePaise: Long,
+    totalSpendPaise: Long,
+    netCashflowPaise: Long,
+    hideBalances: Boolean,
+) {
+    val incomeText = InrCurrencyFormatter.formatMaskedOrValue(totalIncomePaise, hideBalances)
+    val spendText = InrCurrencyFormatter.formatMaskedOrValue(totalSpendPaise, hideBalances)
+    val netText = formatSignedCashflowDisplay(netCashflowPaise, hideBalances)
+    val netCd = formatSignedCashflowContentDescription(netCashflowPaise, hideBalances)
+    val heroCd = stringResource(R.string.passbook_cashflow_hero_cd, incomeText, spendText, netCd)
+    val netColor =
+        when {
+            hideBalances -> MaterialTheme.colorScheme.onSurface
+            netCashflowPaise > 0L -> MaterialTheme.colorScheme.primary
+            netCashflowPaise < 0L -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.onSurface
+        }
+
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    contentDescription = heroCd
+                }.testTag("passbook_cashflow_summary_row"),
+    ) {
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            CashflowMetricColumn(
+                label = stringResource(R.string.passbook_cashflow_income_label),
+                value = incomeText,
+                valueColor = if (hideBalances) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                valueTestTag = "passbook_cashflow_income_value",
+            )
+            CashflowMetricColumn(
+                label = stringResource(R.string.passbook_cashflow_spend_label),
+                value = spendText,
+                valueColor = MaterialTheme.colorScheme.onSurface,
+                valueTestTag = "passbook_cashflow_spend_value",
+            )
+            CashflowMetricColumn(
+                label = stringResource(R.string.passbook_cashflow_net_label),
+                value = netText,
+                valueColor = netColor,
+                valueTestTag = "passbook_cashflow_net_value",
+            )
+        }
+    }
+}
+
+@Composable
+private fun CashflowMetricColumn(
+    label: String,
+    value: String,
+    valueColor: Color,
+    valueTestTag: String,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = valueColor,
+            modifier = Modifier.testTag(valueTestTag),
+        )
+    }
+}
+
+@Composable
+private fun DebitSpendAdjustmentControls(
+    transactionAmountPaise: Long,
+    excludedFromSpend: Boolean,
+    personalShareInput: String,
+    personalShareError: String?,
+    onExcludedFromSpendChange: (Boolean) -> Unit,
+    onPersonalShareInputChange: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .toggleable(
+                        value = excludedFromSpend,
+                        role = Role.Switch,
+                        onValueChange = onExcludedFromSpendChange,
+                    ).testTag("detail_exclude_from_spend_row"),
+        ) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.passbook_detail_exclude_from_spend_label),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = stringResource(R.string.passbook_detail_exclude_from_spend_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = excludedFromSpend,
+                    onCheckedChange = null,
+                    modifier = Modifier.testTag("detail_exclude_from_spend_switch"),
+                )
+            }
+        }
+
+        PrivateSmsLabeledTextField(
+            value = personalShareInput,
+            onValueChange = onPersonalShareInputChange,
+            label = stringResource(R.string.passbook_detail_personal_share_label),
+            placeholder =
+                stringResource(
+                    R.string.passbook_detail_personal_share_placeholder,
+                    InrCurrencyFormatter.formatRupeesFromPaise(transactionAmountPaise),
+                ),
+            enabled = !excludedFromSpend,
+            isError = personalShareError != null,
+            errorMessage = personalShareError,
+            errorTestTag = "detail_personal_share_error",
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag("detail_personal_share_input"),
+        )
     }
 }
 

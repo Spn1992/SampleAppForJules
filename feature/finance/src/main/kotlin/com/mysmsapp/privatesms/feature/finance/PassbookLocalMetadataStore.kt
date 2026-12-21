@@ -74,16 +74,19 @@ data class ManualCashExpense(
 }
 
 /**
- * Personal note and tags attached locally to any Passbook transaction (SMS-derived or manual cash).
+ * Personal note, tags, spend exclusion, and split personal share attached locally to any Passbook
+ * transaction (SMS-derived or manual cash).
  */
 data class TransactionAnnotation(
     val transactionId: String,
     val note: String = "",
     val tags: List<String> = emptyList(),
     val updatedAtEpochMillis: Long = 0L,
+    val excludedFromSpend: Boolean = false,
+    val personalSharePaise: Long? = null,
 ) {
     val isEmpty: Boolean
-        get() = note.isBlank() && tags.isEmpty()
+        get() = note.isBlank() && tags.isEmpty() && !excludedFromSpend && personalSharePaise == null
 }
 
 fun isManualCashTransaction(txn: FinancialTransaction): Boolean = txn.id.startsWith(MANUAL_CASH_ID_PREFIX)
@@ -143,10 +146,18 @@ interface PassbookLocalMetadataStore {
         transactionId: String,
         note: String,
         tags: List<String>,
+        excludedFromSpend: Boolean = false,
+        personalSharePaise: Long? = null,
     )
 
     fun clearAnnotation(transactionId: String) {
-        setAnnotation(transactionId = transactionId, note = "", tags = emptyList())
+        setAnnotation(
+            transactionId = transactionId,
+            note = "",
+            tags = emptyList(),
+            excludedFromSpend = false,
+            personalSharePaise = null,
+        )
     }
 
     fun setAccountHidden(
@@ -208,25 +219,28 @@ class InMemoryPassbookLocalMetadataStore(
         transactionId: String,
         note: String,
         tags: List<String>,
+        excludedFromSpend: Boolean,
+        personalSharePaise: Long?,
     ) {
         if (transactionId.isBlank()) return
         val normalizedNote = note.trim()
         val normalizedTags = normalizeTagList(tags)
+        val normalizedPersonalShare = if (excludedFromSpend) null else personalSharePaise?.takeIf { it > 0L }
         val now = clockMillis()
         _annotations.update { current ->
-            if (normalizedNote.isEmpty() && normalizedTags.isEmpty()) {
+            val candidate =
+                TransactionAnnotation(
+                    transactionId = transactionId,
+                    note = normalizedNote,
+                    tags = normalizedTags,
+                    updatedAtEpochMillis = now,
+                    excludedFromSpend = excludedFromSpend,
+                    personalSharePaise = normalizedPersonalShare,
+                )
+            if (candidate.isEmpty) {
                 current - transactionId
             } else {
-                current +
-                    (
-                        transactionId to
-                            TransactionAnnotation(
-                                transactionId = transactionId,
-                                note = normalizedNote,
-                                tags = normalizedTags,
-                                updatedAtEpochMillis = now,
-                            )
-                    )
+                current + (transactionId to candidate)
             }
         }
         if (isManualCashTransactionId(transactionId)) {
@@ -286,19 +300,20 @@ class InMemoryPassbookLocalMetadataStore(
 
     private fun syncAnnotationForExpense(expense: ManualCashExpense) {
         _annotations.update { current ->
-            if (expense.note.isBlank() && expense.tags.isEmpty()) {
+            val existing = current[expense.id]
+            val candidate =
+                TransactionAnnotation(
+                    transactionId = expense.id,
+                    note = expense.note,
+                    tags = expense.tags,
+                    updatedAtEpochMillis = expense.updatedAtEpochMillis,
+                    excludedFromSpend = existing?.excludedFromSpend ?: false,
+                    personalSharePaise = existing?.personalSharePaise,
+                )
+            if (candidate.isEmpty) {
                 current - expense.id
             } else {
-                current +
-                    (
-                        expense.id to
-                            TransactionAnnotation(
-                                transactionId = expense.id,
-                                note = expense.note,
-                                tags = expense.tags,
-                                updatedAtEpochMillis = expense.updatedAtEpochMillis,
-                            )
-                    )
+                current + (expense.id to candidate)
             }
         }
     }
@@ -384,20 +399,21 @@ class RoomPassbookLocalMetadataStore(
             val nextExpenses =
                 (_manualCashExpenses.value.filterNot { it.id == sanitized.id } + sanitized)
                     .sortedByDescending { it.occurredAtEpochMillis }
+            val existingAnnotation = _annotations.value[sanitized.id]
+            val candidateAnnotation =
+                TransactionAnnotation(
+                    transactionId = sanitized.id,
+                    note = sanitized.note,
+                    tags = sanitized.tags,
+                    updatedAtEpochMillis = sanitized.updatedAtEpochMillis,
+                    excludedFromSpend = existingAnnotation?.excludedFromSpend ?: false,
+                    personalSharePaise = existingAnnotation?.personalSharePaise,
+                )
             val nextAnnotations =
-                if (sanitized.note.isBlank() && sanitized.tags.isEmpty()) {
+                if (candidateAnnotation.isEmpty) {
                     _annotations.value - sanitized.id
                 } else {
-                    _annotations.value +
-                        (
-                            sanitized.id to
-                                TransactionAnnotation(
-                                    transactionId = sanitized.id,
-                                    note = sanitized.note,
-                                    tags = sanitized.tags,
-                                    updatedAtEpochMillis = sanitized.updatedAtEpochMillis,
-                                )
-                        )
+                    _annotations.value + (sanitized.id to candidateAnnotation)
                 }
             _manualCashExpenses.value = nextExpenses
             _annotations.value = nextAnnotations
@@ -421,27 +437,30 @@ class RoomPassbookLocalMetadataStore(
         transactionId: String,
         note: String,
         tags: List<String>,
+        excludedFromSpend: Boolean,
+        personalSharePaise: Long?,
     ) {
         if (transactionId.isBlank()) return
         val normalizedNote = note.trim()
         val normalizedTags = normalizeTagList(tags)
+        val normalizedPersonalShare = if (excludedFromSpend) null else personalSharePaise?.takeIf { it > 0L }
         val now = clockMillis()
         synchronized(lock) {
             hasLocalMutation = true
+            val candidate =
+                TransactionAnnotation(
+                    transactionId = transactionId,
+                    note = normalizedNote,
+                    tags = normalizedTags,
+                    updatedAtEpochMillis = now,
+                    excludedFromSpend = excludedFromSpend,
+                    personalSharePaise = normalizedPersonalShare,
+                )
             val nextAnnotations =
-                if (normalizedNote.isEmpty() && normalizedTags.isEmpty()) {
+                if (candidate.isEmpty) {
                     _annotations.value - transactionId
                 } else {
-                    _annotations.value +
-                        (
-                            transactionId to
-                                TransactionAnnotation(
-                                    transactionId = transactionId,
-                                    note = normalizedNote,
-                                    tags = normalizedTags,
-                                    updatedAtEpochMillis = now,
-                                )
-                        )
+                    _annotations.value + (transactionId to candidate)
                 }
             val nextExpenses =
                 if (isManualCashTransactionId(transactionId)) {

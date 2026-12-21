@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PassbookMonthlyBudgetEntity
+import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
@@ -122,11 +124,15 @@ class PassbookDerivedCache {
         val excludedInternalTransferPaise: Long,
         val excludedMandateCapPaise: Long,
         val spendChartBuckets: List<SpendBreakdownBucket>,
+        val totalIncomePaise: Long = 0L,
+        val settledIncomeCount: Int = 0,
+        val netCashflowPaise: Long = totalIncomePaise - netSpendPaise,
     )
 
     internal data class PeriodTotalsKey(
         val summary: MonthlyPassbookSummary,
         val periodScope: PassbookPeriodScope,
+        val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     )
 
     private data class CategoryCacheEntry(
@@ -171,6 +177,7 @@ class PassbookDerivedCache {
         val manualCategories: Map<String, PassbookExpenseCategory>,
         val merchantCategoryRules: Map<String, PassbookCategoryKey>,
         val customCategories: List<PassbookCustomCategory>,
+        val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     )
 
     private data class CategoryTotalsResult(
@@ -188,6 +195,7 @@ class PassbookDerivedCache {
         val merchantCategoryRules: Map<String, PassbookCategoryKey>,
         val customCategories: List<PassbookCustomCategory>,
         val budgetConfigs: List<PassbookBudgetConfig>,
+        val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
     )
 
     private data class BudgetSummaryResult(
@@ -201,6 +209,7 @@ class PassbookDerivedCache {
         val topMerchantSpends: List<PassbookTopMerchantSpendItem>,
         val spendTrendComparison: PassbookSpendTrendComparison,
         val recurringBillsSummary: PassbookRecurringBillsSummary,
+        val cashflowTrendSummary: PassbookCashflowTrendSummary = PassbookCashflowTrendSummary(),
     )
 
     internal val monthMetadataComputeCount = AtomicInteger(0)
@@ -281,11 +290,37 @@ class PassbookDerivedCache {
         return periodEpochBounds(state.periodScope, activeMonth)
     }
 
-    @Suppress("CyclomaticComplexMethod")
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
     internal fun periodTotals(state: PassbookUiState): PeriodTotalsResult {
-        val key = PeriodTotalsKey(summary = state.summary, periodScope = state.periodScope)
+        val key =
+            PeriodTotalsKey(
+                summary = state.summary,
+                periodScope = state.periodScope,
+                transactionAnnotations = state.transactionAnnotations,
+            )
         cachedPeriodTotals?.takeIf { it.key == key }?.let { return it }
-        if (state.periodScope is PassbookPeriodScope.Month) {
+        val excludedIncomeSmsIds =
+            state.messages
+                .asSequence()
+                .filter { isRefundOrReversalSmsBody(it.body) }
+                .mapTo(HashSet()) { it.smsId }
+        val hasSpendModifyingAnnotations =
+            state.transactionAnnotations.values.any { it.excludedFromSpend || it.personalSharePaise != null }
+        if (state.periodScope is PassbookPeriodScope.Month && !hasSpendModifyingAnnotations) {
+            val bounds = activePeriodBounds(state)
+            var computedIncome = 0L
+            var computedIncomeCount = 0
+            for (txn in state.summary.settledActivity) {
+                if (bounds != null && txn.occurredAtEpochMillis !in bounds.first until bounds.second) continue
+                if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds)) {
+                    computedIncome += txn.amountPaise
+                    computedIncomeCount += 1
+                }
+            }
+            val totalIncome =
+                if (computedIncomeCount > 0) computedIncome else state.summary.totalIncomePaise
+            val settledIncomeCount =
+                if (computedIncomeCount > 0) computedIncomeCount else state.summary.settledIncomeCount
             return PeriodTotalsResult(
                 key = key,
                 netSpendPaise = state.summary.netSpendPaise,
@@ -293,11 +328,16 @@ class PassbookDerivedCache {
                 excludedInternalTransferPaise = state.summary.excludedInternalTransferPaise,
                 excludedMandateCapPaise = state.summary.excludedMandateCapPaise,
                 spendChartBuckets = state.summary.spendChartBuckets,
+                totalIncomePaise = totalIncome,
+                settledIncomeCount = settledIncomeCount,
+                netCashflowPaise = totalIncome - state.summary.netSpendPaise,
             ).also { cachedPeriodTotals = it }
         }
         val bounds = activePeriodBounds(state)
         var netSpend = 0L
         var expenseCount = 0
+        var totalIncome = 0L
+        var incomeCount = 0
         var excludedTransfers = 0L
         var autoPayPaise = 0L
         var ruPayPaise = 0L
@@ -307,15 +347,22 @@ class PassbookDerivedCache {
             if (bounds != null && txn.occurredAtEpochMillis !in bounds.first until bounds.second) continue
             if (txn.state == FinancialTransactionState.INTERNAL_TRANSFER) {
                 excludedTransfers += txn.amountPaise
-            } else if (txn.countsTowardMonthlySpend) {
-                netSpend += txn.amountPaise
-                expenseCount += 1
-                when {
-                    isManualCashTransaction(txn) -> manualCashPaise += txn.amountPaise
-                    txn.isAutoPayMatched -> autoPayPaise += txn.amountPaise
-                    txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> ruPayPaise += txn.amountPaise
-                    else -> directPaise += txn.amountPaise
-                }
+                continue
+            }
+            if (countsTowardPassbookIncome(txn, excludedIncomeSmsIds)) {
+                totalIncome += txn.amountPaise
+                incomeCount += 1
+                continue
+            }
+            val effectiveSpend = effectiveSpendPaise(txn, state.transactionAnnotations[txn.id])
+            if (effectiveSpend <= 0L) continue
+            netSpend += effectiveSpend
+            expenseCount += 1
+            when {
+                isManualCashTransaction(txn) -> manualCashPaise += effectiveSpend
+                txn.isAutoPayMatched -> autoPayPaise += effectiveSpend
+                txn.state == FinancialTransactionState.CREDIT_CARD_UPI_SPEND -> ruPayPaise += effectiveSpend
+                else -> directPaise += effectiveSpend
             }
         }
         var excludedCaps = 0L
@@ -323,6 +370,12 @@ class PassbookDerivedCache {
             if (bounds == null || mandate.occurredAtEpochMillis in bounds.first until bounds.second) {
                 excludedCaps += mandate.maxMandateCapPaise ?: mandate.amountPaise
             }
+        }
+        if (state.periodScope is PassbookPeriodScope.Month &&
+            state.summary.mandateRegistrations.isEmpty() &&
+            excludedCaps == 0L
+        ) {
+            excludedCaps = state.summary.excludedMandateCapPaise
         }
         val buckets =
             buildPeriodSpendBuckets(
@@ -339,6 +392,9 @@ class PassbookDerivedCache {
             excludedInternalTransferPaise = excludedTransfers,
             excludedMandateCapPaise = excludedCaps,
             spendChartBuckets = buckets,
+            totalIncomePaise = totalIncome,
+            settledIncomeCount = incomeCount,
+            netCashflowPaise = totalIncome - netSpend,
         ).also { cachedPeriodTotals = it }
     }
 
@@ -491,6 +547,7 @@ class PassbookDerivedCache {
                 manualCategories = manualCategories,
                 merchantCategoryRules = state.merchantCategoryRules,
                 customCategories = state.customCategories,
+                transactionAnnotations = state.transactionAnnotations,
             )
         cachedCategoryTotals?.takeIf { it.key == key }?.let { return it }
         val periodBounds = activePeriodBounds(state)
@@ -502,7 +559,9 @@ class PassbookDerivedCache {
                     txn.occurredAtEpochMillis in periodBounds.first until periodBounds.second
             if (!inPeriod) return@forEach
             val matchesAccount = state.selectedAccountId == null || txn.accountId == state.selectedAccountId
-            if (!matchesAccount || !txn.countsTowardMonthlySpend) return@forEach
+            if (!matchesAccount) return@forEach
+            val effectiveSpend = effectiveSpendPaise(txn, state.transactionAnnotations[txn.id])
+            if (effectiveSpend <= 0L) return@forEach
             val resolved =
                 categorizeResolved(
                     summary = state.summary,
@@ -512,9 +571,9 @@ class PassbookDerivedCache {
                     customCategories = state.customCategories,
                     txn = txn,
                 )
-            totalsByKey[resolved.key] = (totalsByKey[resolved.key] ?: 0L) + txn.amountPaise
+            totalsByKey[resolved.key] = (totalsByKey[resolved.key] ?: 0L) + effectiveSpend
             val builtIn = resolved.builtIn ?: PassbookExpenseCategory.OTHER
-            totalsBuiltIn[builtIn] = (totalsBuiltIn[builtIn] ?: 0L) + txn.amountPaise
+            totalsBuiltIn[builtIn] = (totalsBuiltIn[builtIn] ?: 0L) + effectiveSpend
         }
         return CategoryTotalsResult(
             key = key,
@@ -544,12 +603,13 @@ class PassbookDerivedCache {
                 merchantCategoryRules = state.merchantCategoryRules,
                 customCategories = state.customCategories,
                 budgetConfigs = state.budgetConfigs,
+                transactionAnnotations = state.transactionAnnotations,
             )
         cachedBudgetSummary?.takeIf { it.key == key }?.let { return it.budgetSummary }
         val computed =
             PassbookBudgetCalculator.computeSummaryByCategoryKey(
                 activeYearMonth = monthMetadata(state.summary).selectedYearMonth?.toString().orEmpty(),
-                netSpendPaise = state.summary.netSpendPaise,
+                netSpendPaise = periodTotals(state).netSpendPaise,
                 categoryTotalsByKeyPaise = categoryTotalsByKeyPaise(state),
                 budgets = state.budgetConfigs,
                 customCategories = state.customCategories,
@@ -571,6 +631,7 @@ class PassbookDerivedCache {
                 manualCategories = manualCategories,
                 merchantCategoryRules = state.merchantCategoryRules,
                 customCategories = state.customCategories,
+                transactionAnnotations = state.transactionAnnotations,
             )
         cachedAnalytics?.takeIf { it.key == key }?.let { return it }
         val meta = monthMetadata(state.summary)
@@ -591,6 +652,7 @@ class PassbookDerivedCache {
                     settledActivity = state.summary.settledActivity,
                     selectedYearMonth = meta.selectedYearMonth,
                     selectedAccountId = state.selectedAccountId,
+                    annotations = state.transactionAnnotations,
                 )
             } else {
                 PassbookAnalyticsCalculator.computeSpendTrend(
@@ -599,6 +661,32 @@ class PassbookDerivedCache {
                     selectedAccountId = state.selectedAccountId,
                     maxMonths = PassbookSpendTrendComparison.MAX_ANNUAL_TREND_MONTHS,
                     periodBounds = periodBounds,
+                    annotations = state.transactionAnnotations,
+                )
+            }
+        val excludedIncomeSmsIds =
+            state.messages
+                .asSequence()
+                .filter { isRefundOrReversalSmsBody(it.body) }
+                .mapTo(HashSet()) { it.smsId }
+        val cashflowTrend =
+            if (state.periodScope is PassbookPeriodScope.Month) {
+                PassbookAnalyticsCalculator.computeCashflowTrend(
+                    settledActivity = state.summary.settledActivity,
+                    selectedYearMonth = meta.selectedYearMonth,
+                    selectedAccountId = state.selectedAccountId,
+                    annotations = state.transactionAnnotations,
+                    excludedIncomeSmsIds = excludedIncomeSmsIds,
+                )
+            } else {
+                PassbookAnalyticsCalculator.computeCashflowTrend(
+                    settledActivity = state.summary.settledActivity,
+                    selectedYearMonth = null,
+                    selectedAccountId = state.selectedAccountId,
+                    maxMonths = PassbookCashflowTrendSummary.MAX_ANNUAL_TREND_MONTHS,
+                    periodBounds = periodBounds,
+                    annotations = state.transactionAnnotations,
+                    excludedIncomeSmsIds = excludedIncomeSmsIds,
                 )
             }
         val computed =
@@ -610,12 +698,14 @@ class PassbookDerivedCache {
                         periodBounds = periodBounds,
                         selectedAccountId = state.selectedAccountId,
                         categorizer = resolvedCategorizer,
+                        annotations = state.transactionAnnotations,
                     ),
                 topMerchantSpends =
                     PassbookAnalyticsCalculator.computeTopMerchants(
                         settledActivity = state.summary.settledActivity,
                         periodBounds = periodBounds,
                         selectedAccountId = state.selectedAccountId,
+                        annotations = state.transactionAnnotations,
                     ),
                 spendTrendComparison = trendComparison,
                 recurringBillsSummary =
@@ -624,7 +714,9 @@ class PassbookDerivedCache {
                         periodBounds = periodBounds,
                         selectedAccountId = state.selectedAccountId,
                         categorizer = resolvedCategorizer,
+                        annotations = state.transactionAnnotations,
                     ),
+                cashflowTrendSummary = cashflowTrend,
             )
         cachedAnalytics = computed
         return computed
@@ -880,6 +972,7 @@ data class PassbookUiState(
     val isLoading: Boolean = false,
     val loadErrorMessage: String? = null,
     @StringRes val loadErrorMessageRes: Int? = null,
+    val cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
     internal val manualCashCategories: Map<String, PassbookExpenseCategory> by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -936,6 +1029,15 @@ data class PassbookUiState(
 
     val activePeriodSettledExpenseCount: Int
         get() = derivedCache.periodTotals(this).settledExpenseCount
+
+    val activePeriodTotalIncomePaise: Long
+        get() = derivedCache.periodTotals(this).totalIncomePaise
+
+    val activePeriodSettledIncomeCount: Int
+        get() = derivedCache.periodTotals(this).settledIncomeCount
+
+    val activePeriodNetCashflowPaise: Long
+        get() = derivedCache.periodTotals(this).netCashflowPaise
 
     val activePeriodExcludedInternalTransferPaise: Long
         get() = derivedCache.periodTotals(this).excludedInternalTransferPaise
@@ -1018,6 +1120,9 @@ data class PassbookUiState(
     val recurringBillsSummary: PassbookRecurringBillsSummary
         get() = derivedCache.analytics(this).recurringBillsSummary
 
+    val cashflowTrendSummary: PassbookCashflowTrendSummary
+        get() = derivedCache.analytics(this).cashflowTrendSummary
+
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedTransactionId?.let { targetId ->
             summary.allTransactions.firstOrNull { it.id == targetId }
@@ -1081,6 +1186,7 @@ class PassbookViewModel(
     private val budgetStore: PassbookBudgetStore = InMemoryPassbookBudgetStore(),
     private val localMetadataStore: PassbookLocalMetadataStore = InMemoryPassbookLocalMetadataStore(),
     private val customCategoryStore: PassbookCustomCategoryStore = InMemoryPassbookCustomCategoryStore(),
+    private val reminderScheduleDao: ReminderScheduleDao? = null,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -1091,6 +1197,7 @@ class PassbookViewModel(
         budgetStore: PassbookBudgetStore,
         localMetadataStore: PassbookLocalMetadataStore,
         customCategoryStore: PassbookCustomCategoryStore,
+        reminderScheduleDao: ReminderScheduleDao,
     ) : this(
         initialReferenceTimeMillis = null,
         engine = engine,
@@ -1102,6 +1209,7 @@ class PassbookViewModel(
         budgetStore = budgetStore,
         localMetadataStore = localMetadataStore,
         customCategoryStore = customCategoryStore,
+        reminderScheduleDao = reminderScheduleDao,
     )
 
     private data class LedgerTimeConfig(
@@ -1213,8 +1321,37 @@ class PassbookViewModel(
         observeAuthState()
         observeAuxiliaryStores()
         observeLocalSummaryAdjustments()
+        observeCardBillReminders()
         if (repository != null) {
             startObservingLedger()
+        }
+    }
+
+    private fun observeCardBillReminders() {
+        val dao = reminderScheduleDao ?: return
+        viewModelScope.launch(defaultDispatcher) {
+            val accountsAndTxnsFlow =
+                _uiState
+                    .map { it.summary.accounts to it.summary.settledActivity }
+                    .distinctUntilChanged()
+            combine(
+                dao.observeNonDismissedRemindersWithSchedules().catch { emit(emptyList()) },
+                accountsAndTxnsFlow,
+            ) { reminders: List<ReminderWithSchedules>, (accounts, settledActivity) ->
+                PassbookCardBillDueMatcher.matchCardBills(
+                    accounts = accounts,
+                    reminders = reminders,
+                    transactions = settledActivity,
+                )
+            }.distinctUntilChanged().collect { matchedBills ->
+                _uiState.update { current ->
+                    if (current.cardBillDueByAccountId == matchedBills) {
+                        current
+                    } else {
+                        current.copy(cardBillDueByAccountId = matchedBills)
+                    }
+                }
+            }
         }
     }
 
@@ -1789,8 +1926,16 @@ class PassbookViewModel(
         transactionId: String,
         note: String,
         tags: List<String>,
+        excludedFromSpend: Boolean = false,
+        personalSharePaise: Long? = null,
     ) {
-        localMetadataStore.setAnnotation(transactionId = transactionId, note = note, tags = tags)
+        localMetadataStore.setAnnotation(
+            transactionId = transactionId,
+            note = note,
+            tags = tags,
+            excludedFromSpend = excludedFromSpend,
+            personalSharePaise = personalSharePaise,
+        )
     }
 
     fun setAccountHidden(
@@ -2554,7 +2699,57 @@ internal fun applyLocalAdjustmentsToSummary(
             referenceTimeMillis = referenceTimeMillis,
             monthLabelOverride = monthLabelOverride,
         )
-    return mergedSummary to hiddenAccounts
+    val hydratedSummary =
+        enrichMonthlyIncomeTotals(
+            summary = mergedSummary,
+            referenceTimeMillis = referenceTimeMillis,
+            monthLabelOverride = monthLabelOverride,
+        )
+    return hydratedSummary to hiddenAccounts
+}
+
+private fun enrichMonthlyIncomeTotals(
+    summary: MonthlyPassbookSummary,
+    referenceTimeMillis: Long,
+    monthLabelOverride: String?,
+): MonthlyPassbookSummary {
+    if (summary.settledActivity.isEmpty()) {
+        val expectedNet = summary.totalIncomePaise - summary.netSpendPaise
+        return if (summary.netCashflowPaise == expectedNet) {
+            summary
+        } else {
+            summary.copy(netCashflowPaise = expectedNet)
+        }
+    }
+    val effectiveMonthLabel =
+        monthLabelOverride?.takeIf { it.isNotBlank() }
+            ?: summary.monthLabel.takeIf { it.isNotBlank() }
+            ?: PassbookDateFormatters.formatMonthYear(referenceTimeMillis)
+    val targetYearMonth =
+        PassbookDateFormatters.parseMonthYearOrNull(effectiveMonthLabel)
+            ?: SmsDateFormatter.yearMonthOf(referenceTimeMillis)
+    val (monthStart, monthEnd) = SmsDateFormatter.monthEpochBounds(targetYearMonth)
+    var totalIncome = 0L
+    var incomeCount = 0
+    for (txn in summary.settledActivity) {
+        if (txn.occurredAtEpochMillis in monthStart until monthEnd && txn.countsTowardMonthlyIncome) {
+            totalIncome += txn.amountPaise
+            incomeCount += 1
+        }
+    }
+    val netCashflow = totalIncome - summary.netSpendPaise
+    return if (summary.totalIncomePaise == totalIncome &&
+        summary.settledIncomeCount == incomeCount &&
+        summary.netCashflowPaise == netCashflow
+    ) {
+        summary
+    } else {
+        summary.copy(
+            totalIncomePaise = totalIncome,
+            settledIncomeCount = incomeCount,
+            netCashflowPaise = netCashflow,
+        )
+    }
 }
 
 private fun excludeHiddenAccountsFromSummary(
