@@ -174,10 +174,10 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.designsystem.component.DualSimSelectorChip
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -1445,55 +1445,37 @@ fun ConversationMoveRuleScreen(
     }
 
     pendingDeleteMessage?.let { messageToDelete ->
-        PrivateSmsAlertDialog(
-            onDismissRequest = { pendingDeleteMessage = null },
+        DestructiveActionConfirmDialog(
             title = stringResource(R.string.inbox_delete_messages_title),
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteMessage = null
-                        onDeleteMessage(messageToDelete)
-                        coroutineScope.launch {
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            val result =
-                                snackbarHostState.showSnackbar(
-                                    message = trashMovedSnackbarText,
-                                    actionLabel =
-                                        if (onUndoDeleteMessage != null) {
-                                            resources.getString(R.string.inbox_action_undo)
-                                        } else {
-                                            null
-                                        },
-                                    duration = TRASH_UNDO_SNACKBAR_DURATION,
-                                )
-                            if (result == SnackbarResult.ActionPerformed) {
-                                onUndoDeleteMessage?.invoke(messageToDelete)
-                            }
-                        }
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("delete_message_confirm_button"),
-                ) {
-                    Text(stringResource(R.string.inbox_delete_messages_confirm), color = colors.error)
+            impactSummary = stringResource(R.string.inbox_delete_messages_body),
+            confirmLabel = stringResource(R.string.inbox_delete_messages_confirm),
+            cancelLabel = stringResource(R.string.inbox_vault_lock_cancel_cta),
+            onConfirm = {
+                pendingDeleteMessage = null
+                onDeleteMessage(messageToDelete)
+                coroutineScope.launch {
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val result =
+                        snackbarHostState.showSnackbar(
+                            message = trashMovedSnackbarText,
+                            actionLabel =
+                                if (onUndoDeleteMessage != null) {
+                                    resources.getString(R.string.inbox_action_undo)
+                                } else {
+                                    null
+                                },
+                            duration = TRASH_UNDO_SNACKBAR_DURATION,
+                        )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        onUndoDeleteMessage?.invoke(messageToDelete)
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = { pendingDeleteMessage = null },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("delete_message_cancel_button"),
-                ) {
-                    Text(stringResource(R.string.inbox_vault_lock_cancel_cta))
-                }
-            },
-            modifier = Modifier.testTag("delete_message_confirmation_dialog"),
-        ) {
-            Text(stringResource(R.string.inbox_delete_messages_body))
-        }
+            onDismiss = { pendingDeleteMessage = null },
+            dialogTestTag = "delete_message_confirmation_dialog",
+            confirmTestTag = "delete_message_confirm_button",
+            dismissTestTag = "delete_message_cancel_button",
+        )
     }
 
     val clipboardLabelLink = stringResource(R.string.inbox_clipboard_label_link)
