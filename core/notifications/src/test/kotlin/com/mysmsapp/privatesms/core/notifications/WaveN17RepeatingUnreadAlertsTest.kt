@@ -548,7 +548,7 @@ class WaveN17RepeatingUnreadAlertsTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `production routing stores repeat unread checks never call getAll and handle unread, read, sender fallback, and missing-row fallback`() =
+    fun `production routing stores repeat unread checks skip getAll and handle unread, read, and fallback paths`() =
         runBlocking {
             val context = prepareContext()
             val appMetadataDao = db.appMetadataDao()
