@@ -18,10 +18,13 @@ import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -29,10 +32,14 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.locks.LockSupport
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
+@Suppress("LargeClass")
 class TelephonySyncReconcilerBatchingTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -594,6 +601,226 @@ class TelephonySyncReconcilerBatchingTest {
             assertEquals(1, titlePageCalls.get())
         }
 
+    @Test
+    fun `bulk import, title refresh, and single-row multi-participant MMS use lookupBatchByPhoneNumbers with zero single lookups`() =
+        runTest {
+            val batchCalls = AtomicInteger(0)
+            val singleCalls = AtomicInteger(0)
+            seedDistinctSmsAndGroupMms(smsCount = 150, mmsCount = 15)
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    contactsResolver = batchCapableContactsResolver(batchCalls, singleCalls) { true },
+                    clockMillis = { clock },
+                )
+
+            val importReport = reconciler.reconcileWithProvider()
+            assertEquals(165, importReport.importedProviderMessages)
+            assertTrue("Expected lookupBatchByPhoneNumbers during bulk import", batchCalls.get() >= 2)
+            assertEquals("Expected zero lookupByPhoneNumber calls during bulk import", 0, singleCalls.get())
+
+            batchCalls.set(0)
+            singleCalls.set(0)
+            assertEquals(0, reconciler.refreshContactDisplayTitlesIfNeeded(force = true))
+            assertTrue("Expected lookupBatchByPhoneNumbers during title refresh", batchCalls.get() >= 1)
+            assertEquals("Expected zero lookupByPhoneNumber calls during title refresh", 0, singleCalls.get())
+
+            batchCalls.set(0)
+            singleCalls.set(0)
+            val singleMmsId = seedMultiParticipantMms(listOf("+919875000001", "+919875000002", "+919875000003"), "Single-row group MMS")
+            assertEquals(1, reconciler.reconcileWithProvider("content://mms/$singleMmsId").importedProviderMessages)
+            assertEquals(1, batchCalls.get())
+            assertEquals(0, singleCalls.get())
+            assertEquals(
+                "Named +919875000001, Named +919875000002, Named +919875000003",
+                countingDao.findByProviderMessage(MessageProtocol.MMS, singleMmsId)?.displayTitle,
+            )
+
+            batchCalls.set(0)
+            singleCalls.set(0)
+            val singleSmsId = provider.seedSms(address = "+919876000001", body = "Single SMS reuse", subId = 1)
+            assertEquals(1, reconciler.reconcileWithProvider("content://sms/$singleSmsId").importedProviderMessages)
+            assertEquals(1, singleCalls.get())
+            assertEquals("Named +919876000001", countingDao.findByProviderMessage(MessageProtocol.SMS, singleSmsId)?.displayTitle)
+        }
+
+    @Test
+    fun `no ContactsResolver method executes while runInTransaction holds the database write lock`() =
+        runTest {
+            val inTransaction = AtomicBoolean(false)
+            val transactionCount = AtomicInteger(0)
+            val batchCalls = AtomicInteger(0)
+            val singleCalls = AtomicInteger(0)
+
+            for (i in 1..120) {
+                provider.seedSms(address = "+91988100${String.format(Locale.US, "%04d", i)}", body = "TX-guarded SMS #$i", subId = 1)
+            }
+            seedMultiParticipantMms(listOf("+919882000001", "+919882000002"), "Group MMS body")
+            seedMultiParticipantMms(listOf("insert-address-token"), "Fallback MMS body")
+
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    contactsResolver = txGuardedContactsResolver(inTransaction, batchCalls, singleCalls),
+                    runInTransaction = { block ->
+                        transactionCount.incrementAndGet()
+                        inTransaction.set(true)
+                        try {
+                            block()
+                        } finally {
+                            inTransaction.set(false)
+                        }
+                    },
+                    clockMillis = { clock },
+                )
+
+            val bulkReport = reconciler.reconcileWithProvider()
+            assertEquals(122, bulkReport.importedProviderMessages)
+            assertTrue("Expected write transactions to execute", transactionCount.get() >= 2)
+            assertTrue("Expected batched contact pre-warming", batchCalls.get() >= 2)
+            assertEquals(0, singleCalls.get())
+
+            reconciler.refreshContactDisplayTitlesIfNeeded(force = true)
+
+            val singleSmsId = provider.seedSms(address = "+919883000001", body = "Single SMS", subId = 1)
+            assertEquals(1, reconciler.reconcileWithProvider("content://sms/$singleSmsId").importedProviderMessages)
+            assertEquals(0, reconciler.reconcileWithProvider("content://sms/$singleSmsId").importedProviderMessages)
+
+            val singleMmsId = seedMultiParticipantMms(listOf("+919884000001", "+919884000002"), "Single MMS")
+            assertEquals(1, reconciler.reconcileWithProvider("content://mms/$singleMmsId").importedProviderMessages)
+            assertEquals(0, reconciler.reconcileWithProvider("content://mms/$singleMmsId").importedProviderMessages)
+        }
+
+    @Test
+    fun `batch pre-warming preserves negative caching, trimming, guards, fallback, and CancellationException`() =
+        runTest {
+            val state = FaultyContactsState()
+            val reconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    contactsResolver = faultInjectingContactsResolver(state),
+                    isUserUnlocked = { state.userUnlocked },
+                    clockMillis = { clock },
+                )
+
+            val paddedAliceId = provider.seedSms(address = "  +919890000001  ", body = "Padded Alice", subId = 1)
+            val blankNameId = provider.seedSms(address = "+919890000002", body = "Blank displayName", subId = 1)
+            val unmatchedId = provider.seedSms(address = "+919890000003", body = "Unmatched number", subId = 1)
+            val dltId = provider.seedSms(address = "VK-HDFCBK", body = "DLT header", subId = 1)
+            val shortCodeId = provider.seedSms(address = "56767", body = "Short code", subId = 1)
+            repeat(110) { i ->
+                provider.seedSms(address = "+919890000003", body = "Repeat unmatched #$i", subId = 1)
+                provider.seedSms(address = "VK-HDFCBK", body = "Repeat DLT #$i", subId = 1)
+                provider.seedSms(address = "56767", body = "Repeat short code #$i", subId = 1)
+            }
+
+            assertEquals(335, reconciler.reconcileWithProvider().importedProviderMessages)
+            assertEquals(0, state.singleCalls.get())
+            assertEquals("Alice Smith", countingDao.findByProviderMessage(MessageProtocol.SMS, paddedAliceId)?.displayTitle)
+            assertEquals("+919890000002", countingDao.findByProviderMessage(MessageProtocol.SMS, blankNameId)?.displayTitle)
+            assertEquals("+919890000003", countingDao.findByProviderMessage(MessageProtocol.SMS, unmatchedId)?.displayTitle)
+            assertEquals("VK-HDFCBK", countingDao.findByProviderMessage(MessageProtocol.SMS, dltId)?.displayTitle)
+            assertEquals("56767", countingDao.findByProviderMessage(MessageProtocol.SMS, shortCodeId)?.displayTitle)
+            assertEquals(1, state.queriedBatchAddresses.count { it == "+919890000003" })
+            assertEquals(1, state.queriedBatchAddresses.count { it == "VK-HDFCBK" })
+            assertEquals(1, state.queriedBatchAddresses.count { it == "56767" })
+
+            state.queriedBatchAddresses.clear()
+            state.hasPermission = false
+            assertEquals(1, reconciler.refreshContactDisplayTitlesIfNeeded(force = true))
+            assertTrue(state.queriedBatchAddresses.isEmpty())
+
+            state.hasPermission = true
+            state.userUnlocked = false
+            assertEquals(0, reconciler.refreshContactDisplayTitlesIfNeeded(force = true))
+            assertTrue(state.queriedBatchAddresses.isEmpty())
+
+            state.userUnlocked = true
+            state.throwRuntime = true
+            val runtimeSmsId = provider.seedSms(address = "+919890000099", body = "Runtime fallback", subId = 1)
+            assertEquals(1, reconciler.reconcileWithProvider().importedProviderMessages)
+            assertEquals("+919890000099", countingDao.findByProviderMessage(MessageProtocol.SMS, runtimeSmsId)?.displayTitle)
+            assertEquals(0, reconciler.refreshContactDisplayTitlesIfNeeded(force = true))
+            assertEquals(0, state.singleCalls.get())
+
+            state.throwRuntime = false
+            state.throwCancellation = true
+            assertThrowsCancellation { reconciler.refreshContactDisplayTitlesIfNeeded(force = true) }
+            provider.seedSms(address = "+919890000100", body = "Cancelled import", subId = 1)
+            assertThrowsCancellation { reconciler.reconcileWithProvider() }
+        }
+
+    @Test
+    fun `benchmark 500 distinct senders shows at least 10x fewer Contacts Provider queries and faster wall-clock duration`() =
+        runTest {
+            val senderCount = 500
+            val simulatedIpcLatencyNanos = 1_000_000L
+            val batchChunkSize = 50
+            seedBenchmarkDisplayTitleRows(senderCount)
+
+            val beforeProviderQueries = AtomicInteger(0)
+            val beforeReconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    contactsResolver =
+                        simulatedIpcContactsResolver(
+                            beforeProviderQueries,
+                            AtomicInteger(0),
+                            simulatedIpcLatencyNanos,
+                            null,
+                            "Before",
+                        ),
+                    clockMillis = { clock },
+                )
+            val beforeStartNanos = System.nanoTime()
+            val beforeUpdated = beforeReconciler.refreshContactDisplayTitlesIfNeeded(force = true)
+            val beforeElapsedNanos = System.nanoTime() - beforeStartNanos
+
+            val afterProviderQueries = AtomicInteger(0)
+            val afterSingleCalls = AtomicInteger(0)
+            val afterReconciler =
+                TelephonySyncReconciler(
+                    dao = countingDao,
+                    providerGateway = provider,
+                    stateMachine = stateMachine,
+                    contactsResolver =
+                        simulatedIpcContactsResolver(
+                            afterProviderQueries,
+                            afterSingleCalls,
+                            simulatedIpcLatencyNanos,
+                            batchChunkSize,
+                            "After",
+                        ),
+                    clockMillis = { clock },
+                )
+            val afterStartNanos = System.nanoTime()
+            val afterUpdated = afterReconciler.refreshContactDisplayTitlesIfNeeded(force = true)
+            val afterElapsedNanos = System.nanoTime() - afterStartNanos
+
+            assertEquals(senderCount, beforeUpdated)
+            assertEquals(senderCount, afterUpdated)
+            assertEquals(senderCount, beforeProviderQueries.get())
+            assertEquals(senderCount / batchChunkSize, afterProviderQueries.get())
+            assertEquals(0, afterSingleCalls.get())
+            val reductionFactor = beforeProviderQueries.get().toDouble() / afterProviderQueries.get().toDouble()
+            assertTrue(
+                "Expected >= 10x reduction (before=${beforeProviderQueries.get()}, after=${afterProviderQueries.get()})",
+                reductionFactor >= 10.0,
+            )
+            assertTrue(
+                "Expected batched duration (${afterElapsedNanos / 1_000_000}ms) < unbatched (${beforeElapsedNanos / 1_000_000}ms)",
+                afterElapsedNanos < beforeElapsedNanos,
+            )
+        }
+
     private suspend fun seedHiddenRows(count: Int) {
         for (i in 1..count) {
             val state = if (i % 2 == 0) MessageStorageState.VAULT_OWNED else MessageStorageState.TRASH_OWNED
@@ -662,6 +889,234 @@ class TelephonySyncReconcilerBatchingTest {
             }
 
             override fun getDefaultSmsSubscriptionId(): Int = 1
+        }
+
+    private fun seedDistinctSmsAndGroupMms(
+        smsCount: Int,
+        mmsCount: Int,
+    ) {
+        for (i in 1..smsCount) {
+            provider.seedSms(
+                address = "+91987100${String.format(Locale.US, "%04d", i)}",
+                body = "Distinct sender SMS #$i",
+                subId = 1,
+            )
+        }
+        for (i in 1..mmsCount) {
+            seedMultiParticipantMms(
+                addresses =
+                    listOf(
+                        "+91987200${String.format(Locale.US, "%04d", i)}",
+                        "+91987300${String.format(Locale.US, "%04d", i)}",
+                        "+91987400${String.format(Locale.US, "%04d", i)}",
+                    ),
+                text = "Group MMS #$i",
+            )
+        }
+    }
+
+    private fun seedMultiParticipantMms(
+        addresses: List<String>,
+        text: String,
+    ): Long =
+        provider.seedGroupMms(
+            subject = null,
+            addresses =
+                addresses.mapIndexed { idx, address ->
+                    val type = if (idx == 0) MmsAddressEntry.PDU_HEADER_FROM else MmsAddressEntry.PDU_HEADER_TO
+                    MmsAddressEntry(idx, address, type)
+                },
+            parts =
+                listOf(
+                    AospSimulatingTelephonyProvider.SeedPartSpec(
+                        seq = 0,
+                        contentType = "text/plain",
+                        textContent = text,
+                    ),
+                ),
+        )
+
+    private suspend fun seedBenchmarkDisplayTitleRows(senderCount: Int) {
+        for (i in 1..senderCount) {
+            val address = "+91987000${String.format(Locale.US, "%04d", i)}"
+            countingDao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = 9_000L + i,
+                    address = address,
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = i.toLong(),
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMillis = clock + i,
+                    isRead = true,
+                    displayTitle = address,
+                    previewSummary = "Benchmark row $i",
+                    createdAtMillis = clock,
+                    updatedAtMillis = clock,
+                ),
+            )
+        }
+    }
+
+    private suspend fun assertThrowsCancellation(block: suspend () -> Unit) {
+        try {
+            block()
+            fail("Expected CancellationException to propagate")
+        } catch (_: CancellationException) {
+            // expected
+        }
+    }
+
+    private class FaultyContactsState {
+        val queriedBatchAddresses = mutableListOf<String>()
+        val singleCalls = AtomicInteger(0)
+        var hasPermission: Boolean = true
+        var userUnlocked: Boolean = true
+        var throwRuntime: Boolean = false
+        var throwCancellation: Boolean = false
+    }
+
+    private fun faultInjectingContactsResolver(state: FaultyContactsState): ContactsResolver =
+        object : ContactsResolver {
+            override fun hasReadContactsPermission(): Boolean = state.hasPermission
+
+            override fun lookupByPhoneNumber(address: String): ContactSummary? {
+                state.singleCalls.incrementAndGet()
+                return null
+            }
+
+            override fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary?> {
+                if (state.throwCancellation) throw CancellationException("Sync cancelled")
+                if (state.throwRuntime) throw IllegalStateException("Transient contacts provider failure")
+                state.queriedBatchAddresses += addresses
+                return addresses.associateWith { raw ->
+                    when (raw.trim()) {
+                        "+919890000001" -> ContactSummary(displayName = "  Alice Smith  ", phoneNumber = "+919890000001")
+                        "+919890000002" -> ContactSummary(displayName = "   ", phoneNumber = "+919890000002")
+                        else -> null
+                    }
+                }
+            }
+
+            override fun searchContacts(
+                query: String,
+                limit: Int,
+            ): List<ContactSummary> = emptyList()
+
+            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+        }
+
+    private fun txGuardedContactsResolver(
+        inTransaction: AtomicBoolean,
+        batchCalls: AtomicInteger,
+        singleCalls: AtomicInteger,
+    ): ContactsResolver =
+        object : ContactsResolver {
+            private fun checkNotInTx(methodName: String) {
+                assertFalse("ContactsResolver.$methodName must not execute inside runInTransaction", inTransaction.get())
+            }
+
+            override fun hasReadContactsPermission(): Boolean {
+                checkNotInTx("hasReadContactsPermission")
+                return true
+            }
+
+            override fun lookupByPhoneNumber(address: String): ContactSummary {
+                checkNotInTx("lookupByPhoneNumber")
+                singleCalls.incrementAndGet()
+                return ContactSummary(displayName = "Named ${address.trim()}", phoneNumber = address.trim())
+            }
+
+            override fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary?> {
+                checkNotInTx("lookupBatchByPhoneNumbers")
+                batchCalls.incrementAndGet()
+                return addresses.associateWith { raw ->
+                    val trimmed = raw.trim()
+                    ContactSummary(displayName = "Named $trimmed", phoneNumber = trimmed)
+                }
+            }
+
+            override fun searchContacts(
+                query: String,
+                limit: Int,
+            ): List<ContactSummary> {
+                checkNotInTx("searchContacts")
+                return emptyList()
+            }
+
+            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> {
+                checkNotInTx("resolveContactFromPickedUri")
+                return emptyList()
+            }
+        }
+
+    private fun simulatedIpcContactsResolver(
+        providerQueries: AtomicInteger,
+        singleCalls: AtomicInteger,
+        ipcLatencyNanos: Long,
+        batchChunkSize: Int?,
+        namePrefix: String,
+    ): ContactsResolver =
+        object : ContactsResolver {
+            override fun hasReadContactsPermission(): Boolean = true
+
+            override fun lookupByPhoneNumber(address: String): ContactSummary {
+                singleCalls.incrementAndGet()
+                providerQueries.incrementAndGet()
+                LockSupport.parkNanos(ipcLatencyNanos)
+                return ContactSummary(displayName = "$namePrefix $address", phoneNumber = address)
+            }
+
+            override fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary?> {
+                val chunkSize = batchChunkSize ?: return super.lookupBatchByPhoneNumbers(addresses)
+                val results = LinkedHashMap<String, ContactSummary?>(addresses.size)
+                for (chunk in addresses.chunked(chunkSize)) {
+                    providerQueries.incrementAndGet()
+                    LockSupport.parkNanos(ipcLatencyNanos)
+                    for (raw in chunk) {
+                        results[raw] = ContactSummary(displayName = "$namePrefix $raw", phoneNumber = raw)
+                    }
+                }
+                return results
+            }
+
+            override fun searchContacts(
+                query: String,
+                limit: Int,
+            ): List<ContactSummary> = emptyList()
+
+            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
+        }
+
+    private fun batchCapableContactsResolver(
+        batchCalls: AtomicInteger,
+        singleCalls: AtomicInteger,
+        hasPermission: () -> Boolean,
+    ): ContactsResolver =
+        object : ContactsResolver {
+            override fun hasReadContactsPermission(): Boolean = hasPermission()
+
+            override fun lookupByPhoneNumber(address: String): ContactSummary? {
+                if (!hasPermission()) return null
+                singleCalls.incrementAndGet()
+                val trimmed = address.trim()
+                return ContactSummary(displayName = "Named $trimmed", phoneNumber = trimmed)
+            }
+
+            override fun lookupBatchByPhoneNumbers(addresses: Collection<String>): Map<String, ContactSummary?> {
+                if (!hasPermission()) return addresses.associateWith { null }
+                batchCalls.incrementAndGet()
+                return addresses.associateWith { raw ->
+                    val trimmed = raw.trim()
+                    ContactSummary(displayName = "Named $trimmed", phoneNumber = trimmed)
+                }
+            }
+
+            override fun searchContacts(
+                query: String,
+                limit: Int,
+            ): List<ContactSummary> = emptyList()
+
+            override fun resolveContactFromPickedUri(contactUri: Uri): List<ContactSummary> = emptyList()
         }
 
     private fun countingContactsResolver(
