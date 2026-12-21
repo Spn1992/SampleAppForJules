@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms
 
 import android.content.Context
@@ -19,6 +21,10 @@ import com.mysmsapp.privatesms.feature.settings.ChatFontSizeOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 
 internal const val METADATA_KEY_CHAT_FONT_SCALE = "chat_font_scale"
@@ -78,6 +84,16 @@ internal fun resolveEffectiveChatFontScale(
         else -> sanitizeAppChatFontScale(liveFontScale)
     }
 }
+
+/**
+ * Defers resolving a lazily-injected database-backed [Flow] provider onto [ioDispatcher] so
+ * synchronous Keystore unwrap, SQLCipher native library loading, and Room database creation
+ * never run on the main thread during Compose startup.
+ */
+internal fun <T> lazyIoFlow(
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    provider: () -> Flow<T>,
+): Flow<T> = flow { emitAll(provider()) }.flowOn(ioDispatcher)
 
 /**
  * Caches in-memory draft merging with [remember] keyed on [threads] and [draftsByThreadKey]
