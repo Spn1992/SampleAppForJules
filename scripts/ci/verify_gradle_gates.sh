@@ -9,12 +9,15 @@ set -euo pipefail
 # gradle/verification-metadata.xml.
 #
 # Usage:
-#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+#   ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track debug|standard-release|offline-release] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 #
 # Examples:
 #   ./scripts/ci/verify_gradle_gates.sh
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage build --pr --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage build --build-track debug --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage build --build-track standard-release --max-workers=2
+#   ./scripts/ci/verify_gradle_gates.sh --stage build --build-track offline-release --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage release-build --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
 #   ./scripts/ci/verify_gradle_gates.sh --stage test --pr --skip-roborazzi --max-workers=2
@@ -27,19 +30,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 
 STAGE="all"
-# .github/workflows/ci.yml relies on GITHUB_EVENT_NAME=pull_request auto-detection, SKIP_ROBORAZZI=true, and UNIT_TEST_SHARD
+# .github/workflows/ci.yml relies on GITHUB_EVENT_NAME=pull_request auto-detection, BUILD_TRACK, SKIP_ROBORAZZI=true, and UNIT_TEST_SHARD
 # so the exact `./scripts/ci/verify_gradle_gates.sh --stage {build,test,static} --max-workers=2` invocations asserted by ReleaseGatesAndFlavorScopingVerificationTest remain intact.
 PR_MODE="false"
 if [[ "${GITHUB_EVENT_NAME:-}" == "pull_request" ]]; then
   PR_MODE="true"
 fi
+BUILD_TRACK="${BUILD_TRACK:-}"
 SKIP_ROBORAZZI="${SKIP_ROBORAZZI:-false}"
 UNIT_TEST_SHARD="${UNIT_TEST_SHARD:-}"
 GRADLE_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
+Usage: ./scripts/ci/verify_gradle_gates.sh [--stage build|release-build|test|roborazzi|static|all] [--build-track debug|standard-release|offline-release] [--pr|--full] [--skip-roborazzi] [--shard SHARD_NAME] [GRADLE_ARGS...]
 
 Stages:
   build          Run architecture, dependency, bytecode, manifest, and network isolation
@@ -47,6 +51,8 @@ Stages:
                  In --pr mode, skips androidTest APKs and offlineRelease R8 assembly, and
                  runs verifyStandardNative16KbAlignment alongside standardRelease
                  (preserving standardDebug, offlineDebug, and standardRelease).
+                 When --build-track / BUILD_TRACK is set, runs only that scoped build track
+                 (debug, standard-release, or offline-release) for parallel CI jobs.
   release-build  Run architecture, dependency, bytecode, manifest, and network isolation
                  gates, assemble serialized release APKs, and verify 16 KB alignment
                  (without debug or AndroidTest APKs).
@@ -63,6 +69,9 @@ Stages:
   all            Run build, test, and static stages in order (default).
 
 Options:
+  --build-track TRACK
+                    Run only the named build track during --stage build (can also be set
+                    via BUILD_TRACK). Valid tracks: debug, standard-release, offline-release.
   --pr              Enable pull_request CI optimizations (auto-enabled when
                     GITHUB_EVENT_NAME=pull_request).
   --full            Force full verification even if GITHUB_EVENT_NAME=pull_request.
@@ -89,6 +98,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --stage=*)
       STAGE="${1#*=}"
+      shift
+      ;;
+    --build-track)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing value for --build-track (expected debug, standard-release, or offline-release)" >&2
+        exit 2
+      fi
+      BUILD_TRACK="$2"
+      shift 2
+      ;;
+    --build-track=*)
+      BUILD_TRACK="${1#*=}"
       shift
       ;;
     --pr)
@@ -167,7 +188,45 @@ run_serialized_release_assembly() {
     verifyNative16KbAlignment
 }
 
+run_build_track_stage() {
+  local track="$1"
+  case "$track" in
+    debug)
+      if [[ "$PR_MODE" == "true" ]]; then
+        run_isolation_checks \
+          :app:assembleStandardDebug \
+          :app:assembleOfflineDebug
+      else
+        run_isolation_checks \
+          :app:assembleStandardDebug \
+          :app:assembleOfflineDebug \
+          :app:assembleOfflineDebugAndroidTest \
+          :app:assembleStandardDebugAndroidTest
+      fi
+      ;;
+    standard-release)
+      run_gradle \
+        :app:assembleStandardRelease \
+        verifyStandardNative16KbAlignment
+      ;;
+    offline-release)
+      run_gradle \
+        :app:assembleOfflineRelease \
+        verifyOfflineNative16KbAlignment
+      ;;
+    *)
+      echo "Invalid --build-track / BUILD_TRACK '$track' (expected debug, standard-release, or offline-release)" >&2
+      exit 2
+      ;;
+  esac
+}
+
 run_build_stage() {
+  if [[ -n "$BUILD_TRACK" ]]; then
+    run_build_track_stage "$BUILD_TRACK"
+    return
+  fi
+
   if [[ "$PR_MODE" == "true" ]]; then
     run_isolation_checks \
       :app:assembleStandardDebug \

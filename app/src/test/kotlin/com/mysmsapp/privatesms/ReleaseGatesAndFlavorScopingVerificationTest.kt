@@ -681,7 +681,8 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         }
 
         val ciJobs = File(repoRoot, ".github/workflows/ci.yml").readText().substringAfter("\njobs:\n")
-        val buildJob = extractWorkflowJobBlock(ciJobs, "build-and-sign-apks")
+        assertSplitCiApkBuildJobs(ciJobs)
+
         val unitTestsJob = extractWorkflowJobBlock(ciJobs, "unit-tests")
         val matrixJob = extractWorkflowJobBlock(ciJobs, "instrumented-sideload-matrix")
 
@@ -690,8 +691,8 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "ci.yml unit-tests must delegate Roborazzi checks to verify_gradle_gates.sh",
         )
         assertTrue(
-            buildJob.contains("name: apk-offline-debug-androidTest"),
-            "build-and-sign-apks must upload apk-offline-debug-androidTest",
+            matrixJob.contains("needs: [quick-checks, build-debug-apks]"),
+            "instrumented-sideload-matrix must depend on [quick-checks, build-debug-apks]",
         )
         assertTrue(matrixJob.contains("name: apk-offline-debug"), "matrix job must download apk-offline-debug")
         assertTrue(
@@ -704,6 +705,55 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             "matrix job must upload per-API diagnostics on failure",
         )
         assertFalse(matrixJob.contains("./gradlew"), "instrumented-sideload-matrix must not invoke ./gradlew")
+    }
+
+    private fun assertSplitCiApkBuildJobs(ciJobs: String) {
+        assertFalse(
+            ciJobs.contains("  build-and-sign-apks:\n"),
+            "ci.yml must replace monolithic build-and-sign-apks with parallel APK build jobs",
+        )
+        val debugBuildJob = extractWorkflowJobBlock(ciJobs, "build-debug-apks")
+        val standardReleaseJob = extractWorkflowJobBlock(ciJobs, "build-standard-release-apk")
+        val offlineReleaseJob = extractWorkflowJobBlock(ciJobs, "build-offline-release-apk")
+        val buildAndVerifyJob = extractWorkflowJobBlock(ciJobs, "build-and-verify")
+
+        assertTrue(
+            debugBuildJob.contains("name: apk-standard-debug") &&
+                debugBuildJob.contains("name: apk-offline-debug") &&
+                debugBuildJob.contains("name: apk-offline-debug-androidTest") &&
+                debugBuildJob.contains("name: sha256sums-debug-ci-ephemeral"),
+            "build-debug-apks must upload debug APKs, androidTest APK, and debug checksum artifact",
+        )
+        assertTrue(
+            standardReleaseJob.contains("name: apk-standard-ci-ephemeral") &&
+                standardReleaseJob.contains("name: sha256sums-standard-release-ci-ephemeral"),
+            "build-standard-release-apk must upload standard release APK and checksum artifact",
+        )
+        assertTrue(
+            offlineReleaseJob.contains("if: github.event_name != 'pull_request'") &&
+                offlineReleaseJob.contains("name: apk-offline-ci-ephemeral") &&
+                offlineReleaseJob.contains("name: sha256sums-offline-release-ci-ephemeral"),
+            "build-offline-release-apk must gate on non-PR events and upload offline release APK and checksum artifact",
+        )
+        val buildAndVerifyNeeds = buildAndVerifyJob.substringAfter("needs:").substringBefore("runs-on:")
+        listOf(
+            "quick-checks",
+            "build-debug-apks",
+            "build-standard-release-apk",
+            "build-offline-release-apk",
+            "unit-tests",
+            "roborazzi-tests",
+            "static-analysis-and-sbom",
+        ).forEach { dep ->
+            assertTrue(buildAndVerifyNeeds.contains(dep), "build-and-verify must depend on '$dep'")
+        }
+        assertTrue(
+            buildAndVerifyJob.contains("name: sha256sums-debug-ci-ephemeral") &&
+                buildAndVerifyJob.contains("name: sha256sums-standard-release-ci-ephemeral") &&
+                buildAndVerifyJob.contains("name: sha256sums-offline-release-ci-ephemeral") &&
+                buildAndVerifyJob.contains("name: sha256sums-ci-ephemeral"),
+            "build-and-verify must download per-job checksum artifacts and upload merged sha256sums-ci-ephemeral",
+        )
     }
 
     @Test
