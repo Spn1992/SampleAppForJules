@@ -1,0 +1,7 @@
+<resources>
+    <string name="vault_item_open_action">Open %1$s</string>
+    <string name="vault_item_select_action">Select %1$s</string>
+    <string name="vault_item_deselect_action">Deselect %1$s</string>
+    <string name="trash_item_select_action">Select %1$s</string>
+    <string name="trash_item_deselect_action">Deselect %1$s</string>
+</resources>

@@ -1,0 +1,4 @@
+<resources>
+    <string name="blocking_quarantine_review_message_action">Review message from %1$s</string>
+    <string name="blocking_quarantine_deselect_message_action">Deselect quarantined message from %1$s</string>
+</resources>

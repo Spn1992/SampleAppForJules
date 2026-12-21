@@ -665,9 +665,10 @@ class WaveN12QuarantineSearchAndBulkActionsTest {
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("blocking_quarantine_selection_bar").assertDoesNotExist()
 
-                // Checkbox selection + Delete Selected -> opens safe confirmation dialog -> escalate to permanent delete dialog
-                composeRule.onNodeWithTag("quarantined_select_sms:101").performClick()
-                composeRule.onNodeWithTag("quarantined_select_sms:102").performClick()
+                // Re-enter selection mode via long-press + tap second card -> Delete Selected -> permanent delete dialog
+                composeRule.onNodeWithTag("quarantined_message_content_sms:101").performTouchInput { longClick() }
+                composeRule.waitForIdle()
+                composeRule.onNodeWithTag("quarantined_message_content_sms:102").performClick()
                 composeRule.waitForIdle()
                 composeRule.onNodeWithTag("blocking_quarantine_selected_count").assertTextContains("2 selected")
 

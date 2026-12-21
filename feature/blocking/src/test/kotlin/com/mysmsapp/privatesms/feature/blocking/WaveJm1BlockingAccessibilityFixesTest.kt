@@ -90,8 +90,9 @@ class WaveJm1BlockingAccessibilityFixesTest {
             nestedClickableChildren.isEmpty(),
         )
 
+        // Visual checkbox is rendered inside the unified Role.Checkbox node (non-interactive onCheckedChange = null)
+        composeRule.onNodeWithTag("quarantined_select_sms:501", useUnmergedTree = true).assertIsDisplayed()
         // Sibling interactive controls remain accessible outside the combinedClickable content node
-        composeRule.onNodeWithTag("quarantined_select_sms:501").assertIsDisplayed()
         composeRule.onNodeWithTag("quarantined_review_sms:501").assertIsDisplayed()
         composeRule.onNodeWithTag("quarantined_restore_sms:501").assertIsDisplayed()
         composeRule.onNodeWithTag("quarantined_delete_sms:501").assertIsDisplayed()

@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.blocking
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,7 +38,6 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -68,7 +65,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -91,6 +87,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
+import com.mysmsapp.privatesms.core.designsystem.component.SelectableActionCard
 import com.mysmsapp.privatesms.core.designsystem.component.rememberContactsPermissionState
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
@@ -747,6 +744,8 @@ private fun QuarantinedMessageCard(
         }
     val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
     val selectCd = stringResource(R.string.blocking_quarantine_select_message_cd_format, senderDisplay)
+    val deselectCd = stringResource(R.string.blocking_quarantine_deselect_message_action, senderDisplay)
+    val reviewActionLabel = stringResource(R.string.blocking_quarantine_review_message_action, senderDisplay)
     val reasonLabel =
         when (val reason = item.reason) {
             QuarantineReason.Spam -> stringResource(R.string.blocking_reason_spam)
@@ -771,101 +770,30 @@ private fun QuarantinedMessageCard(
             colors.onErrorContainer
         }
 
-    Surface(
-        color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
-        shape = MaterialTheme.shapes.medium,
+    SelectableActionCard(
+        isSelected = isSelected,
+        isSelectionMode = isSelectionMode,
+        onToggleSelect = onToggleSelect,
+        onPrimaryClick = onReviewClick,
+        onLongClick = onToggleSelect,
+        primaryClickLabel = reviewActionLabel,
+        selectionClickLabel = if (isSelected) deselectCd else selectCd,
+        showCheckbox = isSelectionMode,
+        checkboxModifier = Modifier.testTag("quarantined_select_${item.smsId}"),
+        containerColor = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
         border =
             if (isSelected) {
                 BorderStroke(1.5.dp, colors.primary)
             } else {
                 BorderStroke(1.dp, controlBorder)
             },
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .testTag("quarantined_message_${item.smsId}"),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { onToggleSelect() },
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics { contentDescription = selectCd }
-                            .testTag("quarantined_select_${item.smsId}"),
-                )
-                Column(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .combinedClickable(
-                                role = if (isSelectionMode) Role.Checkbox else Role.Button,
-                                onClick = {
-                                    if (isSelectionMode) {
-                                        onToggleSelect()
-                                    } else {
-                                        onReviewClick()
-                                    }
-                                },
-                                onLongClick = onToggleSelect,
-                            ).semantics { selected = isSelected }
-                            .testTag("quarantined_message_content_${item.smsId}"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = senderDisplay,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = colors.onSurface,
-                        )
-                        Text(
-                            text = formattedTime,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-
-                    Surface(
-                        color = reasonContainerColor,
-                        shape = CircleShape,
-                    ) {
-                        Text(
-                            text = reasonLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = reasonContentColor,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
-
-                    Text(
-                        text = item.body,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
+        contentPadding = PaddingValues(14.dp),
+        sectionSpacing = 8.dp,
+        contentVerticalSpacing = 8.dp,
+        contentRowAlignment = Alignment.Top,
+        modifier = Modifier.testTag("quarantined_message_${item.smsId}"),
+        contentModifier = Modifier.testTag("quarantined_message_content_${item.smsId}"),
+        actions = {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -913,7 +841,47 @@ private fun QuarantinedMessageCard(
                     )
                 }
             }
+        },
+    ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = senderDisplay,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text = formattedTime,
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
         }
+
+        Surface(
+            color = reasonContainerColor,
+            shape = CircleShape,
+        ) {
+            Text(
+                text = reasonLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = reasonContentColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+        }
+
+        Text(
+            text = item.body,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
