@@ -22,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -105,5 +106,65 @@ class TrashUndoSnackbarTest {
         composeRule.waitForIdle()
 
         assertEquals(listOf(listOf(101L, 102L)), restoredBatches)
+    }
+
+    @Test
+    fun `TrashUndoCoordinator restores moved IDs on Undo and retries on failure`() {
+        val restoredBatches = mutableListOf<List<Long>>()
+        var attempts = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                val snackbarHostState = remember { SnackbarHostState() }
+                val scope = rememberCoroutineScope()
+                val coordinator =
+                    remember(snackbarHostState, scope) {
+                        TrashUndoCoordinator(
+                            snackbarHostState = snackbarHostState,
+                            scope = scope,
+                            messages =
+                                TrashUndoMessages(
+                                    movedToRecycleBin = "Moved to Recycle Bin",
+                                    undoAction = "Undo",
+                                    restoreFailed = "Could not restore from Recycle Bin.",
+                                    retryAction = "Retry",
+                                ),
+                            restoreTrashedMetaIds = { ids ->
+                                attempts += 1
+                                restoredBatches += ids
+                                attempts >= 2
+                            },
+                            dismissMode = TrashUndoDismissMode.DISMISS_IMMEDIATELY,
+                            ioDispatcher = Dispatchers.Unconfined,
+                        )
+                    }
+                Scaffold(
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                ) { padding ->
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(padding),
+                    ) {
+                        Button(onClick = { coordinator.showTrashUndoSnackbar(listOf(201L, 202L)) }) {
+                            Text("Coordinator Trash")
+                        }
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Coordinator Trash").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Moved to Recycle Bin").assertIsDisplayed()
+        composeRule.onNodeWithText("Undo").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Could not restore from Recycle Bin.").assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(listOf(201L, 202L), listOf(201L, 202L)), restoredBatches)
     }
 }

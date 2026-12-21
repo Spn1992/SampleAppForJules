@@ -8,12 +8,24 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
@@ -26,6 +38,7 @@ import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadChangeSignature
@@ -37,6 +50,7 @@ import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
 import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import com.mysmsapp.privatesms.feature.inbox.ActiveSheetMode
 import com.mysmsapp.privatesms.feature.inbox.LiveConversationViewModel
+import com.mysmsapp.privatesms.feature.settings.SettingsTestTags
 import dagger.Lazy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -321,7 +335,9 @@ class WaveV9BubbleActionsAndLifecycleTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = PrivateSmsDatabase.buildInMemoryForTest(context)
         try {
-            val viewModel = createTestConversationViewModel(context, db)
+            val roleController = FakeSmsRoleController(held = true)
+            val inboxSorter = FakeBackgroundInboxSorter()
+            val viewModel = createTestConversationViewModel(context, db, roleController, inboxSorter)
             val recorder = BubbleActionRecorder()
 
             composeRule.setContent {
@@ -331,6 +347,10 @@ class WaveV9BubbleActionsAndLifecycleTest {
                         threadId = 77L,
                         isAppLocked = false,
                         actions = recorder.toHostActions(),
+                        smsRoleController = roleController,
+                        defaultSmsRoleController = Lazy { DefaultSmsRoleController(context) },
+                        backgroundInboxSorter = inboxSorter,
+                        appName = "MySMSApp",
                         conversationViewModel = viewModel,
                     )
                 }
@@ -353,11 +373,98 @@ class WaveV9BubbleActionsAndLifecycleTest {
             assertEquals(ActiveSheetMode.NONE, viewModel.uiState.value.activeSheetMode)
             assertEquals("Code copied", viewModel.uiState.value.actionFeedbackMessage)
 
-            // 3. Forward message & Move/Set Rule & Block sender handoffs.
+            // 3. Forward message & Move/Set Rule & Block sender handoffs + Trash undo.
             verifyBubbleHandoffsAndDeleteActions(viewModel, recorder)
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `BubbleConversationContent displays LostDefaultSmsBanner with configured appName and re-enables send on resume`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val roleController = FakeSmsRoleController(held = false)
+            val inboxSorter = FakeBackgroundInboxSorter()
+            val viewModel = createTestConversationViewModel(context, db, roleController, inboxSorter)
+            val recorder = BubbleActionRecorder()
+            val lifecycleOwner = BubbleTestLifecycleOwner(Lifecycle.State.STARTED)
+
+            composeRule.setContent {
+                MySmsTheme {
+                    CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                        BubbleConversationContent(
+                            senderAddress = "AX-HDFCBK",
+                            threadId = 77L,
+                            isAppLocked = false,
+                            actions = recorder.toHostActions(),
+                            smsRoleController = roleController,
+                            defaultSmsRoleController = Lazy { DefaultSmsRoleController(context) },
+                            backgroundInboxSorter = inboxSorter,
+                            appName = "BrandBubbleSMS",
+                            conversationViewModel = viewModel,
+                        )
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag(SettingsTestTags.LOST_ROLE_BANNER).assertIsDisplayed()
+            composeRule.onNodeWithText("BrandBubbleSMS", substring = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("conversation_reply_input").performTextInput("Hello")
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("conversation_send_button").assertIsNotEnabled()
+
+            // Restore default SMS role externally and resume the Bubble.
+            roleController.held = true
+            composeRule.runOnIdle { lifecycleOwner.handleLifecycleEvent(Lifecycle.Event.ON_RESUME) }
+            composeRule.waitForIdle()
+
+            assertEquals(0, composeRule.onAllNodesWithTag(SettingsTestTags.LOST_ROLE_BANNER).fetchSemanticsNodes().size)
+            assertTrue(viewModel.uiState.value.isSmsRoleHeld)
+            composeRule.onNodeWithTag("conversation_send_button").assertIsEnabled()
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `BubbleConversationRootHost displays configured appName on AppLockGateOverlay`() {
+        val authSession =
+            VaultAuthSessionManager(pbkdf2Iterations = 10_000).apply {
+                configureVaultPin("1234".toCharArray())
+                setAppLockEnabled(true)
+                lockSession()
+            }
+        val securityStore = InMemoryAppSecurityPreferencesStore(initialWholeAppFlagSecureEnabled = false)
+
+        composeRule.setContent {
+            MySmsTheme {
+                BubbleConversationRootHost(
+                    authSessionManager = authSession,
+                    securityPreferencesStore = securityStore,
+                    biometricAuthenticator =
+                        object : com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator {
+                            override fun checkAvailability(
+                                context: Context,
+                                allowDeviceCredentialFallback: Boolean,
+                            ) = com.mysmsapp.privatesms.core.security.VaultBiometricAvailability.AVAILABLE
+
+                            override fun authenticate(
+                                activity: Activity,
+                                request: com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest,
+                                onResult: (com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult) -> Unit,
+                            ) = Unit
+                        },
+                    hasTarget = true,
+                    appName = "CustomLockBrand",
+                ) {}
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("CustomLockBrand", substring = true).assertIsDisplayed()
     }
 
     private fun verifyBubbleHandoffsAndDeleteActions(
@@ -404,11 +511,25 @@ class WaveV9BubbleActionsAndLifecycleTest {
             recorder.conversationMovedToTrashCount == 1
         }
         assertEquals(1, recorder.conversationMovedToTrashCount)
+        assertEquals("Bubble must stay open while trash undo snackbar is visible", 0, recorder.closeCount)
+        composeRule.onNodeWithText("Moved to Recycle Bin").assertIsDisplayed()
+        composeRule
+            .onNode(
+                hasText("Undo") and hasAnyAncestor(hasTestTag(ConversationHostChromeTestTags.TRASH_UNDO_SNACKBAR_HOST)),
+            ).assertIsDisplayed()
+            .performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            recorder.restoredMetaIdBatches.isNotEmpty()
+        }
+        assertEquals(listOf(listOf(901L)), recorder.restoredMetaIdBatches)
+        assertEquals("Bubble must stay open after tapping Undo", 0, recorder.closeCount)
     }
 
     private fun createTestConversationViewModel(
         context: Context,
         db: PrivateSmsDatabase,
+        roleController: SmsRoleController = FakeSmsRoleController(),
+        backgroundInboxSorter: BackgroundInboxSorter = FakeBackgroundInboxSorter(),
     ): LiveConversationViewModel {
         val sim1 = ActiveSimSlot(subscriptionId = 101, simSlotIndex = 0, displayName = "Work", carrierName = "Work")
         val sim2 = ActiveSimSlot(subscriptionId = 202, simSlotIndex = 1, displayName = "Personal", carrierName = "Personal")
@@ -443,22 +564,14 @@ class WaveV9BubbleActionsAndLifecycleTest {
                         ) = Unit
                     },
                 notificationDispatcher = FakeNotificationDispatcher {},
-                backgroundInboxSorter =
-                    object : BackgroundInboxSorter {
-                        override val sortingState: StateFlow<InboxSortingState> =
-                            MutableStateFlow(InboxSortingState.UpToDate(0))
-
-                        override fun syncAuthorizationState() = Unit
-
-                        override fun startInitialSortIfAuthorized() = Unit
-                    },
+                backgroundInboxSorter = backgroundInboxSorter,
             )
         return LiveConversationViewModel(
             scopedInboxRepository = ScopedInboxRepository(db, ioDispatcher = Dispatchers.Unconfined),
             telephonyThreadRepository = FakeThreadRepository(listOf(smsRecord)),
             outboundSmsCustodyHandler = outboundHandler,
             activeSimProvider = FakeActiveSimProvider(listOf(sim1, sim2)),
-            smsRoleController = FakeSmsRoleController(),
+            smsRoleController = roleController,
             ioDispatcher = Dispatchers.Unconfined,
             draftSaveDebounceMs = 0L,
         )
@@ -467,13 +580,15 @@ class WaveV9BubbleActionsAndLifecycleTest {
     private class BubbleActionRecorder {
         val copiedOtps = mutableListOf<String>()
         val trashedBatches = mutableListOf<List<String>>()
+        val restoredMetaIdBatches = mutableListOf<List<Long>>()
         var conversationMovedToTrashCount = 0
+        var closeCount = 0
         val forwardedBodies = mutableListOf<String>()
         val blockedSenders = mutableListOf<Triple<String, String?, Boolean>>()
 
         fun toHostActions(): BubbleConversationHostActions =
             BubbleConversationHostActions(
-                onClose = {},
+                onClose = { closeCount += 1 },
                 onRefreshInbox = {},
                 onCopyOtp = { code ->
                     copiedOtps += code
@@ -485,6 +600,10 @@ class WaveV9BubbleActionsAndLifecycleTest {
                     ids.associateWith { listOf(901L) }
                 },
                 onRestoreTrashedMessages = { _, _ -> listOf(901L) },
+                onRestoreTrashedMetaIds = { ids ->
+                    restoredMetaIdBatches += ids
+                    true
+                },
                 onTransitionSenderInVaultTrash = {
                     conversationMovedToTrashCount++
                     listOf(901L)
@@ -606,18 +725,44 @@ class WaveV9BubbleActionsAndLifecycleTest {
         override fun getDefaultSmsSubscriptionId(): Int = sims.firstOrNull()?.subscriptionId ?: -1
     }
 
-    private class FakeSmsRoleController : SmsRoleController {
+    private class FakeSmsRoleController(
+        var held: Boolean = true,
+    ) : SmsRoleController {
         override val packageName: String = "com.mysmsapp.privatesms"
         override val sdkInt: Int = 34
 
         override fun isSmsRoleAvailable(): Boolean = true
 
-        override fun isSmsRoleHeld(): Boolean = true
+        override fun isSmsRoleHeld(): Boolean = held
 
         override fun isNotificationsPermissionGranted(): Boolean = true
 
         override fun createRequestSmsRoleIntent(): Intent = Intent()
 
         override fun createAppInfoSettingsIntent(): Intent = Intent()
+    }
+
+    private class FakeBackgroundInboxSorter : BackgroundInboxSorter {
+        override val sortingState: StateFlow<InboxSortingState> = MutableStateFlow(InboxSortingState.UpToDate(0))
+
+        override fun syncAuthorizationState() = Unit
+
+        override fun startInitialSortIfAuthorized() = Unit
+    }
+
+    private class BubbleTestLifecycleOwner(
+        initialState: Lifecycle.State,
+    ) : LifecycleOwner {
+        private val registry =
+            LifecycleRegistry(this).apply {
+                currentState = initialState
+            }
+
+        override val lifecycle: Lifecycle
+            get() = registry
+
+        fun handleLifecycleEvent(event: Lifecycle.Event) {
+            registry.handleLifecycleEvent(event)
+        }
     }
 }

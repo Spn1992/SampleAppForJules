@@ -110,6 +110,7 @@ data class BackupExecutionReport(
     val financeRecordCount: Int = 0,
 )
 
+@Suppress("LargeClass")
 class BackupOrchestrator
     @Suppress("LongParameterList")
     constructor(
@@ -303,7 +304,12 @@ class BackupOrchestrator
                                     }
                                 }
                                 val reminderSourceMessageIds = HashMap<String, Long>()
+                                val reminderLifecycleById =
+                                    HashMap<String, com.mysmsapp.privatesms.feature.backup.ReminderLifecycleMetadata>()
                                 for (reminder in reminders) {
+                                    dataSource.reminderLifecycleMetadata(reminder.id)?.let { lifecycle ->
+                                        reminderLifecycleById[reminder.id] = lifecycle
+                                    }
                                     val srcId = dataSource.reminderSourceMessageId(reminder.id)?.takeIf { it > 0L } ?: continue
                                     reminderSourceMessageIds[reminder.id] = srcId
                                     referencedSmsProviderIds.add(srcId)
@@ -511,6 +517,11 @@ class BackupOrchestrator
                                         NdjsonArchiveRecord.ConversationNotificationPreference(notificationPref),
                                     )
                                 }
+                                dataSource.threadCustomizations().collect { customization ->
+                                    ndjsonWriter.writeRecord(
+                                        NdjsonArchiveRecord.ThreadCustomization(customization),
+                                    )
+                                }
                                 dataSource.pendingScheduledSms().collect { scheduledSms ->
                                     ndjsonWriter.writeRecord(NdjsonArchiveRecord.PendingScheduledSms(scheduledSms))
                                 }
@@ -548,12 +559,16 @@ class BackupOrchestrator
                                             } else {
                                                 null to null
                                             }
+                                        val lifecycle = reminderLifecycleById[reminder.id]
                                         ndjsonWriter.writeRecord(
                                             NdjsonArchiveRecord.Reminder(
                                                 record = reminder,
                                                 sourceMessageId = srcId,
                                                 sourceMessageFingerprint = resolvedFp,
                                                 protocol = resolvedProtocol,
+                                                userModifiedAtEpochMillis = lifecycle?.userModifiedAtEpochMillis,
+                                                createdAtEpochMillis = lifecycle?.createdAtEpochMillis,
+                                                updatedAtEpochMillis = lifecycle?.updatedAtEpochMillis,
                                             ),
                                         )
                                     }

@@ -1,12 +1,8 @@
 package com.mysmsapp.privatesms.feature.reminders
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,7 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 
 /**
  * Supported repeat cadence presets for recurring reminders, mapped to canonical RFC 5545 RRULE
@@ -127,37 +124,18 @@ internal fun ReminderRecurrenceChipRow(
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.HorizontalScroll,
         ) {
             ReminderRecurrencePreset.entries.forEach { preset ->
                 val selected = selectedPreset == preset
-                ReminderOptionFilterChip(
+                RadioChip(
                     selected = selected,
                     onClick = { onSelectPreset(preset) },
-                    label = stringResource(preset.labelRes),
-                    testTag = "new_reminder_repeat_${preset.name}",
+                    label = { Text(stringResource(preset.labelRes)) },
+                    modifier = Modifier.testTag("new_reminder_repeat_${preset.name}"),
                 )
             }
         }
     }
-}
-
-@Composable
-internal fun ReminderOptionFilterChip(
-    selected: Boolean,
-    onClick: () -> Unit,
-    label: String,
-    testTag: String,
-) {
-    PrivateSmsFilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(label) },
-        modifier = Modifier.testTag(testTag),
-    )
 }

@@ -111,8 +111,11 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipGroupScope
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.designsystem.theme.TabularDisplayStyle
 import com.mysmsapp.privatesms.core.model.AccountMaskValidator
@@ -3212,11 +3215,33 @@ private fun CategoryOverrideSelector(
         style = MaterialTheme.typography.labelMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    FlowRow(
-        modifier = Modifier.selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
+    PrivateSmsSingleSelectChipGroup(
+        layout = SingleSelectChipLayout.FlowWrap,
+        trailingAccessory = {
+            PrivateSmsFilterChip(
+                selected = showCreator,
+                onClick = {
+                    showCreator = !showCreator
+                    creatorError = null
+                },
+                label = {
+                    Text(
+                        text = stringResource(R.string.passbook_custom_category_add_chip),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                },
+                role = Role.Button,
+                shape = CircleShape,
+                colors =
+                    FilterChipDefaults.filterChipColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        labelColor = MaterialTheme.colorScheme.primary,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    ),
+                modifier = Modifier.testTag("category_add_custom_chip"),
+            )
+        },
     ) {
         val isAutoSelected = currentCategoryKeyOverride == null
         CategoryOptionChip(
@@ -3235,54 +3260,52 @@ private fun CategoryOverrideSelector(
             )
         }
         customCategories.forEach { customCategory ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CategoryOptionChip(
-                    label = customCategory.label,
-                    isSelected = currentCategoryKeyOverride == customCategory.key,
-                    testTag = "category_chip_${customCategory.key.rawKey}",
-                    onClick = { onSelectCategoryKeyOverride(customCategory.key) },
-                )
-                IconButton(
-                    onClick = { pendingDeleteCustomCategory = customCategory },
-                    modifier =
-                        Modifier
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag("category_delete_${customCategory.id}"),
+            CategoryOptionChip(
+                label = customCategory.label,
+                isSelected = currentCategoryKeyOverride == customCategory.key,
+                testTag = "category_chip_${customCategory.key.rawKey}",
+                onClick = { onSelectCategoryKeyOverride(customCategory.key) },
+            )
+        }
+    }
+
+    if (customCategories.isNotEmpty()) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            customCategories.forEach { customCategory ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Close,
-                        contentDescription =
-                            stringResource(
-                                R.string.passbook_custom_category_delete_cd,
-                                customCategory.label,
-                            ),
-                        modifier = Modifier.size(16.dp),
+                    Text(
+                        text = customCategory.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    IconButton(
+                        onClick = { pendingDeleteCustomCategory = customCategory },
+                        modifier =
+                            Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("category_delete_${customCategory.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription =
+                                stringResource(
+                                    R.string.passbook_custom_category_delete_cd,
+                                    customCategory.label,
+                                ),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
         }
-        PrivateSmsFilterChip(
-            selected = showCreator,
-            onClick = {
-                showCreator = !showCreator
-                creatorError = null
-            },
-            label = {
-                Text(
-                    text = stringResource(R.string.passbook_custom_category_add_chip),
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            },
-            shape = CircleShape,
-            colors =
-                FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    labelColor = MaterialTheme.colorScheme.primary,
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            modifier = Modifier.testTag("category_add_custom_chip"),
-        )
     }
 
     val categoryPendingDelete = pendingDeleteCustomCategory
@@ -3436,13 +3459,13 @@ private fun CategoryOverrideSelector(
 }
 
 @Composable
-private fun CategoryOptionChip(
+private fun SingleSelectChipGroupScope.CategoryOptionChip(
     label: String,
     isSelected: Boolean,
     testTag: String,
     onClick: () -> Unit,
 ) {
-    PrivateSmsFilterChip(
+    RadioChip(
         selected = isSelected,
         onClick = onClick,
         label = {
@@ -3451,7 +3474,6 @@ private fun CategoryOptionChip(
                 style = MaterialTheme.typography.labelMedium,
             )
         },
-        role = Role.RadioButton,
         shape = CircleShape,
         colors =
             FilterChipDefaults.filterChipColors(

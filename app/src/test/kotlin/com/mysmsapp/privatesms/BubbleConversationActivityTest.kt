@@ -172,9 +172,18 @@ class BubbleConversationActivityTest {
         val activity = earlyFinishController.get()
         assertTrue(activity.isFinishing)
 
-        val field = BubbleConversationActivity::class.java.getDeclaredField("vaultAuthSessionManager")
-        field.isAccessible = true
-        field.set(activity, null)
+        val fieldNames =
+            listOf(
+                "vaultAuthSessionManager",
+                "getBootstrapMetadataUseCase",
+                "smsRoleController",
+                "defaultSmsRoleController",
+            )
+        for (fieldName in fieldNames) {
+            val field = BubbleConversationActivity::class.java.getDeclaredField(fieldName)
+            field.isAccessible = true
+            field.set(activity, null)
+        }
 
         earlyFinishController.start().resume()
         activity.onUserInteraction()

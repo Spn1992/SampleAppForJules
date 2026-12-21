@@ -1,0 +1,394 @@
+package com.mysmsapp.privatesms.core.notifications
+
+import android.content.ContentUris
+import android.net.Uri
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
+import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
+import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot
+import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
+import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
+import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
+import kotlinx.coroutines.CancellationException
+import java.util.Locale
+
+internal class BatchedNotificationPrivacyEvaluator(
+    private val dao: VaultTrashDao,
+    private val threadTriageStateDao: ThreadTriageStateDao?,
+    private val blockRuleMatcher: BlockRuleMatcher?,
+    private val conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao?,
+    private val appMetadataDao: AppMetadataDao?,
+    private val clockMillis: () -> Long,
+) {
+    suspend fun evaluate(candidates: List<IncomingNotificationCandidate>): List<Boolean> {
+        if (candidates.isEmpty()) return emptyList()
+        val prepared = candidates.map(::prepareCandidate)
+        val state = preloadPrivacyState(prepared)
+        val nowMillis = clockMillis()
+        val results = ArrayList<Boolean>(prepared.size)
+        for (item in prepared) {
+            results += isCandidateAllowed(item = item, state = state, nowMillis = nowMillis)
+        }
+        return results
+    }
+
+    private suspend fun preloadPrivacyState(prepared: List<PreparedCandidate>): PreloadedPrivacyState {
+        val vaultState = preloadVaultState()
+        val blockRuleSnapshot = blockRuleMatcher?.loadCompiledSnapshot()
+        val muteState = preloadMuteState(prepared)
+        val messageLookup = preloadMessageLookups(prepared)
+        return PreloadedPrivacyState(
+            vaultState = vaultState,
+            blockRuleSnapshot = blockRuleSnapshot,
+            muteState = muteState,
+            messageLookup = messageLookup,
+        )
+    }
+
+    private suspend fun preloadVaultState(): VaultLookupState {
+        val vaultedThreads = dao.getAllVaultedThreads()
+        val vaultedThreadIds = HashSet<Long>(vaultedThreads.size)
+        val vaultedNormalizedAddresses = HashSet<String>(vaultedThreads.size)
+        for (vaulted in vaultedThreads) {
+            vaultedThreadIds += vaulted.threadId
+            val normalized = SenderAddressNormalizer.DEFAULT.normalize(vaulted.normalizedAddressKey)
+            if (normalized.isNotEmpty()) {
+                vaultedNormalizedAddresses += normalized
+            }
+        }
+        return VaultLookupState(
+            vaultedThreadIds = vaultedThreadIds,
+            vaultedNormalizedAddresses = vaultedNormalizedAddresses,
+        )
+    }
+
+    private suspend fun preloadMuteState(prepared: List<PreparedCandidate>): MuteLookupState {
+        val mutedTriageRows = threadTriageStateDao?.getMutedStates()?.toMutableList() ?: mutableListOf()
+        val mutedTriageKeys =
+            mutedTriageRows
+                .filter { it.isMuted }
+                .mapTo(HashSet(mutedTriageRows.size)) { it.threadKey }
+
+        val snoozeUntilByKey =
+            loadMetadataByPrefix(PerThreadNotificationChannelManager.CHAT_SNOOZE_METADATA_PREFIX)
+                .mapNotNull { entry ->
+                    entry.metadataValue
+                        .trim()
+                        .toLongOrNull()
+                        ?.let { entry.metadataKey to it }
+                }.toMap(HashMap())
+        val notifModeByKey =
+            loadMetadataByPrefix(PerThreadNotificationChannelManager.CHAT_NOTIF_MODE_METADATA_PREFIX)
+                .associate { it.metadataKey to it.metadataValue }
+
+        val allCandidateKeys = prepared.flatMapTo(LinkedHashSet()) { it.candidateKeys }.toList()
+        val mutedPreferenceKeys =
+            if (conversationNotificationPreferenceDao != null && allCandidateKeys.isNotEmpty()) {
+                conversationNotificationPreferenceDao
+                    .getByThreadKeys(allCandidateKeys)
+                    .filter { it.isEffectivelyMuted() }
+                    .mapTo(HashSet()) { it.threadKey }
+            } else {
+                HashSet()
+            }
+        return MuteLookupState(
+            snoozeUntilByKey = snoozeUntilByKey,
+            notifModeByKey = notifModeByKey,
+            mutedPreferenceKeys = mutedPreferenceKeys,
+            mutedTriageKeys = mutedTriageKeys,
+            mutedTriageRows = mutedTriageRows,
+        )
+    }
+
+    private suspend fun loadMetadataByPrefix(prefix: String) =
+        appMetadataDao?.let { metadataDao ->
+            runCatching { metadataDao.getByKeyPrefix(prefix) }
+                .onFailure { throwable ->
+                    if (throwable is CancellationException) throw throwable
+                }.getOrDefault(emptyList())
+        } ?: emptyList()
+
+    private suspend fun preloadMessageLookups(prepared: List<PreparedCandidate>): MessageLookupState {
+        val smsIds = LinkedHashSet<Long>()
+        val mmsIds = LinkedHashSet<Long>()
+        val unparsedUris = LinkedHashSet<String>()
+
+        for (item in prepared) {
+            val uri = item.nonBlankUri ?: continue
+            val parsedId = item.parsedProviderId
+            if (parsedId != null) {
+                when (item.protocol) {
+                    MessageProtocol.MMS -> mmsIds += parsedId
+                    MessageProtocol.SMS -> smsIds += parsedId
+                    null -> unparsedUris += uri
+                }
+            } else {
+                unparsedUris += uri
+            }
+        }
+
+        val tombstonedUris = HashSet<String>()
+        val storageStateByProviderMessage = HashMap<Pair<MessageProtocol, Long>, MessageStorageState>()
+
+        loadProtocolLookups(MessageProtocol.SMS, smsIds.toList(), tombstonedUris, storageStateByProviderMessage)
+        loadProtocolLookups(MessageProtocol.MMS, mmsIds.toList(), tombstonedUris, storageStateByProviderMessage)
+        if (unparsedUris.isNotEmpty()) {
+            dao.findTombstonesByUris(unparsedUris.toList()).forEach { tombstone ->
+                tombstonedUris += tombstone.suppressedProviderUri
+            }
+        }
+        return MessageLookupState(
+            tombstonedUris = tombstonedUris,
+            storageStateByProviderMessage = storageStateByProviderMessage,
+        )
+    }
+
+    private suspend fun loadProtocolLookups(
+        protocol: MessageProtocol,
+        providerIds: List<Long>,
+        tombstonedUris: MutableSet<String>,
+        storageStateByProviderMessage: MutableMap<Pair<MessageProtocol, Long>, MessageStorageState>,
+    ) {
+        if (providerIds.isEmpty()) return
+        dao.findTombstonesByProviderIds(protocol, providerIds).forEach { tombstone ->
+            tombstonedUris += tombstone.suppressedProviderUri
+        }
+        dao.findByProviderMessages(protocol, providerIds).forEach { meta ->
+            val providerId = meta.providerMessageId ?: return@forEach
+            storageStateByProviderMessage.putIfAbsent(meta.protocol to providerId, meta.storageState)
+        }
+    }
+
+    @Suppress("ReturnCount")
+    private suspend fun isCandidateAllowed(
+        item: PreparedCandidate,
+        state: PreloadedPrivacyState,
+        nowMillis: Long,
+    ): Boolean {
+        if (state.vaultState.isVaulted(item)) return false
+        if (isThreadOrSenderMuted(item = item, muteState = state.muteState, nowMillis = nowMillis)) return false
+        val snapshot = state.blockRuleSnapshot
+        if (snapshot != null && blockRuleMatcher?.isBlocked(snapshot, item.candidate.senderAddress, item.candidate.messageBody) == true) {
+            return false
+        }
+        return !state.messageLookup.isSuppressed(item)
+    }
+
+    @Suppress("ReturnCount")
+    private suspend fun isThreadOrSenderMuted(
+        item: PreparedCandidate,
+        muteState: MuteLookupState,
+        nowMillis: Long,
+    ): Boolean {
+        if (item.candidateKeys.isEmpty()) return false
+        if (checkAndReconcileSnooze(item = item, muteState = muteState, nowMillis = nowMillis)) {
+            return true
+        }
+        if (item.candidateKeys.any { it in muteState.mutedPreferenceKeys }) {
+            return true
+        }
+        val metadataMode =
+            PerThreadNotificationChannelManager
+                .candidateNotificationModeMetadataKeys(
+                    threadId = item.candidate.threadId,
+                    sender = item.candidate.senderAddress,
+                ).firstNotNullOfOrNull { (metadataKey, _) -> muteState.notifModeByKey[metadataKey] }
+        if (PerThreadNotificationChannelManager.parseAlertLevel(metadataMode) == ConversationAlertLevel.MUTED) {
+            return true
+        }
+        return threadTriageStateDao != null && muteState.isTriageMuted(item)
+    }
+
+    @Suppress("ReturnCount")
+    private suspend fun checkAndReconcileSnooze(
+        item: PreparedCandidate,
+        muteState: MuteLookupState,
+        nowMillis: Long,
+    ): Boolean {
+        if (appMetadataDao == null) return false
+        val snoozeKeys =
+            PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(
+                threadId = item.candidate.threadId,
+                sender = item.candidate.senderAddress,
+            )
+        if (snoozeKeys.isEmpty()) return false
+        var hasActiveSnooze = false
+        val expiredKeys = mutableListOf<String>()
+        for (key in snoozeKeys) {
+            val storedUntil = muteState.snoozeUntilByKey[key] ?: continue
+            if (storedUntil > nowMillis) {
+                hasActiveSnooze = true
+            } else {
+                expiredKeys.add(key)
+            }
+        }
+        if (hasActiveSnooze) return true
+        if (expiredKeys.isEmpty()) return false
+
+        PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+            appMetadataDao = appMetadataDao,
+            threadTriageStateDao = threadTriageStateDao,
+            conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
+            threadId = item.candidate.threadId,
+            sender = item.candidate.senderAddress,
+            nowMillis = nowMillis,
+        )
+        muteState.clearExpiredSnooze(
+            expiredKeys = expiredKeys,
+            candidateKeys = item.candidateKeys,
+            senderAddress = item.candidate.senderAddress,
+        )
+        return false
+    }
+}
+
+private data class PreparedCandidate(
+    val candidate: IncomingNotificationCandidate,
+    val candidateKeys: List<String>,
+    val normalizedSender: String,
+    val nonBlankUri: String?,
+    val protocol: MessageProtocol?,
+    val parsedProviderId: Long?,
+)
+
+private class VaultLookupState(
+    private val vaultedThreadIds: Set<Long>,
+    private val vaultedNormalizedAddresses: Set<String>,
+) {
+    fun isVaulted(item: PreparedCandidate): Boolean {
+        val threadId = item.candidate.threadId
+        if (threadId != null && threadId > 0L && threadId in vaultedThreadIds) {
+            return true
+        }
+        return item.normalizedSender.isNotEmpty() && item.normalizedSender in vaultedNormalizedAddresses
+    }
+}
+
+private class MessageLookupState(
+    private val tombstonedUris: Set<String>,
+    private val storageStateByProviderMessage: Map<Pair<MessageProtocol, Long>, MessageStorageState>,
+) {
+    @Suppress("ReturnCount")
+    fun isSuppressed(item: PreparedCandidate): Boolean {
+        val uri = item.nonBlankUri ?: return false
+        if (uri in tombstonedUris) return true
+        val parsedId = item.parsedProviderId ?: return false
+        val protocol = item.protocol ?: return false
+        val storageState = storageStateByProviderMessage[protocol to parsedId]
+        return storageState != null && storageState != MessageStorageState.PROVIDER_BACKED
+    }
+}
+
+private class MuteLookupState(
+    val snoozeUntilByKey: MutableMap<String, Long>,
+    val notifModeByKey: Map<String, String>,
+    val mutedPreferenceKeys: MutableSet<String>,
+    private val mutedTriageKeys: MutableSet<String>,
+    private val mutedTriageRows: MutableList<ThreadTriageStateEntity>,
+) {
+    fun isTriageMuted(item: PreparedCandidate): Boolean {
+        if (item.candidateKeys.any { it in mutedTriageKeys }) {
+            return true
+        }
+        val trimmedSender =
+            item.candidate.senderAddress
+                .orEmpty()
+                .trim()
+        if (trimmedSender.isEmpty()) return false
+        val lowerSender = trimmedSender.lowercase(Locale.ROOT)
+        return mutedTriageRows.any { entity ->
+            entity.isMuted && matchesMutedSenderKey(entity.threadKey, lowerSender, item.normalizedSender)
+        }
+    }
+
+    fun clearExpiredSnooze(
+        expiredKeys: List<String>,
+        candidateKeys: List<String>,
+        senderAddress: String?,
+    ) {
+        expiredKeys.forEach(snoozeUntilByKey::remove)
+        val candidateKeySet = candidateKeys.toSet()
+        mutedPreferenceKeys.removeAll(candidateKeySet)
+        mutedTriageKeys.removeAll(candidateKeySet)
+        val trimmedSender = senderAddress.orEmpty().trim()
+        val lowerSender = trimmedSender.lowercase(Locale.ROOT)
+        val normalizedSender =
+            if (trimmedSender.isNotEmpty()) SenderAddressNormalizer.DEFAULT.normalize(trimmedSender) else ""
+        val iterator = mutedTriageRows.iterator()
+        while (iterator.hasNext()) {
+            val row = iterator.next()
+            val matches =
+                row.threadKey in candidateKeySet ||
+                    (trimmedSender.isNotEmpty() && matchesMutedSenderKey(row.threadKey, lowerSender, normalizedSender))
+            if (matches) {
+                iterator.remove()
+                mutedTriageKeys.remove(row.threadKey)
+            }
+        }
+    }
+}
+
+private class PreloadedPrivacyState(
+    val vaultState: VaultLookupState,
+    val blockRuleSnapshot: CompiledBlockRuleSnapshot?,
+    val muteState: MuteLookupState,
+    val messageLookup: MessageLookupState,
+)
+
+private fun prepareCandidate(candidate: IncomingNotificationCandidate): PreparedCandidate {
+    val candidateKeys =
+        PerThreadNotificationChannelManager.candidateThreadKeys(
+            threadId = candidate.threadId,
+            sender = candidate.senderAddress,
+        )
+    val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(candidate.senderAddress)
+    val uri = candidate.providerMessageUri?.takeIf { it.isNotBlank() }
+    val parsedId =
+        uri?.let { nonBlankUri ->
+            runCatching { ContentUris.parseId(Uri.parse(nonBlankUri)) }
+                .getOrNull()
+                ?.takeIf { it > 0L }
+        }
+    val protocol =
+        if (uri != null && parsedId != null) {
+            if (uri.contains("/mms", ignoreCase = true)) {
+                MessageProtocol.MMS
+            } else {
+                MessageProtocol.SMS
+            }
+        } else {
+            null
+        }
+    return PreparedCandidate(
+        candidate = candidate,
+        candidateKeys = candidateKeys,
+        normalizedSender = normalizedSender,
+        nonBlankUri = uri,
+        protocol = protocol,
+        parsedProviderId = parsedId,
+    )
+}
+
+private fun matchesMutedSenderKey(
+    rawThreadKey: String,
+    lowerSender: String,
+    normalizedSender: String,
+): Boolean {
+    val rawKey = rawThreadKey.trim()
+    if (rawKey.startsWith("thread:", ignoreCase = true)) return false
+    val candidateSender =
+        if (rawKey.startsWith("sender:", ignoreCase = true)) {
+            rawKey.substring("sender:".length).trim()
+        } else {
+            rawKey
+        }
+    if (candidateSender.isEmpty()) return false
+    if (candidateSender.equals(lowerSender, ignoreCase = true)) return true
+    if (normalizedSender.isEmpty()) return false
+    val normalizedCandidate = SenderAddressNormalizer.DEFAULT.normalize(candidateSender)
+    return normalizedCandidate.isNotEmpty() && normalizedCandidate == normalizedSender
+}
