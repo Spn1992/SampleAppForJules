@@ -1,4 +1,4 @@
-@file:Suppress("LongMethod", "LongParameterList")
+@file:Suppress("LongMethod", "LongParameterList", "LargeClass")
 
 package com.mysmsapp.privatesms.feature.finance
 
@@ -8,15 +8,20 @@ import android.content.pm.ActivityInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -514,6 +519,303 @@ class PassbookRefundLinkingTest {
             .assertIsDisplayed()
     }
 
+    @Test
+    fun matchRanker_rejectsCrossCurrencyPairsAcrossRankingAndManualPickers() {
+        val usdRefund =
+            sampleCredit(
+                id = "refund-usd",
+                merchant = "OpenAI",
+                amountPaise = 2_000L,
+                last4 = "1234",
+                rrn = "607401122334",
+                occurredAt = mar15Millis,
+                currencyCode = "USD",
+            )
+        val inrDebitSameRrn =
+            sampleDebit(
+                id = "debit-inr",
+                merchant = "OpenAI",
+                amountPaise = 2_000L,
+                last4 = "1234",
+                rrn = "607401122334",
+                occurredAt = mar14Millis,
+                currencyCode = "INR",
+            )
+        val usdDebit =
+            sampleDebit(
+                id = "debit-usd",
+                merchant = "OpenAI",
+                amountPaise = 5_000L,
+                last4 = "1234",
+                rrn = "607401122334",
+                occurredAt = mar14Millis,
+                currencyCode = "USD",
+            )
+        val allTxns = listOf(inrDebitSameRrn, usdDebit, usdRefund)
+
+        val rankedDebitsForUsdRefund =
+            PassbookRefundMatchRanker.rankCandidateDebitsForRefund(
+                refund = usdRefund,
+                allTransactions = allTxns,
+                existingLinks = emptyList(),
+            )
+        assertEquals(listOf("debit-usd"), rankedDebitsForUsdRefund.map { it.transaction.id })
+
+        val manualDebitsForUsdRefund =
+            PassbookRefundMatchRanker.eligibleManualPickerCandidates(
+                target = usdRefund,
+                allTransactions = allTxns,
+                existingLinks = emptyList(),
+            )
+        assertEquals(listOf("debit-usd"), manualDebitsForUsdRefund.map { it.transaction.id })
+
+        val rankedRefundsForInrDebit =
+            PassbookRefundMatchRanker.rankCandidateRefundsForDebit(
+                debit = inrDebitSameRrn,
+                allTransactions = allTxns,
+                existingLinks = emptyList(),
+            )
+        assertTrue(rankedRefundsForInrDebit.isEmpty())
+
+        val manualRefundsForInrDebit =
+            PassbookRefundMatchRanker.eligibleManualPickerCandidates(
+                target = inrDebitSameRrn,
+                allTransactions = allTxns,
+                existingLinks = emptyList(),
+            )
+        assertTrue(manualRefundsForInrDebit.isEmpty())
+    }
+
+    @Test
+    fun matchRanker_normalizesCaseAndBlankCurrencyCodes() {
+        val lowercaseUsdRefund =
+            sampleCredit(
+                id = "refund-usd-lower",
+                merchant = "OpenAI",
+                amountPaise = 2_000L,
+                last4 = "1234",
+                rrn = "607401122334",
+                occurredAt = mar15Millis,
+                currencyCode = " usd ",
+            )
+        val uppercaseUsdDebit =
+            sampleDebit(
+                id = "debit-usd-upper",
+                merchant = "OpenAI",
+                amountPaise = 2_000L,
+                last4 = "1234",
+                rrn = "607401122334",
+                occurredAt = mar14Millis,
+                currencyCode = "USD",
+            )
+        val blankCurrencyRefund =
+            sampleCredit(
+                id = "refund-blank",
+                merchant = "Swiggy",
+                amountPaise = 45_000L,
+                last4 = "1234",
+                rrn = "607401122335",
+                occurredAt = mar15Millis,
+                currencyCode = "   ",
+            )
+        val inrDebit =
+            sampleDebit(
+                id = "debit-inr",
+                merchant = "Swiggy",
+                amountPaise = 45_000L,
+                last4 = "1234",
+                rrn = "607401122335",
+                occurredAt = mar14Millis,
+                currencyCode = "INR",
+            )
+
+        assertTrue(PassbookRefundMatchRanker.hasMatchingCurrency(uppercaseUsdDebit, lowercaseUsdRefund))
+        assertTrue(PassbookRefundMatchRanker.hasMatchingCurrency(inrDebit, blankCurrencyRefund))
+        assertFalse(PassbookRefundMatchRanker.hasMatchingCurrency(uppercaseUsdDebit, blankCurrencyRefund))
+
+        val usdCandidates =
+            PassbookRefundMatchRanker.rankCandidateDebitsForRefund(
+                refund = lowercaseUsdRefund,
+                allTransactions = listOf(uppercaseUsdDebit, inrDebit, lowercaseUsdRefund),
+                existingLinks = emptyList(),
+            )
+        assertEquals(listOf("debit-usd-upper"), usdCandidates.map { it.transaction.id })
+
+        val inrCandidates =
+            PassbookRefundMatchRanker.rankCandidateDebitsForRefund(
+                refund = blankCurrencyRefund,
+                allTransactions = listOf(uppercaseUsdDebit, inrDebit, blankCurrencyRefund),
+                existingLinks = emptyList(),
+            )
+        assertEquals(listOf("debit-inr"), inrCandidates.map { it.transaction.id })
+    }
+
+    @Test
+    fun viewModelLinkRefund_blocksCrossCurrencyPairsAllowsSameCurrencyAndPreservesLegacyUnlink() {
+        val smsRecords =
+            listOf(
+                PassbookSmsRecord(
+                    smsId = "sms-inr-debit",
+                    senderAddress = "AD-HDFCBK",
+                    body = "Rs 1200.00 spent on HDFC Bank Card XX1234 at OPENAI on 14-03-26. Ref 607401122334.",
+                    timestampEpochMillis = mar14Millis,
+                ),
+                PassbookSmsRecord(
+                    smsId = "sms-usd-debit",
+                    senderAddress = "AD-HDFCBK",
+                    body = "USD 50.00 spent on HDFC Bank Card XX1234 at OPENAI on 14-03-26. Ref 607401122334.",
+                    timestampEpochMillis = mar14Millis + 1_000L,
+                ),
+                PassbookSmsRecord(
+                    smsId = "sms-usd-refund",
+                    senderAddress = "AD-HDFCBK",
+                    body =
+                        "Your HDFC Bank Card XX1234 has been credited with USD 20.00 towards refund from OPENAI " +
+                            "on 15-03-26. Ref 607401122334.",
+                    timestampEpochMillis = mar15Millis,
+                ),
+            )
+        val localStore = InMemoryPassbookLocalMetadataStore()
+        val viewModel = createSeededViewModel(smsRecords = smsRecords, localStore = localStore)
+
+        val txns = viewModel.uiState.value.summary.allTransactions
+        val inrDebit = txns.first { it.sourceSmsId == "sms-inr-debit" }
+        val usdDebit = txns.first { it.sourceSmsId == "sms-usd-debit" }
+        val usdRefund = txns.first { it.sourceSmsId == "sms-usd-refund" }
+
+        assertEquals("INR", inrDebit.currencyCode)
+        assertEquals("USD", usdDebit.currencyCode)
+        assertEquals("USD", usdRefund.currencyCode)
+
+        // Cross-currency link request is ignored
+        viewModel.linkRefund(usdRefund.id, inrDebit.id, usdRefund.amountPaise)
+        ShadowLooper.idleMainLooper()
+        assertTrue(
+            viewModel.uiState.value.refundLinks
+                .isEmpty(),
+        )
+        assertEquals(120_000L, viewModel.uiState.value.activePeriodNetSpendPaise)
+
+        // Same-currency USD link request succeeds
+        viewModel.linkRefund(usdRefund.id, usdDebit.id, usdRefund.amountPaise)
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, viewModel.uiState.value.refundLinks.size)
+        assertEquals(
+            usdDebit.id,
+            viewModel.uiState.value.refundLinks
+                .single()
+                .debitTransactionId,
+        )
+
+        // Legacy persisted cross-currency link remains visible and unlinkable
+        viewModel.unlinkRefund(usdRefund.id, usdDebit.id)
+        localStore.linkRefund(usdRefund.id, inrDebit.id, usdRefund.amountPaise)
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, viewModel.uiState.value.refundLinks.size)
+        assertEquals(
+            inrDebit.id,
+            viewModel.uiState.value.refundLinks
+                .single()
+                .debitTransactionId,
+        )
+
+        viewModel.unlinkRefund(usdRefund.id, inrDebit.id)
+        ShadowLooper.idleMainLooper()
+        assertTrue(
+            viewModel.uiState.value.refundLinks
+                .isEmpty(),
+        )
+    }
+
+    @Test
+    fun composeUi_foreignCurrencyRefundLinkingSectionRendersForeignSymbolNotRupee() {
+        val usdDebit =
+            sampleDebit(
+                id = "debit-usd",
+                merchant = "OpenAI",
+                amountPaise = 5_000L,
+                last4 = "1234",
+                rrn = "607401122334",
+                occurredAt = mar14Millis,
+                currencyCode = "USD",
+            )
+        val usdRefund =
+            sampleCredit(
+                id = "refund-usd",
+                merchant = "OpenAI",
+                amountPaise = 2_000L,
+                last4 = "1234",
+                rrn = "607401122334",
+                occurredAt = mar15Millis,
+                currencyCode = "USD",
+            )
+        val inrRefund =
+            sampleCredit(
+                id = "refund-inr",
+                merchant = "OpenAI",
+                amountPaise = 2_000L,
+                last4 = "1234",
+                rrn = "607401122334",
+                occurredAt = mar15Millis,
+                currencyCode = "INR",
+            )
+        val allTxns = listOf(usdDebit, usdRefund, inrRefund)
+
+        composeRule.setContent {
+            MySmsTheme {
+                var links by remember { mutableStateOf(emptyList<RefundLink>()) }
+                PassbookRefundLinkingSection(
+                    transaction = usdDebit,
+                    allTransactions = allTxns,
+                    refundLinks = links,
+                    annotation = null,
+                    isEffectivelyMasked = false,
+                    onLinkRefund = { refundId, debitId, applied ->
+                        links =
+                            links +
+                            RefundLink(
+                                refundTransactionId = refundId,
+                                debitTransactionId = debitId,
+                                appliedAmountPaise = applied,
+                            )
+                    },
+                    onUnlinkRefund = { refundId, debitId ->
+                        links =
+                            links.filterNot {
+                                it.refundTransactionId == refundId && it.debitTransactionId == debitId
+                            }
+                    },
+                    onOpenPairedTransaction = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Candidate row renders USD symbol ($20.00), excludes INR refund
+        composeRule.onNodeWithText("$20.00", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("₹", substring = true).assertDoesNotExist()
+        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.suggestionLinkButton(inrRefund.id)).assertDoesNotExist()
+
+        // Link USD refund -> status announcement, debit net summary, and linked card all use $ (never ₹)
+        composeRule.onNodeWithTag(PassbookRefundLinkingTestTags.suggestionLinkButton(usdRefund.id)).performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag(PassbookRefundLinkingTestTags.STATUS_ANNOUNCEMENT)
+            .assertIsDisplayed()
+            .assertTextContains("$20.00", substring = true)
+        composeRule
+            .onNodeWithTag(PassbookRefundLinkingTestTags.DEBIT_NET_SUMMARY)
+            .assertIsDisplayed()
+            .assertTextContains("$50.00", substring = true)
+            .assertTextContains("$20.00", substring = true)
+            .assertTextContains("$30.00", substring = true)
+        composeRule
+            .onNodeWithTag(PassbookRefundLinkingTestTags.linkedRow(usdRefund.id, usdDebit.id))
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("₹", substring = true).assertDoesNotExist()
+    }
+
     private fun createSeededViewModel(
         smsRecords: List<PassbookSmsRecord>,
         localStore: PassbookLocalMetadataStore = InMemoryPassbookLocalMetadataStore(),
@@ -546,6 +848,7 @@ class PassbookRefundLinkingTest {
         last4: String,
         rrn: String?,
         occurredAt: Long,
+        currencyCode: String = "INR",
     ): FinancialTransaction =
         FinancialTransaction(
             id = id,
@@ -560,6 +863,7 @@ class PassbookRefundLinkingTest {
             merchantNormalized = merchant.lowercase(),
             merchantDisplayName = merchant,
             amountPaise = amountPaise,
+            currencyCode = currencyCode,
             occurredAtEpochMillis = occurredAt,
             paymentRail = PaymentRail.CARD,
             direction = TransactionDirection.DEBIT,
@@ -572,6 +876,7 @@ class PassbookRefundLinkingTest {
         last4: String,
         rrn: String?,
         occurredAt: Long,
+        currencyCode: String = "INR",
     ): FinancialTransaction =
         FinancialTransaction(
             id = id,
@@ -586,6 +891,7 @@ class PassbookRefundLinkingTest {
             merchantNormalized = merchant.lowercase(),
             merchantDisplayName = merchant,
             amountPaise = amountPaise,
+            currencyCode = currencyCode,
             occurredAtEpochMillis = occurredAt,
             paymentRail = PaymentRail.CARD,
             direction = TransactionDirection.CREDIT,

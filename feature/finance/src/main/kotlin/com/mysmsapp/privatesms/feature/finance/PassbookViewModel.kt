@@ -2197,6 +2197,12 @@ class PassbookViewModel(
         debitTransactionId: String,
         appliedAmountPaise: Long,
     ) {
+        val currentTransactions = _uiState.value.summary.allTransactions
+        val refundTxn = currentTransactions.firstOrNull { it.id == refundTransactionId }
+        val debitTxn = currentTransactions.firstOrNull { it.id == debitTransactionId }
+        if (refundTxn != null && debitTxn != null && !PassbookRefundMatchRanker.hasMatchingCurrency(debitTxn, refundTxn)) {
+            return
+        }
         localMetadataStore.linkRefund(
             refundTransactionId = refundTransactionId,
             debitTransactionId = debitTransactionId,
