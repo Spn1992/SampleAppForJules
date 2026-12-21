@@ -4753,7 +4753,7 @@ private fun MmsPartsBlock(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Outlined.OpenInFull,
-                                    contentDescription = stringResource(R.string.inbox_media_expand_photo_cd),
+                                    contentDescription = null,
                                     tint = colors.inverseOnSurface,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -4869,11 +4869,7 @@ private fun MmsVideoPosterTile(
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Filled.PlayArrow,
-                    contentDescription =
-                        part.filename
-                            ?.takeIf { it.isNotBlank() }
-                            ?.let { stringResource(R.string.inbox_media_play_video_named_cd, it) }
-                            ?: stringResource(R.string.inbox_media_play_video_action),
+                    contentDescription = null,
                     tint = colors.inverseOnSurface,
                     modifier = Modifier.size(28.dp),
                 )
@@ -5123,7 +5119,7 @@ private fun MmsVCardAttachmentCard(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Outlined.ContactPage,
-                        contentDescription = stringResource(R.string.inbox_media_contact_card_cd),
+                        contentDescription = null,
                         tint = if (isOutbound) outboundAttachment.content else colors.primary,
                         modifier = Modifier.size(20.dp),
                     )
@@ -5169,7 +5165,7 @@ private fun MmsVCardAttachmentCard(
             }
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                contentDescription = stringResource(R.string.inbox_media_open_contact_card_cd),
+                contentDescription = null,
                 tint = subFg,
                 modifier = Modifier.size(20.dp),
             )
@@ -5799,6 +5795,9 @@ private fun ConversationReplySendButton(
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .testTag("conversation_send_button")
                 .semantics {
+                    if (isGroupMmsThread) {
+                        contentDescription = sendMmsCd
+                    }
                     if (canSchedule) {
                         customActions =
                             listOf(
@@ -5832,7 +5831,7 @@ private fun ConversationReplySendButton(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = sendMmsCd,
+                        contentDescription = null,
                         tint = contentTint,
                         modifier = Modifier.size(18.dp),
                     )

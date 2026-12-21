@@ -1016,8 +1016,6 @@ private fun ThreadGalleryMediaTile(
                 index = index,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
-                selectedStateLabel = selectedStateLabel,
-                notSelectedStateLabel = notSelectedStateLabel,
                 locale = locale,
                 onShowInChat = onShowInChat,
             )
@@ -1033,8 +1031,6 @@ private fun androidx.compose.foundation.layout.BoxScope.ThreadGalleryMediaTileCo
     index: Int,
     isSelectionMode: Boolean,
     isSelected: Boolean,
-    selectedStateLabel: String,
-    notSelectedStateLabel: String,
     locale: java.util.Locale,
     onShowInChat: () -> Unit,
 ) {
@@ -1049,14 +1045,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ThreadGalleryMediaTileCo
     } else {
         Icon(
             imageVector = if (item.isVideo) Icons.Outlined.PlayCircleOutline else Icons.Outlined.BrokenImage,
-            contentDescription =
-                stringResource(
-                    if (item.isVideo) {
-                        R.string.inbox_gallery_video_attachment_cd
-                    } else {
-                        R.string.inbox_gallery_photo_unavailable_cd
-                    },
-                ),
+            contentDescription = null,
             tint = colors.onSurfaceVariant,
             modifier = Modifier.size(32.dp).align(Alignment.Center),
         )
@@ -1071,7 +1060,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ThreadGalleryMediaTileCo
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Outlined.PlayCircleOutline,
-                    contentDescription = stringResource(R.string.inbox_gallery_play_video_cd),
+                    contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier.size(24.dp),
                 )
@@ -1111,7 +1100,7 @@ private fun androidx.compose.foundation.layout.BoxScope.ThreadGalleryMediaTileCo
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
-                    contentDescription = if (isSelected) selectedStateLabel else notSelectedStateLabel,
+                    contentDescription = null,
                     tint = Color.White,
                     modifier =
                         Modifier

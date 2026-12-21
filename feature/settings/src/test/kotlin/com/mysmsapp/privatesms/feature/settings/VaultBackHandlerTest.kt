@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -83,6 +84,15 @@ class VaultBackHandlerTest {
             composeRule.activity.onBackPressedDispatcher.onBackPressed()
         }
         composeRule.waitForIdle()
+    }
+
+    private fun waitForNodeWithTag(tag: String) {
+        composeRule.waitUntil(timeoutMillis = ASYNC_LOAD_TIMEOUT_MILLIS) {
+            composeRule
+                .onAllNodesWithTag(tag)
+                .fetchSemanticsNodes()
+                .isNotEmpty()
+        }
     }
 
     private fun createUnlockedAuthSession(): VaultAuthSessionManager =
@@ -239,6 +249,7 @@ class VaultBackHandlerTest {
         composeRule.onNodeWithTag("private_vault_management_screen").assertIsDisplayed()
 
         // Enter multi-select and select the item
+        waitForNodeWithTag("private_vault_select_btn")
         composeRule.onNodeWithTag("private_vault_select_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("vault_select_checkbox_$insertedId", useUnmergedTree = true).assertIsDisplayed()
@@ -306,6 +317,7 @@ class VaultBackHandlerTest {
         composeRule.onNodeWithTag("recycle_bin_review_screen").assertIsDisplayed()
 
         // Enter multi-select and select the item
+        waitForNodeWithTag("recycle_bin_select_btn")
         composeRule.onNodeWithTag("recycle_bin_select_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("trash_select_checkbox_$insertedId", useUnmergedTree = true).assertIsDisplayed()
@@ -370,5 +382,9 @@ class VaultBackHandlerTest {
         triggerSystemBack()
         composeRule.onNodeWithTag("vault_recycle_bin_screen").assertIsDisplayed()
         assertEquals(0, parentBackCount.get())
+    }
+
+    private companion object {
+        const val ASYNC_LOAD_TIMEOUT_MILLIS = 5_000L
     }
 }

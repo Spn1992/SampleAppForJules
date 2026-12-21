@@ -776,7 +776,7 @@ internal fun OutboundSentFooter(
         )
         Icon(
             imageVector = deliverySpec.icon,
-            contentDescription = deliverySpec.contentDescription,
+            contentDescription = null,
             tint = baseTextColor,
             modifier =
                 Modifier

@@ -385,7 +385,7 @@ class PassbookCustomCategoryAndMerchantRuleTest {
         // Open inline creator and test empty validation
         composeRule.onNodeWithTag("category_add_custom_chip").performScrollTo().performClick()
         composeRule.onNodeWithTag("custom_category_create_button").performScrollTo().performClick()
-        composeRule.onNodeWithTag("custom_category_name_error").assertIsDisplayed()
+        composeRule.onNodeWithTag("custom_category_name_error", useUnmergedTree = true).assertIsDisplayed()
 
         // Create "Pets"
         composeRule.onNodeWithTag("custom_category_name_input").performScrollTo().performTextInput("Pets")

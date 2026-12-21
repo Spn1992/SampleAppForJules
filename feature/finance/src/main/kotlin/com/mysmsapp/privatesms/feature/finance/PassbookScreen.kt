@@ -3456,6 +3456,17 @@ private fun CategoryOverrideSelector(
     }
 
     if (showCreator) {
+        val activeError = creatorError
+        val errorText =
+            when (activeError) {
+                PassbookCustomCategoryValidationError.EMPTY ->
+                    stringResource(R.string.passbook_custom_category_error_empty)
+                PassbookCustomCategoryValidationError.DUPLICATE ->
+                    stringResource(R.string.passbook_custom_category_error_duplicate)
+                PassbookCustomCategoryValidationError.LIMIT_REACHED ->
+                    stringResource(R.string.passbook_custom_category_error_limit)
+                null -> null
+            }
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -3473,6 +3484,8 @@ private fun CategoryOverrideSelector(
                     },
                     label = stringResource(R.string.passbook_custom_category_name_label),
                     placeholder = stringResource(R.string.passbook_custom_category_name_placeholder),
+                    errorMessage = errorText,
+                    errorTestTag = "custom_category_name_error",
                     singleLine = true,
                     modifier =
                         Modifier
@@ -3501,24 +3514,6 @@ private fun CategoryOverrideSelector(
                 ) {
                     Text(stringResource(R.string.passbook_custom_category_create_action))
                 }
-            }
-            val activeError = creatorError
-            if (activeError != null) {
-                val errorText =
-                    when (activeError) {
-                        PassbookCustomCategoryValidationError.EMPTY ->
-                            stringResource(R.string.passbook_custom_category_error_empty)
-                        PassbookCustomCategoryValidationError.DUPLICATE ->
-                            stringResource(R.string.passbook_custom_category_error_duplicate)
-                        PassbookCustomCategoryValidationError.LIMIT_REACHED ->
-                            stringResource(R.string.passbook_custom_category_error_limit)
-                    }
-                Text(
-                    text = errorText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.testTag("custom_category_name_error"),
-                )
             }
         }
     }

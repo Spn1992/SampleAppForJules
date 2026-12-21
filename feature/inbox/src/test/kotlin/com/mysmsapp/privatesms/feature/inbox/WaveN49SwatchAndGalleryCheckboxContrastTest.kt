@@ -7,7 +7,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
-import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -102,11 +101,11 @@ class WaveN49SwatchAndGalleryCheckboxContrastTest {
             composeRule
                 .onNodeWithTag("thread_gallery_media_checkbox_0", useUnmergedTree = true)
                 .assertIsDisplayed()
-                .assertContentDescriptionEquals("Selected")
+                .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
         composeRule
             .onNodeWithTag("thread_gallery_media_checkbox_1", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionEquals("Not selected")
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
 
         composeRule
             .onNodeWithTag("thread_gallery_media_item_0")

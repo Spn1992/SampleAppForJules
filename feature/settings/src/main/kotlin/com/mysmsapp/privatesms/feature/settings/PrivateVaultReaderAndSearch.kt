@@ -39,6 +39,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsBulkSelectionBar
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSearchField
@@ -394,10 +396,9 @@ internal fun PrivateVaultMessageReaderSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             if (isLoading) {
-                Text(
-                    text = stringResource(R.string.private_vault_reader_loading),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                AccessibleStatusBanner(
+                    message = stringResource(R.string.private_vault_reader_loading),
+                    severity = AccessibleStatusBannerSeverity.Progress,
                     modifier = Modifier.testTag("vault_reader_loading"),
                 )
             } else {

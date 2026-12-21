@@ -13,7 +13,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -279,10 +278,21 @@ class WaveQ2InboxA11yDeliveryAndMultiSelectTest {
             }
         }
 
-        composeRule.onNodeWithTag("delivery_status_indicator_out-delivered", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Message delivered", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Message sent, delivery pending", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("Delivery failed", useUnmergedTree = true).assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("delivery_status_indicator_out-delivered", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+        composeRule
+            .onNodeWithTag("delivery_status_indicator_out-pending", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+        composeRule
+            .onNodeWithTag("delivery_status_indicator_out-failed-report", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.ContentDescription))
+        composeRule.onNodeWithText("10:00 AM · Delivered", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("10:01 AM · Sent · Pending", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("10:02 AM · Delivery failed", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
