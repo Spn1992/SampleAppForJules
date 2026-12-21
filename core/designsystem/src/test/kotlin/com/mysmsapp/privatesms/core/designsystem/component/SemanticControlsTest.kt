@@ -35,6 +35,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -361,18 +362,22 @@ class SemanticControlsTest {
     }
 
     @Test
-    fun privateSmsSingleSelectChipRow_allLayouts_exposeSelectableGroupRadioRoleCheckmarkAndTouchTargets() {
+    fun privateSmsSingleSelectChipGroup_allLayouts_exposeSelectableGroupRadioRoleContentPaddingAndTouchTargets() {
         val groupMatcher = SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup)
         val radioMatcher = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
-        composeRule.setContent { SingleSelectChipRowTestHarness() }
+        composeRule.setContent { SingleSelectChipGroupLayoutsHarness() }
         composeRule.waitForIdle()
 
         listOf("flow", "scroll", "lazy").forEach { mode ->
-            composeRule.onNodeWithTag("chip_row_$mode").assert(groupMatcher)
+            composeRule.onNodeWithTag("chip_group_$mode").assert(groupMatcher)
             val first = composeRule.onNode(hasTestTag("chip_${mode}_0") and hasAnyAncestor(groupMatcher))
             val second = composeRule.onNode(hasTestTag("chip_${mode}_1") and hasAnyAncestor(groupMatcher))
             first.assert(radioMatcher).assertIsSelected().assertHeightIsAtLeast(48.dp)
             second.assert(radioMatcher).assertIsNotSelected().assertHeightIsAtLeast(48.dp)
+            assertTrue(
+                "Expected contentPadding start inset >= 16.dp for $mode",
+                first.getUnclippedBoundsInRoot().left >= 16.dp,
+            )
             assertNull(
                 "Selected checkmark must remain decorative without polluting chip contentDescription",
                 first.fetchSemanticsNode().config.getOrElseNullable(SemanticsProperties.ContentDescription) { null },
@@ -388,19 +393,20 @@ class SemanticControlsTest {
     }
 
     @androidx.compose.runtime.Composable
-    private fun SingleSelectChipRowTestHarness() {
+    private fun SingleSelectChipGroupLayoutsHarness() {
         val options = listOf("All", "Work")
         var flowSelected by remember { mutableStateOf(0) }
         var scrollSelected by remember { mutableStateOf(0) }
         var lazySelected by remember { mutableStateOf(0) }
         Column {
             MySmsTheme(themePreference = ThemePreference.LIGHT) {
-                PrivateSmsSingleSelectChipRow(
-                    layout = PrivateSmsChipRowLayout.Flow,
-                    modifier = Modifier.testTag("chip_row_flow"),
+                PrivateSmsSingleSelectChipGroup(
+                    layout = SingleSelectChipLayout.FlowWrap,
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    groupModifier = Modifier.testTag("chip_group_flow"),
                 ) {
                     options.forEachIndexed { idx, label ->
-                        Chip(
+                        RadioChip(
                             selected = flowSelected == idx,
                             onClick = { flowSelected = idx },
                             label = { Text(label) },
@@ -410,13 +416,13 @@ class SemanticControlsTest {
                 }
             }
             MySmsTheme(themePreference = ThemePreference.DARK) {
-                PrivateSmsSingleSelectChipRow(
-                    layout = PrivateSmsChipRowLayout.HorizontalScroll,
+                PrivateSmsSingleSelectChipGroup(
+                    layout = SingleSelectChipLayout.HorizontalScroll,
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.testTag("chip_row_scroll"),
+                    groupModifier = Modifier.testTag("chip_group_scroll"),
                 ) {
                     options.forEachIndexed { idx, label ->
-                        Chip(
+                        RadioChip(
                             selected = scrollSelected == idx,
                             onClick = { scrollSelected = idx },
                             label = { Text(label) },
@@ -426,14 +432,14 @@ class SemanticControlsTest {
                 }
             }
             MySmsTheme(themePreference = ThemePreference.AMOLED) {
-                PrivateSmsSingleSelectChipRow(
+                PrivateSmsSingleSelectChipGroup(
                     items = options,
                     key = { it },
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    modifier = Modifier.testTag("chip_row_lazy"),
+                    modifier = Modifier.testTag("chip_group_lazy"),
                 ) { option ->
                     val idx = options.indexOf(option)
-                    Chip(
+                    RadioChip(
                         selected = lazySelected == idx,
                         onClick = { lazySelected = idx },
                         label = { Text(option) },
