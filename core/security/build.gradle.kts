@@ -21,6 +21,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:common"))
     api(project(":core:model"))
     api(libs.google.tink.android)
     implementation(libs.argon2kt)

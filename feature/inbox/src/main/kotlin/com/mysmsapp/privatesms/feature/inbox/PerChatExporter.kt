@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
@@ -431,36 +432,6 @@ object PerChatExporter {
 private const val PDF_LINES_PER_PAGE = 48
 private const val PDF_MAX_CHARS_PER_LINE = 84
 
-private class CountingOutputStream(
-    private val delegate: OutputStream,
-) : OutputStream() {
-    var bytesWritten: Long = 0L
-        private set
-
-    override fun write(b: Int) {
-        delegate.write(b)
-        bytesWritten += 1L
-    }
-
-    override fun write(b: ByteArray) {
-        delegate.write(b)
-        bytesWritten += b.size.toLong()
-    }
-
-    override fun write(
-        b: ByteArray,
-        off: Int,
-        len: Int,
-    ) {
-        delegate.write(b, off, len)
-        bytesWritten += len.toLong()
-    }
-
-    override fun flush() {
-        delegate.flush()
-    }
-}
-
 /**
  * Single-pass PDF 1.4 writer that streams Page/Content objects directly to a byte-counting
  * [BufferedOutputStream] and emits `/Pages` (obj 2), `/Catalog` (obj 1), `xref`, and `trailer`
@@ -469,7 +440,7 @@ private class CountingOutputStream(
 private class StreamingPdfWriter(
     bufferedOutput: BufferedOutputStream,
 ) {
-    private val countingOut = CountingOutputStream(bufferedOutput)
+    private val countingOut = CountingOutputStream(bufferedOutput, closeDelegate = false)
     private val pageObjIds = ArrayList<Int>()
     private val pageAndContentOffsets = ArrayList<Long>()
     private var fontObjOffset: Long = 0L

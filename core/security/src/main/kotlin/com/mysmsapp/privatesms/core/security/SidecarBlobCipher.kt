@@ -7,7 +7,7 @@ import com.google.crypto.tink.StreamingAead
 import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.streamingaead.AesGcmHkdfStreamingKey
 import com.google.crypto.tink.streamingaead.PredefinedStreamingAeadParameters
-import java.io.FilterOutputStream
+import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -100,7 +100,7 @@ object SidecarBlobCipher {
             )
         val aad = buildAssociatedData(canonicalHash, backupId)
         val digest = MessageDigest.getInstance("SHA-256")
-        val countingOut = CountingNonClosingOutputStream(ciphertextOutput)
+        val countingOut = CountingOutputStream(ciphertextOutput, closeDelegate = false)
         val buffer = ByteArray(STREAM_BUFFER_SIZE_BYTES)
         var plaintextBytes = 0L
 
@@ -224,31 +224,6 @@ object SidecarBlobCipher {
             throw GeneralSecurityException("Invalid SHA-256 hex digest for sidecar blob")
         }
         return normalized
-    }
-
-    private class CountingNonClosingOutputStream(
-        out: OutputStream,
-    ) : FilterOutputStream(out) {
-        var bytesWritten: Long = 0L
-            private set
-
-        override fun write(b: Int) {
-            out.write(b)
-            bytesWritten++
-        }
-
-        override fun write(
-            b: ByteArray,
-            off: Int,
-            len: Int,
-        ) {
-            out.write(b, off, len)
-            bytesWritten += len.toLong()
-        }
-
-        override fun close() {
-            out.flush()
-        }
     }
 
     private fun ByteArray.toHexLower(): String {

@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.backup.export
 
 import androidx.annotation.StringRes
+import com.mysmsapp.privatesms.core.common.CountingOutputStream
 import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsMessageRecord
@@ -215,35 +216,14 @@ object StreamingPdfDocumentWriter : PlaintextPdfWriter {
         return fitsOnSinglePage || !fitsMinimumLines
     }
 
-    private class CountingOutputStream(
-        private val delegate: OutputStream,
-    ) : OutputStream() {
-        var bytesWritten: Long = 0L
-            private set
-
-        override fun write(b: Int) {
-            delegate.write(b)
-            bytesWritten++
-        }
-
-        override fun write(
-            b: ByteArray,
-            off: Int,
-            len: Int,
-        ) {
-            delegate.write(b, off, len)
-            bytesWritten += len
-        }
-
-        override fun flush() {
-            delegate.flush()
-        }
-    }
-
     private class StreamingPdfSession(
         rawOutputStream: OutputStream,
     ) {
-        private val out = CountingOutputStream(BufferedOutputStream(rawOutputStream, STREAM_BUFFER_BYTES))
+        private val out =
+            CountingOutputStream(
+                BufferedOutputStream(rawOutputStream, STREAM_BUFFER_BYTES),
+                closeDelegate = false,
+            )
         private val pageBuffer = ByteArrayOutputStream(4 * 1024)
         private val pageObjectIds = ArrayList<Int>(XREF_INITIAL_CAPACITY)
         private var xrefOffsets = LongArray(XREF_INITIAL_CAPACITY)
