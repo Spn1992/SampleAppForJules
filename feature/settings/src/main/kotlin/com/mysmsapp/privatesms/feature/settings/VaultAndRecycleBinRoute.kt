@@ -31,6 +31,8 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanne
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferences
+import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferencesStore
 import com.mysmsapp.privatesms.core.security.AndroidXVaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
@@ -69,6 +71,7 @@ sealed interface VaultLoadState<out T> {
  * hub, Private Vault, Recycle Bin review, and Guided Default-SMS Offboarding flow.
  */
 @Composable
+@Suppress("LongParameterList", "LongMethod")
 fun VaultAndRecycleBinStatefulRoute(
     stateMachine: VaultTrashStateMachine,
     dao: VaultTrashDao,
@@ -80,10 +83,23 @@ fun VaultAndRecycleBinStatefulRoute(
     biometricAuthenticator: VaultBiometricAuthenticator = remember { AndroidXVaultBiometricAuthenticator() },
     clockMillis: () -> Long = { authSessionManager.currentTimeMillis() },
     modifier: Modifier = Modifier,
+    discreetVaultNotificationStore: DiscreetVaultNotificationPreferencesStore? = null,
+    onClearDiscreetVaultNotification: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val strings = rememberVaultRouteStrings()
+    val discreetEnabledStatusMsg = stringResource(R.string.vault_discreet_alerts_status_enabled)
+    val discreetDisabledStatusMsg = stringResource(R.string.vault_discreet_alerts_status_disabled)
+    val discreetLabelSavedStatusMsg = stringResource(R.string.vault_discreet_alerts_status_label_saved)
+    val discreetControls =
+        rememberDiscreetVaultNotificationControls(
+            discreetVaultNotificationStore = discreetVaultNotificationStore,
+            onClearDiscreetVaultNotification = onClearDiscreetVaultNotification,
+        )
+    val effectiveDiscreetStore = discreetControls.store
+    val discreetPreferences = discreetControls.preferences
+    val clearDiscreetNotificationAction = discreetControls.clearNotificationAction
     val feedback = remember(scope) { VaultRouteFeedbackCoordinator(scope = scope) }
     val authCoordinator =
         remember(context, dao, authSessionManager, biometricAuthenticator, feedback, strings) {
@@ -173,6 +189,12 @@ fun VaultAndRecycleBinStatefulRoute(
         authCoordinator.onDestinationChanged()
     }
 
+    LaunchedEffect(destination, isVaultUnlocked) {
+        if (destination == VaultSettingsDestination.PRIVATE_VAULT || isVaultUnlocked) {
+            clearDiscreetNotificationAction()
+        }
+    }
+
     val launchBiometric = {
         authCoordinator.launchBiometricPrompt(
             allowDeviceCredentialFallback = true,
@@ -228,6 +250,26 @@ fun VaultAndRecycleBinStatefulRoute(
         },
         onLaunchSystemDefaultSmsPicker = onLaunchSystemDefaultSmsPicker,
         onRequestEncryptedSafBackup = onRequestEncryptedSafBackup,
+        discreetPreferences = discreetPreferences,
+        onToggleDiscreetVaultNotifications = { enabled ->
+            authSessionManager.onVaultUserInteraction()
+            scope.launch(Dispatchers.Main.immediate) {
+                effectiveDiscreetStore?.setEnabled(enabled)
+                if (!enabled) {
+                    clearDiscreetNotificationAction()
+                }
+                feedback.showTransientFeedback(
+                    if (enabled) discreetEnabledStatusMsg else discreetDisabledStatusMsg,
+                )
+            }
+        },
+        onSaveDiscreetVaultNotificationLabel = { label ->
+            authSessionManager.onVaultUserInteraction()
+            scope.launch(Dispatchers.Main.immediate) {
+                effectiveDiscreetStore?.setCustomLabel(label)
+                feedback.showTransientFeedback(discreetLabelSavedStatusMsg)
+            }
+        },
         modifier = modifier,
     )
 
@@ -473,6 +515,9 @@ private fun VaultDestinationContent(
     onConfigureNewPin: (CharArray) -> Unit,
     onLaunchSystemDefaultSmsPicker: () -> Boolean,
     onRequestEncryptedSafBackup: () -> Unit,
+    discreetPreferences: DiscreetVaultNotificationPreferences = DiscreetVaultNotificationPreferences(),
+    onToggleDiscreetVaultNotifications: (Boolean) -> Unit = {},
+    onSaveDiscreetVaultNotificationLabel: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var vaultArchivedSearchText by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
@@ -481,10 +526,13 @@ private fun VaultDestinationContent(
             vaultArchivedSearchText = emptyMap()
         } else {
             val domainItems = observedData.vaultEntities.map { it.toDomainModel() }
-            vaultArchivedSearchText =
+            val loaded =
                 withContext(Dispatchers.IO) {
                     loadArchivedVaultSearchableText(dao = dao, items = domainItems)
                 }
+            withContext(Dispatchers.Main.immediate) {
+                vaultArchivedSearchText = loaded
+            }
         }
     }
 
@@ -518,6 +566,10 @@ private fun VaultDestinationContent(
                         }
                     feedback.showStatusBanner(statusMsg, AccessibleStatusBannerSeverity.Info)
                 },
+                discreetVaultNotificationsEnabled = discreetPreferences.enabled,
+                discreetVaultNotificationLabel = discreetPreferences.customLabel,
+                onToggleDiscreetVaultNotifications = onToggleDiscreetVaultNotifications,
+                onSaveDiscreetVaultNotificationLabel = onSaveDiscreetVaultNotificationLabel,
                 modifier = modifier,
             )
         }
@@ -589,9 +641,11 @@ private fun VaultDestinationContent(
                     if (!authSessionManager.isUnlocked.value) {
                         null
                     } else {
-                        withContext(Dispatchers.IO) {
-                            loadArchivedVaultMessageContent(dao = dao, item = item)
-                        }
+                        val content =
+                            withContext(Dispatchers.IO) {
+                                loadArchivedVaultMessageContent(dao = dao, item = item)
+                            }
+                        withContext(Dispatchers.Main.immediate) { content }
                     }
                 },
                 onUserInteraction = { authSessionManager.onVaultUserInteraction() },

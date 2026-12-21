@@ -46,7 +46,7 @@ internal class VaultRouteFeedbackCoordinator(
         private set
 
     fun showTransientFeedback(message: String) {
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
                 message = message,
