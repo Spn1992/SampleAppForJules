@@ -156,8 +156,12 @@ object RemindersTestTags {
     const val CLEAR_COMPLETED_CONFIRM_DIALOG = "reminders_clear_completed_confirm_dialog"
     const val CLEAR_COMPLETED_CONFIRM_BUTTON = "reminders_clear_completed_confirm_button"
     const val CLEAR_COMPLETED_DISMISS_BUTTON = "reminders_clear_completed_dismiss_button"
+    const val UNPAID_BILLS_SUMMARY_CARD = "reminders_unpaid_bills_summary_card"
+    const val OVERDUE_SECTION_HEADER = "reminders_overdue_section_header"
 
     fun copyPnrButton(reminderId: String): String = "reminder_copy_pnr_$reminderId"
+
+    fun overdueBadge(reminderId: String): String = "reminder_overdue_badge_$reminderId"
 }
 
 enum class ReminderFilterCategory(
@@ -219,6 +223,7 @@ data class ReminderCardUiModel(
     val sourceMessageId: Long? = null,
     val smartAssistActions: List<SmartAssistAction> = emptyList(),
     val isCompleted: Boolean = false,
+    val isOverdue: Boolean = false,
     val recurrenceRule: String? = null,
     val repeatLabel: String? = ReminderRecurrencePreset.formatLabel(recurrenceRule),
     val alertOffsetsMillis: List<Long> = listOf(0L),
@@ -237,6 +242,9 @@ data class RemindersUiState(
     val suggestedReminders: List<ReminderCardUiModel> = emptyList(),
     val activeReminders: List<ReminderCardUiModel> = emptyList(),
     val completedReminders: List<ReminderCardUiModel> = emptyList(),
+    val unpaidBillsTotalPaise: Long = 0L,
+    val unpaidBillsCount: Int = 0,
+    val overdueBillsCount: Int = 0,
     val needsAttentionMessages: List<NeedsAttentionMessageCardUiModel> = emptyList(),
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
@@ -567,6 +575,16 @@ fun RemindersScreen(
         remember(state.activeReminders, selectedFilter) {
             state.activeReminders.filter { selectedFilter.matchesReminderType(it.reminderType) }
         }
+    val isBillsFilter = selectedFilter == ReminderFilterCategory.BILLS
+    val overdueActiveBills =
+        remember(filteredActive, isBillsFilter) {
+            if (isBillsFilter) filteredActive.filter { it.isOverdue } else emptyList()
+        }
+    val upcomingFilteredActive =
+        remember(filteredActive, isBillsFilter) {
+            if (isBillsFilter) filteredActive.filterNot { it.isOverdue } else filteredActive
+        }
+    val showUnpaidBillsSummary = isBillsFilter && state.unpaidBillsCount > 0
     val visibleNeedsAttention =
         if (selectedFilter == ReminderFilterCategory.ALL && !hasActiveSearchQuery) {
             state.needsAttentionMessages
@@ -595,7 +613,8 @@ fun RemindersScreen(
         } else {
             stringResource(R.string.reminders_autopay_section_header_count, visibleAutoPay.size)
         }
-    val upcomingHeader = stringResource(R.string.reminders_upcoming_header, filteredActive.size)
+    val overdueBillsHeader = stringResource(R.string.reminders_overdue_bills_header, overdueActiveBills.size)
+    val upcomingHeader = stringResource(R.string.reminders_upcoming_header, upcomingFilteredActive.size)
     val completedHeader = stringResource(R.string.reminders_completed_header, state.completedReminders.size)
     val loadingLabel = stringResource(R.string.reminders_loading)
     val emptyCompletedTitle = stringResource(R.string.reminders_empty_completed_title)
@@ -785,75 +804,109 @@ fun RemindersScreen(
                     )
                 }
 
-                if (filteredActive.isNotEmpty()) {
+                if (showUnpaidBillsSummary) {
+                    item(key = "unpaid_bills_summary_card") {
+                        UnpaidBillsSummaryCard(
+                            unpaidBillsTotalPaise = state.unpaidBillsTotalPaise,
+                            unpaidBillsCount = state.unpaidBillsCount,
+                            overdueBillsCount = state.overdueBillsCount,
+                        )
+                    }
+                }
+
+                val renderActiveReminderCard: @Composable (ReminderCardUiModel) -> Unit = { reminder ->
+                    ReminderDetailCard(
+                        item = reminder,
+                        onMarkDoneClick = {
+                            val useStagedCompletion = onStageReminderCompletionClick != null
+                            if (useStagedCompletion) {
+                                onStageReminderCompletionClick(reminder.reminderId)
+                            } else {
+                                onMarkReminderCompletedClick(reminder.reminderId)
+                            }
+                            val snackbarRes =
+                                if (reminder.reminderType == ReminderType.BILL) {
+                                    R.string.reminders_marked_paid_snackbar
+                                } else {
+                                    R.string.reminders_marked_done_snackbar
+                                }
+                            coroutineScope.launch {
+                                val result =
+                                    snackbarHostState.showSnackbar(
+                                        message = resources.getString(snackbarRes, reminder.title),
+                                        actionLabel = undoActionLabel,
+                                        duration = SnackbarDuration.Long,
+                                    )
+                                if (useStagedCompletion) {
+                                    when (result) {
+                                        SnackbarResult.ActionPerformed -> {
+                                            onCancelStagedReminderCompletionClick?.invoke(reminder.reminderId)
+                                        }
+                                        SnackbarResult.Dismissed -> {
+                                            onCommitStagedReminderCompletionClick?.invoke(reminder.reminderId)
+                                        }
+                                    }
+                                } else if (result == SnackbarResult.ActionPerformed) {
+                                    onReopenReminderClick(reminder.reminderId)
+                                }
+                            }
+                        },
+                        onSnoozeClick = { snoozingReminderId = reminder.reminderId },
+                        onEditClick = { editingReminderId = reminder.reminderId },
+                        onDeleteClick = { deletingReminderId = reminder.reminderId },
+                        onViewSmsClick =
+                            reminder.sourceMessageId?.let { id ->
+                                { onOpenSourceSms("sms:$id") }
+                            },
+                        onAddToCalendarClick = { onAddToCalendarClick(reminder) },
+                        onShareBillClick = { onShareBillClick(reminder) },
+                        onSmartAssistClick = onSmartAssistActionClick,
+                        onCopyPnrClick = { pnrCode ->
+                            if (onCopyPnrClick != null) {
+                                onCopyPnrClick(pnrCode)
+                            } else {
+                                copyPnrToClipboard(context, pnrCode)
+                            }
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar(
+                                    message = resources.getString(R.string.reminders_pnr_copied_snackbar, pnrCode),
+                                    duration = SnackbarDuration.Short,
+                                )
+                            }
+                        },
+                    )
+                }
+
+                if (overdueActiveBills.isNotEmpty()) {
+                    item(key = "overdue_bills_header") {
+                        Text(
+                            text = overdueBillsHeader,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier =
+                                Modifier
+                                    .semantics { heading() }
+                                    .testTag(RemindersTestTags.OVERDUE_SECTION_HEADER),
+                        )
+                    }
+                    items(
+                        items = overdueActiveBills,
+                        key = { "reminder_${it.reminderId}" },
+                    ) { reminder ->
+                        renderActiveReminderCard(reminder)
+                    }
+                }
+
+                if (upcomingFilteredActive.isNotEmpty()) {
                     scheduleSectionHeaderItem(
                         key = "active_reminders_header",
                         title = upcomingHeader,
                     )
                     items(
-                        items = filteredActive,
+                        items = upcomingFilteredActive,
                         key = { "reminder_${it.reminderId}" },
                     ) { reminder ->
-                        ReminderDetailCard(
-                            item = reminder,
-                            onMarkDoneClick = {
-                                val useStagedCompletion = onStageReminderCompletionClick != null
-                                if (useStagedCompletion) {
-                                    onStageReminderCompletionClick(reminder.reminderId)
-                                } else {
-                                    onMarkReminderCompletedClick(reminder.reminderId)
-                                }
-                                val snackbarRes =
-                                    if (reminder.reminderType == ReminderType.BILL) {
-                                        R.string.reminders_marked_paid_snackbar
-                                    } else {
-                                        R.string.reminders_marked_done_snackbar
-                                    }
-                                coroutineScope.launch {
-                                    val result =
-                                        snackbarHostState.showSnackbar(
-                                            message = resources.getString(snackbarRes, reminder.title),
-                                            actionLabel = undoActionLabel,
-                                            duration = SnackbarDuration.Long,
-                                        )
-                                    if (useStagedCompletion) {
-                                        when (result) {
-                                            SnackbarResult.ActionPerformed -> {
-                                                onCancelStagedReminderCompletionClick?.invoke(reminder.reminderId)
-                                            }
-                                            SnackbarResult.Dismissed -> {
-                                                onCommitStagedReminderCompletionClick?.invoke(reminder.reminderId)
-                                            }
-                                        }
-                                    } else if (result == SnackbarResult.ActionPerformed) {
-                                        onReopenReminderClick(reminder.reminderId)
-                                    }
-                                }
-                            },
-                            onSnoozeClick = { snoozingReminderId = reminder.reminderId },
-                            onEditClick = { editingReminderId = reminder.reminderId },
-                            onDeleteClick = { deletingReminderId = reminder.reminderId },
-                            onViewSmsClick =
-                                reminder.sourceMessageId?.let { id ->
-                                    { onOpenSourceSms("sms:$id") }
-                                },
-                            onAddToCalendarClick = { onAddToCalendarClick(reminder) },
-                            onShareBillClick = { onShareBillClick(reminder) },
-                            onSmartAssistClick = onSmartAssistActionClick,
-                            onCopyPnrClick = { pnrCode ->
-                                if (onCopyPnrClick != null) {
-                                    onCopyPnrClick(pnrCode)
-                                } else {
-                                    copyPnrToClipboard(context, pnrCode)
-                                }
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        message = resources.getString(R.string.reminders_pnr_copied_snackbar, pnrCode),
-                                        duration = SnackbarDuration.Short,
-                                    )
-                                }
-                            },
-                        )
+                        renderActiveReminderCard(reminder)
                     }
                 }
 
@@ -1769,6 +1822,139 @@ private fun CompletedReminderOverflowMenu(
     }
 }
 
+@Composable
+internal fun UnpaidBillsSummaryCard(
+    unpaidBillsTotalPaise: Long,
+    unpaidBillsCount: Int,
+    overdueBillsCount: Int,
+    modifier: Modifier = Modifier,
+) {
+    val unpaidBillsCountLabel =
+        pluralStringResource(
+            id = R.plurals.reminders_unpaid_bills_count,
+            count = unpaidBillsCount,
+            unpaidBillsCount,
+        )
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .testTag(RemindersTestTags.UNPAID_BILLS_SUMMARY_CARD),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border =
+            BorderStroke(
+                width = 1.dp,
+                color = LocalPrivateSmsExtendedColors.current.controlBorder,
+            ),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ReceiptLong,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.reminders_unpaid_bills_summary_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (unpaidBillsTotalPaise > 0L) {
+                        Text(
+                            text = InrCurrencyFormatter.formatRupeesFromPaise(unpaidBillsTotalPaise),
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    } else {
+                        Text(
+                            text = unpaidBillsCountLabel,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text =
+                        if (unpaidBillsTotalPaise > 0L) {
+                            unpaidBillsCountLabel
+                        } else {
+                            stringResource(R.string.reminders_unpaid_bills_no_amount)
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (overdueBillsCount > 0) {
+                    OverdueStatusPill(
+                        text =
+                            pluralStringResource(
+                                id = R.plurals.reminders_overdue_bills_count,
+                                count = overdueBillsCount,
+                                overdueBillsCount,
+                            ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OverdueStatusPill(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.errorContainer,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+        }
+    }
+}
+
 @Suppress("LongParameterList")
 @Composable
 private fun ReminderDetailCard(
@@ -1886,28 +2072,41 @@ private fun ReminderDetailCard(
             }
 
             val repeatBadgeText = item.repeatLabelRes?.let { stringResource(it) } ?: item.repeatLabel
-            if (!repeatBadgeText.isNullOrBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    modifier = Modifier.testTag("reminder_repeat_badge_${item.reminderId}"),
+            if (item.isOverdue || !repeatBadgeText.isNullOrBlank()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Repeat,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(14.dp),
+                    if (item.isOverdue) {
+                        OverdueStatusPill(
+                            text = stringResource(R.string.reminders_overdue_badge),
+                            modifier = Modifier.testTag(RemindersTestTags.overdueBadge(item.reminderId)),
                         )
-                        Text(
-                            text = repeatBadgeText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
+                    }
+                    if (!repeatBadgeText.isNullOrBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.testTag("reminder_repeat_badge_${item.reminderId}"),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Repeat,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = repeatBadgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                        }
                     }
                 }
             }

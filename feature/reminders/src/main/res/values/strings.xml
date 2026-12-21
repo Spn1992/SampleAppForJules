@@ -12,8 +12,20 @@
     <string name="reminders_filter_completed">Completed</string>
     <string name="reminders_needs_attention_header">Scheduled SMS needs attention (%1$d)</string>
     <string name="reminders_suggested_header">Suggested reminders (%1$d)</string>
+    <string name="reminders_overdue_bills_header">Overdue bills (%1$d)</string>
     <string name="reminders_upcoming_header">Upcoming reminders (%1$d)</string>
     <string name="reminders_completed_header">Completed reminders (%1$d)</string>
+    <string name="reminders_unpaid_bills_summary_title">Unpaid bills</string>
+    <string name="reminders_unpaid_bills_no_amount">No bill amounts recorded</string>
+    <plurals name="reminders_unpaid_bills_count">
+        <item quantity="one">%1$d unpaid bill</item>
+        <item quantity="other">%1$d unpaid bills</item>
+    </plurals>
+    <plurals name="reminders_overdue_bills_count">
+        <item quantity="one">%1$d overdue</item>
+        <item quantity="other">%1$d overdue</item>
+    </plurals>
+    <string name="reminders_overdue_badge">Overdue</string>
     <string name="reminders_loading">Loading reminders…</string>
     <string name="reminders_empty_completed_title">No completed reminders yet</string>
     <string name="reminders_empty_completed_body">Reminders you mark as Done or Paid will appear here for easy reference.</string>
