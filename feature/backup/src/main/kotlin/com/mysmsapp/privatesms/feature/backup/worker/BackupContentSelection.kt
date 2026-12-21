@@ -5,9 +5,43 @@ import com.mysmsapp.privatesms.feature.backup.R
 import kotlinx.serialization.Serializable
 
 /**
- * User-configurable dataset selection for encrypted `PSMSBK01` backups.
- * SMS messages are always included to preserve core messaging integrity; MMS attachments and
- * optional app-managed datasets can be excluded cleanly.
+ * Date-range preset for bounding local backup scope.
+ */
+@Serializable
+enum class BackupDateRangePreset {
+    ALL_TIME,
+    LAST_30_DAYS,
+    LAST_90_DAYS,
+    LAST_YEAR,
+    CUSTOM,
+}
+
+/**
+ * Resolved timestamp and conversation thread filter evaluated during estimation and streaming export.
+ */
+data class BackupScopeFilter(
+    val startEpochMs: Long? = null,
+    val endEpochMs: Long? = null,
+    val includedThreadIds: Set<Long> = emptySet(),
+) {
+    val isUnfiltered: Boolean
+        get() = startEpochMs == null && endEpochMs == null && includedThreadIds.isEmpty()
+
+    fun matchesMessage(
+        timestampEpochMs: Long,
+        threadId: Long?,
+    ): Boolean {
+        val afterStart = startEpochMs == null || timestampEpochMs >= startEpochMs
+        val beforeEnd = endEpochMs == null || timestampEpochMs <= endEpochMs
+        val matchesThread = includedThreadIds.isEmpty() || (threadId != null && threadId in includedThreadIds)
+        return afterStart && beforeEnd && matchesThread
+    }
+}
+
+/**
+ * User-configurable dataset selection and optional message scope for encrypted `PSMSBK01` backups.
+ * SMS messages are always included to preserve core messaging integrity; MMS attachments,
+ * optional app-managed datasets, date-range cutoffs, and selected conversations can be configured cleanly.
  */
 @Serializable
 data class BackupContentSelection(
@@ -16,7 +50,40 @@ data class BackupContentSelection(
     val includeReminders: Boolean = true,
     val includeFinance: Boolean = true,
     val includeSettings: Boolean = true,
+    val dateRangePreset: BackupDateRangePreset = BackupDateRangePreset.ALL_TIME,
+    val customDateRangeStartEpochMs: Long? = null,
+    val customDateRangeEndEpochMs: Long? = null,
+    val includedThreadIds: Set<Long> = emptySet(),
 ) {
+    val hasScopeFilters: Boolean
+        get() =
+            dateRangePreset != BackupDateRangePreset.ALL_TIME ||
+                includedThreadIds.isNotEmpty()
+
+    fun resolveScopeFilter(nowEpochMs: Long): BackupScopeFilter {
+        val (startMs, endMs) =
+            when (dateRangePreset) {
+                BackupDateRangePreset.ALL_TIME -> null to null
+                BackupDateRangePreset.LAST_30_DAYS -> (nowEpochMs - DAYS_30_MS).coerceAtLeast(0L) to null
+                BackupDateRangePreset.LAST_90_DAYS -> (nowEpochMs - DAYS_90_MS).coerceAtLeast(0L) to null
+                BackupDateRangePreset.LAST_YEAR -> (nowEpochMs - DAYS_365_MS).coerceAtLeast(0L) to null
+                BackupDateRangePreset.CUSTOM -> {
+                    val rawStart = customDateRangeStartEpochMs
+                    val rawEnd = customDateRangeEndEpochMs
+                    if (rawStart != null && rawEnd != null && rawStart > rawEnd) {
+                        rawEnd to rawStart
+                    } else {
+                        rawStart to rawEnd
+                    }
+                }
+            }
+        return BackupScopeFilter(
+            startEpochMs = startMs,
+            endEpochMs = endMs,
+            includedThreadIds = includedThreadIds,
+        )
+    }
+
     fun summaryLabel(resources: Resources? = null): String {
         val parts = mutableListOf(resources?.getString(R.string.backup_content_sms) ?: "SMS")
         if (includeMmsAttachments) {
@@ -36,4 +103,20 @@ data class BackupContentSelection(
         }
         return parts.joinToString(" · ")
     }
+
+    companion object {
+        private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
+        const val DAYS_30_MS: Long = 30L * MILLIS_PER_DAY
+        const val DAYS_90_MS: Long = 90L * MILLIS_PER_DAY
+        const val DAYS_365_MS: Long = 365L * MILLIS_PER_DAY
+    }
+
+    fun toArchiveScopeSummary(scopeFilter: BackupScopeFilter): com.mysmsapp.privatesms.feature.backup.BackupArchiveScopeSummary =
+        com.mysmsapp.privatesms.feature.backup.BackupArchiveScopeSummary(
+            dateRangePreset = dateRangePreset.name,
+            startEpochMs = scopeFilter.startEpochMs,
+            endEpochMs = scopeFilter.endEpochMs,
+            selectedConversationCount = scopeFilter.includedThreadIds.size.takeIf { it > 0 },
+            includeMmsAttachments = includeMmsAttachments,
+        )
 }

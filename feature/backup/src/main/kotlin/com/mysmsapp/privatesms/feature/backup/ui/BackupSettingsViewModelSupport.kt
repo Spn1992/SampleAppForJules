@@ -18,7 +18,12 @@ data class BackupSettingsViewModelOptions(
     val isDriveSupportedOverride: Boolean? = null,
     val ioDispatcher: CoroutineDispatcher? = null,
     val requireRestorePreview: Boolean = false,
-)
+    val estimateDebounceMs: Long = DEFAULT_ESTIMATE_DEBOUNCE_MS,
+) {
+    companion object {
+        const val DEFAULT_ESTIMATE_DEBOUNCE_MS: Long = 250L
+    }
+}
 
 internal fun buildInitialBackupSettingsUiState(
     configRepository: BackupConfigRepository,

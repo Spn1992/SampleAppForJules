@@ -31,12 +31,15 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConfigRepository
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
 import com.mysmsapp.privatesms.feature.backup.worker.BackupOrchestrator
+import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,6 +87,7 @@ class BackupSettingsViewModel
         private val driveSyncClient: DriveSyncClient = NoOpDriveSyncClient,
         internal val financeAuthSessionManager: FinanceAuthSessionManager? = null,
         private val resources: Resources? = null,
+        private val preEstimator: BackupPreEstimator? = null,
     ) : ViewModel() {
         @Inject
         @Suppress("LongParameterList")
@@ -100,6 +104,7 @@ class BackupSettingsViewModel
             safStorage: SafBackupStorage,
             driveSyncClient: DriveSyncClient,
             financeAuthSessionManager: FinanceAuthSessionManager,
+            preEstimator: BackupPreEstimator,
         ) : this(
             configRepository = configRepository,
             orchestrator = orchestrator,
@@ -117,6 +122,7 @@ class BackupSettingsViewModel
             driveSyncClient = driveSyncClient,
             financeAuthSessionManager = financeAuthSessionManager,
             resources = context.resources,
+            preEstimator = preEstimator,
         )
 
         private val onScheduleUpdated get() = options.onScheduleUpdated
@@ -139,6 +145,8 @@ class BackupSettingsViewModel
         private val authGate = BackupSensitiveActionAuthGate()
         private val scheduleMutationMutex = Mutex()
         private var activePlaintextExportJob: Job? = null
+        private var preBackupEstimateJob: Job? = null
+        private var conversationPickerJob: Job? = null
 
         init {
             hydrateInitialStateAsync()
@@ -157,6 +165,7 @@ class BackupSettingsViewModel
                             )
                         }
                     _uiState.update { current -> mergeHydratedBackupSettingsUiState(current, hydrated) }
+                    schedulePreBackupEstimateRefresh(hydrated.contentSelection, immediate = true)
                     if (loadInitialCredentialRecoveryNotice(configRepository, effectiveIoDispatcher)) {
                         _uiState.update {
                             it.copy(
@@ -594,6 +603,136 @@ class BackupSettingsViewModel
                     configRepository.updateContentSelection(selection)
                 }
             }
+            schedulePreBackupEstimateRefresh(selection, immediate = false)
+        }
+
+        fun onSelectDateRangePreset(preset: BackupDateRangePreset) {
+            if (preset == BackupDateRangePreset.CUSTOM) {
+                _uiState.update { it.copy(showCustomDateRangeDialog = true) }
+                return
+            }
+            val updated = _uiState.value.contentSelection.copy(dateRangePreset = preset)
+            onUpdateContentSelection(updated)
+        }
+
+        fun onDismissCustomDateRangeDialog() {
+            _uiState.update { it.copy(showCustomDateRangeDialog = false) }
+        }
+
+        fun onApplyCustomDateRange(
+            startEpochMs: Long?,
+            endEpochMs: Long?,
+        ) {
+            val updated =
+                _uiState.value.contentSelection.copy(
+                    dateRangePreset = BackupDateRangePreset.CUSTOM,
+                    customDateRangeStartEpochMs = startEpochMs,
+                    customDateRangeEndEpochMs = endEpochMs,
+                )
+            _uiState.update { it.copy(showCustomDateRangeDialog = false) }
+            onUpdateContentSelection(updated)
+        }
+
+        @Suppress("TooGenericExceptionCaught")
+        fun onOpenConversationPicker() {
+            _uiState.update {
+                it.copy(
+                    showConversationPickerSheet = true,
+                    conversationSearchQuery = "",
+                    isLoadingConversations = preEstimator != null,
+                )
+            }
+            val estimator = preEstimator ?: return
+            conversationPickerJob?.cancel()
+            conversationPickerJob =
+                viewModelScope.launch {
+                    try {
+                        val conversations =
+                            withContext(effectiveIoDispatcher) {
+                                estimator.listConversations()
+                            }
+                        _uiState.update {
+                            it.copy(
+                                availableConversations = conversations,
+                                isLoadingConversations = false,
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        _uiState.update {
+                            it.copy(isLoadingConversations = false)
+                        }
+                    }
+                }
+        }
+
+        fun onDismissConversationPicker() {
+            conversationPickerJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    showConversationPickerSheet = false,
+                    isLoadingConversations = false,
+                    conversationSearchQuery = "",
+                )
+            }
+        }
+
+        fun onUpdateConversationSearchQuery(query: String) {
+            _uiState.update { it.copy(conversationSearchQuery = query) }
+        }
+
+        fun onApplySelectedConversations(threadIds: Set<Long>) {
+            _uiState.update {
+                it.copy(
+                    showConversationPickerSheet = false,
+                    conversationSearchQuery = "",
+                )
+            }
+            onUpdateContentSelection(_uiState.value.contentSelection.copy(includedThreadIds = threadIds))
+        }
+
+        @Suppress("TooGenericExceptionCaught")
+        private fun schedulePreBackupEstimateRefresh(
+            selection: BackupContentSelection,
+            immediate: Boolean,
+        ) {
+            val estimator = preEstimator ?: return
+            preBackupEstimateJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    isCalculatingEstimate = true,
+                    preBackupEstimateError = false,
+                )
+            }
+            preBackupEstimateJob =
+                viewModelScope.launch {
+                    try {
+                        if (!immediate && options.estimateDebounceMs > 0L) {
+                            delay(options.estimateDebounceMs)
+                        }
+                        val estimate =
+                            withContext(effectiveIoDispatcher) {
+                                estimator.estimateBackup(selection, clockEpochMs())
+                            }
+                        _uiState.update {
+                            it.copy(
+                                preBackupEstimate = estimate,
+                                isCalculatingEstimate = false,
+                                preBackupEstimateError = false,
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        _uiState.update {
+                            it.copy(
+                                isCalculatingEstimate = false,
+                                preBackupEstimateError = true,
+                            )
+                        }
+                    }
+                }
         }
 
         private fun isFinanceLockLocked(): Boolean =

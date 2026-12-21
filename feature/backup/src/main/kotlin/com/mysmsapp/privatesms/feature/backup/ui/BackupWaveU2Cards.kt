@@ -48,6 +48,8 @@ import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.export.PlaintextExportFormat
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
+import com.mysmsapp.privatesms.feature.backup.worker.BackupDateRangePreset
+import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimate
 import java.util.Locale
 
 object BackupWaveU2TestTags {
@@ -75,6 +77,13 @@ internal fun BackupContentSelectionCard(
     selection: BackupContentSelection,
     onUpdateSelection: (BackupContentSelection) -> Unit,
     modifier: Modifier = Modifier,
+    preBackupEstimate: BackupPreEstimate? = null,
+    isCalculatingEstimate: Boolean = false,
+    preBackupEstimateError: Boolean = false,
+    onSelectDateRangePreset: (BackupDateRangePreset) -> Unit = { preset ->
+        onUpdateSelection(selection.copy(dateRangePreset = preset))
+    },
+    onOpenConversationPicker: () -> Unit = {},
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -99,6 +108,21 @@ internal fun BackupContentSelectionCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            if (isCalculatingEstimate || preBackupEstimate != null || preBackupEstimateError) {
+                PreBackupEstimateSection(
+                    estimate = preBackupEstimate,
+                    isCalculating = isCalculatingEstimate,
+                    hasError = preBackupEstimateError,
+                )
+            }
+
+            BackupScopeFilterSection(
+                selection = selection,
+                onSelectDateRangePreset = onSelectDateRangePreset,
+                onOpenConversationPicker = onOpenConversationPicker,
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
 
             ContentToggleRow(
                 title = stringResource(R.string.backup_content_mms_title),

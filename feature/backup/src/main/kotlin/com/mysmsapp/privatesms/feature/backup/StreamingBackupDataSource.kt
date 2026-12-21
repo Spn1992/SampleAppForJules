@@ -45,6 +45,7 @@ data class MmsMessageBackupSource(
     val category: String = "Personal",
     val labels: List<String> = emptyList(),
     val providerMessageId: Long? = null,
+    val threadId: Long? = null,
 )
 
 data class VaultTrashMmsPartBackupSource(

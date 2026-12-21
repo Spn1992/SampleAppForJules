@@ -982,6 +982,7 @@ private fun ProviderMmsRecord.toBackupSource(gateway: TelephonyProviderGateway):
         simSlot = if (pdu.subId >= 0) pdu.subId else 1,
         isStarred = pdu.locked,
         providerMessageId = pdu.originalPduId,
+        threadId = pdu.originalThreadId.takeIf { it > 0L },
     )
 
 private fun MessageMetaEntity.toVaultTrashSmsRecord(envelope: ArchivedSmsEnvelopeEntity): VaultTrashSmsRecord =
