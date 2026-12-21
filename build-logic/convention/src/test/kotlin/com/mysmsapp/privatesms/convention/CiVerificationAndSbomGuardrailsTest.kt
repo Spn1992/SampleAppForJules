@@ -136,6 +136,95 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
+    fun `pre-commit hook runs staged self-test for every CI and release quick-check self-test script`() {
+        val ciQuickJob = extractWorkflowJobBlock(File(repoRoot, ".github/workflows/ci.yml").readText(), "quick-checks")
+        val releaseQuickJob =
+            extractWorkflowJobBlock(File(repoRoot, ".github/workflows/release.yml").readText(), "verify-quick-and-version")
+
+        val ciSelfTestScripts = extractWorkflowSelfTestScripts(ciQuickJob)
+        val releaseSelfTestScripts = extractWorkflowSelfTestScripts(releaseQuickJob)
+
+        assertTrue(ciSelfTestScripts.isNotEmpty(), "Expected --self-test script invocations in ci.yml quick-checks")
+        assertEquals(
+            ciSelfTestScripts,
+            releaseSelfTestScripts,
+            "ci.yml quick-checks and release.yml verify-quick-and-version must invoke the same --self-test CI scripts",
+        )
+        assertTrue(
+            "scripts/ci/verify_ci_syntax.sh" in ciSelfTestScripts,
+            "Expected scripts/ci/verify_ci_syntax.sh in workflow --self-test invocations",
+        )
+
+        val preCommitHook = File(repoRoot, ".githooks/pre-commit").readText()
+        val scriptsCaseBlock =
+            Regex("""(?ms)^\s*scripts/\*\.sh\)(.*?)^\s*;;""")
+                .find(preCommitHook)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate scripts/*.sh) case block in .githooks/pre-commit")
+        val selfTestGuardBlock =
+            Regex("""(?ms)\bif\b(.*?)\bthen\b\s*run_staged_self_test\s+"\${'$'}file"""")
+                .find(scriptsCaseBlock)
+                ?.groupValues
+                ?.get(1)
+                ?: error("Unable to locate run_staged_self_test guard in .githooks/pre-commit")
+        val hookSelfTestScripts =
+            Regex("""\[\s*"\${'$'}file"\s*=\s*"(scripts/ci/[A-Za-z0-9_.-]+\.sh)"\s*\]""")
+                .findAll(selfTestGuardBlock)
+                .map { it.groupValues[1] }
+                .toSet()
+
+        val missingFromHook = (ciSelfTestScripts + releaseSelfTestScripts) - hookSelfTestScripts
+        assertTrue(
+            missingFromHook.isEmpty(),
+            ".githooks/pre-commit must run run_staged_self_test for every CI/release --self-test script; missing: $missingFromHook",
+        )
+    }
+
+    @Test
+    fun `AGENTS doc documents all active unit-test shards and CI helper self-test commands`() {
+        val agentsDoc = File(repoRoot, "AGENTS.md").readText()
+        val gradleGatesScript = File(repoRoot, "scripts/ci/verify_gradle_gates.sh").readText()
+        val activeShards = parseShellArrayItems(gradleGatesScript, "UNIT_TEST_SHARD_NAMES")
+
+        assertTrue(activeShards.isNotEmpty(), "Expected active shards in UNIT_TEST_SHARD_NAMES")
+        activeShards.forEach { shard ->
+            assertTrue(
+                agentsDoc.contains("`$shard`"),
+                "AGENTS.md must document active unit-test shard `$shard` from verify_gradle_gates.sh",
+            )
+        }
+        assertFalse(
+            agentsDoc.contains("backup-and-security"),
+            "AGENTS.md must not reference removed unit-test shard 'backup-and-security'",
+        )
+
+        val ciQuickJob = extractWorkflowJobBlock(File(repoRoot, ".github/workflows/ci.yml").readText(), "quick-checks")
+        val releaseQuickJob =
+            extractWorkflowJobBlock(File(repoRoot, ".github/workflows/release.yml").readText(), "verify-quick-and-version")
+        val workflowSelfTestScripts = extractWorkflowSelfTestScripts(ciQuickJob) + extractWorkflowSelfTestScripts(releaseQuickJob)
+
+        assertTrue(workflowSelfTestScripts.isNotEmpty(), "Expected workflow --self-test scripts to verify in AGENTS.md")
+        workflowSelfTestScripts.forEach { scriptPath ->
+            val command = "./$scriptPath --self-test"
+            assertTrue(
+                agentsDoc.contains(command),
+                "AGENTS.md must document CI helper self-test command '$command'",
+            )
+        }
+        assertTrue(
+            Regex("""(?m)^\s*\./scripts/ci/verify_ci_syntax\.sh\s*$""").containsMatchIn(agentsDoc),
+            "AGENTS.md must document standalone './scripts/ci/verify_ci_syntax.sh' command",
+        )
+    }
+
+    private fun extractWorkflowSelfTestScripts(jobBlock: String): Set<String> =
+        Regex("""(?:\./)?(scripts/ci/[A-Za-z0-9_.-]+\.sh)\s+--self-test""")
+            .findAll(jobBlock)
+            .map { it.groupValues[1] }
+            .toSet()
+
+    @Test
     fun `ci and release workflows publish JUnit step summaries and self-test summary script`() {
         val summaryScript = File(repoRoot, "scripts/ci/publish_junit_summary.sh")
         assertTrue(summaryScript.isFile, "Expected scripts/ci/publish_junit_summary.sh to exist")
