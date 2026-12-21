@@ -90,7 +90,6 @@
     <string name="offers_deal_link_confirm_body">Links from promotional SMS never open automatically. Review the full destination URL before continuing.</string>
     <string name="offers_deal_link_confirm_body_caution">This promotional link has security cautions. Verify the actual destination before opening it in your browser.</string>
     <string name="offers_deal_link_confirm_body_high_risk">This link shows high-risk phishing or malware signs. Check the actual destination host carefully and cancel if you do not recognize it.</string>
-    <string name="offers_deal_link_destination_host_label">Actual destination</string>
     <string name="offers_deal_link_confirm_open">Open link</string>
     <string name="offers_deal_link_confirm_copy_and_open">Copy code &amp; open</string>
     <string name="offers_deal_link_confirm_open_only">Open only</string>
@@ -98,13 +97,6 @@
     <string name="offers_deal_link_confirm_copy_and_open_anyway">Copy code &amp; open anyway</string>
     <string name="offers_deal_link_confirm_cancel">Cancel</string>
     <string name="offers_deal_link_unavailable_error">No browser app available to open this link.</string>
-    <string name="offers_url_risk_insecure_http">Not HTTPS (http://)</string>
-    <string name="offers_url_risk_userinfo_spoof">Deceptive @ link prefix</string>
-    <string name="offers_url_risk_ip_host">IP address host</string>
-    <string name="offers_url_risk_punycode_host">Internationalized domain (xn--)</string>
-    <string name="offers_url_risk_homoglyph_host">Lookalike non-ASCII domain</string>
-    <string name="offers_url_risk_shortener">Shortened URL</string>
-    <string name="offers_url_risk_apk_download">Android app download (.apk)</string>
     <string name="offers_expiry_none">No expiry</string>
     <string name="offers_expiry_expired">Expired</string>
     <string name="offers_expiry_tonight">Expires tonight</string>
