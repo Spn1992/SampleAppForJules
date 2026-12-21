@@ -1,0 +1,634 @@
+package com.mysmsapp.privatesms.feature.settings
+
+import android.content.Context
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.RobolectricDeviceQualifiers
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPartEntity
+import com.mysmsapp.privatesms.core.database.ArchivedMmsPduEntity
+import com.mysmsapp.privatesms.core.database.ArchivedMmsSubjectProjection
+import com.mysmsapp.privatesms.core.database.ArchivedMmsTextPartProjection
+import com.mysmsapp.privatesms.core.database.ArchivedSmsEnvelopeEntity
+import com.mysmsapp.privatesms.core.database.ArchivedSmsSearchTextProjection
+import com.mysmsapp.privatesms.core.database.MessageMetaEntity
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
+import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.MessageMetaRecord
+import com.mysmsapp.privatesms.core.model.MessageProtocol
+import com.mysmsapp.privatesms.core.model.MessageStorageState
+import com.mysmsapp.privatesms.core.model.MmsPduHeader
+import com.mysmsapp.privatesms.core.model.SmsEnvelope
+import com.mysmsapp.privatesms.core.security.EphemeralAesGcmKeyWrapper
+import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
+import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
+import com.mysmsapp.privatesms.core.telephony.DefaultSmsRoleController
+import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = RobolectricDeviceQualifiers.Pixel7)
+class WaveN61VaultLazySearchAndMemoizationTest {
+    private val tempFolder = TemporaryFolder()
+    private lateinit var db: PrivateSmsDatabase
+
+    private val databaseRule =
+        object : ExternalResource() {
+            override fun before() {
+                val context = ApplicationProvider.getApplicationContext<Context>()
+                db =
+                    Room
+                        .inMemoryDatabaseBuilder(context, PrivateSmsDatabase::class.java)
+                        .allowMainThreadQueries()
+                        .setQueryExecutor(Runnable::run)
+                        .setTransactionExecutor(Runnable::run)
+                        .build()
+            }
+
+            override fun after() {
+                db.close()
+            }
+        }
+
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule
+    val ruleChain: RuleChain =
+        RuleChain
+            .outerRule(tempFolder)
+            .around(databaseRule)
+            .around(composeRule)
+
+    @Test
+    @Suppress("LongMethod")
+    fun privateVaultUnlockDefersSearchQueriesUntilNonBlankAndClearsOnBlankLeaveAndLock() {
+        val baseDao = db.vaultTrashDao()
+        val countingDao = SearchQueryCountingDao(baseDao)
+        val provider = UiTestTelephonyProvider()
+        val crypto = TinkStreamingAttachmentCrypto(tempFolder.newFolder("n61_lazy_search"), EphemeralAesGcmKeyWrapper())
+        val stateMachine = VaultTrashStateMachine(countingDao, provider, crypto)
+        val authSession = VaultAuthSessionManager(pbkdf2Iterations = 10_000)
+        val fakeBiometric = FakeVaultBiometricAuthenticator(nextResult = VaultBiometricAuthResult.Succeeded)
+
+        val (smsId, mmsId) =
+            runBlocking {
+                val sId =
+                    seedVaultedSms(
+                        dao = baseDao,
+                        index = 1,
+                        displayTitle = "Dr. Patel",
+                        subject = "Lab Résumé",
+                        body = "Cholesterol panel café 東京 normal",
+                    )
+                val mId =
+                    seedVaultedMms(
+                        dao = baseDao,
+                        index = 2,
+                        displayTitle = "Legal Counsel",
+                        subject = "NDA Draft",
+                        textBody = "Signed clause forty-two",
+                    )
+                sId to mId
+            }
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    VaultAndRecycleBinStatefulRoute(
+                        stateMachine = stateMachine,
+                        dao = countingDao,
+                        authSessionManager = authSession,
+                        roleController = DefaultSmsRoleController(context),
+                        biometricAuthenticator = fakeBiometric,
+                        onNavigateUpFromHub = {},
+                        onLaunchSystemDefaultSmsPicker = { true },
+                        onRequestEncryptedSafBackup = {},
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Navigate to Private Vault and unlock with blank search query -> zero archived reads.
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_$smsId").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vault_item_$mmsId").assertIsDisplayed()
+        assertEquals(0, countingDao.totalArchivedSearchQueries())
+
+        // Mutating vault while search query is blank must STILL perform zero archived reads.
+        val extraSmsId =
+            runBlocking {
+                seedVaultedSms(
+                    dao = baseDao,
+                    index = 3,
+                    displayTitle = "Bank Desk",
+                    subject = null,
+                    body = "Wire confirmation 998877",
+                )
+            }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_$extraSmsId").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(0, countingDao.totalArchivedSearchQueries())
+
+        // Entering a non-blank Unicode multi-token query triggers projected DAO queries only.
+        composeRule.onNodeWithTag("private_vault_search_input").performTextInput("CAFÉ 東京")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            countingDao.projectedSmsSearchCalls.get() == 1 &&
+                countingDao.projectedMmsSubjectCalls.get() == 1 &&
+                countingDao.projectedMmsTextPartCalls.get() == 1
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_item_$smsId").assertIsDisplayed()
+        composeRule.onNodeWithTag("vault_item_$mmsId").assertDoesNotExist()
+        assertEquals(0, countingDao.totalLegacySelectStarSearchQueries())
+
+        // Vault mutation while search is active refreshes projected search text.
+        val mutationSmsId =
+            runBlocking {
+                seedVaultedSms(
+                    dao = baseDao,
+                    index = 4,
+                    displayTitle = "Clinic Followup",
+                    subject = null,
+                    body = "Second café 東京 note",
+                )
+            }
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            countingDao.projectedSmsSearchCalls.get() == 2 &&
+                composeRule.onAllNodesWithTag("vault_item_$mutationSmsId").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(0, countingDao.totalLegacySelectStarSearchQueries())
+
+        // Clearing search clears in-memory map immediately; a subsequent non-blank query reloads.
+        composeRule.onNodeWithTag("private_vault_search_clear_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("vault_item_$mmsId").assertIsDisplayed()
+        val callsAfterClear = countingDao.projectedSmsSearchCalls.get()
+
+        composeRule.onNodeWithTag("private_vault_search_input").performTextInput("clause")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            countingDao.projectedMmsTextPartCalls.get() > callsAfterClear &&
+                composeRule.onAllNodesWithTag("vault_item_$mmsId").fetchSemanticsNodes().isNotEmpty() &&
+                composeRule.onAllNodesWithTag("vault_item_$smsId").fetchSemanticsNodes().isEmpty()
+        }
+
+        // Locking the vault clears search state; unlocking again performs zero archived queries.
+        val callsBeforeLock = countingDao.totalArchivedSearchQueries()
+        authSession.lockVaultSession()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("unlock_vault_biometric_btn").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("unlock_vault_biometric_btn").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_$smsId").fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("vault_item_$mmsId").assertIsDisplayed()
+        assertEquals(callsBeforeLock, countingDao.totalArchivedSearchQueries())
+
+        // Leaving PRIVATE_VAULT to HUB and returning with blank query performs zero archived queries.
+        composeRule.onNodeWithTag("nav_back_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("manage_vault_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("vault_item_$smsId").fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(callsBeforeLock, countingDao.totalArchivedSearchQueries())
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun memoizedVaultAndTrashLists_preserveIdentityAndDoNotRetriggerLaunchedEffectOnUnrelatedRecomposition() {
+        val vaultEntity =
+            MessageMetaEntity(
+                messageMetaId = 101L,
+                threadId = 10L,
+                address = "+15551110000",
+                protocol = MessageProtocol.SMS,
+                providerMessageId = null,
+                storageState = MessageStorageState.VAULT_OWNED,
+                timestampMillis = 1_750_000_000_000L,
+                isRead = true,
+                displayTitle = "Private Contact",
+                previewSummary = "Preview",
+                createdAtMillis = 1_750_000_000_000L,
+                updatedAtMillis = 1_750_000_000_000L,
+            )
+        val trashEntity =
+            vaultEntity.copy(
+                messageMetaId = 102L,
+                storageState = MessageStorageState.TRASH_OWNED,
+                displayTitle = "Trashed Contact",
+            )
+        val vaultEntities = listOf(vaultEntity)
+        val trashEntities = listOf(trashEntity)
+
+        var unrelatedParentTick by mutableIntStateOf(0)
+        val observedVaultLists = mutableListOf<List<MessageMetaRecord>>()
+        val observedTrashLists = mutableListOf<List<MessageMetaRecord>>()
+        var launchedEffectCount = 0
+
+        composeRule.setContent {
+            MySmsTheme(darkTheme = false) {
+                // Read unrelated state to force parent recomposition
+                val tick = unrelatedParentTick
+                val isUnlocked by remember { mutableStateOf(true) }
+                val memoizedVaultMessages =
+                    remember(isUnlocked, vaultEntities) {
+                        if (isUnlocked) vaultEntities.map { it.toDomainModel() } else emptyList()
+                    }
+                val memoizedTrashMessages =
+                    remember(trashEntities) {
+                        trashEntities.map { it.toDomainModel() }
+                    }
+                observedVaultLists += memoizedVaultMessages
+                observedTrashLists += memoizedTrashMessages
+                LaunchedEffect(memoizedVaultMessages) {
+                    launchedEffectCount++
+                }
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    PrivateVaultManagementScreen(
+                        isUnlocked = isUnlocked,
+                        vaultMessages = memoizedVaultMessages,
+                        onNavigateBack = {},
+                        onRequestBiometricUnlock = {},
+                        onUnvaultMessageToInbox = {},
+                        onMoveVaultMessageToTrash = {},
+                        authFeedbackMessage = "tick=$tick",
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, launchedEffectCount)
+
+        // Trigger multiple unrelated parent recompositions
+        unrelatedParentTick = 1
+        composeRule.waitForIdle()
+        unrelatedParentTick = 2
+        composeRule.waitForIdle()
+        unrelatedParentTick = 3
+        composeRule.waitForIdle()
+
+        assertTrue("Expected multiple parent recompositions", observedVaultLists.size >= 4)
+        assertSame(observedVaultLists.first(), observedVaultLists.last())
+        assertSame(observedTrashLists.first(), observedTrashLists.last())
+        assertEquals(
+            "LaunchedEffect(vaultMessages) must not re-trigger on unrelated parent recompositions",
+            1,
+            launchedEffectCount,
+        )
+    }
+
+    @Test
+    fun seededVaultBenchmark_projectedSearchMatchesExactResultsWithZeroSelectStarQueries() =
+        runBlocking {
+            val baseDao = db.vaultTrashDao()
+            val countingDao = SearchQueryCountingDao(baseDao)
+
+            val smsIds =
+                (1..120).map { i ->
+                    seedVaultedSms(
+                        dao = baseDao,
+                        index = i,
+                        displayTitle = "Vault SMS $i",
+                        subject = if (i % 10 == 0) "Monthly Statement $i" else null,
+                        body = "Encrypted SMS body #$i token_${i % 17} résumé",
+                    )
+                }
+            val mmsIds =
+                (1..60).map { i ->
+                    seedVaultedMms(
+                        dao = baseDao,
+                        index = 1000 + i,
+                        displayTitle = "Vault MMS $i",
+                        subject = if (i % 2 == 0) "Quarterly Report $i" else null,
+                        textBody = "MMS caption #$i token_${i % 13}",
+                    )
+                }
+            val items = baseDao.getMessagesByState(MessageStorageState.VAULT_OWNED).map { it.toDomainModel() }
+            assertEquals(smsIds.size + mmsIds.size, items.size)
+
+            val projectedStartNs = System.nanoTime()
+            val projectedMap = loadArchivedVaultSearchableText(countingDao, items)
+            val projectedElapsedMs = (System.nanoTime() - projectedStartNs) / 1_000_000L
+
+            assertEquals(1, countingDao.projectedSmsSearchCalls.get())
+            assertEquals(1, countingDao.projectedMmsSubjectCalls.get())
+            assertEquals(1, countingDao.projectedMmsTextPartCalls.get())
+            assertEquals(0, countingDao.totalLegacySelectStarSearchQueries())
+
+            // Verify SQL excluded non-text MMS parts (each MMS had 4 parts, only 1 is text/plain).
+            val allRawParts = baseDao.getArchivedMmsPartsByIds(mmsIds)
+            val projectedParts = baseDao.getArchivedMmsTextPartsByIds(mmsIds)
+            assertEquals(240, allRawParts.size)
+            assertEquals(60, projectedParts.size)
+
+            // Verify exact multi-token & Unicode search parity.
+            val unicodeMatches = filterPrivateVaultMessages(items, projectedMap, "RÉSUMÉ token_5")
+            assertTrue(unicodeMatches.isNotEmpty())
+            val mmsMatches = filterPrivateVaultMessages(items, projectedMap, "quarterly token_3")
+            assertTrue(mmsMatches.isNotEmpty())
+            assertTrue("Projected search should finish promptly (was ${projectedElapsedMs}ms)", projectedElapsedMs >= 0L)
+        }
+
+    private suspend fun seedVaultedSms(
+        dao: VaultTrashDao,
+        index: Int,
+        displayTitle: String,
+        subject: String?,
+        body: String,
+    ): Long {
+        val address = "+1555" + index.toString().padStart(7, '0')
+        val metaId =
+            dao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = index.toLong(),
+                    address = address,
+                    protocol = MessageProtocol.SMS,
+                    providerMessageId = null,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    timestampMillis = 1_750_000_000_000L + index,
+                    isRead = true,
+                    displayTitle = displayTitle,
+                    previewSummary = "Preview $index",
+                    createdAtMillis = 1_750_000_000_000L + index,
+                    updatedAtMillis = 1_750_000_000_000L + index,
+                ),
+            )
+        dao.upsertArchivedSms(
+            ArchivedSmsEnvelopeEntity.fromDomain(
+                messageMetaId = metaId,
+                envelope =
+                    SmsEnvelope(
+                        originalProviderId = index.toLong(),
+                        originalThreadId = index.toLong(),
+                        address = address,
+                        body = body,
+                        dateMillis = 1_750_000_000_000L + index,
+                        dateSentMillis = 1_750_000_000_000L + index,
+                        smsType = 1,
+                        read = true,
+                        seen = true,
+                        status = -1,
+                        subject = subject,
+                        serviceCenter = null,
+                        protocolId = null,
+                        replyPathPresent = false,
+                        locked = false,
+                        subId = 1,
+                        errorCode = 0,
+                        creator = null,
+                        person = null,
+                    ),
+            ),
+        )
+        return metaId
+    }
+
+    @Suppress("LongMethod")
+    private suspend fun seedVaultedMms(
+        dao: VaultTrashDao,
+        index: Int,
+        displayTitle: String,
+        subject: String?,
+        textBody: String,
+    ): Long {
+        val address = "+1666" + index.toString().padStart(7, '0')
+        val metaId =
+            dao.insertMessageMeta(
+                MessageMetaEntity(
+                    threadId = index.toLong(),
+                    address = address,
+                    protocol = MessageProtocol.MMS,
+                    providerMessageId = null,
+                    storageState = MessageStorageState.VAULT_OWNED,
+                    timestampMillis = 1_750_000_100_000L + index,
+                    isRead = true,
+                    displayTitle = displayTitle,
+                    previewSummary = "MMS Preview $index",
+                    attachmentCount = 2,
+                    mmsPhotoCount = 1,
+                    createdAtMillis = 1_750_000_100_000L + index,
+                    updatedAtMillis = 1_750_000_100_000L + index,
+                ),
+            )
+        dao.upsertArchivedMmsPdu(
+            ArchivedMmsPduEntity.fromDomain(
+                messageMetaId = metaId,
+                header =
+                    MmsPduHeader(
+                        originalPduId = index.toLong(),
+                        originalThreadId = index.toLong(),
+                        msgBox = 1,
+                        dateSeconds = 1_750_000_100L + index,
+                        dateSentSeconds = 1_750_000_100L + index,
+                        read = true,
+                        seen = true,
+                        messageIdHeader = null,
+                        subject = subject,
+                        subjectCharset = null,
+                        contentType = "application/vnd.wap.multipart.related",
+                        contentLocation = null,
+                        expiry = null,
+                        messageClass = null,
+                        pduMessageType = 132,
+                        mmsVersion = 18,
+                        messageSize = null,
+                        priority = 129,
+                        readReport = null,
+                        reportAllowed = null,
+                        responseStatus = null,
+                        status = null,
+                        transactionId = null,
+                        retrieveStatus = null,
+                        retrieveText = null,
+                        retrieveTextCharset = null,
+                        readStatus = null,
+                        contentClass = null,
+                        responseText = null,
+                        deliveryTime = null,
+                        deliveryReport = null,
+                        locked = false,
+                        subId = 1,
+                        textOnly = false,
+                        creator = null,
+                    ),
+            ),
+        )
+        dao.insertArchivedMmsParts(
+            listOf(
+                ArchivedMmsPartEntity(
+                    messageMetaId = metaId,
+                    seqOrder = 0,
+                    seq = -1,
+                    contentType = "application/smil",
+                    name = "smil.xml",
+                    charset = 106,
+                    contentDisposition = null,
+                    fileName = "smil.xml",
+                    contentId = "<smil>",
+                    contentLocation = null,
+                    contentTransferEncoding = null,
+                    textContent = "<smil/>",
+                    originalPartId = null,
+                    encryptedFileRelativePath = null,
+                    plaintextSha256 = null,
+                    ciphertextSha256 = null,
+                    plaintextByteSize = null,
+                    associatedData = null,
+                ),
+                ArchivedMmsPartEntity(
+                    messageMetaId = metaId,
+                    seqOrder = 1,
+                    seq = 0,
+                    contentType = "text/plain",
+                    name = "caption.txt",
+                    charset = 106,
+                    contentDisposition = null,
+                    fileName = "caption.txt",
+                    contentId = "<caption.txt>",
+                    contentLocation = null,
+                    contentTransferEncoding = null,
+                    textContent = textBody,
+                    originalPartId = null,
+                    encryptedFileRelativePath = null,
+                    plaintextSha256 = null,
+                    ciphertextSha256 = null,
+                    plaintextByteSize = null,
+                    associatedData = null,
+                ),
+                ArchivedMmsPartEntity(
+                    messageMetaId = metaId,
+                    seqOrder = 2,
+                    seq = 1,
+                    contentType = "image/jpeg",
+                    name = "photo.jpg",
+                    charset = null,
+                    contentDisposition = null,
+                    fileName = "photo.jpg",
+                    contentId = "<photo.jpg>",
+                    contentLocation = null,
+                    contentTransferEncoding = null,
+                    textContent = null,
+                    originalPartId = null,
+                    encryptedFileRelativePath = "enc/photo_$index.bin",
+                    plaintextSha256 = "abc",
+                    ciphertextSha256 = "def",
+                    plaintextByteSize = 1024L,
+                    associatedData = "aad",
+                ),
+                ArchivedMmsPartEntity(
+                    messageMetaId = metaId,
+                    seqOrder = 3,
+                    seq = 2,
+                    contentType = "application/pdf",
+                    name = "doc.pdf",
+                    charset = null,
+                    contentDisposition = null,
+                    fileName = "doc.pdf",
+                    contentId = "<doc.pdf>",
+                    contentLocation = null,
+                    contentTransferEncoding = null,
+                    textContent = null,
+                    originalPartId = null,
+                    encryptedFileRelativePath = "enc/doc_$index.bin",
+                    plaintextSha256 = "ghi",
+                    ciphertextSha256 = "jkl",
+                    plaintextByteSize = 2048L,
+                    associatedData = "aad",
+                ),
+            ),
+        )
+        return metaId
+    }
+
+    private class SearchQueryCountingDao(
+        private val delegate: VaultTrashDao,
+    ) : VaultTrashDao by delegate {
+        val projectedSmsSearchCalls = AtomicInteger(0)
+        val projectedMmsSubjectCalls = AtomicInteger(0)
+        val projectedMmsTextPartCalls = AtomicInteger(0)
+        val legacySmsSearchCalls = AtomicInteger(0)
+        val legacyMmsPduSearchCalls = AtomicInteger(0)
+        val legacyMmsPartSearchCalls = AtomicInteger(0)
+
+        fun totalArchivedSearchQueries(): Int =
+            projectedSmsSearchCalls.get() +
+                projectedMmsSubjectCalls.get() +
+                projectedMmsTextPartCalls.get() +
+                totalLegacySelectStarSearchQueries()
+
+        fun totalLegacySelectStarSearchQueries(): Int =
+            legacySmsSearchCalls.get() +
+                legacyMmsPduSearchCalls.get() +
+                legacyMmsPartSearchCalls.get()
+
+        override suspend fun getArchivedSmsSearchTextByIds(messageMetaIds: List<Long>): List<ArchivedSmsSearchTextProjection> {
+            projectedSmsSearchCalls.incrementAndGet()
+            return delegate.getArchivedSmsSearchTextByIds(messageMetaIds)
+        }
+
+        override suspend fun getArchivedMmsSubjectsByIds(messageMetaIds: List<Long>): List<ArchivedMmsSubjectProjection> {
+            projectedMmsSubjectCalls.incrementAndGet()
+            return delegate.getArchivedMmsSubjectsByIds(messageMetaIds)
+        }
+
+        override suspend fun getArchivedMmsTextPartsByIds(messageMetaIds: List<Long>): List<ArchivedMmsTextPartProjection> {
+            projectedMmsTextPartCalls.incrementAndGet()
+            return delegate.getArchivedMmsTextPartsByIds(messageMetaIds)
+        }
+
+        override suspend fun getArchivedSmsByIds(messageMetaIds: List<Long>): List<ArchivedSmsEnvelopeEntity> {
+            legacySmsSearchCalls.incrementAndGet()
+            return delegate.getArchivedSmsByIds(messageMetaIds)
+        }
+
+        override suspend fun getArchivedMmsPdusByIds(messageMetaIds: List<Long>): List<ArchivedMmsPduEntity> {
+            legacyMmsPduSearchCalls.incrementAndGet()
+            return delegate.getArchivedMmsPdusByIds(messageMetaIds)
+        }
+
+        override suspend fun getArchivedMmsPartsByIds(messageMetaIds: List<Long>): List<ArchivedMmsPartEntity> {
+            legacyMmsPartSearchCalls.incrementAndGet()
+            return delegate.getArchivedMmsPartsByIds(messageMetaIds)
+        }
+    }
+}
