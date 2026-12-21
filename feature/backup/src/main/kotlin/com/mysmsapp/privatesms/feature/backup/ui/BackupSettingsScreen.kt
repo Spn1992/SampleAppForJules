@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -511,6 +512,13 @@ fun BackupSettingsRoute(
             }
         }
 
+    val requestPhoneStatePermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { _ ->
+            viewModel.onRefreshRestorePreviewSimRemapping()
+        }
+
     val openBackupDocumentLauncher =
         rememberLauncherForActivityResult(
             contract = ActivityResultContracts.OpenDocument(),
@@ -691,6 +699,10 @@ fun BackupSettingsRoute(
             onUpdateRestorePreviewConflictPolicy = viewModel::onUpdateRestorePreviewConflictPolicy,
             onConfirmRestorePreview = viewModel::onConfirmRestorePreview,
             onCancelRestorePreview = viewModel::onCancelRestorePreview,
+            onRequestRestorePhonePermission = {
+                requestPhoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
+            },
+            onDismissRestoreSummary = viewModel::onDismissRestoreSummary,
             onDismissStatusMessage = viewModel::onDismissStatusMessage,
             onRetryFailedOperation = {
                 when (val op = state.failedOperation) {
@@ -928,6 +940,8 @@ fun BackupSettingsScreen(
     onUpdateRestorePreviewConflictPolicy: (Boolean) -> Unit = {},
     onConfirmRestorePreview: () -> Unit = {},
     onCancelRestorePreview: () -> Unit = {},
+    onRequestRestorePhonePermission: (() -> Unit)? = null,
+    onDismissRestoreSummary: () -> Unit = {},
     onDismissStatusMessage: () -> Unit = {},
     onRetryFailedOperation: (() -> Unit)? = null,
 ) {
@@ -1103,6 +1117,8 @@ fun BackupSettingsScreen(
                     RestoreSummaryCard(
                         summary = restoreSummary,
                         organizationCounts = state.lastRestoreOrganizationCounts,
+                        simRemappingReport = state.lastRestoreSimRemappingReport,
+                        onDismiss = onDismissRestoreSummary,
                     )
                 }
             }
@@ -1395,6 +1411,7 @@ fun BackupSettingsScreen(
             onConflictPolicyChange = onUpdateRestorePreviewConflictPolicy,
             onConfirmRestore = onConfirmRestorePreview,
             onDismiss = onCancelRestorePreview,
+            onRequestPhoneStatePermission = onRequestRestorePhonePermission,
         )
     }
     if (state.showDeleteAllDriveDialog && state.isDriveSupportedInFlavor) {

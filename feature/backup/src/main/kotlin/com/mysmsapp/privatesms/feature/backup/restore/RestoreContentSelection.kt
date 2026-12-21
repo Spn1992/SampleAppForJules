@@ -1,5 +1,8 @@
 package com.mysmsapp.privatesms.feature.backup.restore
 
+import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingReport
+import com.mysmsapp.privatesms.feature.backup.SimSubscriptionBackupRecord
+
 /**
  * User-configurable dataset selection for selective restore from `.psmsbak` archives.
  *
@@ -40,6 +43,8 @@ data class RestoreArchivePreview(
     val vaultAndTrashCount: Int = 0,
     val conflictingMessageCount: Int = 0,
     val schemaVersion: Int = 1,
+    val simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList(),
+    val simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport(),
 ) {
     val totalMessageCount: Int
         get() = smsCount + mmsCount + vaultAndTrashCount

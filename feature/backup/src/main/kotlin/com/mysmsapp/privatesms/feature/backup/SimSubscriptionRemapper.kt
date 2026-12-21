@@ -44,77 +44,154 @@ data class SimSubscriptionBackupRecord(
 }
 
 /**
+ * Snapshot of active SIM subscriptions and `READ_PHONE_STATE` permission availability on the
+ * current device so restore previews and summaries can surface clear feedback instead of
+ * failing silently when phone-state permission is missing.
+ */
+data class BackupSimSubscriptionsSnapshot(
+    val activeSims: List<SimSubscriptionBackupRecord>,
+    val hasPhoneStatePermission: Boolean = true,
+)
+
+/**
+ * Single source-to-target SIM subscription mapping entry computed for restore preview or outcome.
+ */
+data class SimSubscriptionMappingEntry(
+    val sourceSim: SimSubscriptionBackupRecord,
+    val targetSim: SimSubscriptionBackupRecord?,
+) {
+    val isMatched: Boolean
+        get() = targetSim != null
+
+    val isRemapped: Boolean
+        get() = targetSim != null && targetSim.subscriptionId != sourceSim.subscriptionId
+}
+
+/**
+ * High-level status of dual-SIM subscription remapping during backup restore.
+ */
+enum class RestoreSimRemappingState {
+    NOT_APPLICABLE,
+    SKIPPED_MISSING_PERMISSION,
+    FALLBACK_NO_ACTIVE_SIMS,
+    MATCHED_NO_REMAP_NEEDED,
+    REMAPPED,
+    FALLBACK_UNMATCHED,
+}
+
+/**
+ * Structured SIM remapping evaluation used in both restore preview and post-restore summary UI.
+ */
+data class RestoreSimRemappingReport(
+    val state: RestoreSimRemappingState = RestoreSimRemappingState.NOT_APPLICABLE,
+    val backupSimCount: Int = 0,
+    val activeSimCount: Int = 0,
+    val matchedSimCount: Int = 0,
+    val remappedSimCount: Int = 0,
+    val unmatchedSimCount: Int = 0,
+    val hasPhoneStatePermission: Boolean = true,
+    val mappings: List<SimSubscriptionMappingEntry> = emptyList(),
+) {
+    val isRelevant: Boolean
+        get() = state != RestoreSimRemappingState.NOT_APPLICABLE && backupSimCount > 0
+
+    val isFallbackOrSkipped: Boolean
+        get() =
+            state == RestoreSimRemappingState.SKIPPED_MISSING_PERMISSION ||
+                state == RestoreSimRemappingState.FALLBACK_NO_ACTIVE_SIMS ||
+                state == RestoreSimRemappingState.FALLBACK_UNMATCHED
+}
+
+/**
  * Provides active SIM subscription metadata for backup export and restore remapping.
  */
 fun interface BackupSimMetadataProvider {
     fun loadActiveSimSubscriptions(): List<SimSubscriptionBackupRecord>
+
+    fun loadActiveSimSubscriptionsSnapshot(): BackupSimSubscriptionsSnapshot =
+        BackupSimSubscriptionsSnapshot(
+            activeSims = loadActiveSimSubscriptions(),
+            hasPhoneStatePermission = true,
+        )
 }
 
 /**
  * Android [SubscriptionManager]-backed implementation of [BackupSimMetadataProvider].
  *
  * Returns an empty list gracefully when `READ_PHONE_STATE` is not granted or when the device has
- * no active SIMs. Never logs ICCIDs or phone numbers.
+ * no active SIMs, and exposes permission status via [loadActiveSimSubscriptionsSnapshot].
+ * Never logs ICCIDs or phone numbers.
  */
 class AndroidBackupSimMetadataProvider(
     private val context: Context,
 ) : BackupSimMetadataProvider {
+    override fun loadActiveSimSubscriptions(): List<SimSubscriptionBackupRecord> = loadActiveSimSubscriptionsSnapshot().activeSims
+
     @SuppressLint("MissingPermission")
-    override fun loadActiveSimSubscriptions(): List<SimSubscriptionBackupRecord> {
+    override fun loadActiveSimSubscriptionsSnapshot(): BackupSimSubscriptionsSnapshot {
         val hasPermission =
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.READ_PHONE_STATE,
             ) == PackageManager.PERMISSION_GRANTED
-        if (!hasPermission) return emptyList()
+        if (!hasPermission) {
+            return BackupSimSubscriptionsSnapshot(
+                activeSims = emptyList(),
+                hasPhoneStatePermission = false,
+            )
+        }
 
         val subscriptionManager =
             context.getSystemService(SubscriptionManager::class.java)
-                ?: return emptyList()
+                ?: return BackupSimSubscriptionsSnapshot(
+                    activeSims = emptyList(),
+                    hasPhoneStatePermission = true,
+                )
         val defaultSubId =
             runCatching { SubscriptionManager.getDefaultSmsSubscriptionId() }
                 .getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
 
-        return runCatching {
-            subscriptionManager.activeSubscriptionInfoList
-                .orEmpty()
-                .sortedBy { it.simSlotIndex }
-                .map { info ->
-                    val iccId =
-                        runCatching { info.iccId }
-                            .getOrNull()
-                            ?.trim()
-                            ?.takeIf { it.isNotEmpty() }
-                    SimSubscriptionBackupRecord(
-                        subscriptionId = info.subscriptionId,
-                        simSlotIndex = info.simSlotIndex,
-                        carrierName =
-                            info.carrierName
-                                ?.toString()
-                                .orEmpty()
-                                .trim(),
-                        displayName =
-                            info.displayName
-                                ?.toString()
-                                .orEmpty()
-                                .trim(),
-                        iccId = iccId,
-                        countryIso =
-                            runCatching { info.countryIso }
-                                .getOrNull()
-                                ?.trim()
-                                ?.takeIf { it.isNotEmpty() }
-                                ?.uppercase(Locale.ROOT),
-                        isEmbedded =
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                                runCatching { info.isEmbedded }.getOrDefault(false)
-                            } else {
-                                false
-                            },
-                        isDefaultSms = info.subscriptionId == defaultSubId,
-                    )
-                }
-        }.getOrDefault(emptyList())
+        val activeSims =
+            runCatching {
+                subscriptionManager.activeSubscriptionInfoList
+                    .orEmpty()
+                    .sortedBy { it.simSlotIndex }
+                    .map { info -> info.toBackupRecord(defaultSubId) }
+            }.getOrDefault(emptyList())
+        return BackupSimSubscriptionsSnapshot(
+            activeSims = activeSims,
+            hasPhoneStatePermission = true,
+        )
+    }
+
+    private fun android.telephony.SubscriptionInfo.toBackupRecord(defaultSubId: Int): SimSubscriptionBackupRecord {
+        val normalizedIccId =
+            runCatching { iccId }
+                .getOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val normalizedCountry =
+            runCatching { countryIso }
+                .getOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.uppercase(Locale.ROOT)
+        val embedded =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                runCatching { isEmbedded }.getOrDefault(false)
+            } else {
+                false
+            }
+        return SimSubscriptionBackupRecord(
+            subscriptionId = subscriptionId,
+            simSlotIndex = simSlotIndex,
+            carrierName = carrierName?.toString().orEmpty().trim(),
+            displayName = displayName?.toString().orEmpty().trim(),
+            iccId = normalizedIccId,
+            countryIso = normalizedCountry,
+            isEmbedded = embedded,
+            isDefaultSms = subscriptionId == defaultSubId,
+        )
     }
 }
 
@@ -131,7 +208,7 @@ class AndroidBackupSimMetadataProvider(
  *    restoring a legacy archive that lacks SIM metadata.
  */
 class SimSubscriptionRemapper(
-    sourceSims: List<SimSubscriptionBackupRecord>,
+    private val sourceSims: List<SimSubscriptionBackupRecord>,
     private val targetSims: List<SimSubscriptionBackupRecord>,
 ) {
     private val sourceBySubId: Map<Int, SimSubscriptionBackupRecord> =
@@ -145,6 +222,14 @@ class SimSubscriptionRemapper(
         }
 
     fun isActive(): Boolean = resolvedBySourceSubId.isNotEmpty()
+
+    fun mappingEntries(): List<SimSubscriptionMappingEntry> =
+        sourceSims.map { source ->
+            SimSubscriptionMappingEntry(
+                sourceSim = source,
+                targetSim = resolvedBySourceSubId[source.subscriptionId],
+            )
+        }
 
     fun resolveTargetSim(sourceSubId: Int): SimSubscriptionBackupRecord? = resolvedBySourceSubId[sourceSubId]
 
@@ -318,4 +403,63 @@ class SimSubscriptionRemapper(
             return normalized
         }
     }
+}
+
+/**
+ * Evaluates how backed-up SIM subscriptions will map (or mapped) onto the target device's active
+ * SIMs, distinguishing missing `READ_PHONE_STATE` permission from an absence of active/matching SIMs.
+ */
+fun evaluateSimRemapping(
+    sourceSims: List<SimSubscriptionBackupRecord>,
+    targetSnapshot: BackupSimSubscriptionsSnapshot,
+): RestoreSimRemappingReport {
+    if (sourceSims.isEmpty()) {
+        return RestoreSimRemappingReport(
+            state = RestoreSimRemappingState.NOT_APPLICABLE,
+            backupSimCount = 0,
+            activeSimCount = targetSnapshot.activeSims.size,
+            hasPhoneStatePermission = targetSnapshot.hasPhoneStatePermission,
+        )
+    }
+    if (!targetSnapshot.hasPhoneStatePermission) {
+        return RestoreSimRemappingReport(
+            state = RestoreSimRemappingState.SKIPPED_MISSING_PERMISSION,
+            backupSimCount = sourceSims.size,
+            activeSimCount = 0,
+            unmatchedSimCount = sourceSims.size,
+            hasPhoneStatePermission = false,
+            mappings = sourceSims.map { SimSubscriptionMappingEntry(sourceSim = it, targetSim = null) },
+        )
+    }
+    if (targetSnapshot.activeSims.isEmpty()) {
+        return RestoreSimRemappingReport(
+            state = RestoreSimRemappingState.FALLBACK_NO_ACTIVE_SIMS,
+            backupSimCount = sourceSims.size,
+            activeSimCount = 0,
+            unmatchedSimCount = sourceSims.size,
+            hasPhoneStatePermission = true,
+            mappings = sourceSims.map { SimSubscriptionMappingEntry(sourceSim = it, targetSim = null) },
+        )
+    }
+    val remapper = SimSubscriptionRemapper(sourceSims = sourceSims, targetSims = targetSnapshot.activeSims)
+    val entries = remapper.mappingEntries()
+    val matched = entries.count { it.isMatched }
+    val remapped = entries.count { it.isRemapped }
+    val unmatched = entries.size - matched
+    val state =
+        when {
+            remapped > 0 -> RestoreSimRemappingState.REMAPPED
+            matched > 0 -> RestoreSimRemappingState.MATCHED_NO_REMAP_NEEDED
+            else -> RestoreSimRemappingState.FALLBACK_UNMATCHED
+        }
+    return RestoreSimRemappingReport(
+        state = state,
+        backupSimCount = sourceSims.size,
+        activeSimCount = targetSnapshot.activeSims.size,
+        matchedSimCount = matched,
+        remappedSimCount = remapped,
+        unmatchedSimCount = unmatched,
+        hasPhoneStatePermission = true,
+        mappings = entries,
+    )
 }
