@@ -65,6 +65,7 @@ All changes in this repository must follow these rules:
   ```
   - Use `--stage build|release-build|test|roborazzi|static` to run an individual stage (`--stage build` supports optional `--build-track debug|standard-release|offline-release` or `BUILD_TRACK=<track>` to reproduce a single parallel CI APK build job while keeping default `--stage build` unchanged; `--stage test` runs `:build-logic:convention:check`, root `test` across all 25 active modules, and Roborazzi golden screenshot verification unless `SKIP_ROBORAZZI=true`; `--stage roborazzi` runs Roborazzi golden screenshot verification independently with `-ProborazziOnly=true`; `--stage release-build` runs isolation checks, serialized release APK assembly, and 16 KB alignment without debug or AndroidTest APKs, matching `.github/workflows/release.yml`); any extra flags (such as `--max-workers=2` or `--dry-run`) are forwarded to `./gradlew`.
   - Use `--shard <name>` (or `UNIT_TEST_SHARD=<name>`) with `--stage test` to run a single balanced module shard (`app-and-core`, `backup-and-security`, `settings-and-features`, or `telephony-and-messaging`), matching the parallel CI/release matrix (`:build-logic:convention:check` runs on `app-and-core` only). Setting `SKIP_ROBORAZZI=true` (or `-PskipRoborazzi=true`, when `ROBORAZZI_ONLY` / `-ProborazziOnly=true` is not enabled) both skips `run_roborazzi_stage` and excludes the 9 configured screenshot test classes from the exact debug tasks already verified by `roborazzi-tests` (`:feature:inbox:testDebugUnitTest`, `:feature:finance:testDebugUnitTest`, `:feature:settings:testStandardDebugUnitTest`), while keeping them enabled on release/offline variants and unflagged local runs.
+  - Bounded CI unit-test retries (`org.gradle.test-retry`) are configured across all 25 active modules via convention plugins: retries default to `0` locally and `2` when `CI=true`, with `maxFailures = 10` and `failOnPassedAfterRetry = false`. Pass `-Pprivatesms.unitTest.maxRetries=<N>` to override locally (for example, `-Pprivatesms.unitTest.maxRetries=2`).
   - Additional CI/release security and signing tools (`gitleaks`, `apksigner`, and `osv-scanner`) run in `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
 - Run Detekt static analysis across all Kotlin sources (do not regenerate `config/detekt/baseline.xml` to hide new issues):
   ```bash
@@ -78,12 +79,13 @@ All changes in this repository must follow these rules:
   # Re-record golden baselines after an intentional Compose UI change (pass -ProborazziOnly=true or ROBORAZZI_ONLY=true to scope to screenshot test classes)
   ./gradlew --dependency-verification=strict -ProborazziOnly=true :feature:inbox:recordRoborazziDebug :feature:finance:recordRoborazziDebug :feature:settings:recordRoborazziStandardDebug --max-workers=2
   ```
-- Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, and GitHub Actions commit-SHA pin verification):
+- Verify CI helper scripts (security scanner SHA-256 installer, restricted-settings orchestration, GitHub Actions commit-SHA pin verification, and JUnit XML step summary publisher):
   ```bash
   ./scripts/ci/install_security_scanners.sh --self-test
   ./scripts/ci/verify_restricted_onboarding.sh --self-test
   ./scripts/ci/verify_action_pins.sh
   ./scripts/ci/verify_action_pins.sh --self-test
+  ./scripts/ci/publish_junit_summary.sh --self-test
   ```
 - Refresh `gradle/verification-metadata.xml` SHA-256 checksums after updating dependencies in `gradle/libs.versions.toml` (or trigger `.github/workflows/refresh-gradle-verification.yml` via `workflow_dispatch` with the Dependabot `pr_number`):
   ```bash

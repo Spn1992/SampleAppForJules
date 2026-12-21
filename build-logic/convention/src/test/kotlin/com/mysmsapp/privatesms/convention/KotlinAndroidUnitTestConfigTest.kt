@@ -59,6 +59,78 @@ class KotlinAndroidUnitTestConfigTest {
     }
 
     @Test
+    fun `resolveUnitTestMaxRetries defaults to 0 locally and 2 on CI while honoring valid overrides`() {
+        assertEquals(0, DEFAULT_LOCAL_UNIT_TEST_MAX_RETRIES)
+        assertEquals(2, DEFAULT_CI_UNIT_TEST_MAX_RETRIES)
+        assertEquals(10, DEFAULT_UNIT_TEST_MAX_FAILURES)
+
+        assertEquals(0, resolveUnitTestMaxRetries(rawProperty = null, rawCiEnv = null))
+        assertEquals(0, resolveUnitTestMaxRetries(rawProperty = null, rawCiEnv = ""))
+        assertEquals(0, resolveUnitTestMaxRetries(rawProperty = null, rawCiEnv = "false"))
+        assertEquals(2, resolveUnitTestMaxRetries(rawProperty = null, rawCiEnv = "true"))
+        assertEquals(2, resolveUnitTestMaxRetries(rawProperty = null, rawCiEnv = " TRUE "))
+
+        assertEquals(3, resolveUnitTestMaxRetries(rawProperty = "3", rawCiEnv = null))
+        assertEquals(1, resolveUnitTestMaxRetries(rawProperty = " 1 ", rawCiEnv = "true"))
+        assertEquals(0, resolveUnitTestMaxRetries(rawProperty = "0", rawCiEnv = "true"))
+
+        assertEquals(0, resolveUnitTestMaxRetries(rawProperty = "-1", rawCiEnv = null))
+        assertEquals(2, resolveUnitTestMaxRetries(rawProperty = "-1", rawCiEnv = "true"))
+        assertEquals(0, resolveUnitTestMaxRetries(rawProperty = "abc", rawCiEnv = null))
+        assertEquals(2, resolveUnitTestMaxRetries(rawProperty = "abc", rawCiEnv = "true"))
+    }
+
+    @Test
+    fun `KotlinAndroid and JvmLibrary apply test-retry with bounded maxFailures and no findProperty`() {
+        val kotlinAndroid =
+            File(
+                repoRoot,
+                "build-logic/convention/src/main/kotlin/com/mysmsapp/privatesms/convention/KotlinAndroid.kt",
+            ).readText()
+        val jvmLibrary =
+            File(
+                repoRoot,
+                "build-logic/convention/src/main/kotlin/JvmLibraryConventionPlugin.kt",
+            ).readText()
+
+        assertTrue(
+            kotlinAndroid.contains("pluginManager.apply(\"org.gradle.test-retry\")"),
+            "KotlinAndroid.kt must apply org.gradle.test-retry",
+        )
+        assertTrue(
+            kotlinAndroid.contains("providers.environmentVariable(CI_ENV_VAR)") ||
+                kotlinAndroid.contains("providers.environmentVariable(\"CI\")"),
+            "KotlinAndroid.kt must read CI via providers.environmentVariable",
+        )
+        assertTrue(
+            kotlinAndroid.contains("providers.gradleProperty(UNIT_TEST_MAX_RETRIES_PROPERTY)") ||
+                kotlinAndroid.contains("providers.gradleProperty(\"privatesms.unitTest.maxRetries\")"),
+            "KotlinAndroid.kt must read privatesms.unitTest.maxRetries via providers.gradleProperty",
+        )
+        assertTrue(
+            kotlinAndroid.contains("maxFailures.set(DEFAULT_UNIT_TEST_MAX_FAILURES)"),
+            "KotlinAndroid.kt must cap retry blast radius via maxFailures",
+        )
+        assertTrue(
+            kotlinAndroid.contains("failOnPassedAfterRetry.set(false)"),
+            "KotlinAndroid.kt must set failOnPassedAfterRetry = false",
+        )
+        assertFalse(
+            kotlinAndroid.contains("findProperty("),
+            "KotlinAndroid.kt must not use eager project.findProperty lookups",
+        )
+        assertTrue(
+            jvmLibrary.contains("pluginManager.apply(\"org.gradle.test-retry\")") &&
+                jvmLibrary.contains("configureUnitTestRetries()"),
+            "JvmLibraryConventionPlugin.kt must apply org.gradle.test-retry and configure bounded retries",
+        )
+        assertFalse(
+            jvmLibrary.contains("findProperty("),
+            "JvmLibraryConventionPlugin.kt must not use eager project.findProperty lookups",
+        )
+    }
+
+    @Test
     fun `module-specific testOptions overrides in feature-backup and core-security remain intact`() {
         val backupBuild = File(repoRoot, "feature/backup/build.gradle.kts").readText()
         assertTrue(backupBuild.contains("test.forkEvery = 1L"), "feature/backup must preserve forkEvery = 1L")

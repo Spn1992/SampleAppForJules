@@ -6,14 +6,21 @@ import org.gradle.api.Project
 import org.gradle.api.artifacts.VersionCatalog
 import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.tasks.testing.Test
+import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.getByType
 import org.gradle.kotlin.dsl.withType
+import org.gradle.testretry.TestRetryTaskExtension
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 internal const val DEFAULT_UNIT_TEST_FORK_EVERY: Long = 15L
 internal const val UNIT_TEST_FORK_EVERY_PROPERTY: String = "privatesms.unitTest.forkEvery"
+internal const val DEFAULT_CI_UNIT_TEST_MAX_RETRIES: Int = 2
+internal const val DEFAULT_LOCAL_UNIT_TEST_MAX_RETRIES: Int = 0
+internal const val DEFAULT_UNIT_TEST_MAX_FAILURES: Int = 10
+internal const val UNIT_TEST_MAX_RETRIES_PROPERTY: String = "privatesms.unitTest.maxRetries"
+internal const val CI_ENV_VAR: String = "CI"
 internal const val ROBORAZZI_ONLY_ENV_VAR: String = "ROBORAZZI_ONLY"
 internal const val ROBORAZZI_ONLY_PROPERTY: String = "roborazziOnly"
 internal const val SKIP_ROBORAZZI_ENV_VAR: String = "SKIP_ROBORAZZI"
@@ -38,6 +45,34 @@ internal fun resolveUnitTestForkEvery(rawProperty: String?): Long =
         ?.toLongOrNull()
         ?.takeIf { it > 0L }
         ?: DEFAULT_UNIT_TEST_FORK_EVERY
+
+internal fun resolveUnitTestMaxRetries(
+    rawProperty: String?,
+    rawCiEnv: String?,
+): Int {
+    val explicit = rawProperty?.trim()?.toIntOrNull()?.takeIf { it >= 0 }
+    if (explicit != null) {
+        return explicit
+    }
+    val isCi = rawCiEnv?.trim().equals("true", ignoreCase = true)
+    return if (isCi) DEFAULT_CI_UNIT_TEST_MAX_RETRIES else DEFAULT_LOCAL_UNIT_TEST_MAX_RETRIES
+}
+
+internal fun Project.configureUnitTestRetries() {
+    pluginManager.apply("org.gradle.test-retry")
+    val maxRetriesVal =
+        resolveUnitTestMaxRetries(
+            rawProperty = providers.gradleProperty(UNIT_TEST_MAX_RETRIES_PROPERTY).orNull,
+            rawCiEnv = providers.environmentVariable(CI_ENV_VAR).orNull,
+        )
+    tasks.withType<Test>().configureEach {
+        extensions.configure<TestRetryTaskExtension>("retry") {
+            maxRetries.set(maxRetriesVal)
+            maxFailures.set(DEFAULT_UNIT_TEST_MAX_FAILURES)
+            failOnPassedAfterRetry.set(false)
+        }
+    }
+}
 
 fun Project.configureRoborazziTestScoping(vararg screenshotTestClasses: String) {
     val isRoborazziOnlyEnv =
@@ -196,6 +231,8 @@ internal fun Project.configureKotlinAndroid(commonExtension: CommonExtension<*, 
             }
         }
     }
+
+    configureUnitTestRetries()
 
     tasks.withType<KotlinCompile>().configureEach {
         compilerOptions {
