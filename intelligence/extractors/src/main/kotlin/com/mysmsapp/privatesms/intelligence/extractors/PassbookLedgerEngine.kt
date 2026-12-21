@@ -878,7 +878,10 @@ open class PassbookLedgerEngine(
         val summaryAcc = SummaryPassAccumulator()
         for (row in descendingVisibleRows) {
             val inTargetMonth = row.occurredAtEpochMillis in monthStartInclusive until nextMonthStartExclusive
-            summaryAcc.recordRow(row, inTargetMonth, ::toSmartReminderItem)
+            val mandateInTargetMonth =
+                (row.scheduledDebitEpochMillis ?: row.occurredAtEpochMillis) in
+                    monthStartInclusive until nextMonthStartExclusive
+            summaryAcc.recordRow(row, inTargetMonth, mandateInTargetMonth, ::toSmartReminderItem)
         }
 
         summaryAcc.openUpcomingMandates.sortBy { it.scheduledDebitEpochMillis ?: it.occurredAtEpochMillis }
@@ -1389,12 +1392,13 @@ private class SummaryPassAccumulator {
     fun recordRow(
         row: FinancialTransaction,
         inTargetMonth: Boolean,
+        mandateInTargetMonth: Boolean,
         reminderMapper: (FinancialTransaction) -> SmartReminderItem,
     ) {
         if (inTargetMonth && row.countsTowardMonthlySpend) {
             recordMonthlySpend(row)
         }
-        recordStateRow(row, inTargetMonth)
+        recordStateRow(row, inTargetMonth, mandateInTargetMonth)
         if (shouldCreateReminder(row)) {
             derivedReminders.add(reminderMapper(row))
         }
@@ -1423,6 +1427,7 @@ private class SummaryPassAccumulator {
     private fun recordStateRow(
         row: FinancialTransaction,
         inTargetMonth: Boolean,
+        mandateInTargetMonth: Boolean,
     ) {
         when (row.state) {
             FinancialTransactionState.POSTED_EXPENSE,
@@ -1436,16 +1441,17 @@ private class SummaryPassAccumulator {
                 mandateRegistrations.add(row)
                 if (inTargetMonth && row.isInr) excludedMandateCapsPaise += row.maxMandateCapPaise ?: row.amountPaise
             }
-            FinancialTransactionState.UPCOMING_MANDATE -> recordUpcomingMandate(row, inTargetMonth)
+            FinancialTransactionState.UPCOMING_MANDATE -> recordUpcomingMandate(row, inTargetMonth, mandateInTargetMonth)
         }
     }
 
     private fun recordUpcomingMandate(
         row: FinancialTransaction,
         inTargetMonth: Boolean,
+        mandateInTargetMonth: Boolean,
     ) {
         when (row.mandateStatus) {
-            MandateLifecycleStatus.OPEN -> openUpcomingMandates.add(row)
+            MandateLifecycleStatus.OPEN -> if (mandateInTargetMonth) openUpcomingMandates.add(row)
             MandateLifecycleStatus.EXPIRED -> {
                 expiredMandates.add(row)
                 if (inTargetMonth && row.isInr) monthlyExpiredOptOutMandatePaise += row.amountPaise

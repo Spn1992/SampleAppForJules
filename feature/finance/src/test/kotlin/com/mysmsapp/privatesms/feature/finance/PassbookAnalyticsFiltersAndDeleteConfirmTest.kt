@@ -16,10 +16,18 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.common.SmsDateFormatter
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.FinancialTransaction
+import com.mysmsapp.privatesms.core.model.FinancialTransactionState
+import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
+import com.mysmsapp.privatesms.core.model.MonthlyPassbookSummary
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.PaymentRail
+import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import kotlinx.coroutines.Dispatchers
@@ -426,5 +434,114 @@ class PassbookAnalyticsFiltersAndDeleteConfirmTest {
             senderAddress = "AX-HDFCBK-S",
             body = "$amount debited from HDFC Bank A/c XX4321 on $date to $merchant via UPI Ref $ref. Avl Bal Rs $balance.",
             timestampEpochMillis = timestampEpochMillis,
+        )
+
+    @Test
+    fun recurringBillsSummary_filtersUpcomingMandatesByPeriodBoundsAndPreservesAllTime() {
+        val novBounds = SmsDateFormatter.monthEpochBounds(YearMonth.of(2026, 11))
+        val decBounds = SmsDateFormatter.monthEpochBounds(YearMonth.of(2026, 12))
+        val summary = buildPeriodBoundedMandateSummary(novBounds, decBounds)
+        val categorizer: (FinancialTransaction) -> PassbookResolvedCategory = {
+            PassbookResolvedCategory(
+                key = PassbookCategoryKey.of(PassbookExpenseCategory.SUBSCRIPTIONS),
+                label = "Subscriptions",
+                builtIn = PassbookExpenseCategory.SUBSCRIPTIONS,
+            )
+        }
+
+        // Historical month (Nov 2026): excludes Dec mandates and Nov 30 -> Dec 1 pre-debit boundary notice
+        val novRecurring =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(summary, novBounds, "acct-hdfc-4321", categorizer)
+        assertEquals(listOf("hotstar"), novRecurring.items.map { it.merchantKey })
+        assertEquals(1, novRecurring.upcomingCount)
+
+        // Dec 2026: includes Nov 30 -> Dec 1 boundary notice and mid-Dec mandate; excludes Nov mandate and other account
+        val decRecurring =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(summary, decBounds, "acct-hdfc-4321", categorizer)
+        assertEquals(setOf("netflix", "spotify"), decRecurring.items.map { it.merchantKey }.toSet())
+        assertEquals(2, decRecurring.upcomingCount)
+
+        // Custom date range [decStart, decStart + 10 days): includes inclusive start (Netflix) and fallback (JioFiber)
+        val customBounds = decBounds.first to (decBounds.first + 86_400_000L * 10)
+        val customRecurring =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(summary, customBounds, null, categorizer)
+        assertEquals(setOf("netflix", "jiofiber"), customRecurring.items.map { it.merchantKey }.toSet())
+        assertEquals(2, customRecurring.upcomingCount)
+
+        // All-time (periodBounds = null): preserves all open INR mandates for the selected account (and across all accounts)
+        val allTimeAccount =
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(summary, null, "acct-hdfc-4321", categorizer)
+        assertEquals(setOf("hotstar", "netflix", "spotify"), allTimeAccount.items.map { it.merchantKey }.toSet())
+        assertEquals(3, allTimeAccount.upcomingCount)
+
+        val allTimeAll = PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(summary, null, null, categorizer)
+        assertEquals(4, allTimeAll.upcomingCount)
+    }
+
+    private fun buildPeriodBoundedMandateSummary(
+        novBounds: Pair<Long, Long>,
+        decBounds: Pair<Long, Long>,
+    ): MonthlyPassbookSummary {
+        val decStart = decBounds.first
+        val mandates =
+            listOf(
+                openMandate(
+                    "mand-nov",
+                    "Hotstar",
+                    29_900L,
+                    novBounds.first + 86_400_000L * 10,
+                    novBounds.first + 86_400_000L * 11,
+                    "acct-hdfc-4321",
+                ),
+                openMandate("mand-boundary", "Netflix", 64_900L, decStart - 3_600_000L, decStart, "acct-hdfc-4321"),
+                openMandate("mand-dec", "Spotify", 11_900L, decStart + 86_400_000L * 14, decStart + 86_400_000L * 15, "acct-hdfc-4321"),
+                openMandate("mand-other-acct", "JioFiber", 99_900L, decStart + 86_400_000L * 5, null, "acct-icici-9999"),
+            )
+        return MonthlyPassbookSummary(
+            monthLabel = "Dec 2026",
+            netSpendPaise = 0L,
+            settledExpenseCount = 0,
+            excludedInternalTransferPaise = 0L,
+            excludedMandateCapPaise = 0L,
+            expiredOptOutMandatePaise = 0L,
+            supersededNoticeCount = 0,
+            expiredNoticeCount = 0,
+            accounts = emptyList(),
+            openUpcomingMandates = mandates,
+            expiredMandates = emptyList(),
+            mandateRegistrations = emptyList(),
+            settledActivity = emptyList(),
+            allTransactions = mandates,
+            syncedReminders = emptyList(),
+            spendChartBuckets = emptyList(),
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun openMandate(
+        id: String,
+        merchant: String,
+        amountPaise: Long,
+        occurredAtEpochMillis: Long,
+        scheduledDebitEpochMillis: Long?,
+        accountId: String,
+    ): FinancialTransaction =
+        FinancialTransaction(
+            id = id,
+            sourceSmsId = "SMS-$id",
+            accountId = accountId,
+            institution = "HDFC Bank",
+            accountKind = AccountKind.BANK_ACCOUNT,
+            last4 = accountId.takeLast(4),
+            state = FinancialTransactionState.UPCOMING_MANDATE,
+            mandateStatus = MandateLifecycleStatus.OPEN,
+            merchantRaw = merchant.uppercase(),
+            merchantNormalized = merchant.lowercase(),
+            merchantDisplayName = merchant,
+            amountPaise = amountPaise,
+            occurredAtEpochMillis = occurredAtEpochMillis,
+            scheduledDebitEpochMillis = scheduledDebitEpochMillis,
+            paymentRail = PaymentRail.UPI_AUTOPAY,
+            direction = TransactionDirection.NOTICE,
         )
 }
