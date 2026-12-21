@@ -92,7 +92,7 @@
     <string name="inbox_schedule_subject_unsupported">Scheduled send isn\'t supported when an MMS subject is added.</string>
     <string name="inbox_long_sms_auto_mms_note">Long message will send as MMS.</string>
     <string name="inbox_send_as_sms_override_cta">Send as SMS</string>
-    <string name="inbox_send_as_sms_override_cd">Send this long message as SMS instead of MMS</string>
+    <string name="inbox_send_as_sms_override_cd">Send as SMS instead of MMS</string>
     <string name="inbox_message_details_sim">SIM</string>
     <string name="inbox_message_details_status">Status</string>
     <string name="inbox_message_details_size">Size</string>

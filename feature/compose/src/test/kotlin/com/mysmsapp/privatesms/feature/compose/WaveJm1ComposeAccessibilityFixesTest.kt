@@ -150,6 +150,15 @@ class WaveJm1ComposeAccessibilityFixesTest {
             ?.firstOrNull()
             .orEmpty()
 
+    private fun visibleTextOfTag(tag: String): String =
+        composeRule
+            .onNodeWithTag(tag)
+            .fetchSemanticsNode()
+            .config
+            .getOrNull(SemanticsProperties.Text)
+            ?.joinToString(separator = " ") { it.text }
+            .orEmpty()
+
     @Test
     fun countdownBanner_avoidsPerSecondLiveRegionSpamAndMatchesLabelInName() {
         var remaining by mutableIntStateOf(8)
@@ -180,8 +189,13 @@ class WaveJm1ComposeAccessibilityFixesTest {
         assertEquals("Sending SMS in 8 seconds…", initialAnnouncement)
 
         composeRule.onNodeWithTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON).assertHeightIsAtLeast(48.dp)
+        val undoVisibleLabel = visibleTextOfTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON)
         val undoCd = contentDescriptionOfTag(ComposeTestTags.SEND_DELAY_CANCEL_BUTTON)
-        assertTrue("Undo contentDescription must contain visible label 'Undo', was: $undoCd", undoCd.startsWith("Undo"))
+        assertEquals("Undo", undoVisibleLabel)
+        assertTrue(
+            "Undo contentDescription must start with visible label '$undoVisibleLabel', was: $undoCd",
+            undoCd.startsWith(undoVisibleLabel),
+        )
 
         // Per-second ticks 8 -> 7 -> 6 must NOT churn the polite live-region announcement
         remaining = 7
@@ -230,18 +244,13 @@ class WaveJm1ComposeAccessibilityFixesTest {
         }
         composeRule.waitForIdle()
 
-        val sendAsSmsCd =
-            composeRule
-                .onNodeWithTag(ComposeTestTags.FORCE_SMS_OVERRIDE_CHIP)
-                .assertIsDisplayed()
-                .fetchSemanticsNode()
-                .config
-                .getOrNull(SemanticsProperties.ContentDescription)
-                ?.firstOrNull()
-                .orEmpty()
+        composeRule.onNodeWithTag(ComposeTestTags.FORCE_SMS_OVERRIDE_CHIP).assertIsDisplayed()
+        val sendAsSmsVisibleLabel = visibleTextOfTag(ComposeTestTags.FORCE_SMS_OVERRIDE_CHIP)
+        val sendAsSmsCd = contentDescriptionOfTag(ComposeTestTags.FORCE_SMS_OVERRIDE_CHIP)
+        assertEquals("Send as SMS", sendAsSmsVisibleLabel)
         assertTrue(
-            "Send as SMS accessible name must include exact visible phrase 'Send as SMS', was: $sendAsSmsCd",
-            sendAsSmsCd.contains("Send as SMS"),
+            "Send as SMS accessible name must start with exact visible phrase '$sendAsSmsVisibleLabel', was: $sendAsSmsCd",
+            sendAsSmsCd.startsWith(sendAsSmsVisibleLabel),
         )
 
         val repeatedAttachIconNodes =
