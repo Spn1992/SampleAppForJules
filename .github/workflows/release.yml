@@ -140,6 +140,12 @@ jobs:
           ./scripts/ci/verify_ci_syntax.sh
           ./scripts/ci/verify_ci_syntax.sh --self-test
 
+      - name: Self-test JUnit XML step summary script
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci/publish_junit_summary.sh
+          ./scripts/ci/publish_junit_summary.sh --self-test
+
   verify-unit-tests:
     name: Verify Unit Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -165,6 +171,10 @@ jobs:
           SKIP_ROBORAZZI: "true"
           UNIT_TEST_SHARD: ${{ matrix.shard }}
         run: ./scripts/ci/verify_gradle_gates.sh --stage test --max-workers=2
+
+      - name: Publish unit test summary (${{ matrix.shard }})
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci/publish_junit_summary.sh --title "Verify Unit Tests (${{ matrix.shard }})"
 
       - name: Upload unit test reports (${{ matrix.shard }})
         if: ${{ !cancelled() }}
@@ -193,6 +203,10 @@ jobs:
         env:
           ROBORAZZI_ONLY: "true"
         run: ./scripts/ci/verify_gradle_gates.sh --stage roborazzi --max-workers=2
+
+      - name: Publish Roborazzi test summary
+        if: ${{ !cancelled() }}
+        run: ./scripts/ci/publish_junit_summary.sh --title "Verify Roborazzi Tests"
 
       - name: Upload Roborazzi visual diff artifacts on failure
         if: ${{ failure() }}

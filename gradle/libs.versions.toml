@@ -50,6 +50,7 @@ detekt = "1.23.8"
 licensee = "1.14.1"
 spotless = "7.0.4"
 ktlint = "1.5.0"
+testRetry = "1.6.6"
 
 [libraries]
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
@@ -127,6 +128,7 @@ android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", ver
 kotlin-gradlePlugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-plugin", version.ref = "kotlin" }
 compose-gradlePlugin = { group = "org.jetbrains.kotlin", name = "compose-compiler-gradle-plugin", version.ref = "kotlin" }
 ksp-gradlePlugin = { group = "com.google.devtools.ksp", name = "symbol-processing-gradle-plugin", version.ref = "ksp" }
+test-retry-gradlePlugin = { group = "org.gradle", name = "test-retry-gradle-plugin", version.ref = "testRetry" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
@@ -141,6 +143,7 @@ roborazzi = { id = "io.github.takahirom.roborazzi", version.ref = "roborazzi" }
 detekt = { id = "io.gitlab.arturbosch.detekt", version.ref = "detekt" }
 licensee = { id = "app.cash.licensee", version.ref = "licensee" }
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
+test-retry = { id = "org.gradle.test-retry", version.ref = "testRetry" }
 
 # Project convention plugins
 privatesms-android-application = { id = "privatesms.android.application", version = "unspecified" }

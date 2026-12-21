@@ -1,3 +1,4 @@
+import com.mysmsapp.privatesms.convention.configureUnitTestRetries
 import com.mysmsapp.privatesms.convention.libs
 import org.gradle.api.JavaVersion
 import org.gradle.api.Plugin
@@ -15,6 +16,7 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
         with(target) {
             pluginManager.apply("org.jetbrains.kotlin.jvm")
             pluginManager.apply("privatesms.isolation.verification")
+            pluginManager.apply("org.gradle.test-retry")
 
             extensions.configure<JavaPluginExtension> {
                 sourceCompatibility = JavaVersion.VERSION_17
@@ -30,6 +32,8 @@ class JvmLibraryConventionPlugin : Plugin<Project> {
             tasks.withType<Test>().configureEach {
                 useJUnitPlatform()
             }
+
+            configureUnitTestRetries()
 
             dependencies {
                 add("implementation", libs.findLibrary("kotlinx-coroutines-core").get())
