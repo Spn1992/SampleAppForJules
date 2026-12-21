@@ -17,7 +17,9 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
+import com.mysmsapp.privatesms.core.database.TrustedSenderDao
 import com.mysmsapp.privatesms.core.model.MessageLabel
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
@@ -71,6 +73,8 @@ class RetentionCleanupCoordinator(
     private val blockRuleMatcher: BlockRuleMatcher,
     private val vaultTrashStateMachine: VaultTrashStateMachine,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val singleMessageOverrideDao: SingleMessageOverrideDao? = null,
+    private val trustedSenderDao: TrustedSenderDao? = null,
 ) {
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     suspend fun runCleanup(): RetentionCleanupReport {
@@ -85,7 +89,14 @@ class RetentionCleanupCoordinator(
 
         val now = EpochMillis(clockMillis())
         val starredIds = starredMessageDao.getStarredMessageIds().toHashSet()
+        val nonSpamOverrideIds = singleMessageOverrideDao?.getNonSpamMessageIds()?.toHashSet().orEmpty()
         val blockRuleSnapshot = blockRuleMatcher.loadCompiledSnapshot()
+        val fallbackTrustedSenders =
+            if (!blockRuleSnapshot.hasTrustedSenders && trustedSenderDao != null) {
+                trustedSenderDao.getAll()
+            } else {
+                emptyList()
+            }
 
         var afterMetaId = 0L
         var scannedCount = 0
@@ -128,8 +139,16 @@ class RetentionCleanupCoordinator(
                 }
 
                 val audit = canonicalId?.let { auditsByCanonicalId[it] }
+                val isTrustedSender =
+                    blockRuleMatcher.isTrustedSender(blockRuleSnapshot, entity.address) ||
+                        (
+                            fallbackTrustedSenders.isNotEmpty() &&
+                                blockRuleMatcher.isTrustedSender(fallbackTrustedSenders, entity.address)
+                        )
+                val hasNonSpamOverride = canonicalId != null && canonicalId in nonSpamOverrideIds
                 val isBlocked =
-                    !blockRuleSnapshot.isEmpty &&
+                    !isTrustedSender &&
+                        !blockRuleSnapshot.isEmpty &&
                         blockRuleMatcher.isBlocked(
                             snapshot = blockRuleSnapshot,
                             senderAddress = entity.address,
@@ -140,6 +159,8 @@ class RetentionCleanupCoordinator(
                         entity = entity,
                         audit = audit,
                         isBlocked = isBlocked,
+                        isTrustedSender = isTrustedSender,
+                        hasNonSpamOverride = hasNonSpamOverride,
                         preferences = preferences,
                     ) ?: continue
 
@@ -173,10 +194,13 @@ class RetentionCleanupCoordinator(
         )
     }
 
+    @Suppress("LongParameterList")
     private fun resolveEffectiveRetentionWindowMillis(
         entity: MessageMetaEntity,
         audit: ClassificationAuditEntity?,
         isBlocked: Boolean,
+        isTrustedSender: Boolean,
+        hasNonSpamOverride: Boolean,
         preferences: RetentionPreferences,
     ): Long? {
         if (entity.storageState != MessageStorageState.PROVIDER_BACKED) return null
@@ -192,7 +216,7 @@ class RetentionCleanupCoordinator(
                 .takeIf { it > 0L }
                 ?.let { candidateWindows += it }
         }
-        if (isBlocked) {
+        if (isBlocked && !isTrustedSender) {
             preferences.blocked.retentionMillis
                 .takeIf { it > 0L }
                 ?.let { candidateWindows += it }
@@ -203,9 +227,11 @@ class RetentionCleanupCoordinator(
                     .takeIf { it > 0L }
                     ?.let { candidateWindows += it }
             SmsCategory.SPAM.name ->
-                preferences.spam.retentionMillis
-                    .takeIf { it > 0L }
-                    ?.let { candidateWindows += it }
+                if (!isTrustedSender && !hasNonSpamOverride) {
+                    preferences.spam.retentionMillis
+                        .takeIf { it > 0L }
+                        ?.let { candidateWindows += it }
+                }
         }
         return candidateWindows.minOrNull()
     }
@@ -296,6 +322,8 @@ class RetentionCleanupWorkerFactory
         private val starredMessageDao: Lazy<StarredMessageDao>,
         private val blockRuleMatcher: Lazy<BlockRuleMatcher>,
         private val vaultTrashStateMachine: Lazy<VaultTrashStateMachine>,
+        private val singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
+        private val trustedSenderDao: Lazy<TrustedSenderDao>,
     ) : WorkerFactory() {
         override fun createWorker(
             appContext: Context,
@@ -315,6 +343,8 @@ class RetentionCleanupWorkerFactory
                     starredMessageDao = starredMessageDao.get(),
                     blockRuleMatcher = blockRuleMatcher.get(),
                     vaultTrashStateMachine = vaultTrashStateMachine.get(),
+                    singleMessageOverrideDao = singleMessageOverrideDao.get(),
+                    trustedSenderDao = trustedSenderDao.get(),
                 )
             return RetentionCleanupWorker(
                 appContext = appContext,

@@ -1045,12 +1045,12 @@ class BackupProductionWiringTest {
                 .build()
         try {
             runBlocking {
-                val inboxAudit = reopenedDb.classificationAuditDao().getByMessageId(restoredInbox.id.toString())
+                val inboxAudit = reopenedDb.classificationAuditDao().getByMessageId("sms:${restoredInbox.id}")
                 assertNotNull("Expected restored audit linked to new local _id ${restoredInbox.id}", inboxAudit)
                 assertEquals(SmsCategory.TRANSACTIONS.name, inboxAudit!!.category)
                 assertEquals("BANKING,CARD", inboxAudit.labelsCsv)
 
-                val draftAudit = reopenedDb.classificationAuditDao().getByMessageId(restoredDraft.id.toString())
+                val draftAudit = reopenedDb.classificationAuditDao().getByMessageId("sms:${restoredDraft.id}")
                 assertNotNull("Expected restored draft audit linked to new local _id ${restoredDraft.id}", draftAudit)
                 assertEquals("Travel", draftAudit!!.category)
                 assertEquals("FLIGHT", draftAudit.labelsCsv)

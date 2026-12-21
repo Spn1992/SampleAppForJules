@@ -1,7 +1,9 @@
 package com.mysmsapp.privatesms
 
 import android.content.ContentResolver
+import android.database.Cursor
 import android.net.Uri
+import android.os.Bundle
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -109,8 +111,9 @@ internal class TelephonyObserverUriBatcher(
     }
 }
 
+internal const val DEFAULT_FORCE_RECONCILE_INTERVAL_MS = 15L * 60L * 1000L
+
 internal data class TelephonyTableFingerprint(
-    val count: Int,
     val latestId: Long,
     val latestDate: Long,
 )
@@ -145,35 +148,73 @@ private fun queryTableFingerprint(
     idColumn: String,
     dateColumn: String,
 ): TelephonyTableFingerprint? {
+    val projection = arrayOf(idColumn, dateColumn)
     val cursor =
-        contentResolver.query(
-            uri,
-            arrayOf(idColumn, dateColumn),
-            null,
-            null,
-            "$idColumn DESC",
+        queryLatestRowCursor(
+            contentResolver = contentResolver,
+            uri = uri,
+            projection = projection,
+            idColumn = idColumn,
         ) ?: return null
     cursor.use {
-        val count = it.count
         if (it.moveToFirst()) {
             return TelephonyTableFingerprint(
-                count = count,
                 latestId = it.getLong(0),
                 latestDate = it.getLong(1),
             )
         }
-        return TelephonyTableFingerprint(count = count, latestId = 0L, latestDate = 0L)
+        return TelephonyTableFingerprint(latestId = 0L, latestDate = 0L)
     }
+}
+
+private fun queryLatestRowCursor(
+    contentResolver: ContentResolver,
+    uri: Uri,
+    projection: Array<String>,
+    idColumn: String,
+): Cursor? {
+    val queryArgs =
+        Bundle().apply {
+            putInt(ContentResolver.QUERY_ARG_LIMIT, 1)
+            putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(idColumn))
+            putInt(
+                ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                ContentResolver.QUERY_SORT_DIRECTION_DESCENDING,
+            )
+        }
+    val bundleCursor =
+        try {
+            contentResolver.query(uri, projection, queryArgs, null)
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: UnsupportedOperationException) {
+            null
+        }
+    if (bundleCursor != null) {
+        return bundleCursor
+    }
+    return contentResolver.query(
+        uri,
+        projection,
+        null,
+        null,
+        "$idColumn DESC LIMIT 1",
+    )
 }
 
 /**
  * Coordinates throttled full Telephony reconciliation on Activity resume, skipping redundant full
- * collection scans when the lightweight provider fingerprint has not changed since the last sync.
+ * collection scans when the lightweight provider head fingerprint has not changed since the last
+ * sync, while enforcing a periodic forced-reconcile staleness interval so background deletions of
+ * non-latest rows are still reconciled.
  */
 internal class ResumeSyncCoordinator(
     private val minIntervalMs: Long,
+    private val forceReconcileIntervalMs: Long = DEFAULT_FORCE_RECONCILE_INTERVAL_MS,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
 ) {
     private val lastProviderReconcileEpochMs = AtomicLong(0L)
+    private val lastFullReconcileEpochMs = AtomicLong(0L)
     private val lastReconciledFingerprint = AtomicReference<TelephonyProviderFingerprint?>(null)
 
     fun tryClaimResumeSyncWindow(
@@ -194,11 +235,23 @@ internal class ResumeSyncCoordinator(
         roleRestored: Boolean,
         readFingerprint: () -> TelephonyProviderFingerprint?,
         reconcileFull: suspend () -> Unit,
+        nowMs: Long = clockMillis(),
     ): Boolean {
-        val currentFingerprint = readFingerprint()
         val previousFingerprint = lastReconciledFingerprint.get()
+        val lastFullMs = lastFullReconcileEpochMs.get()
+        val forceReconcileDue =
+            forceReconcileIntervalMs > 0L &&
+                lastFullMs > 0L &&
+                nowMs - lastFullMs >= forceReconcileIntervalMs
+        val currentFingerprint =
+            if (roleRestored || previousFingerprint == null || forceReconcileDue) {
+                null
+            } else {
+                readFingerprint()
+            }
         val unchanged =
             !roleRestored &&
+                !forceReconcileDue &&
                 currentFingerprint != null &&
                 previousFingerprint != null &&
                 currentFingerprint == previousFingerprint
@@ -207,6 +260,7 @@ internal class ResumeSyncCoordinator(
         }
         val result = runCatching { reconcileFull() }
         if (result.isSuccess) {
+            lastFullReconcileEpochMs.accumulateAndGet(nowMs, ::maxOf)
             val postSyncFingerprint = readFingerprint() ?: currentFingerprint
             if (postSyncFingerprint != null) {
                 lastReconciledFingerprint.set(postSyncFingerprint)
@@ -220,9 +274,17 @@ internal class ResumeSyncCoordinator(
         fingerprint: TelephonyProviderFingerprint?,
     ) {
         lastProviderReconcileEpochMs.accumulateAndGet(nowMs, ::maxOf)
+        lastFullReconcileEpochMs.accumulateAndGet(nowMs, ::maxOf)
         if (fingerprint != null) {
             lastReconciledFingerprint.set(fingerprint)
+        } else {
+            lastReconciledFingerprint.set(null)
         }
+    }
+
+    fun recordExternalSyncWithoutFingerprint(nowMs: Long) {
+        lastProviderReconcileEpochMs.accumulateAndGet(nowMs, ::maxOf)
+        lastReconciledFingerprint.set(null)
     }
 }
 

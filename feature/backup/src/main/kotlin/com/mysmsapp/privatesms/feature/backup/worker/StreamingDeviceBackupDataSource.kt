@@ -3,6 +3,7 @@
 package com.mysmsapp.privatesms.feature.backup.worker
 
 import android.content.Context
+import android.database.Cursor
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ArchivedMmsAddrEntity
@@ -36,6 +37,7 @@ import com.mysmsapp.privatesms.feature.backup.BackupDeviceDataReader
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
+import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
 import com.mysmsapp.privatesms.feature.backup.CustomFolderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.KeywordSortingRuleBackupRecord
@@ -61,6 +63,7 @@ import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsBackupSource
 import com.mysmsapp.privatesms.feature.backup.VaultTrashMmsPartBackupSource
+import com.mysmsapp.privatesms.feature.backup.canonicalMmsThreadAddressKey
 import com.mysmsapp.privatesms.feature.backup.toFinanceTransactionRecord
 import com.mysmsapp.privatesms.feature.backup.toKeywordSortingRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.toReminderRecord
@@ -91,6 +94,8 @@ internal class StreamingDeviceBackupDataSource(
     private val addressNormalizer = SenderAddressNormalizer()
     private var cachedHiddenMetasByProtocol: Pair<List<MessageMetaEntity>, List<MessageMetaEntity>>? = null
     private var cachedSettings: Map<String, String>? = null
+    private var cachedSmsAddressByThreadId: Map<Long, String>? = null
+    private var cachedMmsAddressByThreadId: Map<Long, String>? = null
     private var cachedNormalizedAddressByThreadId: Map<Long, String>? = null
 
     private suspend fun getHiddenMetasByProtocol(): Pair<List<MessageMetaEntity>, List<MessageMetaEntity>> =
@@ -98,10 +103,26 @@ internal class StreamingDeviceBackupDataSource(
             cachedHiddenMetasByProtocol = it
         }
 
-    private fun getOrLoadNormalizedAddressByThreadId(): Map<Long, String> =
-        cachedNormalizedAddressByThreadId ?: loadSourceNormalizedAddressByThreadId(context, addressNormalizer).also {
-            cachedNormalizedAddressByThreadId = it
+    private fun getOrLoadNormalizedAddressByThreadId(): Map<Long, String> {
+        cachedNormalizedAddressByThreadId?.let { return it }
+        val smsMap =
+            cachedSmsAddressByThreadId ?: loadSourceSmsNormalizedAddressByThreadId(context, addressNormalizer).also {
+                cachedSmsAddressByThreadId = it
+            }
+        val mmsMap =
+            cachedMmsAddressByThreadId
+                ?: loadSourceMmsNormalizedAddressByThreadId(context, providerGateway, addressNormalizer).also {
+                    cachedMmsAddressByThreadId = it
+                }
+        val merged = HashMap<Long, String>(smsMap.size + mmsMap.size)
+        merged.putAll(smsMap)
+        for ((threadId, mmsKey) in mmsMap) {
+            if (threadId !in merged || mmsKey.contains(',')) {
+                merged[threadId] = mmsKey
+            }
         }
+        return merged.also { cachedNormalizedAddressByThreadId = it }
+    }
 
     override suspend fun loadSettings(): Map<String, String> {
         cachedSettings?.let { return it }
@@ -133,6 +154,8 @@ internal class StreamingDeviceBackupDataSource(
         currentBatchSmsCustomFolders.clear()
         currentBatchSmsThreadIds.clear()
         reminderSourceMessageIds.clear()
+        cachedSmsAddressByThreadId = null
+        cachedMmsAddressByThreadId = null
         cachedNormalizedAddressByThreadId = null
         cachedHiddenMetasByProtocol = null
         cachedSettings = null
@@ -186,7 +209,8 @@ internal class StreamingDeviceBackupDataSource(
                 }
                 batch.clear()
             }
-            cachedNormalizedAddressByThreadId = capturedAddressesByThreadId
+            cachedSmsAddressByThreadId = capturedAddressesByThreadId
+            cachedNormalizedAddressByThreadId = null
         }
 
     override fun smsCustomFolderName(providerMessageId: Long): String? = currentBatchSmsCustomFolders[providerMessageId]
@@ -196,11 +220,25 @@ internal class StreamingDeviceBackupDataSource(
     override fun mmsMessages(): Flow<MmsMessageBackupSource> {
         val gateway = providerGateway ?: return emptyFlow()
         return flow {
+            val capturedMmsAddressesByThreadId = HashMap<Long, String>()
             val stream = gateway.openMmsRecordStream().also { openResources.add(it) }
             for (record in stream.asSequence()) {
                 currentCoroutineContext().ensureActive()
+                val threadId = record.pdu.originalThreadId
+                if (threadId > 0L) {
+                    val key =
+                        canonicalMmsThreadAddressKey(
+                            rawAddresses = record.addresses.map { it.address },
+                            normalizer = addressNormalizer,
+                        )
+                    if (key != null && (threadId !in capturedMmsAddressesByThreadId || key.contains(','))) {
+                        capturedMmsAddressesByThreadId[threadId] = key
+                    }
+                }
                 emit(record.toBackupSource(gateway))
             }
+            cachedMmsAddressByThreadId = capturedMmsAddressesByThreadId
+            cachedNormalizedAddressByThreadId = null
         }
     }
 
@@ -674,7 +712,7 @@ internal class StreamingDeviceBackupDataSource(
     }
 }
 
-private fun loadSourceNormalizedAddressByThreadId(
+private fun loadSourceSmsNormalizedAddressByThreadId(
     context: Context,
     normalizer: SenderAddressNormalizer,
 ): Map<Long, String> {
@@ -703,6 +741,123 @@ private fun loadSourceNormalizedAddressByThreadId(
             }
     }
     return result
+}
+
+private fun loadSourceMmsNormalizedAddressByThreadId(
+    context: Context,
+    providerGateway: TelephonyProviderGateway?,
+    normalizer: SenderAddressNormalizer,
+): Map<Long, String> {
+    val result = HashMap<Long, String>()
+    if (providerGateway != null) {
+        runCatching {
+            providerGateway.openMmsRecordStream().use { stream ->
+                for (record in stream.asSequence()) {
+                    val threadId = record.pdu.originalThreadId
+                    if (threadId <= 0L) continue
+                    val key =
+                        canonicalMmsThreadAddressKey(
+                            rawAddresses = record.addresses.map { it.address },
+                            normalizer = normalizer,
+                        ) ?: continue
+                    if (threadId !in result || key.contains(',')) {
+                        result[threadId] = key
+                    }
+                }
+            }
+        }
+    }
+    loadSourceMmsAddressesFromContentResolver(context, normalizer, result)
+    return result
+}
+
+private fun loadSourceMmsAddressesFromContentResolver(
+    context: Context,
+    normalizer: SenderAddressNormalizer,
+    destination: MutableMap<Long, String>,
+) {
+    runCatching {
+        val mmsCursor = queryMmsThreadCursor(context) ?: return@runCatching
+        mmsCursor.use { cursor ->
+            val idCol = cursor.getColumnIndex(Telephony.Mms._ID)
+            val threadIdCol = cursor.getColumnIndex(Telephony.Mms.THREAD_ID)
+            if (idCol < 0 || threadIdCol < 0) return@use
+            while (cursor.moveToNext()) {
+                val (mmsId, threadId) = readValidMmsThreadRow(cursor, idCol, threadIdCol) ?: continue
+                val existing = destination[threadId]
+                if (existing != null && existing.contains(',')) continue
+                readMmsThreadAddressKeyFromResolver(context, mmsId, normalizer)?.let { key ->
+                    if (existing == null || key.contains(',')) {
+                        destination[threadId] = key
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun queryMmsThreadCursor(context: Context): Cursor? =
+    try {
+        context.contentResolver.query(
+            Telephony.Mms.CONTENT_URI,
+            arrayOf(Telephony.Mms._ID, Telephony.Mms.THREAD_ID),
+            null,
+            null,
+            null,
+        )
+    } catch (_: IllegalArgumentException) {
+        context.contentResolver.query(Telephony.Mms.CONTENT_URI, null, null, null, null)
+    }
+
+private fun readValidMmsThreadRow(
+    cursor: Cursor,
+    idCol: Int,
+    threadIdCol: Int,
+): Pair<Long, Long>? {
+    if (cursor.isNull(idCol) || cursor.isNull(threadIdCol)) return null
+    val mmsId = cursor.getLong(idCol)
+    val threadId = cursor.getLong(threadIdCol)
+    return if (mmsId > 0L && threadId > 0L) mmsId to threadId else null
+}
+
+private fun readMmsThreadAddressKeyFromResolver(
+    context: Context,
+    mmsId: Long,
+    normalizer: SenderAddressNormalizer,
+): String? {
+    val addrUri =
+        Telephony.Mms.CONTENT_URI
+            .buildUpon()
+            .appendPath(mmsId.toString())
+            .appendPath("addr")
+            .build()
+    val addrCursor =
+        try {
+            try {
+                context.contentResolver.query(
+                    addrUri,
+                    arrayOf(Telephony.Mms.Addr.ADDRESS),
+                    null,
+                    null,
+                    null,
+                )
+            } catch (_: IllegalArgumentException) {
+                context.contentResolver.query(addrUri, null, null, null, null)
+            }
+        } catch (_: SecurityException) {
+            null
+        } ?: return null
+    val rawAddresses = ArrayList<String>()
+    addrCursor.use { cursor ->
+        val addressCol = cursor.getColumnIndex(Telephony.Mms.Addr.ADDRESS)
+        if (addressCol < 0) return null
+        while (cursor.moveToNext()) {
+            if (!cursor.isNull(addressCol)) {
+                rawAddresses.add(cursor.getString(addressCol).orEmpty())
+            }
+        }
+    }
+    return canonicalMmsThreadAddressKey(rawAddresses, normalizer)
 }
 
 private suspend fun collectDynamicSimSignatureSettings(
@@ -762,20 +917,28 @@ private suspend fun enrichSmsBatchWithAudits(
             currentBatchThreadIds[providerId] = threadId
         }
     }
-    val messageIds = batch.mapNotNull { it.record.providerMessageId?.toString() }.distinct()
+    val lookupMessageIds =
+        batch
+            .mapNotNull { it.record.providerMessageId }
+            .distinct()
+            .flatMap { id -> listOf(CanonicalMessageIdCodec.smsMessageId(id), id.toString()) }
     val auditsByMessageId =
-        if (messageIds.isEmpty()) {
+        if (lookupMessageIds.isEmpty()) {
             emptyMap()
         } else {
             database
                 .classificationAuditDao()
-                .getByMessageIds(messageIds)
+                .getByMessageIds(lookupMessageIds)
                 .associateBy { it.messageId }
         }
     return batch.map { item ->
         val record = item.record
         val providerId = record.providerMessageId
-        val audit = providerId?.let { auditsByMessageId[it.toString()] }
+        val audit =
+            providerId?.let { id ->
+                auditsByMessageId[CanonicalMessageIdCodec.smsMessageId(id)]
+                    ?: auditsByMessageId[id.toString()]
+            }
         if (audit != null) {
             val customFolder = audit.customFolderName?.trim()?.takeIf { it.isNotEmpty() }
             if (customFolder != null) {

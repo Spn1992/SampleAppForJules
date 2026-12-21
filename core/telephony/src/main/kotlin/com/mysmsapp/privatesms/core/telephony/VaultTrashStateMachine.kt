@@ -1036,10 +1036,6 @@ class VaultTrashStateMachine(
         val attachmentPaths = dao.getEncryptedAttachmentPathsForMessages(ids)
         metas.forEach { databaseCommitInterceptor.beforeDatabaseCommit(expectedTransition, it.messageMetaId) }
 
-        // Delete SQLCipher MessageMeta + FTS entries in chunked transaction
-        // (cascades archived_sms, archived_mms_pdu/addr/part, and tombstones)
-        dao.deleteMessageMetasAndFtsByIds(ids)
-
         if (passbookIds.isNotEmpty()) {
             passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds)
             val smsIds = extractSmsRowIds(passbookIds)
@@ -1048,9 +1044,15 @@ class VaultTrashStateMachine(
             }
         }
 
+        // Delete SQLCipher MessageMeta + FTS entries in chunked transaction
+        // (cascades archived_sms, archived_mms_pdu/addr/part, and tombstones)
+        dao.deleteMessageMetasAndFtsByIds(ids)
+
         // Unlink Tink StreamingAead ciphertext files from app-private storage (zero TelephonyProvider I/O)
         attachmentPaths.forEach { path ->
-            attachmentCrypto.deleteCiphertextAttachment(path)
+            runCatching {
+                attachmentCrypto.deleteCiphertextAttachment(path)
+            }
         }
         return ids.size
     }

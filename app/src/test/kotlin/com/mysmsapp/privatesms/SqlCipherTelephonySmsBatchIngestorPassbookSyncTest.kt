@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.model.AccountKind
+import com.mysmsapp.privatesms.core.model.ClassificationDecision
 import com.mysmsapp.privatesms.core.model.FinancialTransactionState
 import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
@@ -64,6 +65,7 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
         scopedInboxRepository =
             ScopedInboxRepository(
                 database = passbookDb,
+                passbookLedgerEngine = spyLedgerEngine,
                 passbookRepository = offlinePassbookRepository,
             )
         ingestor =
@@ -764,6 +766,104 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
             assertTrue("Multi-batch backfill took ${elapsedMs}ms", elapsedMs < 30_000L)
         }
 
+    @Test
+    fun `ingestBatch skips Passbook extraction and finalizePassbookSnapshot extracts once with warm cache reuse`() =
+        runTest {
+            val baseTime = 1_794_100_000_000L
+            val page1 =
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:defer-1",
+                        threadId = 801L,
+                        senderAddress = "AX-HDFCBK-S",
+                        body =
+                            "INR 750.00 debited from HDFC Bank A/c XX4821 to Zomato via UPI. " +
+                                "UPI Ref 634011229801. Avl Bal: INR 42,000.00.",
+                        timestampEpochMs = baseTime,
+                        formattedTime = "7 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                )
+            val page2 =
+                listOf(
+                    IngestedTelephonyMessage(
+                        smsId = "sms:defer-2",
+                        threadId = 802L,
+                        senderAddress = "AX-HDFCBK-S",
+                        body =
+                            "INR 320.00 debited from HDFC Bank A/c XX4821 to Swiggy via UPI. " +
+                                "UPI Ref 634011229802. Avl Bal: INR 41,680.00.",
+                        timestampEpochMs = baseTime + 60_000L,
+                        formattedTime = "7 Nov",
+                        simSlot = 0,
+                        isMms = false,
+                    ),
+                )
+
+            spyLedgerEngine.resetCounters()
+            ingestor.ingestBatch(page1)
+            ingestor.ingestBatch(page2)
+
+            assertEquals(
+                "ingestBatch must trigger zero processClassifiedBatch calls",
+                0,
+                spyLedgerEngine.classifiedBatchCalls.get(),
+            )
+            assertEquals(
+                "ingestBatch must trigger zero Passbook extractions",
+                emptyList<String>(),
+                spyLedgerEngine.uncachedExtractionIds,
+            )
+
+            // Finalization extracts each financial SMS once
+            ingestor.finalizePassbookSnapshot()
+            assertEquals(0, spyLedgerEngine.classifiedBatchCalls.get())
+            assertEquals(listOf("sms:defer-1", "sms:defer-2"), spyLedgerEngine.uncachedExtractionIds)
+            assertEquals(2, passbookDb.passbookDao().getTransactionsSnapshot().size)
+
+            // Subsequent warm rebuild hits extractionCache with zero re-extractions
+            spyLedgerEngine.uncachedExtractionIds.clear()
+            ingestor.finalizePassbookSnapshot(forceFullRebuild = true)
+            assertEquals(
+                "Warm shared PassbookLedgerEngine must reuse extractionCache without re-extracting",
+                emptyList<String>(),
+                spyLedgerEngine.uncachedExtractionIds,
+            )
+        }
+
+    @Test
+    fun `reconcilePassbookForSmsIds incrementally reconciles moved bank SMS into Passbook`() =
+        runTest {
+            val baseTime = 1_794_200_000_000L
+            val smsId = "sms:move-to-txn-1"
+            val bankSms =
+                IncomingSms(
+                    messageId = smsId,
+                    sender = "AX-HDFCBK-S",
+                    body =
+                        "INR 1,850.00 debited from HDFC Bank A/c XX4821 to Swiggy via UPI. " +
+                            "UPI Ref 634011229999. Avl Bal: INR 40,150.00.",
+                    timestampEpochMs = baseTime,
+                )
+            // Persist metadata with persistDerivedLedger=false (simulating conversation re-evaluation after move)
+            scopedInboxRepository.evaluateAndPersistBatch(
+                messages = listOf(bankSms),
+                nowEpochMs = baseTime,
+                persistDerivedLedger = false,
+                extractInMemoryTransactions = true,
+            )
+            assertTrue(passbookDb.passbookDao().getTransactionsSnapshot().isEmpty())
+
+            // Reconcile affected SMS IDs via incremental Passbook sync
+            ingestor.reconcilePassbookForSmsIds(listOf(smsId))
+
+            val txns = passbookDb.passbookDao().getTransactionsSnapshot()
+            assertEquals(1, txns.size)
+            assertEquals(smsId, txns.single().sourceSmsId)
+            assertEquals(185_000L, txns.single().amountPaise)
+        }
+
     private suspend fun assertDerivedParityWithFullCorpus() {
         val persistedTransactions = passbookDb.passbookDao().getTransactionsSnapshot().map { it.toDomain() }
         val persistedAccounts = passbookDb.passbookDao().getAccountsSnapshot().map { it.toDomain() }
@@ -793,6 +893,33 @@ class SqlCipherTelephonySmsBatchIngestorPassbookSyncTest {
 
     private class SyncRecordingPassbookLedgerEngine : PassbookLedgerEngine() {
         val calls = mutableListOf<List<String>>()
+        val classifiedBatchCalls = AtomicInteger(0)
+        val uncachedExtractionIds = mutableListOf<String>()
+
+        fun resetCounters() {
+            calls.clear()
+            classifiedBatchCalls.set(0)
+            uncachedExtractionIds.clear()
+        }
+
+        override fun onUncachedExtraction(sms: PassbookSmsRecord) {
+            uncachedExtractionIds.add(sms.smsId)
+        }
+
+        override fun processClassifiedBatch(
+            items: List<Pair<IncomingSms, ClassificationDecision>>,
+            userOverrides: Map<String, UserTransactionOverride>,
+            referenceTimeEpochMillis: Long?,
+            monthLabelOverride: String?,
+        ): MonthlyPassbookSummary {
+            classifiedBatchCalls.incrementAndGet()
+            return super.processClassifiedBatch(
+                items = items,
+                userOverrides = userOverrides,
+                referenceTimeEpochMillis = referenceTimeEpochMillis,
+                monthLabelOverride = monthLabelOverride,
+            )
+        }
 
         override fun processCorpus(
             messages: List<PassbookSmsRecord>,

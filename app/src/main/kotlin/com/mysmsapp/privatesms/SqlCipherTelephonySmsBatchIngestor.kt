@@ -23,7 +23,6 @@ import com.mysmsapp.privatesms.intelligence.extractors.ExtractionConfidence
 import com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardExtractorBoundary
 import com.mysmsapp.privatesms.intelligence.extractors.SmartCardInput
-import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import java.util.Locale
@@ -64,6 +63,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     constructor(
         scopedInboxRepository: ScopedInboxRepository,
         offlinePassbookRepository: OfflinePassbookRepository,
+        ledgerEngine: PassbookLedgerEngine,
         scheduleCoordinator: DirectBootScheduleCoordinator,
         contactsResolver: ContactsResolver,
         activeSimProvider: ActiveSimProvider,
@@ -71,7 +71,7 @@ class SqlCipherTelephonySmsBatchIngestor(
     ) : this(
         scopedInboxRepository = scopedInboxRepository,
         offlinePassbookRepository = offlinePassbookRepository,
-        ledgerEngine = PassbookLedgerEngine(),
+        ledgerEngine = ledgerEngine,
         smartCardExtractor = DeterministicSmartCardExtractor(),
         scheduleCoordinator = scheduleCoordinator,
         capabilities = IntelligenceCapabilityFlags.ReleaseDefault,
@@ -238,7 +238,7 @@ class SqlCipherTelephonySmsBatchIngestor(
         val requests = mutableListOf<ExtractedReminderRequest>()
         for (record in evaluated) {
             if (record.decision.phishingBanner != null) continue
-            val header = TraiHeaderParser.parse(record.sms.sender)
+            val header = record.decision.traiHeader
             if (header.suffix == TraiSuffix.P) continue
 
             val extracted =
@@ -249,6 +249,7 @@ class SqlCipherTelephonySmsBatchIngestor(
                             sender = record.sms.sender,
                             body = record.sms.body,
                             timestampEpochMillis = record.sms.timestampEpochMs,
+                            parsedHeader = header,
                         ),
                     nowEpochMillis = nowMs,
                 ) ?: continue
@@ -333,6 +334,25 @@ class SqlCipherTelephonySmsBatchIngestor(
 
     override suspend fun finalizePassbookSnapshot() {
         finalizePassbookSnapshot(forceFullRebuild = false)
+    }
+
+    /**
+     * Marks the supplied SMS IDs dirty and triggers incremental Passbook delta reconciliation
+     * (falling back to a full rebuild only when out-of-order deltas or missing baseline state
+     * require it).
+     */
+    suspend fun reconcilePassbookForSmsIds(
+        smsIds: Collection<String>,
+        forceFullRebuild: Boolean = false,
+    ) {
+        if (smsIds.isEmpty() && !forceFullRebuild) return
+        if (smsIds.isNotEmpty()) {
+            synchronized(dirtyFinancialSmsIdsLock) {
+                dirtyFinancialSmsIds.addAll(smsIds)
+            }
+            passbookDirty.set(true)
+        }
+        finalizePassbookSnapshot(forceFullRebuild = forceFullRebuild)
     }
 
     suspend fun finalizePassbookSnapshot(forceFullRebuild: Boolean) {

@@ -48,6 +48,12 @@ jobs:
           ./scripts/ci/verify_action_pins.sh
           ./scripts/ci/verify_action_pins.sh --self-test
 
+      - name: Verify shell, hook, and GitHub YAML syntax and script self-test
+        run: |
+          chmod +x scripts/ci/verify_ci_syntax.sh
+          ./scripts/ci/verify_ci_syntax.sh
+          ./scripts/ci/verify_ci_syntax.sh --self-test
+
   build-and-sign-apks:
     runs-on: ubuntu-latest
     timeout-minutes: 45

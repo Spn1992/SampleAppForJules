@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.intelligence.extractors
 
 import com.mysmsapp.privatesms.core.model.ReminderType
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
@@ -287,5 +288,49 @@ class DeterministicSmartCardExtractorTest {
 
         assertEquals(sampleBatch.size, extractedCount)
         assertTrue(perMessageMs < 20.0, "Expected < 20 ms/msg, actual ${"%.3f".format(perMessageMs)} ms/msg")
+    }
+
+    @Test
+    fun `reuses pre-parsed TraiHeaderInfo when provided and falls back to parsing sender when null`() {
+        val body =
+            "IRCTC: PNR 8421904412 Train No 12009 Shatabdi Express from Mumbai to Ahmedabad " +
+                "DOJ 16-Dec-2026 06:20 Coach C4 Seat 21 Confirmed."
+        val preParsed = TraiHeaderParser.parse("AD-IRCTCi-T")
+
+        val fromNullFallback =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:501",
+                    sender = "AD-IRCTCi-T",
+                    body = body,
+                    timestampEpochMillis = anchorMillis,
+                    parsedHeader = null,
+                ),
+            )
+        val fromParsedHeader =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:501",
+                    sender = "AD-IRCTCi-T",
+                    body = body,
+                    timestampEpochMillis = anchorMillis,
+                    parsedHeader = preParsed,
+                ),
+            )
+        assertNotNull(fromNullFallback)
+        assertEquals(fromNullFallback, fromParsedHeader)
+
+        // When a promotional parsedHeader is supplied, extractor respects it without reparsing sender
+        val skippedByParsedHeader =
+            extractor.extract(
+                SmartCardInput(
+                    smsId = "sms:502",
+                    sender = "AD-IRCTCi-T",
+                    body = body,
+                    timestampEpochMillis = anchorMillis,
+                    parsedHeader = TraiHeaderParser.parse("AD-IRCTCi-P"),
+                ),
+            )
+        assertNull(skippedByParsedHeader)
     }
 }

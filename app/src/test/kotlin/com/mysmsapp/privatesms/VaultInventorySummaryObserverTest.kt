@@ -7,9 +7,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
+import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
+import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -30,6 +33,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -225,6 +229,109 @@ class VaultInventorySummaryObserverTest {
         }
 
     @Test
+    fun `resolveBatchMessageMetaIdsForTrash batches queries per protocol and reconciles only missing rows`() =
+        runBlocking {
+            val countingDao = CountingVaultTrashDao(database.vaultTrashDao())
+            val sms1 = insertBatchTestMeta(countingDao, 60L, MessageProtocol.SMS, 2001L)
+            val sms2 = insertBatchTestMeta(countingDao, 60L, MessageProtocol.SMS, 2002L)
+            val mms1 = insertBatchTestMeta(countingDao, 60L, MessageProtocol.MMS, 3001L)
+            val reconciledUris = mutableListOf<String>()
+            var lateSmsId = -1L
+
+            val resolved =
+                resolveBatchMessageMetaIdsForTrash(
+                    messageIds = listOf("sms:2001", "sms:2002", "sms:2003", "mms:3001", "sms:2001"),
+                    vaultTrashDao = countingDao,
+                    reconcileSingleUri = { uri ->
+                        reconciledUris += uri
+                        if (uri == "content://sms/2003") {
+                            lateSmsId =
+                                insertBatchTestMeta(
+                                    database.vaultTrashDao(),
+                                    60L,
+                                    MessageProtocol.SMS,
+                                    2003L,
+                                )
+                        }
+                    },
+                )
+
+            assertEquals(
+                mapOf("sms:2001" to sms1, "sms:2002" to sms2, "sms:2003" to lateSmsId, "mms:3001" to mms1),
+                resolved,
+            )
+            assertEquals(listOf("content://sms/2003"), reconciledUris)
+            assertEquals("Must not fall back to N+1 single-row lookup", 0, countingDao.singleProviderLookupCalls.get())
+            assertEquals(3, countingDao.batchProviderLookupCalls.get())
+        }
+
+    @Test
+    fun `resolveBatchTrashedMetaIdsForUndo awaits deferreds and batch-resolves mixed SMS and MMS tombstones`() =
+        runBlocking {
+            val countingDao = CountingVaultTrashDao(database.vaultTrashDao())
+            val smsTrashedMetaId =
+                insertBatchTestMeta(countingDao, 70L, MessageProtocol.SMS, null, MessageStorageState.TRASH_OWNED)
+            val mmsTrashedMetaId =
+                insertBatchTestMeta(countingDao, 70L, MessageProtocol.MMS, null, MessageStorageState.TRASH_OWNED)
+            val vaultMetaId =
+                insertBatchTestMeta(countingDao, 70L, MessageProtocol.SMS, null, MessageStorageState.VAULT_OWNED)
+            countingDao.upsertSuppressionTombstones(
+                listOf(
+                    sampleTombstone(smsTrashedMetaId, MessageProtocol.SMS, 4001L, MessageStorageState.TRASH_OWNED),
+                    sampleTombstone(mmsTrashedMetaId, MessageProtocol.MMS, 5001L, MessageStorageState.TRASH_OWNED),
+                    sampleTombstone(vaultMetaId, MessageProtocol.SMS, 4002L, MessageStorageState.VAULT_OWNED),
+                ),
+            )
+
+            val resolved =
+                resolveBatchTrashedMetaIdsForUndo(
+                    messageIds = listOf("sms:3999", "sms:4001", "sms:4002", "mms:5001", "sms:4001"),
+                    inFlightTrashDeferreds = mapOf("sms:3999" to CompletableDeferred(listOf(900L))),
+                    vaultTrashDao = countingDao,
+                )
+
+            assertEquals(setOf(900L, smsTrashedMetaId, mmsTrashedMetaId), resolved.toSet())
+            assertFalse(vaultMetaId in resolved)
+            assertEquals("Must not call N+1 findTombstoneByProviderId", 0, countingDao.singleTombstoneLookupCalls.get())
+            assertEquals("Must not call N+1 getMessageMetaById", 0, countingDao.singleMetaLookupCalls.get())
+            assertEquals(2, countingDao.batchTombstoneLookupCalls.get())
+            assertEquals(1, countingDao.batchMetaLookupCalls.get())
+        }
+
+    private suspend fun insertBatchTestMeta(
+        dao: VaultTrashDao,
+        threadId: Long,
+        protocol: MessageProtocol,
+        providerMessageId: Long?,
+        storageState: MessageStorageState = MessageStorageState.PROVIDER_BACKED,
+    ): Long =
+        dao.insertMessageMeta(
+            sampleMessageMeta(
+                threadId = threadId,
+                address = "+9198555555$threadId",
+                protocol = protocol,
+                providerMessageId = providerMessageId,
+                storageState = storageState,
+            ),
+        )
+
+    private fun sampleTombstone(
+        messageMetaId: Long,
+        protocol: MessageProtocol,
+        suppressedProviderId: Long,
+        ownershipState: MessageStorageState,
+    ): SuppressionTombstoneEntity =
+        SuppressionTombstoneEntity(
+            messageMetaId = messageMetaId,
+            protocol = protocol,
+            suppressedProviderId = suppressedProviderId,
+            suppressedProviderUri = "content://${protocol.name.lowercase()}/$suppressedProviderId",
+            ownershipState = ownershipState,
+            envelopeFingerprint = "fp-$suppressedProviderId",
+            createdAtMillis = 1_750_000_000_000L,
+        )
+
+    @Test
     fun `sanitizeDatabaseResetErrorMessage strips technical details and preserves plain language`() {
         val fallback = "Could not reset encrypted storage. Please try again."
         assertEquals(
@@ -277,4 +384,57 @@ class VaultInventorySummaryObserverTest {
             createdAtMillis = 1_750_000_000_000L,
             updatedAtMillis = 1_750_000_000_000L,
         )
+
+    private class CountingVaultTrashDao(
+        private val delegate: VaultTrashDao,
+    ) : VaultTrashDao by delegate {
+        val singleProviderLookupCalls = AtomicInteger(0)
+        val batchProviderLookupCalls = AtomicInteger(0)
+        val singleTombstoneLookupCalls = AtomicInteger(0)
+        val batchTombstoneLookupCalls = AtomicInteger(0)
+        val singleMetaLookupCalls = AtomicInteger(0)
+        val batchMetaLookupCalls = AtomicInteger(0)
+
+        override suspend fun findByProviderMessage(
+            protocol: MessageProtocol,
+            providerMessageId: Long,
+        ): MessageMetaEntity? {
+            singleProviderLookupCalls.incrementAndGet()
+            return delegate.findByProviderMessage(protocol, providerMessageId)
+        }
+
+        override suspend fun findByProviderMessages(
+            protocol: MessageProtocol,
+            providerMessageIds: List<Long>,
+        ): List<MessageMetaEntity> {
+            batchProviderLookupCalls.incrementAndGet()
+            return delegate.findByProviderMessages(protocol, providerMessageIds)
+        }
+
+        override suspend fun findTombstoneByProviderId(
+            protocol: MessageProtocol,
+            providerId: Long,
+        ): SuppressionTombstoneEntity? {
+            singleTombstoneLookupCalls.incrementAndGet()
+            return delegate.findTombstoneByProviderId(protocol, providerId)
+        }
+
+        override suspend fun findTombstonesByProviderIds(
+            protocol: MessageProtocol,
+            providerIds: List<Long>,
+        ): List<SuppressionTombstoneEntity> {
+            batchTombstoneLookupCalls.incrementAndGet()
+            return delegate.findTombstonesByProviderIds(protocol, providerIds)
+        }
+
+        override suspend fun getMessageMetaById(messageMetaId: Long): MessageMetaEntity? {
+            singleMetaLookupCalls.incrementAndGet()
+            return delegate.getMessageMetaById(messageMetaId)
+        }
+
+        override suspend fun getMessageMetasByIds(ids: List<Long>): List<MessageMetaEntity> {
+            batchMetaLookupCalls.incrementAndGet()
+            return delegate.getMessageMetasByIds(ids)
+        }
+    }
 }

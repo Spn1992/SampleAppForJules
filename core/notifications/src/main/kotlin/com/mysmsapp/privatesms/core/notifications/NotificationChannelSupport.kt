@@ -34,10 +34,10 @@ internal object NotificationChannelSupport {
                         enableVibration(false)
                     }
                     lockscreenVisibility =
-                        if (spec.redactSensitiveLockScreenPreview) {
-                            Notification.VISIBILITY_PRIVATE
-                        } else {
-                            Notification.VISIBILITY_PUBLIC
+                        when {
+                            spec.hideCompletelyOnLockScreen -> Notification.VISIBILITY_SECRET
+                            spec.redactSensitiveLockScreenPreview -> Notification.VISIBILITY_PRIVATE
+                            else -> Notification.VISIBILITY_PUBLIC
                         }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         setAllowBubbles(spec.allowBubbles)

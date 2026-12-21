@@ -6,6 +6,7 @@ import android.net.Uri
 import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
+import com.mysmsapp.privatesms.core.database.InboxThreadSummaryDao
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
@@ -45,6 +46,7 @@ class NotificationRoutingStores private constructor(
     private val keywordSortingRuleDaoProvider: (() -> KeywordSortingRuleDao?)? = null,
     private val conversationNotificationPreferenceDaoProvider: (() -> ConversationNotificationPreferenceDao?)? = null,
     private val threadTriageStateDaoProvider: (() -> ThreadTriageStateDao?)? = null,
+    private val inboxThreadSummaryDaoProvider: (() -> InboxThreadSummaryDao?)? = null,
 ) {
     @Inject
     @Suppress("LongParameterList")
@@ -56,6 +58,7 @@ class NotificationRoutingStores private constructor(
         keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
         conversationNotificationPreferenceDao: Lazy<ConversationNotificationPreferenceDao>,
         threadTriageStateDao: Lazy<ThreadTriageStateDao>,
+        inboxThreadSummaryDao: Lazy<InboxThreadSummaryDao>,
     ) : this(
         appMetadataDaoProvider = { appMetadataDao.get() },
         scopedMoveRuleDaoProvider = { scopedMoveRuleDao.get() },
@@ -64,6 +67,7 @@ class NotificationRoutingStores private constructor(
         keywordSortingRuleDaoProvider = { keywordSortingRuleDao.get() },
         conversationNotificationPreferenceDaoProvider = { conversationNotificationPreferenceDao.get() },
         threadTriageStateDaoProvider = { threadTriageStateDao.get() },
+        inboxThreadSummaryDaoProvider = { inboxThreadSummaryDao.get() },
     )
 
     @Suppress("LongParameterList")
@@ -75,6 +79,7 @@ class NotificationRoutingStores private constructor(
         keywordSortingRuleDao: KeywordSortingRuleDao? = null,
         conversationNotificationPreferenceDao: ConversationNotificationPreferenceDao? = null,
         threadTriageStateDao: ThreadTriageStateDao? = null,
+        inboxThreadSummaryDao: InboxThreadSummaryDao? = null,
     ) : this(
         appMetadataDaoProvider = appMetadataDao?.let { dao -> { dao } },
         scopedMoveRuleDaoProvider = scopedMoveRuleDao?.let { dao -> { dao } },
@@ -83,6 +88,7 @@ class NotificationRoutingStores private constructor(
         keywordSortingRuleDaoProvider = keywordSortingRuleDao?.let { dao -> { dao } },
         conversationNotificationPreferenceDaoProvider = conversationNotificationPreferenceDao?.let { dao -> { dao } },
         threadTriageStateDaoProvider = threadTriageStateDao?.let { dao -> { dao } },
+        inboxThreadSummaryDaoProvider = inboxThreadSummaryDao?.let { dao -> { dao } },
     )
 
     internal fun appMetadataDaoOrNull(): AppMetadataDao? = appMetadataDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
@@ -103,6 +109,9 @@ class NotificationRoutingStores private constructor(
 
     internal fun threadTriageStateDaoOrNull(): ThreadTriageStateDao? =
         threadTriageStateDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
+
+    internal fun inboxThreadSummaryDaoOrNull(): InboxThreadSummaryDao? =
+        inboxThreadSummaryDaoProvider?.let { runCatching { it.invoke() }.getOrNull() }
 }
 
 internal data class ResolvedNotificationRouting(

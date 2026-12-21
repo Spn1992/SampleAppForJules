@@ -54,7 +54,6 @@ import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -64,7 +63,6 @@ import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceh
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 
@@ -196,6 +194,7 @@ internal fun OfferDetailSheet(
                         text = annotatedPreview,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag(OffersTestTags.SHEET_ORIGINAL_SMS_BODY),
                     )
                 }
             }
@@ -569,94 +568,6 @@ internal fun OffersLoadErrorState(
         titleIsHeading = true,
         modifier = modifier.testTag(OffersTestTags.LOAD_ERROR_STATE),
     )
-}
-
-@Composable
-internal fun OfferDealLinkConfirmationDialog(
-    url: String,
-    couponCode: String?,
-    onOpenLink: () -> Unit,
-    onCopyCodeAndOpen: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val hasCouponCode = !couponCode.isNullOrBlank()
-    PrivateSmsAlertDialog(
-        onDismissRequest = onDismiss,
-        title = stringResource(R.string.offers_deal_link_confirm_title),
-        modifier = Modifier.testTag(OffersTestTags.DEAL_LINK_CONFIRM_DIALOG),
-        confirmButton = {
-            TextButton(
-                onClick = if (hasCouponCode) onCopyCodeAndOpen else onOpenLink,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(OffersTestTags.DEAL_LINK_CONFIRM_OPEN),
-            ) {
-                Text(
-                    text =
-                        if (hasCouponCode) {
-                            stringResource(R.string.offers_deal_link_confirm_copy_and_open)
-                        } else {
-                            stringResource(R.string.offers_deal_link_confirm_open)
-                        },
-                )
-            }
-        },
-        neutralButton =
-            if (hasCouponCode) {
-                {
-                    TextButton(
-                        onClick = onOpenLink,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag(OffersTestTags.DEAL_LINK_CONFIRM_OPEN_ONLY),
-                    ) {
-                        Text(text = stringResource(R.string.offers_deal_link_confirm_open_only))
-                    }
-                }
-            } else {
-                null
-            },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag(OffersTestTags.DEAL_LINK_CONFIRM_CANCEL),
-            ) {
-                Text(text = stringResource(R.string.offers_deal_link_confirm_cancel))
-            }
-        },
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.offers_deal_link_confirm_body),
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-            )
-            Surface(
-                color = colors.surfaceContainerHigh,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text(
-                    text = url,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = colors.onSurface,
-                    modifier =
-                        Modifier
-                            .padding(10.dp)
-                            .testTag(OffersTestTags.DEAL_LINK_CONFIRM_URL),
-                )
-            }
-        }
-    }
 }
 
 private fun buildOfferSmsPreviewAnnotatedString(

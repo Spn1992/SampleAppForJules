@@ -133,6 +133,13 @@ jobs:
           ./scripts/ci/verify_action_pins.sh
           ./scripts/ci/verify_action_pins.sh --self-test
 
+      - name: Verify shell, hook, and GitHub YAML syntax and script self-test
+        run: |
+          set -euo pipefail
+          chmod +x scripts/ci/verify_ci_syntax.sh
+          ./scripts/ci/verify_ci_syntax.sh
+          ./scripts/ci/verify_ci_syntax.sh --self-test
+
   verify-unit-tests:
     name: Verify Unit Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest

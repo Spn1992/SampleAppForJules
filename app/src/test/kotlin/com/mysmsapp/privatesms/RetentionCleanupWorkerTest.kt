@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageEntity
 import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.model.FolderRetentionWindow
@@ -371,8 +372,71 @@ class RetentionCleanupWorkerTest {
             starredMessageDao = db.starredMessageDao(),
             blockRuleMatcher = BlockRuleMatcher(db.blockRuleDao(), db.trustedSenderDao()),
             vaultTrashStateMachine = stateMachine,
+            singleMessageOverrideDao = db.singleMessageOverrideDao(),
+            trustedSenderDao = db.trustedSenderDao(),
             clockMillis = { nowMillis },
         )
+
+    @Test
+    fun `spares trusted senders when block_rules is empty and spares non-spam SingleMessageOverrideEntity despite stale SPAM audit`() =
+        runTest {
+            retentionStore.setSpamRetention(FolderRetentionWindow.DAYS_7)
+
+            db.trustedSenderDao().upsert(
+                TrustedSenderEntity(
+                    trustedId = "ts-rescued-bank",
+                    displayAddress = "+91 98201 44120",
+                    normalizedAddress = BlockRuleMatcher.normalizeTrustedSenderAddress("+91 98201 44120"),
+                    createdAtEpochMillis = nowMillis,
+                    updatedAtEpochMillis = nowMillis,
+                ),
+            )
+
+            // 1. Expired spam from trusted sender while block_rules is empty -> MUST be spared
+            val trustedSpamId =
+                seedSms(
+                    providerId = 41L,
+                    address = "+919820144120",
+                    body = "Rescued bank alert with stale spam audit",
+                    ageDays = 14,
+                    category = SmsCategory.SPAM,
+                )
+            // 2. Expired spam from untrusted sender with non-spam SingleMessageOverrideEntity -> MUST be spared
+            val overriddenSpamId =
+                seedSms(
+                    providerId = 42L,
+                    address = "+919800009999",
+                    body = "Restored quarantined message with stale spam audit",
+                    ageDays = 14,
+                    category = SmsCategory.SPAM,
+                )
+            db.singleMessageOverrideDao().upsertOverride(
+                SingleMessageOverrideEntity(
+                    messageId = "sms:42",
+                    targetCategory = SmsCategory.PERSONAL.name,
+                    customFolderName = null,
+                    updatedAtEpochMs = nowMillis,
+                ),
+            )
+            // 3. Expired spam from untrusted sender with no override -> MUST move to TRASH_OWNED
+            val genuineSpamId =
+                seedSms(
+                    providerId = 43L,
+                    address = "+919800008888",
+                    body = "Win free prize click now",
+                    ageDays = 14,
+                    category = SmsCategory.SPAM,
+                )
+
+            val coordinator = buildCoordinator(roleHeld = { true })
+            val report = coordinator.runCleanup()
+
+            assertFalse(report.skippedNoRole)
+            assertEquals(1, report.movedToTrashCount)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(trustedSpamId)!!.storageState)
+            assertEquals(MessageStorageState.PROVIDER_BACKED, db.vaultTrashDao().getMessageMetaById(overriddenSpamId)!!.storageState)
+            assertEquals(MessageStorageState.TRASH_OWNED, db.vaultTrashDao().getMessageMetaById(genuineSpamId)!!.storageState)
+        }
 
     private class FakeProviderGateway : TelephonyProviderGateway {
         val smsRows = LinkedHashMap<Long, SmsEnvelope>()

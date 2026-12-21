@@ -1,7 +1,17 @@
 package com.mysmsapp.privatesms
 
+import android.content.ContentProvider
+import android.content.ContentResolver
+import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
+import android.database.CursorWrapper
+import android.database.MatrixCursor
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.provider.Telephony
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -19,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowContentResolver
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -172,12 +183,12 @@ class WaveAd1StartupAndSyncHardeningTest {
             val coordinator = ResumeSyncCoordinator(minIntervalMs = 60_000L)
             val initialFp =
                 TelephonyProviderFingerprint(
-                    sms = TelephonyTableFingerprint(count = 10, latestId = 100L, latestDate = 1_000L),
-                    mms = TelephonyTableFingerprint(count = 2, latestId = 20L, latestDate = 2_000L),
+                    sms = TelephonyTableFingerprint(latestId = 100L, latestDate = 1_000L),
+                    mms = TelephonyTableFingerprint(latestId = 20L, latestDate = 2_000L),
                 )
             val changedFp =
                 initialFp.copy(
-                    sms = TelephonyTableFingerprint(count = 11, latestId = 101L, latestDate = 3_000L),
+                    sms = TelephonyTableFingerprint(latestId = 101L, latestDate = 3_000L),
                 )
             val fullSyncCount = AtomicInteger(0)
 
@@ -188,6 +199,7 @@ class WaveAd1StartupAndSyncHardeningTest {
                     roleRestored = false,
                     readFingerprint = { initialFp },
                     reconcileFull = { fullSyncCount.incrementAndGet() },
+                    nowMs = 1_000L,
                 ),
             )
             assertEquals(1, fullSyncCount.get())
@@ -202,6 +214,7 @@ class WaveAd1StartupAndSyncHardeningTest {
                     roleRestored = false,
                     readFingerprint = { initialFp },
                     reconcileFull = { fullSyncCount.incrementAndGet() },
+                    nowMs = 70_000L,
                 ),
             )
             assertEquals(1, fullSyncCount.get())
@@ -213,6 +226,7 @@ class WaveAd1StartupAndSyncHardeningTest {
                     roleRestored = false,
                     readFingerprint = { changedFp },
                     reconcileFull = { fullSyncCount.incrementAndGet() },
+                    nowMs = 140_000L,
                 ),
             )
             assertEquals(2, fullSyncCount.get())
@@ -224,10 +238,173 @@ class WaveAd1StartupAndSyncHardeningTest {
                     roleRestored = false,
                     readFingerprint = { null },
                     reconcileFull = { fullSyncCount.incrementAndGet() },
+                    nowMs = 210_000L,
                 ),
             )
             assertEquals(3, fullSyncCount.get())
         }
+
+    @Test
+    fun resumeSyncCoordinator_roleRestoreReadsOnce_andStaleWindowForcesReconcile() =
+        runBlocking {
+            val coordinator = ResumeSyncCoordinator(minIntervalMs = 60_000L, forceReconcileIntervalMs = 300_000L)
+            val fp =
+                TelephonyProviderFingerprint(
+                    sms = TelephonyTableFingerprint(latestId = 50L, latestDate = 5_000L),
+                    mms = TelephonyTableFingerprint(latestId = 10L, latestDate = 6_000L),
+                )
+            val readCount = AtomicInteger(0)
+            val syncCount = AtomicInteger(0)
+            val reader: () -> TelephonyProviderFingerprint = {
+                readCount.incrementAndGet()
+                fp
+            }
+
+            assertTrue(coordinator.tryClaimResumeSyncWindow(nowMs = 1_000L, roleRestored = true))
+            assertTrue(
+                coordinator.reconcileOnResumeIfNeeded(
+                    roleRestored = true,
+                    readFingerprint = reader,
+                    reconcileFull = { syncCount.incrementAndGet() },
+                    nowMs = 1_000L,
+                ),
+            )
+            assertEquals(1, syncCount.get())
+            assertEquals("Role restoration must invoke readFingerprint once post-sync", 1, readCount.get())
+
+            assertTrue(coordinator.tryClaimResumeSyncWindow(nowMs = 100_000L, roleRestored = false))
+            assertFalse(
+                coordinator.reconcileOnResumeIfNeeded(
+                    roleRestored = false,
+                    readFingerprint = reader,
+                    reconcileFull = { syncCount.incrementAndGet() },
+                    nowMs = 100_000L,
+                ),
+            )
+            assertEquals(1, syncCount.get())
+
+            assertTrue(coordinator.tryClaimResumeSyncWindow(nowMs = 350_000L, roleRestored = false))
+            assertTrue(
+                coordinator.reconcileOnResumeIfNeeded(
+                    roleRestored = false,
+                    readFingerprint = reader,
+                    reconcileFull = { syncCount.incrementAndGet() },
+                    nowMs = 350_000L,
+                ),
+            )
+            assertEquals(2, syncCount.get())
+        }
+
+    @Test
+    fun resumeSyncCoordinator_observerInvalidationAdvancesCooldownAndTriggersNextResumeReconcile() =
+        runBlocking {
+            val coordinator = ResumeSyncCoordinator(minIntervalMs = 60_000L, forceReconcileIntervalMs = 300_000L)
+            val fp =
+                TelephonyProviderFingerprint(
+                    sms = TelephonyTableFingerprint(latestId = 50L, latestDate = 5_000L),
+                    mms = TelephonyTableFingerprint(latestId = 10L, latestDate = 6_000L),
+                )
+            val readCount = AtomicInteger(0)
+            val syncCount = AtomicInteger(0)
+
+            coordinator.recordExternalSync(nowMs = 1_000L, fingerprint = fp)
+            coordinator.recordExternalSyncWithoutFingerprint(nowMs = 400_000L)
+            assertEquals(0, readCount.get())
+            assertFalse(coordinator.tryClaimResumeSyncWindow(nowMs = 430_000L, roleRestored = false))
+            assertTrue(coordinator.tryClaimResumeSyncWindow(nowMs = 470_000L, roleRestored = false))
+            assertTrue(
+                coordinator.reconcileOnResumeIfNeeded(
+                    roleRestored = false,
+                    readFingerprint = {
+                        readCount.incrementAndGet()
+                        fp
+                    },
+                    reconcileFull = { syncCount.incrementAndGet() },
+                    nowMs = 470_000L,
+                ),
+            )
+            assertEquals(1, syncCount.get())
+            assertEquals(1, readCount.get())
+        }
+
+    @Test
+    fun readTelephonyProviderFingerprint_usesBoundedLimit1Query_andNeverCallsCursorCount() {
+        val observedBundleLimits = mutableListOf<Int>()
+        val observedSortDirs = mutableListOf<Int>()
+        val observedUris = mutableListOf<Uri>()
+        val spyProvider =
+            object : ContentProvider() {
+                override fun onCreate(): Boolean = true
+
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                    sortOrder: String?,
+                ): Cursor = throw AssertionError("Expected API 26+ Bundle query to be used first")
+
+                override fun query(
+                    uri: Uri,
+                    projection: Array<out String>?,
+                    queryArgs: Bundle?,
+                    cancellationSignal: CancellationSignal?,
+                ): Cursor {
+                    observedUris += uri
+                    observedBundleLimits += (queryArgs?.getInt(ContentResolver.QUERY_ARG_LIMIT, -1) ?: -1)
+                    observedSortDirs += (queryArgs?.getInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, -1) ?: -1)
+                    val cursor = MatrixCursor(arrayOf(projection!![0], projection[1]))
+                    if (uri == Telephony.Sms.CONTENT_URI) {
+                        cursor.addRow(arrayOf(999L, 1_750_000_000_000L))
+                    } else {
+                        cursor.addRow(arrayOf(88L, 1_750_000_001_000L))
+                    }
+                    return object : CursorWrapper(cursor) {
+                        override fun getCount(): Int = throw AssertionError("cursor.count must not be called")
+                    }
+                }
+
+                override fun getType(uri: Uri): String? = null
+
+                override fun insert(
+                    uri: Uri,
+                    values: ContentValues?,
+                ): Uri? = null
+
+                override fun delete(
+                    uri: Uri,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+
+                override fun update(
+                    uri: Uri,
+                    values: ContentValues?,
+                    selection: String?,
+                    selectionArgs: Array<out String>?,
+                ): Int = 0
+            }
+        ShadowContentResolver.registerProviderInternal("sms", spyProvider)
+        ShadowContentResolver.registerProviderInternal("mms", spyProvider)
+
+        val fingerprint = readTelephonyProviderFingerprint(context.contentResolver)
+        assertEquals(
+            TelephonyProviderFingerprint(
+                sms = TelephonyTableFingerprint(latestId = 999L, latestDate = 1_750_000_000_000L),
+                mms = TelephonyTableFingerprint(latestId = 88L, latestDate = 1_750_000_001_000L),
+            ),
+            fingerprint,
+        )
+        assertEquals(listOf(Telephony.Sms.CONTENT_URI, Telephony.Mms.CONTENT_URI), observedUris)
+        assertEquals(listOf(1, 1), observedBundleLimits)
+        assertEquals(
+            listOf(
+                ContentResolver.QUERY_SORT_DIRECTION_DESCENDING,
+                ContentResolver.QUERY_SORT_DIRECTION_DESCENDING,
+            ),
+            observedSortDirs,
+        )
+    }
 
     @Test
     fun mainActivity_usesLazySecurityInjection_andAsyncIntegrityEvaluation() {

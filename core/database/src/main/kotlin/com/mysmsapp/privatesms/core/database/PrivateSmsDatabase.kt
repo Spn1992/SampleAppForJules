@@ -2138,12 +2138,14 @@ object DatabaseModule {
     fun provideScopedInboxRepository(
         database: PrivateSmsDatabase,
         diagnosticLogger: DiagnosticLogger,
+        passbookLedgerEngine: com.mysmsapp.privatesms.intelligence.extractors.PassbookLedgerEngine,
         passbookRepository: OfflinePassbookRepository,
         enrichmentPipeline: MessageEnrichmentPipeline,
     ): ScopedInboxRepository =
         ScopedInboxRepository(
             database = database,
             diagnosticLogger = diagnosticLogger,
+            passbookLedgerEngine = passbookLedgerEngine,
             passbookRepository = passbookRepository,
             enrichmentPipeline = enrichmentPipeline,
         )

@@ -9,6 +9,7 @@
     <string name="notification_channel_scheduled_messages_name">Scheduled Messages</string>
     <string name="notification_channel_failed_messages_name">Failed Messages</string>
     <string name="notification_channel_backup_status_name">Backup Status</string>
+    <string name="notification_channel_vault_discreet_name">App Updates</string>
     <string name="notification_channel_thread_custom_name">Custom Conversation Alert</string>
     <string name="notification_channel_thread_high_priority_name">Priority Conversation Alert</string>
     <string name="notification_channel_thread_silent_name">Silent Conversation Alert</string>
@@ -23,11 +24,13 @@
     <string name="notification_channel_scheduled_messages_description">Updates when scheduled texts are ready or sent</string>
     <string name="notification_channel_failed_messages_description">Alerts when a message could not be sent</string>
     <string name="notification_channel_backup_status_description">Encrypted backup progress and status updates</string>
+    <string name="notification_channel_vault_discreet_description">Silent general app status notifications</string>
     <string name="notification_channel_thread_custom_description">Custom notification settings for a specific conversation</string>
 
     <!-- Incoming SMS / MMS & failed message notification labels -->
     <string name="notification_redacted_new_message">New message</string>
     <string name="notification_redacted_new_mms">New multimedia message</string>
+    <string name="notification_discreet_vault_default_label">New update available</string>
     <string name="notification_default_mms_title">New MMS</string>
     <string name="notification_mms_download_pending">MMS ready to download when mobile data is available</string>
     <string name="notification_mms_subject_format">MMS · %1$s</string>

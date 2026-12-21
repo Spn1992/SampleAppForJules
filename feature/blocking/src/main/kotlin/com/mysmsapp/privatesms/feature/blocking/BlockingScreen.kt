@@ -1,6 +1,8 @@
 package com.mysmsapp.privatesms.feature.blocking
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -37,6 +40,7 @@ import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -64,8 +68,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -154,6 +161,18 @@ fun BlockingRoute(
         onTrustedSenderInputChanged = viewModel::updateTrustedSenderInput,
         onAddTrustedSender = viewModel::addTrustedSender,
         onRemoveTrustedSender = viewModel::removeTrustedSender,
+        onQuarantineSearchQueryChange = viewModel::updateQuarantineSearchQuery,
+        onSelectQuarantineReasonFilter = viewModel::selectQuarantineReasonFilter,
+        onClearQuarantineFilters = viewModel::clearQuarantineFilters,
+        onToggleQuarantinedSelection = viewModel::toggleQuarantinedSelection,
+        onSelectAllVisibleQuarantined = viewModel::selectAllVisibleQuarantined,
+        onClearQuarantinedSelection = viewModel::clearQuarantinedSelection,
+        onRestoreSelectedQuarantined = viewModel::restoreSelectedQuarantinedMessages,
+        onRequestDeleteSelectedQuarantined = viewModel::requestDeleteSelectedQuarantined,
+        onRequestEmptyQuarantine = viewModel::requestEmptyQuarantine,
+        onRequestPermanentBulkDeleteQuarantined = viewModel::requestPermanentBulkDeleteQuarantined,
+        onDismissBulkDeleteQuarantined = viewModel::dismissBulkDeleteQuarantinedConfirmation,
+        onConfirmBulkDeleteQuarantined = viewModel::confirmBulkDeleteQuarantined,
         modifier = modifier,
     )
 }
@@ -197,9 +216,24 @@ fun BlockingScreen(
     onDraftRuleKindSelected: ((BlockingRuleKind) -> Unit)? = null,
     onRequestContactsPermission: () -> Unit = {},
     onRetryDraftPreview: () -> Unit = {},
+    onQuarantineSearchQueryChange: (String) -> Unit = {},
+    onSelectQuarantineReasonFilter: (QuarantineReasonFilter) -> Unit = {},
+    onClearQuarantineFilters: () -> Unit = {},
+    onToggleQuarantinedSelection: (String) -> Unit = {},
+    onSelectAllVisibleQuarantined: () -> Unit = {},
+    onClearQuarantinedSelection: () -> Unit = {},
+    onRestoreSelectedQuarantined: () -> Unit = {},
+    onRequestDeleteSelectedQuarantined: () -> Unit = {},
+    onRequestEmptyQuarantine: () -> Unit = {},
+    onRequestPermanentBulkDeleteQuarantined: () -> Unit = {},
+    onDismissBulkDeleteQuarantined: () -> Unit = {},
+    onConfirmBulkDeleteQuarantined: (QuarantineBatchDeleteMode) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    val quarantinedCount = (state.quarantinedState as? QuarantinedContentState.Populated)?.messages?.size ?: 0
+    val quarantinedCount =
+        state.totalQuarantinedCount
+            ?: (state.quarantinedState as? QuarantinedContentState.Populated)?.messages?.size
+            ?: 0
     val handleSelectRuleKindFilter: (BlockingRuleKind?) -> Unit = { kind ->
         if (onSelectRuleKindFilter != null) {
             onSelectRuleKindFilter(kind)
@@ -380,6 +414,19 @@ fun BlockingScreen(
                     BlockingTab.QUARANTINED -> {
                         QuarantinedMessagesTabContent(
                             quarantinedState = state.quarantinedState,
+                            searchQuery = state.quarantineSearchQuery,
+                            selectedReasonFilter = state.selectedQuarantineReasonFilter,
+                            selectedQuarantinedIds = state.selectedQuarantinedIds,
+                            hasActiveFilters = state.hasActiveQuarantineFilters,
+                            onSearchQueryChange = onQuarantineSearchQueryChange,
+                            onSelectReasonFilter = onSelectQuarantineReasonFilter,
+                            onClearFilters = onClearQuarantineFilters,
+                            onToggleSelection = onToggleQuarantinedSelection,
+                            onSelectAllVisible = onSelectAllVisibleQuarantined,
+                            onClearSelection = onClearQuarantinedSelection,
+                            onRestoreSelected = onRestoreSelectedQuarantined,
+                            onDeleteSelected = onRequestDeleteSelectedQuarantined,
+                            onEmptyQuarantine = onRequestEmptyQuarantine,
                             onReviewMessage = onReviewQuarantinedMessage,
                             onRestoreMessage = onRestoreQuarantinedMessage,
                             onDeleteMessage = onRequestDeleteQuarantinedMessage,
@@ -424,6 +471,9 @@ fun BlockingScreen(
             onDismissDeleteRule = onDismissRemoveRule,
             onConfirmDeleteQuarantined = onDeleteQuarantinedMessage,
             onDismissDeleteQuarantined = onDismissDeleteQuarantinedMessage,
+            onRequestPermanentBulkDeleteQuarantined = onRequestPermanentBulkDeleteQuarantined,
+            onConfirmBulkDeleteQuarantined = onConfirmBulkDeleteQuarantined,
+            onDismissBulkDeleteQuarantined = onDismissBulkDeleteQuarantined,
         )
     }
 }
@@ -449,6 +499,9 @@ private fun BlockingOverlays(
     onDismissDeleteRule: () -> Unit,
     onConfirmDeleteQuarantined: (QuarantinedMessageItem) -> Unit,
     onDismissDeleteQuarantined: () -> Unit,
+    onRequestPermanentBulkDeleteQuarantined: () -> Unit,
+    onConfirmBulkDeleteQuarantined: (QuarantineBatchDeleteMode) -> Unit,
+    onDismissBulkDeleteQuarantined: () -> Unit,
 ) {
     when (activeOverlay) {
         BlockingOverlayState.None -> Unit
@@ -510,12 +563,49 @@ private fun BlockingOverlays(
                 onDismiss = onDismissDeleteQuarantined,
             )
         }
+
+        is BlockingOverlayState.ConfirmBulkDeleteQuarantined -> {
+            ConfirmBulkDeleteQuarantinedDialog(
+                itemCount = activeOverlay.smsIds.size,
+                isEmptyQuarantine = activeOverlay.isEmptyQuarantine,
+                isFilteredScope = activeOverlay.isFilteredScope,
+                onMoveToRecycleBin = {
+                    onConfirmBulkDeleteQuarantined(QuarantineBatchDeleteMode.MOVE_TO_RECYCLE_BIN)
+                },
+                onRequestPermanentDelete = onRequestPermanentBulkDeleteQuarantined,
+                onDismiss = onDismissBulkDeleteQuarantined,
+            )
+        }
+
+        is BlockingOverlayState.ConfirmPermanentBulkDeleteQuarantined -> {
+            ConfirmPermanentBulkDeleteQuarantinedDialog(
+                itemCount = activeOverlay.smsIds.size,
+                onConfirmPermanentDelete = {
+                    onConfirmBulkDeleteQuarantined(QuarantineBatchDeleteMode.DELETE_PERMANENTLY)
+                },
+                onDismiss = onDismissBulkDeleteQuarantined,
+            )
+        }
     }
 }
 
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun QuarantinedMessagesTabContent(
     quarantinedState: QuarantinedContentState,
+    searchQuery: String,
+    selectedReasonFilter: QuarantineReasonFilter,
+    selectedQuarantinedIds: Set<String>,
+    hasActiveFilters: Boolean,
+    onSearchQueryChange: (String) -> Unit,
+    onSelectReasonFilter: (QuarantineReasonFilter) -> Unit,
+    onClearFilters: () -> Unit,
+    onToggleSelection: (String) -> Unit,
+    onSelectAllVisible: () -> Unit,
+    onClearSelection: () -> Unit,
+    onRestoreSelected: () -> Unit,
+    onDeleteSelected: () -> Unit,
+    onEmptyQuarantine: () -> Unit,
     onReviewMessage: (QuarantinedMessageItem) -> Unit,
     onRestoreMessage: (QuarantinedMessageItem) -> Unit,
     onDeleteMessage: (QuarantinedMessageItem) -> Unit,
@@ -590,37 +680,84 @@ private fun QuarantinedMessagesTabContent(
             }
         }
 
+        is QuarantinedContentState.FilteredEmpty -> {
+            Column(modifier = Modifier.fillMaxSize()) {
+                QuarantineSearchAndFilterBar(
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = onSearchQueryChange,
+                    selectedReasonFilter = selectedReasonFilter,
+                    onSelectReasonFilter = onSelectReasonFilter,
+                    showEmptyQuarantineAction = false,
+                    isFilteredScope = hasActiveFilters,
+                    onEmptyQuarantineClick = onEmptyQuarantine,
+                )
+                QuarantineFilteredEmptyContent(
+                    onClearFilters = onClearFilters,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
         is QuarantinedContentState.Populated -> {
-            LazyColumn(
-                modifier =
-                    Modifier
-                        .fillMaxSize()
-                        .testTag("blocking_quarantined_list"),
-                contentPadding =
-                    PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 12.dp,
-                        bottom = 24.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(quarantinedState.messages, key = { it.smsId }) { item ->
-                    QuarantinedMessageCard(
-                        item = item,
-                        onReviewClick = { onReviewMessage(item) },
-                        onRestoreClick = { onRestoreMessage(item) },
-                        onDeleteClick = { onDeleteMessage(item) },
+            val isSelectionMode = selectedQuarantinedIds.isNotEmpty()
+            Column(modifier = Modifier.fillMaxSize()) {
+                QuarantineSearchAndFilterBar(
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = onSearchQueryChange,
+                    selectedReasonFilter = selectedReasonFilter,
+                    onSelectReasonFilter = onSelectReasonFilter,
+                    showEmptyQuarantineAction = quarantinedState.messages.isNotEmpty(),
+                    isFilteredScope = hasActiveFilters,
+                    onEmptyQuarantineClick = onEmptyQuarantine,
+                )
+                if (isSelectionMode) {
+                    QuarantineSelectionBar(
+                        selectedCount = selectedQuarantinedIds.size,
+                        onSelectAllVisible = onSelectAllVisible,
+                        onClearSelection = onClearSelection,
+                        onRestoreSelected = onRestoreSelected,
+                        onDeleteSelected = onDeleteSelected,
                     )
+                }
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .testTag("blocking_quarantined_list"),
+                    contentPadding =
+                        PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 8.dp,
+                            bottom = 24.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(quarantinedState.messages, key = { it.smsId }) { item ->
+                        QuarantinedMessageCard(
+                            item = item,
+                            isSelected = item.smsId in selectedQuarantinedIds,
+                            isSelectionMode = isSelectionMode,
+                            onToggleSelect = { onToggleSelection(item.smsId) },
+                            onReviewClick = { onReviewMessage(item) },
+                            onRestoreClick = { onRestoreMessage(item) },
+                            onDeleteClick = { onDeleteMessage(item) },
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuarantinedMessageCard(
     item: QuarantinedMessageItem,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    onToggleSelect: () -> Unit,
     onReviewClick: () -> Unit,
     onRestoreClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -632,6 +769,8 @@ private fun QuarantinedMessageCard(
         remember(item.timestampEpochMillis, locale) {
             formatQuarantineTimestamp(item.timestampEpochMillis, locale = locale)
         }
+    val senderDisplay = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) }
+    val selectCd = stringResource(R.string.blocking_quarantine_select_message_cd_format, senderDisplay)
     val reasonLabel =
         when (val reason = item.reason) {
             QuarantineReason.Spam -> stringResource(R.string.blocking_reason_spam)
@@ -657,9 +796,14 @@ private fun QuarantinedMessageCard(
         }
 
     Surface(
-        color = colors.surfaceContainerLow,
+        color = if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, controlBorder),
+        border =
+            if (isSelected) {
+                BorderStroke(1.5.dp, colors.primary)
+            } else {
+                BorderStroke(1.dp, controlBorder)
+            },
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -672,45 +816,79 @@ private fun QuarantinedMessageCard(
                     .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FlowRow(
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+                verticalAlignment = Alignment.Top,
             ) {
-                Text(
-                    text = item.senderAddress.ifBlank { stringResource(R.string.blocking_unknown_sender) },
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = colors.onSurface,
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onToggleSelect() },
+                    modifier =
+                        Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics { contentDescription = selectCd }
+                            .testTag("quarantined_select_${item.smsId}"),
                 )
-                Text(
-                    text = formattedTime,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
+                Column(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .combinedClickable(
+                                role = if (isSelectionMode) Role.Checkbox else Role.Button,
+                                onClick = {
+                                    if (isSelectionMode) {
+                                        onToggleSelect()
+                                    } else {
+                                        onReviewClick()
+                                    }
+                                },
+                                onLongClick = onToggleSelect,
+                            ).semantics { selected = isSelected }
+                            .testTag("quarantined_message_content_${item.smsId}"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = senderDisplay,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colors.onSurface,
+                        )
+                        Text(
+                            text = formattedTime,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
 
-            Surface(
-                color = reasonContainerColor,
-                shape = CircleShape,
-            ) {
-                Text(
-                    text = reasonLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = reasonContentColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                )
-            }
+                    Surface(
+                        color = reasonContainerColor,
+                        shape = CircleShape,
+                    ) {
+                        Text(
+                            text = reasonLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = reasonContentColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
 
-            Text(
-                text = item.body,
-                style = MaterialTheme.typography.bodyMedium,
-                color = colors.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+                    Text(
+                        text = item.body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
 
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),

@@ -61,6 +61,7 @@ import com.mysmsapp.privatesms.core.model.OtpRetentionWindow
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
+import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
 
 private val DEFAULT_TAB_OPTIONS =
     listOf(
@@ -340,6 +341,7 @@ private fun SettingsOfflineTroubleshootingDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
+@Suppress("LongParameterList", "LongMethod")
 internal fun SettingsNotificationsCard(
     isNotificationsGranted: Boolean,
     channels: List<NotificationChannelStatus>,
@@ -348,6 +350,10 @@ internal fun SettingsNotificationsCard(
     modifier: Modifier = Modifier,
     hideNotificationPreviews: Boolean = false,
     onToggleHideNotificationPreviews: (Boolean) -> Unit = {},
+    repeatUnreadIntervalMinutes: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_INTERVAL_MINUTES,
+    repeatUnreadMaxCount: Int = NotificationActionContract.DEFAULT_REPEAT_UNREAD_MAX_COUNT,
+    onSelectRepeatUnreadIntervalMinutes: (Int) -> Unit = {},
+    onSelectRepeatUnreadMaxCount: (Int) -> Unit = {},
 ) {
     SettingsCardSurface(
         modifier =
@@ -424,6 +430,15 @@ internal fun SettingsNotificationsCard(
                 checked = hideNotificationPreviews,
                 onCheckedChange = onToggleHideNotificationPreviews,
                 modifier = Modifier.testTag(SettingsTestTags.SETTINGS_HIDE_NOTIFICATION_PREVIEWS_SWITCH),
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsRepeatUnreadAlertsSection(
+                selectedIntervalMinutes = repeatUnreadIntervalMinutes,
+                selectedMaxCount = repeatUnreadMaxCount,
+                onSelectIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
+                onSelectMaxCount = onSelectRepeatUnreadMaxCount,
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -511,6 +526,81 @@ internal fun SettingsNotificationsCard(
                     text = stringResource(R.string.settings_notifications_all_channels_cta),
                     style = MaterialTheme.typography.labelLarge,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsRepeatUnreadAlertsSection(
+    selectedIntervalMinutes: Int,
+    selectedMaxCount: Int,
+    onSelectIntervalMinutes: (Int) -> Unit,
+    onSelectMaxCount: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = stringResource(R.string.settings_repeat_unread_title),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.settings_repeat_unread_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = stringResource(R.string.settings_repeat_unread_interval_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            NotificationActionContract.REPEAT_UNREAD_INTERVAL_PRESET_MINUTES.forEach { minutes ->
+                val label =
+                    if (minutes <= 0) {
+                        stringResource(R.string.settings_repeat_unread_interval_off)
+                    } else {
+                        pluralStringResource(R.plurals.settings_repeat_unread_interval_minutes_option, minutes, minutes)
+                    }
+                SettingsSelectablePill(
+                    label = label,
+                    selected = selectedIntervalMinutes == minutes,
+                    onClick = { onSelectIntervalMinutes(minutes) },
+                    testTag = SettingsTestTags.repeatUnreadIntervalOption(minutes),
+                )
+            }
+        }
+        if (selectedIntervalMinutes > 0) {
+            Text(
+                text = stringResource(R.string.settings_repeat_unread_max_count_label),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                NotificationActionContract.REPEAT_UNREAD_MAX_COUNT_PRESETS.forEach { count ->
+                    SettingsSelectablePill(
+                        label = stringResource(R.string.settings_repeat_unread_max_count_option_format, count),
+                        selected = selectedMaxCount == count,
+                        onClick = { onSelectMaxCount(count) },
+                        testTag = SettingsTestTags.repeatUnreadMaxCountOption(count),
+                    )
+                }
             }
         }
     }
