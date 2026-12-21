@@ -213,7 +213,8 @@ jobs:
       matrix:
         shard:
           - app-and-core
-          - backup-and-security
+          - backup-standard
+          - backup-offline-and-security
           - settings-and-features
           - telephony-and-messaging
     steps:

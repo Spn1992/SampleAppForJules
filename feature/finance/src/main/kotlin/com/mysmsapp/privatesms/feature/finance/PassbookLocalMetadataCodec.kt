@@ -191,6 +191,8 @@ internal object PassbookLocalMetadataCodec {
                     note = item.note,
                     tags = item.tags,
                     updatedAtEpochMillis = item.updatedAtEpochMillis,
+                    excludedFromSpend = item.excludedFromSpend,
+                    personalSharePaise = item.personalSharePaise,
                 )
             },
         )
@@ -205,6 +207,8 @@ internal object PassbookLocalMetadataCodec {
                         note = wire.note,
                         tags = wire.tags,
                         updatedAtEpochMillis = wire.updatedAtEpochMillis,
+                        excludedFromSpend = wire.excludedFromSpend,
+                        personalSharePaise = wire.personalSharePaise,
                     )
             }
 

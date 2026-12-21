@@ -324,6 +324,7 @@ internal fun applyRestoreOutcomeState(
                 pendingRestorePreview = null,
                 lastRestoreSummary = outcome.summary,
                 lastRestoreOrganizationCounts = outcome.organizationCounts.takeIf { it.totalItems > 0 },
+                lastRestoreSimRemappingReport = outcome.simRemappingReport.takeIf { it.isRelevant },
                 statusMessage = formatRestoreCompletedStatus(outcome.summary, outcome.organizationCounts, resources),
                 statusKind = BackupStatusKind.SUCCESS,
                 failedOperation = null,

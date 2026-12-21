@@ -136,6 +136,8 @@ class RemindersViewModel
         private val contactsRefreshTrigger = MutableStateFlow(0)
         private val searchQueryFlow = MutableStateFlow("")
         private val isClearingCompletedFlow = MutableStateFlow(false)
+        internal var currentTimeMillisProvider: () -> Long = System::currentTimeMillis
+        private val currentTimeMillisFlow = MutableStateFlow(currentTimeMillisProvider())
         private val uiEventsChannel = Channel<RemindersUiEvent>(Channel.BUFFERED)
         val uiEvents: Flow<RemindersUiEvent> = uiEventsChannel.receiveAsFlow()
 
@@ -238,12 +240,20 @@ class RemindersViewModel
                 coordinator.canScheduleExactAlarms,
                 pendingCompletionIdsFlow,
                 pendingSnoozeFlow,
-            ) { reminders, canScheduleExactAlarms, pendingCompletionIds, pendingSnoozes ->
+                currentTimeMillisFlow,
+            ) { reminders, canScheduleExactAlarms, pendingCompletionIds, pendingSnoozes, nowEpochMillis ->
                 MappedReminderSections(
                     suggestedReminders =
                         reminders
                             .filter { it.reminder.status == ReminderStatus.SUGGESTED.name }
-                            .map { bundle -> mapReminderCard(bundle, canScheduleExactAlarms, isSuggested = true) },
+                            .map { bundle ->
+                                mapReminderCard(
+                                    bundle = bundle,
+                                    canScheduleExactAlarms = canScheduleExactAlarms,
+                                    isSuggested = true,
+                                    nowEpochMillis = nowEpochMillis,
+                                )
+                            },
                     activeReminders =
                         reminders
                             .filter {
@@ -254,6 +264,7 @@ class RemindersViewModel
                                     bundle = bundle,
                                     canScheduleExactAlarms = canScheduleExactAlarms,
                                     isSuggested = false,
+                                    nowEpochMillis = nowEpochMillis,
                                     stagedSnoozePreviewMillis =
                                         pendingSnoozes[bundle.reminder.reminderId]?.previewSnoozedUntilMillis,
                                 )
@@ -302,6 +313,11 @@ class RemindersViewModel
                 syncContactsPermissionIfChanged()
                 val errorState = errorAndLoad.error
                 val query = headerState.searchQuery
+                val filteredActiveReminders = sections.activeReminders.filter { it.matchesSearchQuery(query) }
+                val activeBills = filteredActiveReminders.filter { it.reminderType == ReminderType.BILL }
+                val unpaidBillsTotalPaise =
+                    activeBills.sumOf { bill -> bill.amountPaise?.takeIf { it > 0L } ?: 0L }
+                val overdueBillsCount = activeBills.count { it.isOverdue }
                 RemindersUiState(
                     isLoading = false,
                     canScheduleExactAlarms = headerState.canScheduleExactAlarms,
@@ -316,8 +332,11 @@ class RemindersViewModel
                             autoPayNotices.filter { it.matchesSearchQuery(query) }
                         },
                     suggestedReminders = sections.suggestedReminders.filter { it.matchesSearchQuery(query) },
-                    activeReminders = sections.activeReminders.filter { it.matchesSearchQuery(query) },
+                    activeReminders = filteredActiveReminders,
                     completedReminders = sections.completedReminders.filter { it.matchesSearchQuery(query) },
+                    unpaidBillsTotalPaise = unpaidBillsTotalPaise,
+                    unpaidBillsCount = activeBills.size,
+                    overdueBillsCount = overdueBillsCount,
                     needsAttentionMessages = attentionSms,
                     isFinanceLocked = headerState.isFinanceLocked,
                     errorMessage = null,
@@ -338,6 +357,7 @@ class RemindersViewModel
                 )
 
         fun onForegroundResume() {
+            currentTimeMillisFlow.value = currentTimeMillisProvider()
             contactDisplayNameCache.clear()
             contactsRefreshTrigger.value += 1
             if (failedLoadStreamsFlow.value.isNotEmpty()) {
@@ -876,19 +896,22 @@ private fun FinanceAuthSessionManager.isCurrentlyLocked(): Boolean {
     return !hydrated || (effectiveLockEnabled && !isFinanceUnlocked.value)
 }
 
+private fun resolvePrimarySchedule(bundle: ReminderWithSchedules): ReminderScheduleEntity? =
+    bundle.schedules
+        .filter { it.firedAtEpochMillis == null }
+        .ifEmpty { bundle.schedules }
+        .minByOrNull { it.snoozedUntilMillis ?: it.triggerEpochMillis }
+
 private fun mapReminderCard(
     bundle: ReminderWithSchedules,
     canScheduleExactAlarms: Boolean,
     isSuggested: Boolean,
+    nowEpochMillis: Long,
     stagedSnoozePreviewMillis: Long? = null,
 ): ReminderCardUiModel {
     val reminder = bundle.reminder
     val type = runCatching { ReminderType.valueOf(reminder.reminderType) }.getOrDefault(ReminderType.CUSTOM)
-    val candidateSchedules =
-        bundle.schedules
-            .filter { it.firedAtEpochMillis == null }
-            .ifEmpty { bundle.schedules }
-    val primarySchedule = candidateSchedules.minByOrNull { it.snoozedUntilMillis ?: it.triggerEpochMillis }
+    val primarySchedule = resolvePrimarySchedule(bundle)
     val hydrated = stagedSnoozePreviewMillis == null && bundle.schedules.any { it.firedInDirectBoot }
     val triggerTime =
         stagedSnoozePreviewMillis
@@ -925,6 +948,7 @@ private fun mapReminderCard(
         triggerEpochMillis = triggerTime,
         referenceCode = reminder.referenceCode,
         sourceMessageId = reminder.sourceMessageId,
+        isOverdue = !isSuggested && type == ReminderType.BILL && reminder.eventEpochMillis in 1L until nowEpochMillis,
         smartAssistActions =
             SmartAssistActionHelper.deriveActions(
                 reminderType = type,

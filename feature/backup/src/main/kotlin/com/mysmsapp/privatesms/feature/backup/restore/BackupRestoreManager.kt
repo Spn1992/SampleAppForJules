@@ -28,6 +28,7 @@ import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupArtifactStore
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.BackupSimMetadataProvider
+import com.mysmsapp.privatesms.feature.backup.BackupSimSubscriptionsSnapshot
 import com.mysmsapp.privatesms.feature.backup.BackupStorageKind
 import com.mysmsapp.privatesms.feature.backup.BlockRuleBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ConversationNotificationPreferenceBackupRecord
@@ -49,6 +50,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupR
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PreparedStreamingRestore
 import com.mysmsapp.privatesms.feature.backup.RestoreFingerprinter
+import com.mysmsapp.privatesms.feature.backup.RestoreSimRemappingReport
 import com.mysmsapp.privatesms.feature.backup.RestoredOrganizationCounts
 import com.mysmsapp.privatesms.feature.backup.SavedOfferBookmarkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.ScopedSenderRuleBackupRecord
@@ -60,6 +62,7 @@ import com.mysmsapp.privatesms.feature.backup.StreamingBackupEngine
 import com.mysmsapp.privatesms.feature.backup.SuspendRestoreTransactionRunner
 import com.mysmsapp.privatesms.feature.backup.ThreadTriageStateBackupRecord
 import com.mysmsapp.privatesms.feature.backup.TrustedSenderBackupRecord
+import com.mysmsapp.privatesms.feature.backup.evaluateSimRemapping
 import com.mysmsapp.privatesms.feature.backup.export.SmsBackupRestoreXmlImporter
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportProgress
 import com.mysmsapp.privatesms.feature.backup.export.XmlImportReport
@@ -914,6 +917,7 @@ sealed interface RestoreOutcome {
     data class Completed(
         val summary: RestoreSummary,
         val organizationCounts: RestoredOrganizationCounts = RestoredOrganizationCounts(),
+        val simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport(),
     ) : RestoreOutcome
 
     data class ConfirmationRequired(
@@ -1208,6 +1212,12 @@ class BackupRestoreManager(
                         effectiveStagingDir = effectiveStagingDir,
                         createdTempDir = createdTempDir,
                         logger = logger,
+                        simRemappingReport =
+                            if (request.requirePreview) {
+                                evaluateSimRemapping(prepared.scanResult.simSubscriptions, loadTargetSimSubscriptionsSnapshot())
+                            } else {
+                                RestoreSimRemappingReport()
+                            },
                     )
                 if (pendingOutcome != null) {
                     handedOffSession = true
@@ -1264,20 +1274,20 @@ class BackupRestoreManager(
     ): RestoreOutcome.Completed {
         val scan = preparedRestore.scanResult
         val streamingMms = store.supportsStreamingMmsPersistence()
-        val targetSims = loadTargetSimSubscriptions()
+        val targetSimSnapshot = loadTargetSimSubscriptionsSnapshot()
         return preparedRestore.executePass2Suspend(transactionRunner = store.asTransactionRunner()) { verifiedStream, metadata ->
             val existingMms = if (streamingMms || !contentSelection.includeSms) emptyList() else store.currentMmsMessages()
-            val acc = StreamingApplyAccumulator(existingMms, SMS_MERGE_BATCH_SIZE, targetSims)
+            val acc = StreamingApplyAccumulator(existingMms, SMS_MERGE_BATCH_SIZE, targetSimSnapshot.activeSims)
             BackupArchiveNdjsonCodec.forEachRecordSuspend(verifiedStream) { record ->
                 processStreamingRecord(
-                    record = record,
-                    acc = acc,
-                    conflictPolicy = conflictPolicy,
-                    blobSource = blobSource,
-                    session = session,
-                    blobTable = scan.blobTable,
-                    streamingMms = streamingMms,
-                    contentSelection = contentSelection,
+                    record,
+                    acc,
+                    conflictPolicy,
+                    blobSource,
+                    session,
+                    scan.blobTable,
+                    streamingMms,
+                    contentSelection,
                 )
             }
             if (contentSelection.includeSms) {
@@ -1292,14 +1302,7 @@ class BackupRestoreManager(
 
                 // Flush Vault/Trash SMS and MMS BEFORE vaulted threads and suppression tombstones
                 // so originalToRestoredMetaId and target SMS/MMS provider indices resolve every reference accurately.
-                flushVaultTrashBuffers(
-                    store = store,
-                    acc = acc,
-                    blobTable = scan.blobTable,
-                    blobSource = effectiveMmsBlobSource,
-                    includeTombstones = true,
-                    session = session,
-                )
+                flushVaultTrashBuffers(store, acc, scan.blobTable, effectiveMmsBlobSource, includeTombstones = true, session = session)
             }
 
             val auxCounts =
@@ -1312,26 +1315,37 @@ class BackupRestoreManager(
                     resolveSmsProviderId = session::resolveSmsProviderIdByFingerprint,
                 )
             val orgCounts = flushOrganizationRecords(store, acc, session, contentSelection, conflictPolicy)
-            logStreamingRestoreCompleted(acc, orgCounts, scan.schemaVersion)
+            val simRemappingReport = evaluateAppliedSimRemapping(acc, scan, contentSelection, targetSimSnapshot)
+            logStreamingRestoreCompleted(acc, orgCounts, scan.schemaVersion, simRemappingReport)
             buildStreamingRestoreOutcome(
-                acc = acc,
-                rulesAdded = auxCounts.rulesAdded,
-                remindersAdded = auxCounts.remindersAdded,
-                financeAdded = auxCounts.financeAdded,
-                orgCounts = orgCounts,
-                scan = scan,
-                verifiedPayloadSha256 = metadata.plaintextSha256Hex,
+                acc,
+                auxCounts.rulesAdded,
+                auxCounts.remindersAdded,
+                auxCounts.financeAdded,
+                orgCounts,
+                scan,
+                metadata.plaintextSha256Hex,
+                simRemappingReport,
             )
         }
     }
 
-    private fun loadTargetSimSubscriptions(): List<SimSubscriptionBackupRecord> =
-        runCatching { simMetadataProvider.loadActiveSimSubscriptions() }.getOrDefault(emptyList())
+    /**
+     * Evaluates SIM remapping preview against the current device's active SIMs and phone-state
+     * permission status (used when refreshing preview state after permission changes).
+     */
+    fun evaluateSimRemappingPreview(sourceSims: List<SimSubscriptionBackupRecord>): RestoreSimRemappingReport =
+        evaluateSimRemapping(sourceSims, loadTargetSimSubscriptionsSnapshot())
+
+    private fun loadTargetSimSubscriptionsSnapshot(): BackupSimSubscriptionsSnapshot =
+        runCatching { simMetadataProvider.loadActiveSimSubscriptionsSnapshot() }
+            .getOrDefault(BackupSimSubscriptionsSnapshot(activeSims = emptyList(), hasPhoneStatePermission = true))
 
     private fun logStreamingRestoreCompleted(
         acc: StreamingApplyAccumulator,
         orgCounts: RestoredOrganizationCounts,
         schemaVersion: Int,
+        simRemappingReport: RestoreSimRemappingReport,
     ) {
         logger.info(
             event = "restore_completed",
@@ -1362,6 +1376,8 @@ class BackupRestoreManager(
                     "passbookHiddenAccountsRestored" to orgCounts.passbookHiddenAccountsRestored.toString(),
                     "passbookAccountNicknamesRestored" to orgCounts.passbookAccountNicknamesRestored.toString(),
                     "savedOfferBookmarksRestored" to orgCounts.savedOfferBookmarksRestored.toString(),
+                    "simRemappingState" to simRemappingReport.state.name,
+                    "simRemappedCount" to simRemappingReport.remappedSimCount.toString(),
                     "schemaVersion" to schemaVersion.toString(),
                 ),
         )
@@ -1376,6 +1392,7 @@ class BackupRestoreManager(
         orgCounts: RestoredOrganizationCounts,
         scan: StreamingScanResult,
         verifiedPayloadSha256: String,
+        simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport(),
     ): RestoreOutcome.Completed =
         RestoreOutcome.Completed(
             summary =
@@ -1401,6 +1418,7 @@ class BackupRestoreManager(
                     warnings = acc.warnings.toList(),
                 ),
             organizationCounts = orgCounts,
+            simRemappingReport = simRemappingReport,
         )
 
     @Suppress("LongParameterList")
@@ -1674,17 +1692,32 @@ class BackupRestoreManager(
     }
 }
 
+private fun evaluateAppliedSimRemapping(
+    acc: StreamingApplyAccumulator,
+    scan: StreamingScanResult,
+    contentSelection: RestoreContentSelection,
+    targetSimSnapshot: BackupSimSubscriptionsSnapshot,
+): RestoreSimRemappingReport {
+    if (!contentSelection.includeSms && !contentSelection.includeSettings) {
+        return RestoreSimRemappingReport()
+    }
+    val effectiveSourceSims = acc.sourceSimSubscriptions.ifEmpty { scan.simSubscriptions }
+    return evaluateSimRemapping(effectiveSourceSims, targetSimSnapshot)
+}
+
+@Suppress("LongParameterList")
 private fun buildPendingStreamingOutcomeOrNull(
     request: BackupRestoreManager.StreamingRestoreRequest,
     prepared: PreparedStreamingRestore<StreamingScanResult>,
     effectiveStagingDir: File,
     createdTempDir: Boolean,
     logger: PrivacySafeLogger,
+    simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport(),
 ): RestoreOutcome? {
     val scan = prepared.scanResult
     if (request.requirePreview) {
         return RestoreOutcome.PreviewReady(
-            preview = scan.toPreview(),
+            preview = scan.toPreview(simRemappingReport = simRemappingReport),
             verifiedPayloadSha256 = prepared.metadata.plaintextSha256Hex,
             pendingSession =
                 PendingStreamingRestoreSession(
@@ -1926,6 +1959,7 @@ private class StreamingPass1Counter {
     private var totalSettingsInArchive: Int = 0
     private var totalVaultAndTrashInArchive: Int = 0
     private val blobTable = LinkedHashMap<String, SidecarBlobReference>()
+    private var simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
 
     suspend fun record(
         record: NdjsonArchiveRecord,
@@ -1935,6 +1969,9 @@ private class StreamingPass1Counter {
         when (record) {
             is NdjsonArchiveRecord.Header -> {
                 schemaVersion = record.schemaVersion
+                if (record.simSubscriptions.isNotEmpty()) {
+                    simSubscriptions = record.simSubscriptions
+                }
                 if (record.settings.isNotEmpty()) {
                     totalSettingsInArchive += BackupSettingsAllowlist.filterAllowed(record.settings).size
                 }
@@ -1986,6 +2023,7 @@ private class StreamingPass1Counter {
             totalFinanceInArchive = totalFinanceInArchive,
             totalSettingsInArchive = totalSettingsInArchive,
             totalVaultAndTrashInArchive = totalVaultAndTrashInArchive,
+            simSubscriptions = simSubscriptions,
         )
 }
 
@@ -2001,8 +2039,9 @@ internal data class StreamingScanResult(
     val totalFinanceInArchive: Int = 0,
     val totalSettingsInArchive: Int = 0,
     val totalVaultAndTrashInArchive: Int = 0,
+    val simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList(),
 ) {
-    fun toPreview(): RestoreArchivePreview =
+    fun toPreview(simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport()): RestoreArchivePreview =
         RestoreArchivePreview(
             smsCount = totalSmsInArchive,
             mmsCount = totalMmsInArchive,
@@ -2014,6 +2053,8 @@ internal data class StreamingScanResult(
             vaultAndTrashCount = totalVaultAndTrashInArchive,
             conflictingMessageCount = conflictingCount,
             schemaVersion = schemaVersion,
+            simSubscriptions = simSubscriptions,
+            simRemappingReport = simRemappingReport,
         )
 }
 
@@ -2030,8 +2071,11 @@ private class StreamingApplyAccumulator(
 ) {
     var simRemapper: SimSubscriptionRemapper = SimSubscriptionRemapper.IDENTITY
         private set
+    var sourceSimSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
+        private set
 
     fun configureSimRemapper(sourceSims: List<SimSubscriptionBackupRecord>) {
+        sourceSimSubscriptions = sourceSims
         if (sourceSims.isNotEmpty() && targetSims.isNotEmpty()) {
             simRemapper = SimSubscriptionRemapper(sourceSims = sourceSims, targetSims = targetSims)
         }
