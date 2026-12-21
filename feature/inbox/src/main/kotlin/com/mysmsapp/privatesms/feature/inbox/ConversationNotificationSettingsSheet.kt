@@ -93,8 +93,6 @@ enum class ChatNotificationMode(
     }
 }
 
-internal const val PERSONAL_NOTIFICATION_CHANNEL_ID = "messages_personal"
-
 internal fun buildSystemNotificationSettingsIntent(
     context: Context,
     threadId: Long? = null,

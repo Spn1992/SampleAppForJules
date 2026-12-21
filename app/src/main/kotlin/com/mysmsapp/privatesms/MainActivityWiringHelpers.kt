@@ -16,7 +16,6 @@ import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
-import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import com.mysmsapp.privatesms.feature.settings.ChatFontSizeOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -201,11 +200,8 @@ private const val VAULTED_THREAD_DELETE_CHUNK_SIZE = 500
  * Vault & Recycle Bin so any thread that was unvaulted (even if Android assigned a new thread ID
  * on restore) has its stale vaulted-thread rule removed in batched queries.
  */
-@Suppress("UNUSED_PARAMETER", "CyclomaticComplexMethod")
-internal suspend fun cleanupOrphanedVaultedThreadRules(
-    vaultTrashDao: VaultTrashDao,
-    inboxMessagesRepository: InboxMessagesRepository,
-): Int {
+@Suppress("CyclomaticComplexMethod")
+internal suspend fun cleanupOrphanedVaultedThreadRules(vaultTrashDao: VaultTrashDao): Int {
     val vaultedRules = vaultTrashDao.getAllVaultedThreads()
     if (vaultedRules.isEmpty()) return 0
     val activeVaultThreadIds = vaultTrashDao.getDistinctVaultOwnedThreadIds().toHashSet()

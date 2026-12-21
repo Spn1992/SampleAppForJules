@@ -236,7 +236,6 @@ import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
 import com.mysmsapp.privatesms.feature.inbox.AllMessagesScreen
 import com.mysmsapp.privatesms.feature.inbox.ConversationMoveRuleScreen
 import com.mysmsapp.privatesms.feature.inbox.DefaultSmsRoleBanner
-import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensity
 import com.mysmsapp.privatesms.feature.inbox.InboxPreviewDensityStore
 import com.mysmsapp.privatesms.feature.inbox.InboxUnreadBadgeCalculator
@@ -470,9 +469,6 @@ class MainActivity : FragmentActivity() {
 
     @Inject
     lateinit var messageSearchRepository: Lazy<MessageSearchRepository>
-
-    @Inject
-    lateinit var inboxMessagesRepository: Lazy<InboxMessagesRepository>
 
     @Inject
     lateinit var vaultAuthSessionManager: Lazy<VaultAuthSessionManager>
@@ -2928,7 +2924,6 @@ class MainActivity : FragmentActivity() {
                                                 runCatchingNonCancellation {
                                                     cleanupOrphanedVaultedThreadRules(
                                                         vaultTrashDao = privateSmsDatabase.get().vaultTrashDao(),
-                                                        inboxMessagesRepository = inboxMessagesRepository.get(),
                                                     )
                                                     backgroundInboxSorter.refreshInboxIfAuthorized()
                                                 }
