@@ -6,6 +6,7 @@ import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Button
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,10 +16,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -37,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -235,12 +239,87 @@ class ConversationHostChromeTest {
         assertEquals(listOf("trashed", "popped", "restored"), events)
     }
 
+    @Test
+    fun `extended assistive timeout uses indefinite undo and retry snackbars with dismiss action and dismisses bubble host on close`() {
+        var dismissHostCount = 0
+        var restoreAttempts = 0
+        lateinit var snackbarHostState: SnackbarHostState
+        val extendedAccessibilityManager =
+            object : AccessibilityManager {
+                override fun calculateRecommendedTimeoutMillis(
+                    originalTimeoutMillis: Long,
+                    containsIcons: Boolean,
+                    containsText: Boolean,
+                    containsControls: Boolean,
+                ): Long = 30_000L
+            }
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            TrashUndoTestHarness(
+                dismissMode = TrashUndoDismissMode.DISMISS_AFTER_SNACKBAR_WITHOUT_UNDO,
+                accessibilityManager = extendedAccessibilityManager,
+                onHostStateReady = { snackbarHostState = it },
+                transitionToTrash = { listOf(801L, 802L) },
+                restoreTrashedMetaIds = {
+                    restoreAttempts += 1
+                    false
+                },
+                onDismissHost = { dismissHostCount += 1 },
+            )
+        }
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+
+        // First trash flow: Undo snackbar uses Indefinite duration + dismiss action, and stays visible past 10s.
+        composeRule.onNodeWithTag(TRASH_BUTTON_TAG).performClick()
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+
+        val undoVisuals = snackbarHostState.currentSnackbarData?.visuals
+        assertNotNull(undoVisuals)
+        assertEquals(SnackbarDuration.Indefinite, undoVisuals?.duration)
+        assertTrue(undoVisuals?.withDismissAction == true)
+
+        composeRule.mainClock.advanceTimeBy(15_000L)
+        composeRule.waitForIdle()
+        assertNotNull("Indefinite undo snackbar must not auto-dismiss", snackbarHostState.currentSnackbarData)
+        assertEquals(0, dismissHostCount)
+
+        // Manually dismissing the indefinite snackbar invokes onDismissHost in bubble mode.
+        composeRule.onNodeWithContentDescription("Dismiss").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+        assertEquals(1, dismissHostCount)
+
+        // Second trash flow: tapping Undo triggers restore failure and shows Retry snackbar with Indefinite + dismiss action.
+        composeRule.onNodeWithTag(TRASH_BUTTON_TAG).performClick()
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Undo").performClick()
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+
+        assertEquals(1, restoreAttempts)
+        val retryVisuals = snackbarHostState.currentSnackbarData?.visuals
+        assertNotNull(retryVisuals)
+        assertEquals(SnackbarDuration.Indefinite, retryVisuals?.duration)
+        assertTrue(retryVisuals?.withDismissAction == true)
+        composeRule.onNodeWithText("Could not restore from Recycle Bin.").assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Dismiss").assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(1_000L)
+        composeRule.waitForIdle()
+        assertEquals(1, dismissHostCount)
+    }
+
     @androidx.compose.runtime.Composable
     @Suppress("LongParameterList")
     private fun TrashUndoTestHarness(
         dismissMode: TrashUndoDismissMode,
         transitionToTrash: suspend () -> List<Long>,
         restoreTrashedMetaIds: suspend (List<Long>) -> Boolean,
+        accessibilityManager: AccessibilityManager? = null,
         onRestored: () -> Unit = {},
         onDismissHost: () -> Unit = {},
         onHostStateReady: (SnackbarHostState) -> Unit = {},
@@ -249,7 +328,7 @@ class ConversationHostChromeTest {
             val scope = rememberCoroutineScope()
             val hostState = remember { SnackbarHostState() }.also(onHostStateReady)
             val coordinator =
-                remember(hostState, scope) {
+                remember(hostState, scope, accessibilityManager) {
                     TrashUndoCoordinator(
                         snackbarHostState = hostState,
                         scope = scope,
@@ -257,6 +336,7 @@ class ConversationHostChromeTest {
                         restoreTrashedMetaIds = restoreTrashedMetaIds,
                         dismissMode = dismissMode,
                         ioDispatcher = Dispatchers.Unconfined,
+                        accessibilityManager = accessibilityManager,
                     )
                 }
             ConversationHostChrome(

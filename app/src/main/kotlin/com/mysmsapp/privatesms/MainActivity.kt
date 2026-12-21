@@ -109,6 +109,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -887,14 +888,22 @@ class MainActivity : FragmentActivity() {
                         }
 
                         val trashUndoMessages = remember { this@MainActivity.trashUndoMessages() }
+                        val accessibilityManager = LocalAccessibilityManager.current
                         val trashUndoCoordinator =
-                            remember(inboxSnackbarHostState, preLockScope, trashUndoMessages, vaultTrashCoordinator) {
+                            remember(
+                                inboxSnackbarHostState,
+                                preLockScope,
+                                trashUndoMessages,
+                                vaultTrashCoordinator,
+                                accessibilityManager,
+                            ) {
                                 TrashUndoCoordinator(
                                     snackbarHostState = inboxSnackbarHostState,
                                     scope = preLockScope,
                                     messages = trashUndoMessages,
                                     restoreTrashedMetaIds = vaultTrashCoordinator::restoreTrashedMetaIds,
                                     dismissMode = TrashUndoDismissMode.DISMISS_IMMEDIATELY,
+                                    accessibilityManager = accessibilityManager,
                                 )
                             }
 
