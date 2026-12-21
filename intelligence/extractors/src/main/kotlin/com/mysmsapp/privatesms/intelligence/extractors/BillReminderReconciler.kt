@@ -168,7 +168,7 @@ class BillReminderReconciler(
         if (counterpartyLast4 != null && counterpartyLast4 == billCardLast4) {
             return true
         }
-        if (payment.accountKind == AccountKind.RUPAY_CREDIT_CARD) {
+        if (payment.accountKind.isCreditCard) {
             val accountLast4 = safeValidateLast4(payment.last4)
             if (accountLast4 != null && accountLast4 == billCardLast4) {
                 return true
@@ -258,7 +258,7 @@ private fun collectPaymentProviderKeys(payment: FinancialTransaction): List<Stri
         normalizeProviderIdentity(payment.merchantRaw)?.let(::add)
         if (
             payment.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-            payment.accountKind == AccountKind.RUPAY_CREDIT_CARD
+            payment.accountKind.isCreditCard
         ) {
             normalizeProviderIdentity(payment.institution)?.let(::add)
         }

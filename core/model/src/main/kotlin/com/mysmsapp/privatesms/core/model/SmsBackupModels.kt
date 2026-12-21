@@ -72,6 +72,8 @@ data class FinanceTransactionRecord(
     val counterpartyLast4: String? = null,
     val userOverridden: Boolean = false,
     val protocol: String? = null,
+    val totalCreditLimitPaise: Long? = null,
+    val billingCycleDay: Int? = null,
 )
 
 @Serializable

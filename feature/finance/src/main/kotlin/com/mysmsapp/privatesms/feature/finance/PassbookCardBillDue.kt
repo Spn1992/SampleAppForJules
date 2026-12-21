@@ -2,7 +2,6 @@ package com.mysmsapp.privatesms.feature.finance
 
 import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ReminderWithSchedules
-import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.ReminderStatus
@@ -129,7 +128,7 @@ object PassbookCardBillDueMatcher {
     }
 
     private fun isCreditCardAccount(account: FinancialAccountRef): Boolean =
-        account.accountKind == AccountKind.RUPAY_CREDIT_CARD ||
+        account.accountKind.isCreditCard ||
             account.displayName.contains("credit card", ignoreCase = true)
 
     private fun isEligibleBillReminder(reminder: ReminderEntity): Boolean {

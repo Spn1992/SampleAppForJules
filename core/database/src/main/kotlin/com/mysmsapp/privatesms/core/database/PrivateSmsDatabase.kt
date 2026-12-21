@@ -1948,6 +1948,48 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v29 -> v30: Extend `financial_accounts` with `totalCreditLimitPaise`, `cycleTotalSpendPaise`,
+     * and `billingCycleDay` columns for schema-backed credit card limits, utilization, and per-card
+     * billing cycles, backfilling `cycleTotalSpendPaise` from existing `cycleUpiSpendPaise`.
+     */
+    val MIGRATION_29_30: Migration =
+        object : Migration(29, 30) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`financial_accounts`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("totalCreditLimitPaise" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `financial_accounts` ADD COLUMN `totalCreditLimitPaise` INTEGER",
+                    )
+                }
+                if ("cycleTotalSpendPaise" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `financial_accounts` ADD COLUMN `cycleTotalSpendPaise` INTEGER NOT NULL DEFAULT 0",
+                    )
+                }
+                if ("billingCycleDay" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `financial_accounts` ADD COLUMN `billingCycleDay` INTEGER",
+                    )
+                }
+                db.execSQL(
+                    """
+                    UPDATE `financial_accounts`
+                    SET `cycleTotalSpendPaise` = `cycleUpiSpendPaise`
+                    WHERE `cycleTotalSpendPaise` = 0 AND `cycleUpiSpendPaise` > 0
+                    """.trimIndent(),
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -1978,6 +2020,7 @@ object DatabaseMigrations {
             MIGRATION_26_27,
             MIGRATION_27_28,
             MIGRATION_28_29,
+            MIGRATION_29_30,
         )
 }
 
@@ -2018,7 +2061,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 29,
+    version = 30,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

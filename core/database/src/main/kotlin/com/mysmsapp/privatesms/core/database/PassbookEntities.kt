@@ -111,9 +111,18 @@ data class FinancialAccountEntity(
     val lastSmsId: String,
     val createdAt: Long,
     val updatedAt: Long,
+    val totalCreditLimitPaise: Long? = null,
+    @ColumnInfo(defaultValue = "0")
+    val cycleTotalSpendPaise: Long = 0L,
+    val billingCycleDay: Int? = null,
 ) {
     init {
         AccountMaskValidator.requireMaskedLast4(last4)
+        billingCycleDay?.let { day ->
+            require(day in FinancialAccountRef.MIN_BILLING_CYCLE_DAY..FinancialAccountRef.MAX_BILLING_CYCLE_DAY) {
+                "billingCycleDay must be in ${FinancialAccountRef.MIN_BILLING_CYCLE_DAY}..${FinancialAccountRef.MAX_BILLING_CYCLE_DAY}, got $day"
+            }
+        }
     }
 
     fun toDomain(): FinancialAccountRef =
@@ -128,6 +137,9 @@ data class FinancialAccountEntity(
             cycleUpiSpendPaise = cycleUpiSpendPaise,
             lastSmsTimestampMillis = lastSmsTimestampMillis,
             lastSmsId = lastSmsId,
+            totalCreditLimitPaise = totalCreditLimitPaise,
+            cycleTotalSpendPaise = cycleTotalSpendPaise,
+            billingCycleDay = billingCycleDay,
         )
 }
 

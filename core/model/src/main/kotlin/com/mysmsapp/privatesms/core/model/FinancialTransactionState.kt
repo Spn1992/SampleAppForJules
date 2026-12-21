@@ -77,8 +77,13 @@ enum class MandateLifecycleStatus {
 
 enum class AccountKind {
     BANK_ACCOUNT,
+    CREDIT_CARD,
     RUPAY_CREDIT_CARD,
     WALLET,
+    ;
+
+    val isCreditCard: Boolean
+        get() = this == CREDIT_CARD || this == RUPAY_CREDIT_CARD
 }
 
 enum class PaymentRail {
