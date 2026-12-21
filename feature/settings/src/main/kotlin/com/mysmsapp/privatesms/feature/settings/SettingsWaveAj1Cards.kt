@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -430,16 +429,12 @@ internal fun SettingsSmsSignatureCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            val sigSwitchCd = stringResource(R.string.settings_sms_signature_switch_cd)
             SettingsToggleRow(
                 title = stringResource(R.string.settings_sms_signature_enable_label),
                 subtitle = stringResource(R.string.settings_sms_signature_subtitle),
                 checked = isSignatureEnabled,
                 onCheckedChange = onToggleSignatureEnabled,
-                modifier =
-                    Modifier
-                        .testTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_ENABLED_SWITCH)
-                        .semantics { contentDescription = sigSwitchCd },
+                modifier = Modifier.testTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_ENABLED_SWITCH),
             )
 
             if (isSignatureEnabled) {

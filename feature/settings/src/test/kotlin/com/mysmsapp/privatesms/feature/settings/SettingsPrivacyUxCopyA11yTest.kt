@@ -10,6 +10,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -29,6 +31,7 @@ import com.mysmsapp.privatesms.core.database.DatabaseRecoveryController
 import com.mysmsapp.privatesms.core.database.DatabaseResetResult
 import com.mysmsapp.privatesms.core.database.SqlCipherRekeyCoordinator
 import com.mysmsapp.privatesms.core.database.SqlCipherRekeyExecutor
+import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.DistributionFlavor
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -48,6 +51,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -219,9 +223,22 @@ class SettingsPrivacyUxCopyA11yTest {
             }
         }
 
-        composeRule
-            .onNodeWithTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_ENABLED_SWITCH)
+        val signatureSwitch = composeRule.onNodeWithTag(SettingsWaveAj1TestTags.SMS_SIGNATURE_ENABLED_SWITCH)
+        signatureSwitch
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
+        val switchNode = signatureSwitch.fetchSemanticsNode()
+        switchNode.assertVoiceLabelAndToggleSemantics()
+        assertNull(
+            "SMS_SIGNATURE_ENABLED_SWITCH must not override merged title/subtitle with contentDescription",
+            switchNode.config.getOrNull(SemanticsProperties.ContentDescription),
+        )
+        assertNull(switchNode.config.getOrNull(SemanticsProperties.Selected))
+        val mergedLabels = switchNode.config[SemanticsProperties.Text].map { it.text }
+        assertTrue(
+            "Expected merged text to include 'Enable SMS signatures', got $mergedLabels",
+            mergedLabels.any { it.contains("Enable SMS signatures") },
+        )
         composeRule.onNodeWithTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_INPUT).assertDoesNotExist()
         composeRule.onNodeWithTag(SettingsWaveAj1TestTags.SMS_GLOBAL_SIGNATURE_SAVE_BUTTON).assertDoesNotExist()
     }

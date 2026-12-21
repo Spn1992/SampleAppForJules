@@ -36,8 +36,8 @@
     <!-- Inbox unread filter & badge -->
     <string name="inbox_unread_filter_label">Unread</string>
     <string name="inbox_unread_filter_label_count">Unread (%1$d)</string>
-    <string name="inbox_unread_filter_active_cd">Unread filter active, %1$d unread conversations</string>
-    <string name="inbox_unread_filter_inactive_cd">Filter to unread conversations, %1$d unread</string>
+    <string name="inbox_unread_filter_clear_action">Show all conversations</string>
+    <string name="inbox_unread_filter_apply_action">Filter to unread conversations</string>
     <string name="inbox_unread_badge_overflow">99+</string>
     <plurals name="inbox_unread_messages_cd">
         <item quantity="one">1 unread message</item>

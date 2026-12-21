@@ -74,7 +74,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -131,12 +131,14 @@ internal fun InboxUnreadFilterChip(
         } else {
             stringResource(R.string.inbox_unread_filter_label)
         }
-    val accessibilityDescription =
-        if (isActive) {
-            stringResource(R.string.inbox_unread_filter_active_cd, unreadCount)
-        } else {
-            stringResource(R.string.inbox_unread_filter_inactive_cd, unreadCount)
-        }
+    val toggleActionLabel =
+        stringResource(
+            if (isActive) {
+                R.string.inbox_unread_filter_clear_action
+            } else {
+                R.string.inbox_unread_filter_apply_action
+            },
+        )
     val extended = LocalPrivateSmsExtendedColors.current
     Surface(
         modifier =
@@ -148,8 +150,7 @@ internal fun InboxUnreadFilterChip(
                     role = Role.Checkbox,
                     onValueChange = { onClick() },
                 ).semantics {
-                    selected = isActive
-                    contentDescription = accessibilityDescription
+                    onClick(label = toggleActionLabel, action = null)
                 },
         shape = CircleShape,
         color =
