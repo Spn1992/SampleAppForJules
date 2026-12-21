@@ -110,7 +110,7 @@ class TelephonyReport1909Dispatcher
         override suspend fun queueReportSms(payload: String): Report1909DispatchResult =
             when (
                 val result =
-                    outboundSmsCustodyHandler.sendAndPersistSms(
+                    outboundSmsCustodyHandler.sendAndPersistSmsSuspend(
                         recipients = listOf(TRAI_DND_SHORT_CODE),
                         body = payload,
                     )

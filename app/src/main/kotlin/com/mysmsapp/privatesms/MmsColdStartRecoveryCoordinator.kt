@@ -13,6 +13,7 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferKind
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferLifecycleHooks
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferMetadata
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsFailedEvent
+import kotlinx.coroutines.CancellationException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -44,7 +45,7 @@ class MmsColdStartRecoveryCoordinator
         private val persistenceAdapter: MmsProviderPersistenceAdapter,
         private val lifecycleHooks: MmsTransferLifecycleHooks,
     ) {
-        fun recoverInterruptedTransfersIfNeeded(
+        suspend fun recoverInterruptedTransfersIfNeeded(
             nowEpochMs: Long = System.currentTimeMillis(),
             staleThresholdMs: Long = MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS,
         ): MmsColdStartRecoveryReport {
@@ -87,7 +88,7 @@ class MmsColdStartRecoveryCoordinator
             )
         }
 
-        private fun reconcileStaleEntry(
+        private suspend fun reconcileStaleEntry(
             entry: MmsTransferMetadata,
             canTouchProvider: Boolean,
             nowEpochMs: Long,
@@ -115,7 +116,7 @@ class MmsColdStartRecoveryCoordinator
             return outboundCount to inboundCount
         }
 
-        private fun reconcileStaleOutbound(entry: MmsTransferMetadata): Boolean {
+        private suspend fun reconcileStaleOutbound(entry: MmsTransferMetadata): Boolean {
             val row = runCatching { persistenceAdapter.readTransferRowForCustody(entry.mmsId) }.getOrNull()
             val reconciled =
                 runCatching {
@@ -131,12 +132,13 @@ class MmsColdStartRecoveryCoordinator
                         recipientSummary = row?.recipientAddresses?.joinToString(", ").orEmpty(),
                         error = error,
                     )
-                runCatching { lifecycleHooks.onOutboundMmsFailed(event) }
+                runCatching { lifecycleHooks.onOutboundMmsFailedSuspend(event) }
+                    .onFailure { if (it is CancellationException) throw it }
             }
             return reconciled
         }
 
-        private fun reconcileStaleInbound(
+        private suspend fun reconcileStaleInbound(
             entry: MmsTransferMetadata,
             nowEpochMs: Long,
         ): Boolean {
@@ -158,7 +160,8 @@ class MmsColdStartRecoveryCoordinator
                         error = error,
                         occurredAtEpochMs = nowEpochMs,
                     )
-                runCatching { lifecycleHooks.onInboundMmsDownloadFailed(event) }
+                runCatching { lifecycleHooks.onInboundMmsDownloadFailedSuspend(event) }
+                    .onFailure { if (it is CancellationException) throw it }
             }
             return reconciled
         }

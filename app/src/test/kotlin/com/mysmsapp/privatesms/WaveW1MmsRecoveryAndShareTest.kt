@@ -36,6 +36,7 @@ import com.mysmsapp.privatesms.feature.compose.ComposeDestination
 import dagger.Lazy
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -63,64 +64,67 @@ class WaveW1MmsRecoveryAndShareTest {
     }
 
     @Test
-    fun `MmsColdStartRecoveryCoordinator reconciles stale outbound and inbound transfers and fires lifecycle hooks`() {
-        val nowMs = 2_000_000_000L
-        val staleMs = nowMs - MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS - 60_000L
-        val freshMs = nowMs - 60_000L
-        val stagingStore = createStagingStore(nowMs)
-        val outboundSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x01, 0x02))
-        val inboundSlot = stagingStore.createInboundDownloadSlot()
-        val freshSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x03, 0x04))
+    fun `MmsColdStartRecoveryCoordinator reconciles stale outbound and inbound transfers and fires lifecycle hooks`() =
+        runTest {
+            val nowMs = 2_000_000_000L
+            val staleMs = nowMs - MmsPduStagingStore.DEFAULT_ORPHAN_MAX_AGE_MS - 60_000L
+            val freshMs = nowMs - 60_000L
+            val stagingStore = createStagingStore(nowMs)
+            val outboundSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x01, 0x02))
+            val inboundSlot = stagingStore.createInboundDownloadSlot()
+            val freshSlot = stagingStore.stageOutboundPdu(byteArrayOf(0x03, 0x04))
 
-        val journal = InMemoryMmsTransferJournal()
-        journal.record(
-            MmsTransferMetadata("tx-out-stale", MmsTransferKind.OUTBOUND_SEND, outboundSlot.slotId, 101L, 1, false, staleMs),
-        )
-        journal.record(
-            MmsTransferMetadata("tx-in-stale", MmsTransferKind.INBOUND_DOWNLOAD, inboundSlot.slotId, 202L, 2, true, staleMs),
-        )
-        journal.record(
-            MmsTransferMetadata("tx-fresh", MmsTransferKind.OUTBOUND_SEND, freshSlot.slotId, 303L, 1, false, freshMs),
-        )
-
-        val persistence = FakeMmsPersistenceAdapter()
-        val hooks = RecordingMmsLifecycleHooks()
-        var pruneScheduledCount = 0
-        val coordinator =
-            MmsColdStartRecoveryCoordinator(
-                transferJournal = journal,
-                stagingStore = stagingStore,
-                pruneScheduler =
-                    object : MmsStagedFilePruneScheduler {
-                        override fun scheduleOrphanPrune(
-                            initialDelayMinutes: Long,
-                            maxAgeMillis: Long,
-                        ) {
-                            pruneScheduledCount++
-                        }
-                    },
-                accessGuard = authorizedAccessGuard(),
-                persistenceAdapter = persistence,
-                lifecycleHooks = hooks,
+            val journal = InMemoryMmsTransferJournal()
+            journal.record(
+                MmsTransferMetadata("tx-out-stale", MmsTransferKind.OUTBOUND_SEND, outboundSlot.slotId, 101L, 1, false, staleMs),
+            )
+            journal.record(
+                MmsTransferMetadata("tx-in-stale", MmsTransferKind.INBOUND_DOWNLOAD, inboundSlot.slotId, 202L, 2, true, staleMs),
+            )
+            journal.record(
+                MmsTransferMetadata("tx-fresh", MmsTransferKind.OUTBOUND_SEND, freshSlot.slotId, 303L, 1, false, freshMs),
             )
 
-        val report = coordinator.recoverInterruptedTransfersIfNeeded(nowEpochMs = nowMs)
+            val persistence = FakeMmsPersistenceAdapter()
+            val hooks = RecordingMmsLifecycleHooks()
+            var pruneScheduledCount = 0
+            val coordinator =
+                MmsColdStartRecoveryCoordinator(
+                    transferJournal = journal,
+                    stagingStore = stagingStore,
+                    pruneScheduler =
+                        object : MmsStagedFilePruneScheduler {
+                            override fun scheduleOrphanPrune(
+                                initialDelayMinutes: Long,
+                                maxAgeMillis: Long,
+                            ) {
+                                pruneScheduledCount++
+                            }
+                        },
+                    accessGuard = authorizedAccessGuard(),
+                    persistenceAdapter = persistence,
+                    lifecycleHooks = hooks,
+                )
 
-        assertEquals(1, report.reconciledOutboundCount)
-        assertEquals(1, report.reconciledInboundCount)
-        assertEquals(1, report.rescheduledInFlightCount)
-        assertEquals(1, pruneScheduledCount)
-        assertNull(journal.find("tx-out-stale"))
-        assertNull(journal.find("tx-in-stale"))
-        assertNotNull(journal.find("tx-fresh"))
-        assertEquals(listOf(101L to true, 202L to false), persistence.reconciledCalls)
-        assertEquals(1, hooks.outboundFailed.size)
-        assertEquals(101L, hooks.outboundFailed.first().mmsId)
-        assertEquals("+919820144110", hooks.outboundFailed.first().recipientSummary)
-        assertEquals(1, hooks.inboundFailed.size)
-        assertEquals(202L, hooks.inboundFailed.first().mmsId)
-        assertEquals("+919811122233", hooks.inboundFailed.first().senderAddress)
-    }
+            val report = coordinator.recoverInterruptedTransfersIfNeeded(nowEpochMs = nowMs)
+
+            assertEquals(1, report.reconciledOutboundCount)
+            assertEquals(1, report.reconciledInboundCount)
+            assertEquals(1, report.rescheduledInFlightCount)
+            assertEquals(1, pruneScheduledCount)
+            assertNull(journal.find("tx-out-stale"))
+            assertNull(journal.find("tx-in-stale"))
+            assertNotNull(journal.find("tx-fresh"))
+            assertEquals(listOf(101L to true, 202L to false), persistence.reconciledCalls)
+            assertEquals(0, hooks.syncOutboundFailedCalls)
+            assertEquals(0, hooks.syncInboundFailedCalls)
+            assertEquals(1, hooks.outboundFailed.size)
+            assertEquals(101L, hooks.outboundFailed.first().mmsId)
+            assertEquals("+919820144110", hooks.outboundFailed.first().recipientSummary)
+            assertEquals(1, hooks.inboundFailed.size)
+            assertEquals(202L, hooks.inboundFailed.first().mmsId)
+            assertEquals("+919811122233", hooks.inboundFailed.first().senderAddress)
+        }
 
     @Test
     fun `PrivateSmsApplication onCreate triggers cold-start MMS recovery off the main thread`() {
@@ -427,16 +431,28 @@ class WaveW1MmsRecoveryAndShareTest {
         val inboundCompleted = mutableListOf<InboundMmsCompletedEvent>()
         val inboundFailed = mutableListOf<InboundMmsDownloadFailedEvent>()
         val outboundFailed = mutableListOf<OutboundMmsFailedEvent>()
+        var syncInboundFailedCalls: Int = 0
+        var syncOutboundFailedCalls: Int = 0
 
         override fun onInboundMmsCompleted(event: InboundMmsCompletedEvent) {
             inboundCompleted += event
         }
 
         override fun onInboundMmsDownloadFailed(event: InboundMmsDownloadFailedEvent) {
+            syncInboundFailedCalls++
+            inboundFailed += event
+        }
+
+        override suspend fun onInboundMmsDownloadFailedSuspend(event: InboundMmsDownloadFailedEvent) {
             inboundFailed += event
         }
 
         override fun onOutboundMmsFailed(event: OutboundMmsFailedEvent) {
+            syncOutboundFailedCalls++
+            outboundFailed += event
+        }
+
+        override suspend fun onOutboundMmsFailedSuspend(event: OutboundMmsFailedEvent) {
             outboundFailed += event
         }
     }
