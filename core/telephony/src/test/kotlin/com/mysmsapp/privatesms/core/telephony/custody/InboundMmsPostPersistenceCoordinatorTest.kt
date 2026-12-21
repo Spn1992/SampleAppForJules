@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -116,9 +117,65 @@ class InboundMmsPostPersistenceCoordinatorTest {
             assertEquals(listOf("privacy_gate", "contact_lookup", "notify_mms", "refresh_inbox"), events)
             assertEquals(1, dispatcher.calls.size)
             val call = dispatcher.calls.single()
+            assertEquals("+919800001111", call.sender)
+            assertEquals(44L, call.threadId)
             assertEquals("Asha", call.senderDisplayName)
             assertEquals(45, call.otpMetadata.clipboardAutoClearSeconds)
             assertEquals(1_750_000_000_000L, call.otpMetadata.receivedAtEpochMs)
+            assertTrue(call.routingOptions.privacyFilterPreVerified)
+            assertFalse(call.routingOptions.isGroupThread)
+            assertEquals(1, sorter.refreshCalls)
+        }
+
+    @Test
+    fun `processInboundMms propagates isGroupThread while keeping effectiveSender null for group threads`() =
+        runTest {
+            val dispatcher = RecordingMmsDispatcher()
+            val sorter = RecordingSorter()
+            val contacts =
+                FakeContactsResolver(
+                    hasPermission = true,
+                    contactsByAddress =
+                        mapOf(
+                            "+919800004444" to
+                                ContactSummary(
+                                    displayName = "Priya",
+                                    phoneNumber = "+919800004444",
+                                ),
+                        ),
+                )
+            val coordinator =
+                InboundMessagePostPersistenceCoordinator(
+                    context = null,
+                    notificationDispatcher = dispatcher,
+                    backgroundInboxSorter = sorter,
+                    contactsResolver = contacts,
+                    notificationAllowPredicate = { _, _, _ -> true },
+                    passbookDao = database.passbookDao(),
+                    threadTriageStateDao = database.threadTriageStateDao(),
+                    isUserUnlocked = { true },
+                )
+
+            coordinator.processInboundMms(
+                InboundMmsPostPersistenceRequest(
+                    mmsUri = ContentUris.withAppendedId(Telephony.Mms.CONTENT_URI, 401L),
+                    senderAddress = "+919800004444",
+                    subject = "Trip updates",
+                    previewText = "Check out these photos",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 88L,
+                    receivedAtEpochMs = 1_750_000_030_000L,
+                    isGroupThread = true,
+                ),
+            )
+
+            assertEquals(1, dispatcher.calls.size)
+            val call = dispatcher.calls.single()
+            assertNull(call.sender)
+            assertEquals(88L, call.threadId)
+            assertEquals("Priya", call.senderDisplayName)
+            assertTrue(call.routingOptions.isGroupThread)
             assertTrue(call.routingOptions.privacyFilterPreVerified)
             assertEquals(1, sorter.refreshCalls)
         }
@@ -298,6 +355,8 @@ class InboundMmsPostPersistenceCoordinatorTest {
         }
 
     private data class RecordedMmsNotification(
+        val sender: String?,
+        val threadId: Long?,
         val senderDisplayName: String?,
         val otpMetadata: OtpNotificationMetadata,
         val routingOptions: IncomingNotificationRoutingOptions,
@@ -329,6 +388,8 @@ class InboundMmsPostPersistenceCoordinatorTest {
             events?.add("notify_mms")
             calls +=
                 RecordedMmsNotification(
+                    sender = sender,
+                    threadId = threadId,
                     senderDisplayName = null,
                     otpMetadata = OtpNotificationMetadata(),
                     routingOptions = IncomingNotificationRoutingOptions(),
@@ -349,7 +410,7 @@ class InboundMmsPostPersistenceCoordinatorTest {
             routingOptions: IncomingNotificationRoutingOptions,
         ) {
             events?.add("notify_mms")
-            calls += RecordedMmsNotification(senderDisplayName, otpMetadata, routingOptions)
+            calls += RecordedMmsNotification(sender, threadId, senderDisplayName, otpMetadata, routingOptions)
         }
 
         override fun notifyFailedMessage(

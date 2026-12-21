@@ -13,6 +13,7 @@ import android.content.pm.ActivityInfo
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -24,6 +25,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -63,10 +65,12 @@ class NotificationDeleteAndGroupMmsActionsTest {
                 .setTransactionExecutor(Runnable::run)
                 .build()
         privacyFilter = MessageNotificationPrivacyFilter(db.vaultTrashDao())
+        ConversationBubbleSupport.clearConversationShortcuts(context)
     }
 
     @After
     fun tearDown() {
+        ConversationBubbleSupport.clearConversationShortcuts(context)
         db.close()
     }
 
@@ -311,11 +315,181 @@ class NotificationDeleteAndGroupMmsActionsTest {
             }
         }
 
+    @Test
+    fun `group MMS with blank sender and positive threadId sets group style, shortcut, and Bubble without Reply or Block`() =
+        runTest {
+            val dispatcher = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            try {
+                dispatcher.notifyIncomingMmsSuspend(
+                    mmsUri = Uri.parse("content://mms/inbox/203"),
+                    sender = null,
+                    subject = "Dinner plans",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 203L,
+                    senderDisplayName = "Family Chat",
+                    routingOptions = IncomingNotificationRoutingOptions(isGroupThread = true),
+                )
+
+                val notification = findNotificationByTitle("Family Chat")
+                val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+                assertNotNull("Expected MessagingStyle on group MMS notification", style)
+                assertTrue("Expected group conversation flag on MessagingStyle", style!!.isGroupConversation)
+                assertEquals("Family Chat", style.conversationTitle?.toString())
+
+                val expectedShortcutId =
+                    ConversationBubbleSupport.shortcutIdForConversation(
+                        threadId = 203L,
+                        sender = null,
+                    )
+                assertNotNull(expectedShortcutId)
+                assertEquals(expectedShortcutId, notification.shortcutId)
+                assertFalse("Shortcut ID must not contain raw threadId or PII", expectedShortcutId!!.contains("203"))
+
+                val dynamicShortcuts = ShortcutManagerCompat.getDynamicShortcuts(context)
+                assertTrue(
+                    "Expected long-lived conversation shortcut to be published",
+                    dynamicShortcuts.any { it.id == expectedShortcutId && it.shortLabel?.toString() == "Family Chat" },
+                )
+
+                val bubbleMetadata = notification.bubbleMetadata
+                assertNotNull("Expected BubbleMetadata on thread-addressed group MMS", bubbleMetadata)
+                assertFalse("Bubble must not auto-expand", bubbleMetadata!!.autoExpandBubble)
+                val bubbleTargetIntent = shadowOf(bubbleMetadata.intent).savedIntent
+                assertEquals(
+                    NotificationActionContract.BUBBLE_ACTIVITY_CLASS_NAME,
+                    bubbleTargetIntent.component?.className,
+                )
+                assertEquals("", bubbleTargetIntent.getStringExtra(NotificationActionContract.EXTRA_CONVERSATION_SENDER))
+                assertEquals(203L, bubbleTargetIntent.getLongExtra(NotificationActionContract.EXTRA_CONVERSATION_THREAD_ID, -1L))
+
+                assertEquals(listOf("Mark as read", "Delete"), notification.actionTitles())
+                assertTrue(notification.actions.none { it.title?.toString() == "Reply" })
+                assertTrue(notification.actions.none { it.title?.toString() == "Block sender" })
+            } finally {
+                dispatcher.unregisterDataErasureListener()
+            }
+        }
+
+    @Test
+    fun `group MMS suppresses Bubbles and shortcuts for OTP, spam, scam, or non-positive threadId with blank sender`() =
+        runTest {
+            val dispatcher = AndroidSmsNotificationDispatcher(context, privacyFilter)
+            try {
+                assertGroupMmsBubbleSuppressed(
+                    dispatcher = dispatcher,
+                    mmsId = 204L,
+                    threadId = 204L,
+                    subject = "Your OTP is 774411",
+                    displayName = "OTP Group",
+                )
+                assertGroupMmsBubbleSuppressed(
+                    dispatcher = dispatcher,
+                    mmsId = 205L,
+                    threadId = 205L,
+                    subject = "Win cash now",
+                    displayName = "Spam Group",
+                    category = SmsCategory.SPAM,
+                )
+                assertGroupMmsBubbleSuppressed(
+                    dispatcher = dispatcher,
+                    mmsId = 206L,
+                    threadId = 206L,
+                    subject = "Urgent account verification",
+                    displayName = "Scam Group",
+                    isScamFlagged = true,
+                )
+                assertGroupMmsBubbleSuppressed(
+                    dispatcher = dispatcher,
+                    mmsId = 207L,
+                    threadId = 0L,
+                    subject = "No thread id",
+                    displayName = "Invalid Thread Group",
+                )
+            } finally {
+                dispatcher.unregisterDataErasureListener()
+            }
+        }
+
+    @Suppress("LongParameterList")
+    private suspend fun assertGroupMmsBubbleSuppressed(
+        dispatcher: AndroidSmsNotificationDispatcher,
+        mmsId: Long,
+        threadId: Long?,
+        subject: String,
+        displayName: String,
+        category: SmsCategory? = null,
+        isScamFlagged: Boolean = false,
+    ) {
+        dispatcher.notifyIncomingMmsSuspend(
+            mmsUri = Uri.parse("content://mms/inbox/$mmsId"),
+            sender = null,
+            subject = subject,
+            retryableDownloadPending = false,
+            subId = 1,
+            threadId = threadId,
+            senderDisplayName = displayName,
+            category = category,
+            isScamFlagged = isScamFlagged,
+            routingOptions = IncomingNotificationRoutingOptions(isGroupThread = true),
+        )
+        val notification = findNotificationByTitle(displayName)
+        assertNull("$displayName must not attach shortcutId", notification.shortcutId)
+        assertNull("$displayName must not attach BubbleMetadata", notification.bubbleMetadata)
+    }
+
+    @Test
+    fun `group MMS suppresses Bubbles, shortcuts, and MessagingStyle under HIDE_SENDER_AND_CONTENT`() =
+        runTest {
+            val manager = context.getSystemService(NotificationManager::class.java)!!
+            val previewStore =
+                object : NotificationPreviewPreferencesStore {
+                    override fun observeMode(): Flow<NotificationPreviewPrivacyMode> =
+                        flowOf(NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT)
+
+                    override suspend fun getMode(): NotificationPreviewPrivacyMode = NotificationPreviewPrivacyMode.HIDE_SENDER_AND_CONTENT
+
+                    override suspend fun setMode(mode: NotificationPreviewPrivacyMode) = Unit
+                }
+            val redactedDispatcher =
+                AndroidSmsNotificationDispatcher(
+                    context = context,
+                    privacyFilter = privacyFilter,
+                    previewPreferencesStore = previewStore,
+                )
+            try {
+                val redactedId = redactedDispatcher.threadNotificationId(threadId = 208L, sender = null)
+                redactedDispatcher.notifyIncomingMmsSuspend(
+                    mmsUri = Uri.parse("content://mms/inbox/208"),
+                    sender = null,
+                    subject = "Private group photo",
+                    retryableDownloadPending = false,
+                    subId = 1,
+                    threadId = 208L,
+                    senderDisplayName = "Private Group",
+                    routingOptions = IncomingNotificationRoutingOptions(isGroupThread = true),
+                )
+                val redactedNotif = shadowOf(manager).getNotification(redactedId)
+                assertNotNull(redactedNotif)
+                assertNull("Redacted group MMS must not attach shortcutId", redactedNotif!!.shortcutId)
+                assertNull("Redacted group MMS must not attach BubbleMetadata", redactedNotif.bubbleMetadata)
+                assertNull(
+                    "Redacted group MMS must not attach MessagingStyle",
+                    NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(redactedNotif),
+                )
+            } finally {
+                redactedDispatcher.unregisterDataErasureListener()
+            }
+        }
+
     private fun findNotificationByTitle(title: String): Notification {
         val manager = context.getSystemService(NotificationManager::class.java)!!
         return shadowOf(manager)
             .allNotifications
-            .first { it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title }
+            .first {
+                it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == title ||
+                    it.extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString() == title
+            }
     }
 
     private fun Notification.actionTitles(): List<String?> = actions?.map { it.title?.toString() }.orEmpty()
