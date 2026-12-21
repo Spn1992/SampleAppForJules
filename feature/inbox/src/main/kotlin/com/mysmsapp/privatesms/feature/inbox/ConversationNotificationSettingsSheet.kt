@@ -7,6 +7,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -27,22 +29,34 @@ import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material.icons.outlined.Snooze
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +65,42 @@ import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.notifications.PerThreadNotificationChannelManager
+import java.time.Instant
+import java.time.LocalTime
+import java.time.ZoneId
+
+private const val ONE_HOUR_MILLIS_MUTE: Long = 60L * 60L * 1000L
+private const val TWO_HOURS_MILLIS_MUTE: Long = 2L * ONE_HOUR_MILLIS_MUTE
+private const val EIGHT_HOURS_MILLIS_MUTE: Long = 8L * ONE_HOUR_MILLIS_MUTE
+private const val TWENTY_FOUR_HOURS_MILLIS_MUTE: Long = 24L * ONE_HOUR_MILLIS_MUTE
+private const val CUSTOM_MUTE_MINUTE_STEP: Int = 15
+private const val MAX_CUSTOM_MUTE_DAY_OFFSET: Int = 30
+
+/**
+ * Inline timed mute duration options offered in [ChatNotificationSettingsSheet].
+ */
+enum class TimedMuteDurationOption {
+    ONE_HOUR,
+    TWO_HOURS,
+    EIGHT_HOURS,
+    TWENTY_FOUR_HOURS,
+    CUSTOM,
+    ALWAYS,
+}
+
+internal fun computeTimedMuteUntilEpochMillis(
+    option: TimedMuteDurationOption,
+    nowMillis: Long = System.currentTimeMillis(),
+    customUntilEpochMillis: Long? = null,
+): Long? =
+    when (option) {
+        TimedMuteDurationOption.ONE_HOUR -> nowMillis + ONE_HOUR_MILLIS_MUTE
+        TimedMuteDurationOption.TWO_HOURS -> nowMillis + TWO_HOURS_MILLIS_MUTE
+        TimedMuteDurationOption.EIGHT_HOURS -> nowMillis + EIGHT_HOURS_MILLIS_MUTE
+        TimedMuteDurationOption.TWENTY_FOUR_HOURS -> nowMillis + TWENTY_FOUR_HOURS_MILLIS_MUTE
+        TimedMuteDurationOption.CUSTOM -> customUntilEpochMillis?.takeIf { it > nowMillis } ?: (nowMillis + ONE_HOUR_MILLIS_MUTE)
+        TimedMuteDurationOption.ALWAYS -> null
+    }
 
 /**
  * Per-conversation notification alert style stored locally on device.
@@ -119,7 +169,7 @@ internal fun buildSystemNotificationSettingsIntent(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 internal fun ChatNotificationSettingsSheet(
     isMuted: Boolean,
     isSnoozed: Boolean,
@@ -131,6 +181,9 @@ internal fun ChatNotificationSettingsSheet(
     onDismiss: () -> Unit,
     threadId: Long? = null,
     senderAddress: String? = null,
+    mutedUntilEpochMillis: Long? = null,
+    onSelectTimedMuteDuration: ((TimedMuteDurationOption, Long?) -> Unit)? = null,
+    nowMillisProvider: () -> Long = System::currentTimeMillis,
 ) {
     val colors = MaterialTheme.colorScheme
     val extended = LocalPrivateSmsExtendedColors.current
@@ -139,6 +192,7 @@ internal fun ChatNotificationSettingsSheet(
         stringResource(
             if (isMuted) R.string.inbox_notif_state_muted else R.string.inbox_notif_state_active,
         )
+    var showCustomMutePicker by remember { mutableStateOf(false) }
 
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -216,6 +270,41 @@ internal fun ChatNotificationSettingsSheet(
                         checked = isMuted,
                         onCheckedChange = null,
                         modifier = Modifier.testTag("chat_notif_mute_switch"),
+                    )
+                }
+            }
+
+            if (isMuted) {
+                ActiveMuteExpiryBanner(
+                    mutedUntilEpochMillis = mutedUntilEpochMillis,
+                    onUnmute = {
+                        showCustomMutePicker = false
+                        onToggleMute(false)
+                    },
+                )
+            }
+
+            if (onSelectTimedMuteDuration != null) {
+                TimedMuteDurationPicker(
+                    isMuted = isMuted,
+                    mutedUntilEpochMillis = mutedUntilEpochMillis,
+                    showCustomPicker = showCustomMutePicker,
+                    onSelectOption = { option ->
+                        if (option == TimedMuteDurationOption.CUSTOM) {
+                            showCustomMutePicker = !showCustomMutePicker
+                        } else {
+                            showCustomMutePicker = false
+                            onSelectTimedMuteDuration(option, null)
+                        }
+                    },
+                )
+                if (showCustomMutePicker) {
+                    CustomMuteDateTimeInlinePicker(
+                        nowMillisProvider = nowMillisProvider,
+                        onApplyCustomEpochMillis = { customEpochMillis ->
+                            showCustomMutePicker = false
+                            onSelectTimedMuteDuration(TimedMuteDurationOption.CUSTOM, customEpochMillis)
+                        },
                     )
                 }
             }
@@ -302,6 +391,255 @@ internal fun ChatNotificationSettingsSheet(
                     }
                 },
             )
+        }
+    }
+}
+
+@Composable
+private fun ActiveMuteExpiryBanner(
+    mutedUntilEpochMillis: Long?,
+    onUnmute: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val locale = LocalLocale.current.platformLocale
+    val statusText =
+        if (mutedUntilEpochMillis != null && mutedUntilEpochMillis > 0L) {
+            val formatted = formatScheduleTargetTime(epochMillis = mutedUntilEpochMillis, locale = locale)
+            stringResource(R.string.inbox_notif_mute_until_format, formatted)
+        } else {
+            stringResource(R.string.inbox_notif_mute_indefinite)
+        }
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = colors.secondaryContainer,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .testTag("chat_notif_mute_expiry_banner"),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = colors.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            OutlinedButton(
+                onClick = onUnmute,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("chat_notif_unmute_btn"),
+            ) {
+                Text(text = stringResource(R.string.inbox_notif_unmute_cta))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TimedMuteDurationPicker(
+    isMuted: Boolean,
+    mutedUntilEpochMillis: Long?,
+    showCustomPicker: Boolean,
+    onSelectOption: (TimedMuteDurationOption) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val options =
+        listOf(
+            TimedMuteDurationOption.ONE_HOUR to R.string.inbox_notif_mute_duration_1h,
+            TimedMuteDurationOption.TWO_HOURS to R.string.inbox_notif_mute_duration_2h,
+            TimedMuteDurationOption.EIGHT_HOURS to R.string.inbox_notif_mute_duration_8h,
+            TimedMuteDurationOption.TWENTY_FOUR_HOURS to R.string.inbox_notif_mute_duration_24h,
+            TimedMuteDurationOption.CUSTOM to R.string.inbox_notif_mute_duration_custom,
+            TimedMuteDurationOption.ALWAYS to R.string.inbox_notif_mute_duration_always,
+        )
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("chat_notif_mute_duration_picker"),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.inbox_notif_mute_duration_heading),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.semantics { heading() },
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            options.forEach { (option, labelRes) ->
+                val selected =
+                    when (option) {
+                        TimedMuteDurationOption.ALWAYS -> isMuted && (mutedUntilEpochMillis == null || mutedUntilEpochMillis <= 0L)
+                        TimedMuteDurationOption.CUSTOM -> showCustomPicker
+                        else -> false
+                    }
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectOption(option) },
+                    label = { Text(text = stringResource(labelRes)) },
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("chat_notif_mute_duration_${option.name}"),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomMuteDateTimeInlinePicker(
+    nowMillisProvider: () -> Long,
+    onApplyCustomEpochMillis: (Long) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val extended = LocalPrivateSmsExtendedColors.current
+    val initialZoned =
+        remember {
+            Instant
+                .ofEpochMilli(nowMillisProvider() + ONE_HOUR_MILLIS_MUTE)
+                .atZone(ZoneId.systemDefault())
+        }
+    var dayOffset by remember { mutableIntStateOf(0) }
+    var selectedHour by remember { mutableIntStateOf(initialZoned.hour) }
+    var selectedMinute by remember {
+        mutableIntStateOf((initialZoned.minute / CUSTOM_MUTE_MINUTE_STEP) * CUSTOM_MUTE_MINUTE_STEP)
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerLow,
+        border = BorderStroke(1.dp, extended.controlBorder),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag("chat_notif_mute_custom_picker"),
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.inbox_notif_custom_mute_heading),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+                modifier = Modifier.semantics { heading() },
+            )
+            CustomMuteStepperControl(
+                label = stringResource(R.string.inbox_notif_custom_mute_day_label),
+                valueLabel = "+${dayOffset}d",
+                testTagPrefix = "chat_notif_custom_day",
+                onDecrement = { dayOffset = (dayOffset - 1).coerceAtLeast(0) },
+                onIncrement = { dayOffset = (dayOffset + 1).coerceAtMost(MAX_CUSTOM_MUTE_DAY_OFFSET) },
+            )
+            CustomMuteStepperControl(
+                label = stringResource(R.string.inbox_notif_custom_mute_hour_label),
+                valueLabel = selectedHour.toString().padStart(2, '0'),
+                testTagPrefix = "chat_notif_custom_hour",
+                onDecrement = { selectedHour = (selectedHour + 23) % 24 },
+                onIncrement = { selectedHour = (selectedHour + 1) % 24 },
+            )
+            CustomMuteStepperControl(
+                label = stringResource(R.string.inbox_notif_custom_mute_minute_label),
+                valueLabel = selectedMinute.toString().padStart(2, '0'),
+                testTagPrefix = "chat_notif_custom_minute",
+                onDecrement = { selectedMinute = (selectedMinute + 60 - CUSTOM_MUTE_MINUTE_STEP) % 60 },
+                onIncrement = { selectedMinute = (selectedMinute + CUSTOM_MUTE_MINUTE_STEP) % 60 },
+            )
+            Button(
+                onClick = {
+                    val nowMillis = nowMillisProvider()
+                    val zone = ZoneId.systemDefault()
+                    val baseDate =
+                        Instant
+                            .ofEpochMilli(nowMillis)
+                            .atZone(zone)
+                            .toLocalDate()
+                            .plusDays(dayOffset.toLong())
+                    val targetMillis =
+                        baseDate
+                            .atTime(LocalTime.of(selectedHour, selectedMinute))
+                            .atZone(zone)
+                            .toInstant()
+                            .toEpochMilli()
+                    onApplyCustomEpochMillis(targetMillis.coerceAtLeast(nowMillis + CUSTOM_MUTE_MINUTE_STEP * 60_000L))
+                },
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("chat_notif_mute_custom_apply"),
+            ) {
+                Text(text = stringResource(R.string.inbox_notif_custom_mute_apply))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CustomMuteStepperControl(
+    label: String,
+    valueLabel: String,
+    testTagPrefix: String,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+) {
+    val decreaseCd = stringResource(R.string.inbox_notif_custom_mute_decrease_format, label)
+    val increaseCd = stringResource(R.string.inbox_notif_custom_mute_increase_format, label)
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        OutlinedButton(
+            onClick = onDecrement,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = decreaseCd }
+                    .testTag("${testTagPrefix}_dec"),
+        ) {
+            Text(text = "-")
+        }
+        Text(
+            text = valueLabel,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.testTag("${testTagPrefix}_value"),
+        )
+        OutlinedButton(
+            onClick = onIncrement,
+            modifier =
+                Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = increaseCd }
+                    .testTag("${testTagPrefix}_inc"),
+        ) {
+            Text(text = "+")
         }
     }
 }

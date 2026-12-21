@@ -86,19 +86,23 @@ internal class BatchedNotificationPrivacyEvaluator(
                 .associate { it.metadataKey to it.metadataValue }
 
         val allCandidateKeys = prepared.flatMapTo(LinkedHashSet()) { it.candidateKeys }.toList()
-        val mutedPreferenceKeys =
-            if (conversationNotificationPreferenceDao != null && allCandidateKeys.isNotEmpty()) {
-                conversationNotificationPreferenceDao
-                    .getByThreadKeys(allCandidateKeys)
-                    .filter { it.isEffectivelyMuted() }
-                    .mapTo(HashSet()) { it.threadKey }
-            } else {
-                HashSet()
+        val nowMillis = clockMillis()
+        val mutedPreferenceKeys = HashSet<String>()
+        val expiredTimedPrefKeys = HashSet<String>()
+        if (conversationNotificationPreferenceDao != null && allCandidateKeys.isNotEmpty()) {
+            for (pref in conversationNotificationPreferenceDao.getByThreadKeys(allCandidateKeys)) {
+                if (pref.isTimedMuteExpired(nowMillis)) {
+                    expiredTimedPrefKeys += pref.threadKey
+                } else if (pref.isEffectivelyMutedAt(nowMillis)) {
+                    mutedPreferenceKeys += pref.threadKey
+                }
             }
+        }
         return MuteLookupState(
             snoozeUntilByKey = snoozeUntilByKey,
             notifModeByKey = notifModeByKey,
             mutedPreferenceKeys = mutedPreferenceKeys,
+            expiredTimedPrefKeys = expiredTimedPrefKeys,
             mutedTriageKeys = mutedTriageKeys,
             mutedTriageRows = mutedTriageRows,
         )
@@ -209,25 +213,26 @@ internal class BatchedNotificationPrivacyEvaluator(
         muteState: MuteLookupState,
         nowMillis: Long,
     ): Boolean {
-        if (appMetadataDao == null) return false
         val snoozeKeys =
             PerThreadNotificationChannelManager.candidateSnoozeMetadataKeys(
                 threadId = item.candidate.threadId,
                 sender = item.candidate.senderAddress,
             )
-        if (snoozeKeys.isEmpty()) return false
         var hasActiveSnooze = false
         val expiredKeys = mutableListOf<String>()
-        for (key in snoozeKeys) {
-            val storedUntil = muteState.snoozeUntilByKey[key] ?: continue
-            if (storedUntil > nowMillis) {
-                hasActiveSnooze = true
-            } else {
-                expiredKeys.add(key)
+        if (appMetadataDao != null) {
+            for (key in snoozeKeys) {
+                val storedUntil = muteState.snoozeUntilByKey[key] ?: continue
+                if (storedUntil > nowMillis) {
+                    hasActiveSnooze = true
+                } else {
+                    expiredKeys.add(key)
+                }
             }
         }
+        val hasExpiredTimedPref = item.candidateKeys.any { it in muteState.expiredTimedPrefKeys }
         if (hasActiveSnooze) return true
-        if (expiredKeys.isEmpty()) return false
+        if (expiredKeys.isEmpty() && !hasExpiredTimedPref) return false
 
         PerThreadNotificationChannelManager.reconcileChatSnoozeState(
             appMetadataDao = appMetadataDao,
@@ -287,6 +292,7 @@ private class MuteLookupState(
     val snoozeUntilByKey: MutableMap<String, Long>,
     val notifModeByKey: Map<String, String>,
     val mutedPreferenceKeys: MutableSet<String>,
+    val expiredTimedPrefKeys: MutableSet<String>,
     private val mutedTriageKeys: MutableSet<String>,
     private val mutedTriageRows: MutableList<ThreadTriageStateEntity>,
 ) {
@@ -313,6 +319,7 @@ private class MuteLookupState(
         expiredKeys.forEach(snoozeUntilByKey::remove)
         val candidateKeySet = candidateKeys.toSet()
         mutedPreferenceKeys.removeAll(candidateKeySet)
+        expiredTimedPrefKeys.removeAll(candidateKeySet)
         mutedTriageKeys.removeAll(candidateKeySet)
         val trimmedSender = senderAddress.orEmpty().trim()
         val lowerSender = trimmedSender.lowercase(Locale.ROOT)
