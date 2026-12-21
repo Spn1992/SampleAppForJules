@@ -1187,6 +1187,7 @@ internal fun SettingsSmartSortingCard(
     if (folderToRename != null) {
         RenameCustomFolderDialog(
             folder = folderToRename,
+            customFolders = customFolders,
             onRename = { oldName, newName ->
                 onRenameCustomFolder(oldName, newName)
                 renamingFolder = null

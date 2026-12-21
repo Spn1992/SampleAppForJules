@@ -2382,26 +2382,44 @@ class SettingsViewModel private constructor(
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            val normalizedOld = oldName.trim().lowercase()
-            val existing = customFolderDao?.getByNormalizedName(normalizedOld)
-            if (existing != null) {
-                if (scopedInboxRepository != null) {
-                    scopedInboxRepository.renameCustomFolderAndRules(
-                        folder = existing,
-                        newDisplayName = trimmed,
-                    )
-                } else {
-                    customFolderDao.upsertFolder(
-                        existing.copy(
-                            displayName = trimmed,
-                            normalizedName = trimmed.lowercase(),
-                        ),
-                    )
-                    keywordSortingRulesStore?.renameCustomFolder(
-                        oldFolderName = existing.displayName,
-                        newFolderName = trimmed,
+            val normalizedOld = oldName.trim().lowercase(Locale.ROOT)
+            val normalizedNew = trimmed.lowercase(Locale.ROOT)
+            val existing = customFolderDao?.getByNormalizedName(normalizedOld) ?: return@launch
+            val duplicateInState =
+                _uiState.value.customFolders.any { other ->
+                    other.folderId != existing.folderId &&
+                        other.displayName.trim().lowercase(Locale.ROOT) == normalizedNew
+                }
+            val conflictingInDao = customFolderDao.getByNormalizedName(normalizedNew)
+            val duplicateInDao = conflictingInDao != null && conflictingInDao.folderId != existing.folderId
+            if (duplicateInState || duplicateInDao) {
+                _uiState.update {
+                    it.copy(
+                        snackbarEvent =
+                            newSnackbarEvent(
+                                context.getString(R.string.settings_status_folder_duplicate_format, trimmed),
+                            ),
                     )
                 }
+                return@launch
+            }
+            if (scopedInboxRepository != null) {
+                scopedInboxRepository.renameCustomFolderAndRules(
+                    folder = existing,
+                    newDisplayName = trimmed,
+                )
+            } else {
+                customFolderDao.upsertFolder(
+                    existing.copy(
+                        displayName = trimmed,
+                        normalizedName = normalizedNew,
+                        updatedAtEpochMillis = System.currentTimeMillis(),
+                    ),
+                )
+                keywordSortingRulesStore?.renameCustomFolder(
+                    oldFolderName = existing.displayName,
+                    newFolderName = trimmed,
+                )
             }
             backgroundInboxSorter.invalidateAndRefreshIfAuthorized()
             _uiState.update {
