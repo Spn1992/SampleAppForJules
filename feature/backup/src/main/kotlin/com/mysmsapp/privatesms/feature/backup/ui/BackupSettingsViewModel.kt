@@ -623,12 +623,23 @@ class BackupSettingsViewModel
             startEpochMs: Long?,
             endEpochMs: Long?,
         ) {
+            if (startEpochMs != null && endEpochMs != null && startEpochMs > endEpochMs) {
+                return
+            }
             val updated =
-                _uiState.value.contentSelection.copy(
-                    dateRangePreset = BackupDateRangePreset.CUSTOM,
-                    customDateRangeStartEpochMs = startEpochMs,
-                    customDateRangeEndEpochMs = endEpochMs,
-                )
+                if (startEpochMs == null && endEpochMs == null) {
+                    _uiState.value.contentSelection.copy(
+                        dateRangePreset = BackupDateRangePreset.ALL_TIME,
+                        customDateRangeStartEpochMs = null,
+                        customDateRangeEndEpochMs = null,
+                    )
+                } else {
+                    _uiState.value.contentSelection.copy(
+                        dateRangePreset = BackupDateRangePreset.CUSTOM,
+                        customDateRangeStartEpochMs = startEpochMs,
+                        customDateRangeEndEpochMs = endEpochMs,
+                    )
+                }
             _uiState.update { it.copy(showCustomDateRangeDialog = false) }
             onUpdateContentSelection(updated)
         }
