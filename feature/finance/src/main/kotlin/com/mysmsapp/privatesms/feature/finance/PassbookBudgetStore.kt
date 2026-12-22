@@ -10,15 +10,19 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Singleton
 
 /**
@@ -127,39 +131,116 @@ class RoomPassbookBudgetStore(
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val appMetadataDao: AppMetadataDao? = null,
 ) : PassbookBudgetStore {
+    private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val persistMutex = Mutex()
+    private var lastPersistJob: Job? = null
+    private var pendingWriteCount: Int = 0
+    private var writeGeneration: Long = 0L
+    private var erasureGeneration: Long = 0L
+    private var hasDeferredSnapshot: Boolean = false
+    private var hasDeferredNotificationsSnapshot: Boolean = false
+
     private val _budgets = MutableStateFlow<List<PassbookBudgetConfig>>(emptyList())
     override val budgets: StateFlow<List<PassbookBudgetConfig>> = _budgets.asStateFlow()
     private val _budgetAlertNotificationsEnabled = MutableStateFlow(true)
     override val budgetAlertNotificationsEnabled: StateFlow<Boolean> = _budgetAlertNotificationsEnabled.asStateFlow()
 
     private val erasureListener: () -> Unit = {
-        _budgets.value = emptyList()
-        _budgetAlertNotificationsEnabled.value = true
+        synchronized(lock) {
+            erasureGeneration++
+            writeGeneration++
+            hasDeferredSnapshot = false
+            hasDeferredNotificationsSnapshot = false
+            _budgets.value = emptyList()
+            _budgetAlertNotificationsEnabled.value = true
+        }
     }
 
     init {
         DatabaseDataErasureNotifier.registerListener(erasureListener)
         scope.launch {
             dao.observeAll().collect { entities ->
-                _budgets.value =
-                    entities.map { entity ->
-                        PassbookBudgetConfig(
-                            scopeKey = entity.scopeKey,
-                            yearMonth = entity.yearMonth,
-                            limitPaise = entity.limitPaise,
-                            dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
-                        )
+                val observedGeneration =
+                    synchronized(lock) {
+                        if (pendingWriteCount > 0) {
+                            hasDeferredSnapshot = true
+                            return@collect
+                        }
+                        writeGeneration
                     }
+                if (observedGeneration == 0L) {
+                    val mapped = entities.toBudgetConfigs()
+                    synchronized(lock) {
+                        if (pendingWriteCount == 0 && writeGeneration == 0L) {
+                            _budgets.value = mapped
+                        }
+                    }
+                } else {
+                    val freshEntities =
+                        try {
+                            persistMutex.withLock { dao.getAllSnapshot() }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                            return@collect
+                        }
+                    val mapped = freshEntities.toBudgetConfigs()
+                    synchronized(lock) {
+                        if (pendingWriteCount == 0 && writeGeneration == observedGeneration) {
+                            _budgets.value = mapped
+                        }
+                    }
+                }
             }
         }
         if (appMetadataDao != null) {
             scope.launch {
                 appMetadataDao.observeByKey(PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED).collect { entity ->
-                    _budgetAlertNotificationsEnabled.value =
-                        PassbookBudgetAlertKeys.isNotificationsEnabled(entity?.metadataValue)
+                    val observedGeneration =
+                        synchronized(lock) {
+                            if (pendingWriteCount > 0) {
+                                hasDeferredNotificationsSnapshot = true
+                                return@collect
+                            }
+                            writeGeneration
+                        }
+                    if (observedGeneration == 0L) {
+                        val enabled = PassbookBudgetAlertKeys.isNotificationsEnabled(entity?.metadataValue)
+                        synchronized(lock) {
+                            if (pendingWriteCount == 0 && writeGeneration == 0L) {
+                                _budgetAlertNotificationsEnabled.value = enabled
+                            }
+                        }
+                    } else {
+                        val freshEntity =
+                            try {
+                                persistMutex.withLock {
+                                    appMetadataDao.getByKey(PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                                return@collect
+                            }
+                        val enabled = PassbookBudgetAlertKeys.isNotificationsEnabled(freshEntity?.metadataValue)
+                        synchronized(lock) {
+                            if (pendingWriteCount == 0 && writeGeneration == observedGeneration) {
+                                _budgetAlertNotificationsEnabled.value = enabled
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    internal suspend fun awaitPendingWrites() {
+        while (true) {
+            val job = synchronized(lock) { lastPersistJob } ?: return
+            job.join()
+            val currentJob = synchronized(lock) { lastPersistJob }
+            if (currentJob === job) return
         }
     }
 
@@ -169,26 +250,29 @@ class RoomPassbookBudgetStore(
         limitPaise: Long,
     ) {
         if (scopeKey.isBlank() || limitPaise <= 0L) return
-        _budgets.update { current ->
-            val filtered = current.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
-            filtered +
+        synchronized(lock) {
+            val filtered = _budgets.value.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
+            _budgets.value =
+                filtered +
                 PassbookBudgetConfig(
                     scopeKey = scopeKey,
                     yearMonth = yearMonth,
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
                 )
-        }
-        scope.launch {
-            dao.upsert(
+            writeGeneration++
+            val now = clockMillis()
+            val entity =
                 PassbookMonthlyBudgetEntity(
                     scopeKey = scopeKey,
                     yearMonth = yearMonth,
                     limitPaise = limitPaise,
                     dismissedAlertLevel = null,
-                    updatedAtEpochMillis = clockMillis(),
-                ),
-            )
+                    updatedAtEpochMillis = now,
+                )
+            enqueuePersistLocked {
+                dao.upsert(entity)
+            }
         }
     }
 
@@ -196,29 +280,22 @@ class RoomPassbookBudgetStore(
         scopeKey: String,
         yearMonth: String,
     ) {
-        _budgets.update { current ->
-            current.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
-        }
-        scope.launch {
-            dao.deleteBudget(scopeKey = scopeKey, yearMonth = yearMonth)
+        synchronized(lock) {
+            _budgets.value = _budgets.value.filterNot { it.scopeKey == scopeKey && it.yearMonth == yearMonth }
+            writeGeneration++
+            enqueuePersistLocked {
+                dao.deleteBudget(scopeKey = scopeKey, yearMonth = yearMonth)
+            }
         }
     }
 
     override fun clearBudgetsForScope(scopeKey: String) {
         if (scopeKey.isBlank()) return
-        val yearMonthsToDelete =
-            buildSet {
-                add("")
-                _budgets.value.forEach { cfg ->
-                    if (cfg.scopeKey == scopeKey) add(cfg.yearMonth)
-                }
-            }
-        _budgets.update { current ->
-            current.filterNot { it.scopeKey == scopeKey }
-        }
-        scope.launch {
-            yearMonthsToDelete.forEach { ym ->
-                dao.deleteBudget(scopeKey = scopeKey, yearMonth = ym)
+        synchronized(lock) {
+            _budgets.value = _budgets.value.filterNot { it.scopeKey == scopeKey }
+            writeGeneration++
+            enqueuePersistLocked {
+                dao.deleteBudgetsForScope(scopeKey = scopeKey)
             }
         }
     }
@@ -228,37 +305,143 @@ class RoomPassbookBudgetStore(
         yearMonth: String,
         level: BudgetAlertLevel,
     ) {
-        _budgets.update { current ->
-            current.map { cfg ->
-                if (cfg.scopeKey == scopeKey && cfg.yearMonth == yearMonth) {
-                    cfg.copy(dismissedAlertLevel = level)
-                } else {
-                    cfg
+        synchronized(lock) {
+            _budgets.value =
+                _budgets.value.map { cfg ->
+                    if (cfg.scopeKey == scopeKey && cfg.yearMonth == yearMonth) {
+                        cfg.copy(dismissedAlertLevel = level)
+                    } else {
+                        cfg
+                    }
                 }
+            writeGeneration++
+            val now = clockMillis()
+            enqueuePersistLocked {
+                dao.updateDismissedAlertLevel(
+                    scopeKey = scopeKey,
+                    yearMonth = yearMonth,
+                    dismissedAlertLevel = level.name,
+                    updatedAtEpochMillis = now,
+                )
             }
-        }
-        scope.launch {
-            dao.updateDismissedAlertLevel(
-                scopeKey = scopeKey,
-                yearMonth = yearMonth,
-                dismissedAlertLevel = level.name,
-                updatedAtEpochMillis = clockMillis(),
-            )
         }
     }
 
     override fun setBudgetAlertNotificationsEnabled(enabled: Boolean) {
-        _budgetAlertNotificationsEnabled.value = enabled
-        val metadataDao = appMetadataDao ?: return
-        scope.launch {
-            metadataDao.upsertValue(
-                key = PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED,
-                value = enabled.toString(),
-                nowMillis = clockMillis(),
-            )
+        synchronized(lock) {
+            _budgetAlertNotificationsEnabled.value = enabled
+            val metadataDao = appMetadataDao ?: return
+            writeGeneration++
+            val now = clockMillis()
+            enqueuePersistLocked {
+                metadataDao.upsertValue(
+                    key = PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED,
+                    value = enabled.toString(),
+                    nowMillis = now,
+                )
+            }
         }
     }
+
+    private fun enqueuePersistLocked(operation: suspend () -> Unit) {
+        pendingWriteCount++
+        val enqueuedErasureGeneration = erasureGeneration
+        val previousJob = lastPersistJob
+        lastPersistJob =
+            scope.launch {
+                previousJob?.join()
+                persistMutex.withLock {
+                    try {
+                        val isStaleAfterErasure =
+                            synchronized(lock) { erasureGeneration != enqueuedErasureGeneration }
+                        if (!isStaleAfterErasure) {
+                            operation()
+                        }
+                    } finally {
+                        refreshDeferredSnapshotsLocked()
+                    }
+                }
+            }
+    }
+
+    private suspend fun refreshDeferredSnapshotsLocked() {
+        val refreshPlan =
+            synchronized(lock) {
+                pendingWriteCount = (pendingWriteCount - 1).coerceAtLeast(0)
+                if (pendingWriteCount == 0 && (hasDeferredSnapshot || hasDeferredNotificationsSnapshot)) {
+                    val budgetsDeferred = hasDeferredSnapshot
+                    val notificationsDeferred = hasDeferredNotificationsSnapshot
+                    hasDeferredSnapshot = false
+                    hasDeferredNotificationsSnapshot = false
+                    DeferredBudgetRefreshPlan(
+                        generation = writeGeneration,
+                        refreshBudgets = budgetsDeferred,
+                        refreshNotifications = notificationsDeferred,
+                    )
+                } else {
+                    null
+                }
+            } ?: return
+
+        if (refreshPlan.refreshBudgets) {
+            refreshDeferredBudgets(refreshPlan.generation)
+        }
+        if (refreshPlan.refreshNotifications) {
+            refreshDeferredNotifications(refreshPlan.generation)
+        }
+    }
+
+    private suspend fun refreshDeferredBudgets(generation: Long) {
+        val freshEntities =
+            try {
+                dao.getAllSnapshot()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                return
+            }
+        val mapped = freshEntities.toBudgetConfigs()
+        synchronized(lock) {
+            if (pendingWriteCount == 0 && writeGeneration == generation) {
+                _budgets.value = mapped
+            }
+        }
+    }
+
+    private suspend fun refreshDeferredNotifications(generation: Long) {
+        val metadataDao = appMetadataDao ?: return
+        val freshEntity =
+            try {
+                metadataDao.getByKey(PassbookBudgetAlertKeys.NOTIFICATIONS_ENABLED)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                return
+            }
+        val enabled = PassbookBudgetAlertKeys.isNotificationsEnabled(freshEntity?.metadataValue)
+        synchronized(lock) {
+            if (pendingWriteCount == 0 && writeGeneration == generation) {
+                _budgetAlertNotificationsEnabled.value = enabled
+            }
+        }
+    }
+
+    private data class DeferredBudgetRefreshPlan(
+        val generation: Long,
+        val refreshBudgets: Boolean,
+        val refreshNotifications: Boolean,
+    )
 }
+
+private fun List<PassbookMonthlyBudgetEntity>.toBudgetConfigs(): List<PassbookBudgetConfig> =
+    map { entity ->
+        PassbookBudgetConfig(
+            scopeKey = entity.scopeKey,
+            yearMonth = entity.yearMonth,
+            limitPaise = entity.limitPaise,
+            dismissedAlertLevel = BudgetAlertLevel.fromPersistedNameOrNull(entity.dismissedAlertLevel),
+        )
+    }
 
 internal object PassbookBudgetStoreRegistry :
     PassbookStoreRegistry<PassbookBudgetStore>(
