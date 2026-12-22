@@ -280,7 +280,7 @@ fun BackupSettingsRoute(
             delay(VaultAuthOrchestrator.THROTTLE_POLL_INTERVAL_MILLIS)
         }
     }
-    val isBiometricAvailable = authOrchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
+    val isBiometricAvailable = authOrchestrator.isCachedBiometricAvailable
     val canBootstrapInitialPin =
         isAuthStateHydrated &&
             !isAppLockEnabled &&

@@ -100,6 +100,7 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.core.security.rememberBiometricAvailability
 import com.mysmsapp.privatesms.core.security.rememberVaultAuthOrchestrator
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModeAudienceScope
 import com.mysmsapp.privatesms.core.telephony.autoreply.AwayModePreset
@@ -374,12 +375,12 @@ fun SettingsRoute(
         )
     val isBiometricAvailableForErase =
         if (authOrchestrator != null) {
-            authOrchestrator.isBiometricAvailable(allowDeviceCredentialFallback = true)
+            authOrchestrator.isCachedBiometricAvailable
         } else {
-            biometricAuthenticator.checkAvailability(
-                context = context,
+            rememberBiometricAvailability(
+                biometricAuthenticator = biometricAuthenticator,
                 allowDeviceCredentialFallback = true,
-            ) == VaultBiometricAvailability.AVAILABLE
+            ).value == VaultBiometricAvailability.AVAILABLE
         }
     val eraseBiometricTitle = stringResource(R.string.settings_erase_all_biometric_title)
     val eraseBiometricSubtitle = stringResource(R.string.settings_erase_all_biometric_subtitle)
@@ -449,7 +450,9 @@ fun SettingsRoute(
         }
     }
 
-    val latestTriggerEraseAllAuthentication by rememberUpdatedState(::triggerEraseAllAuthentication)
+    val latestTriggerEraseAllAuthentication by rememberUpdatedState(
+        newValue = { triggerEraseAllAuthentication() },
+    )
 
     val diagnosticsExportLauncher =
         rememberLauncherForActivityResult(
