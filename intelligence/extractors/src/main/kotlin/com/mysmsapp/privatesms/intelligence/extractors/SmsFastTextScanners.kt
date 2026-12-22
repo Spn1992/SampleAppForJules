@@ -77,8 +77,6 @@ internal object SmsFastTextScanners {
         }
     }
 
-    fun extractFastVerbAdjacentAmountPaise(lower: String): Long? = extractFastVerbAdjacentCurrencyAmount(lower)?.amountMinorUnits
-
     fun extractFastVerbAdjacentCurrencyAmount(lower: String): CurrencyAmountMatch? {
         var searchFrom = 0
         while (searchFrom < lower.length) {

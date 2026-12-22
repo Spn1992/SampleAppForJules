@@ -170,7 +170,7 @@ class PassbookExtractorTest {
                 body = "INR 15,000.50 credited to A/c 0011223344559901 on 05-Dec-2026 by IMPS Ref 634099887766. Avl Bal: INR 55,000.50",
                 timestampEpochMs = 1_764_930_000_000L,
             )
-        val creditEntry = engine.evaluateAndExtract(creditSms)
+        val creditEntry = engine.extractGated(creditSms, scorer.classify(creditSms, includeTemplateHash = false))
         assertNotNull(creditEntry)
         assertEquals(TransactionDirection.CREDIT, creditEntry!!.direction)
         assertEquals(1_500_050L, creditEntry.amountPaise)
@@ -184,7 +184,7 @@ class PassbookExtractorTest {
                 body = "Txn of INR 4,500.00 on Card XX4821 at SWIGGY declined due to wrong PIN.",
                 timestampEpochMs = 1_764_931_000_000L,
             )
-        assertNull(engine.evaluateAndExtract(declinedSms))
+        assertNull(engine.extractGated(declinedSms, scorer.classify(declinedSms, includeTemplateHash = false)))
     }
 
     @Test
@@ -196,7 +196,7 @@ class PassbookExtractorTest {
                 body = "INR 1,250.00 debited from PNB A/c XX6712 to Swiggy via UPI Ref 643000000001. Avl Bal: INR 18,750.00.",
                 timestampEpochMs = 1_764_940_000_000L,
             )
-        val pnbTxn = engine.evaluateAndExtract(pnbSms)
+        val pnbTxn = engine.extractGated(pnbSms, scorer.classify(pnbSms, includeTemplateHash = false))
         assertNotNull(pnbTxn)
         assertEquals("PNB Bank", pnbTxn!!.institution)
         assertEquals("6712", pnbTxn.last4)
@@ -210,7 +210,7 @@ class PassbookExtractorTest {
                 body = "INR 6,500.00 spent on Amex Credit Card XX7701 at Taj Hotels. Avl Limit: INR 2,93,500.00.",
                 timestampEpochMs = 1_764_941_000_000L,
             )
-        val amexTxn = engine.evaluateAndExtract(amexSms)
+        val amexTxn = engine.extractGated(amexSms, scorer.classify(amexSms, includeTemplateHash = false))
         assertNotNull(amexTxn)
         assertEquals("Amex Credit Card", amexTxn!!.institution)
         assertEquals(FinancialTransactionState.POSTED_EXPENSE, amexTxn.state)
@@ -224,7 +224,7 @@ class PassbookExtractorTest {
                 body = "INR 320.00 debited from Amazon Pay Wallet at Uber India. Ref 643000000009. Avl Bal: INR 1,180.00.",
                 timestampEpochMs = 1_764_942_000_000L,
             )
-        val amazonTxn = engine.evaluateAndExtract(amazonWalletSms)
+        val amazonTxn = engine.extractGated(amazonWalletSms, scorer.classify(amazonWalletSms, includeTemplateHash = false))
         assertNotNull(amazonTxn)
         assertEquals("Amazon Pay Wallet", amazonTxn!!.institution)
         assertEquals(IndianFinancialSmsExtractor.UNKNOWN_LAST4, amazonTxn.last4)

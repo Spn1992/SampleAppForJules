@@ -44,8 +44,6 @@ class DeterministicOtpExtractor
         companion object {
             private val DEFAULT_INSTANCE = DeterministicOtpExtractor()
 
-            fun extractOtp(body: String): ExtractedOtp? = DEFAULT_INSTANCE.extract(body)
-
             fun extractOtpCode(body: String): String? = DEFAULT_INSTANCE.extractCode(body)
 
             fun isOtpMessage(body: String): Boolean = DEFAULT_INSTANCE.isOtpMessage(body)
