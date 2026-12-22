@@ -507,6 +507,7 @@ class TelephonySyncReconciler(
                 existingMeta.copy(
                     threadId = sms.originalThreadId,
                     address = sms.address,
+                    normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(sms.address),
                     timestampMillis = sms.dateMillis,
                     isRead = sms.read,
                     displayTitle = displayTitle ?: existingMeta.displayTitle,
@@ -566,6 +567,7 @@ class TelephonySyncReconciler(
                 existingMeta.copy(
                     threadId = mms.pdu.originalThreadId,
                     address = parsed.allParticipantDisplay,
+                    normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(parsed.allParticipantDisplay),
                     timestampMillis = parsed.timestampMillis,
                     isRead = mms.pdu.read,
                     displayTitle = parsed.displayTitle,
@@ -1314,6 +1316,7 @@ class TelephonySyncReconciler(
                 updatedAtMillis = now,
                 subscriptionId = subscriptionId,
                 simSlot = simSlot,
+                normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(sms.address),
             )
         val insertedId = dao.insertMessageMeta(meta)
         dao.upsertFtsEntry(
@@ -1351,6 +1354,7 @@ class TelephonySyncReconciler(
                 updatedAtMillis = now,
                 subscriptionId = subscriptionId,
                 simSlot = simSlot,
+                normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(parsed.allParticipantDisplay),
             )
         val insertedId = dao.insertMessageMeta(meta)
         dao.upsertFtsEntry(

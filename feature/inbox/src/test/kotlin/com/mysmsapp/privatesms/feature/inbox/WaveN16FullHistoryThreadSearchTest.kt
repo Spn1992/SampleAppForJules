@@ -1159,6 +1159,64 @@ class WaveN16FullHistoryThreadSearchTest {
             assertFalse(telephonyVm.uiState.value.isThreadSearchTruncated)
         }
 
+    @Test
+    fun `unresolved thread search matches formatted phone variants via normalized_address while isolating VAULT and TRASH`() =
+        runTest {
+            val baseTs = 1_767_000_000_000L
+            val vaultDao = db.vaultTrashDao()
+
+            // Seed PROVIDER_BACKED rows under different raw formats of +919876543210 with threadId <= 0
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(0L, "+91 98765-43210", 1L, MessageStorageState.PROVIDER_BACKED, baseTs + 1_000L, "Order invoice alpha"),
+            )
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(0L, "9876543210", 2L, MessageStorageState.PROVIDER_BACKED, baseTs + 2_000L, "Order invoice beta"),
+            )
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(0L, "(987) 654-3210", 3L, MessageStorageState.PROVIDER_BACKED, baseTs + 3_000L, "Order invoice gamma"),
+            )
+            // Hidden VAULT_OWNED and TRASH_OWNED rows for the same sender must never leak
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(0L, "+91 98765-43210", 4L, MessageStorageState.VAULT_OWNED, baseTs + 4_000L, "Secret invoice vault"),
+            )
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(0L, "9876543210", 5L, MessageStorageState.TRASH_OWNED, baseTs + 5_000L, "Secret invoice trash"),
+            )
+            // Unrelated sender must not match
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(0L, "+91 99999-11111", 6L, MessageStorageState.PROVIDER_BACKED, baseTs + 6_000L, "Other invoice"),
+            )
+
+            val countingDao = CountingBoundedMessageQueryDao(db.boundedMessageQueryDao())
+            val repo = CountingTelephonyRepo(emptyList())
+            val result =
+                ThreadFullHistorySearchHelper.searchFullThreadHistoryWithMetadata(
+                    request =
+                        ThreadFullHistorySearchRequest(
+                            threadId = -1L,
+                            fallbackAddress = "+91 98765-43210",
+                            query = "invoice",
+                            inMemoryMessages = emptyList(),
+                            oldestLoadedCursor = ThreadMessageCursor(timestampEpochMs = baseTs + 10_000L, providerId = 99L, isMms = false),
+                            hasMoreOlderMessages = true,
+                            isBaselineHydrationVerified = true,
+                        ),
+                    boundedMessageQueryDao = countingDao,
+                    telephonyThreadRepository = repo,
+                )
+
+            assertEquals(listOf("sms:1", "sms:2", "sms:3"), result.matchIds)
+            assertEquals(1, countingDao.threadFtsQueryCalls)
+            assertEquals(1, countingDao.olderCheckCalls)
+            assertEquals(0, repo.filteredSearchCalls)
+        }
+
     private data class IndexedRowSpec(
         val threadId: Long,
         val address: String,
@@ -1278,8 +1336,7 @@ class WaveN16FullHistoryThreadSearchTest {
 
         override suspend fun searchProviderBackedSubstringForAddressPage(
             likePattern: String,
-            rawAddress: String?,
-            normalizedAddress: String?,
+            normalizedAddress: String,
             cursorTimestampMillis: Long?,
             cursorMessageMetaId: Long,
             limit: Int,
@@ -1288,7 +1345,6 @@ class WaveN16FullHistoryThreadSearchTest {
             val result =
                 delegate.searchProviderBackedSubstringForAddressPage(
                     likePattern = likePattern,
-                    rawAddress = rawAddress,
                     normalizedAddress = normalizedAddress,
                     cursorTimestampMillis = cursorTimestampMillis,
                     cursorMessageMetaId = cursorMessageMetaId,
@@ -1307,12 +1363,11 @@ class WaveN16FullHistoryThreadSearchTest {
         }
 
         override suspend fun hasProviderBackedMessageOlderThanForAddress(
-            rawAddress: String?,
-            normalizedAddress: String?,
+            normalizedAddress: String,
             beforeTimestampMillis: Long,
         ): Boolean {
             olderCheckCalls++
-            return delegate.hasProviderBackedMessageOlderThanForAddress(rawAddress, normalizedAddress, beforeTimestampMillis)
+            return delegate.hasProviderBackedMessageOlderThanForAddress(normalizedAddress, beforeTimestampMillis)
         }
     }
 

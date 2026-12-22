@@ -824,7 +824,6 @@ class BoundedMessageQueryDaoTest {
             val addressOnlyHits =
                 dao.searchProviderBackedSubstringForAddressPage(
                     likePattern = BoundedMessageQueryDao.buildEscapedLikePattern("4567"),
-                    rawAddress = null,
                     normalizedAddress = "+15552345678",
                     limit = 50,
                 )

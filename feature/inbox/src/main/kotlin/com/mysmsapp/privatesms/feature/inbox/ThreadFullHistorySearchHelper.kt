@@ -172,7 +172,6 @@ internal object ThreadFullHistorySearchHelper {
         val threadScope =
             ThreadSubstringScope(
                 threadId = request.threadId,
-                rawAddress = rawAddress,
                 normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(rawAddress),
             )
         val pageLimit = request.indexedPageLimit.coerceAtLeast(1)
@@ -356,7 +355,6 @@ private fun MessageMetaEntity.toIndexedSearchCursor(): IndexedThreadSearchCursor
 
 private data class ThreadSubstringScope(
     val threadId: Long,
-    val rawAddress: String,
     val normalizedAddress: String,
 )
 
@@ -372,8 +370,7 @@ internal suspend fun shouldFallbackToTelephony(
     if (!request.isBaselineHydrationVerified) {
         return true
     }
-    val rawAddress = request.fallbackAddress.trim()
-    val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(rawAddress)
+    val normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(request.fallbackAddress.trim())
     val hasIndexedOlder =
         runCatching {
             if (request.threadId > 0L) {
@@ -381,10 +378,11 @@ internal suspend fun shouldFallbackToTelephony(
                     threadId = request.threadId,
                     beforeTimestampMillis = startCursor.timestampEpochMs,
                 )
+            } else if (normalizedAddress.isEmpty()) {
+                false
             } else {
                 boundedMessageQueryDao.hasProviderBackedMessageOlderThanForAddress(
-                    rawAddress = rawAddress.takeIf { it.isNotEmpty() },
-                    normalizedAddress = normalizedAddress.takeIf { it.isNotEmpty() },
+                    normalizedAddress = normalizedAddress,
                     beforeTimestampMillis = startCursor.timestampEpochMs,
                 )
             }
@@ -410,11 +408,12 @@ private suspend fun fetchThreadSubstringPageSafely(
                 cursorMessageMetaId = cursorMetaId,
                 limit = limit,
             )
+        } else if (threadScope.normalizedAddress.isEmpty()) {
+            emptyList()
         } else {
             dao.searchProviderBackedSubstringForAddressPage(
                 likePattern = likePattern,
-                rawAddress = threadScope.rawAddress.takeIf { it.isNotEmpty() },
-                normalizedAddress = threadScope.normalizedAddress.takeIf { it.isNotEmpty() },
+                normalizedAddress = threadScope.normalizedAddress,
                 cursorTimestampMillis = cursorTimestamp,
                 cursorMessageMetaId = cursorMetaId,
                 limit = limit,

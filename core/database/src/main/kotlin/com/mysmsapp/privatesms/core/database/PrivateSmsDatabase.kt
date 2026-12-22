@@ -18,6 +18,7 @@ import androidx.room.Upsert
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mysmsapp.privatesms.core.logging.DiagnosticLogger
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.security.DatabaseKeyFailureReason
 import com.mysmsapp.privatesms.core.security.DatabaseKeyProvider
 import com.mysmsapp.privatesms.core.security.DatabaseKeyResult
@@ -2252,6 +2253,60 @@ object DatabaseMigrations {
             }
         }
 
+    /**
+     * v34 -> v35: Add indexed `normalized_address` column on `message_meta` and composite index
+     * `(storage_state, normalized_address, timestamp_millis)` so unresolved-thread address search
+     * and older-message existence checks use direct index seeks instead of full `PROVIDER_BACKED`
+     * scans. Backfills existing rows by distinct `(storage_state, address)` groups via
+     * [SenderAddressNormalizer.DEFAULT].
+     */
+    val MIGRATION_34_35: Migration =
+        object : Migration(34, 35) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val existingColumns = mutableSetOf<String>()
+                db.query("PRAGMA table_info(`message_meta`)").use { cursor ->
+                    val nameIndex = cursor.getColumnIndex("name")
+                    while (cursor.moveToNext()) {
+                        if (nameIndex >= 0) {
+                            existingColumns += cursor.getString(nameIndex)
+                        }
+                    }
+                }
+                if ("normalized_address" !in existingColumns) {
+                    db.execSQL(
+                        "ALTER TABLE `message_meta` ADD COLUMN `normalized_address` TEXT NOT NULL DEFAULT ''",
+                    )
+                }
+                val distinctGroups = mutableListOf<Pair<String, String>>()
+                db.query("SELECT DISTINCT `storage_state`, `address` FROM `message_meta`").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val state = if (!cursor.isNull(0)) cursor.getString(0) else continue
+                        val rawAddress = if (!cursor.isNull(1)) cursor.getString(1) else ""
+                        distinctGroups += state to rawAddress
+                    }
+                }
+                for ((state, rawAddress) in distinctGroups) {
+                    val normalized = SenderAddressNormalizer.DEFAULT.normalize(rawAddress)
+                    db.execSQL(
+                        """
+                        UPDATE `message_meta`
+                        SET `normalized_address` = ?
+                        WHERE `storage_state` = ?
+                          AND `address` = ?
+                          AND `normalized_address` != ?
+                        """.trimIndent(),
+                        arrayOf<Any>(normalized, state, rawAddress, normalized),
+                    )
+                }
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_message_meta_storage_state_normalized_address_timestamp_millis`
+                    ON `message_meta` (`storage_state`, `normalized_address`, `timestamp_millis`)
+                    """.trimIndent(),
+                )
+            }
+        }
+
     val allMigrations: Array<Migration> =
         arrayOf(
             MIGRATION_1_2,
@@ -2287,6 +2342,7 @@ object DatabaseMigrations {
             MIGRATION_31_32,
             MIGRATION_32_33,
             MIGRATION_33_34,
+            MIGRATION_34_35,
         )
 }
 
@@ -2329,7 +2385,7 @@ object DatabaseMigrations {
         TrustedSenderEntity::class,
         ConversationNotificationPreferenceEntity::class,
     ],
-    version = 34,
+    version = 35,
     exportSchema = true,
 )
 @TypeConverters(PassbookTypeConverters::class, DatabaseTypeConverters::class)

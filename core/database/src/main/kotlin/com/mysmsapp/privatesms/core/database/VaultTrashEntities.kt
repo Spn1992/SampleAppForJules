@@ -15,6 +15,7 @@ import com.mysmsapp.privatesms.core.model.MmsAddressEntry
 import com.mysmsapp.privatesms.core.model.MmsEnvelope
 import com.mysmsapp.privatesms.core.model.MmsPartEntry
 import com.mysmsapp.privatesms.core.model.MmsPduHeader
+import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SmsEnvelope
 
 class DatabaseTypeConverters {
@@ -54,6 +55,7 @@ class DatabaseTypeConverters {
         Index(value = ["storage_state", "message_meta_id"]),
         Index(value = ["storage_state", "trashed_at_millis", "timestamp_millis"]),
         Index(value = ["protocol", "provider_message_id", "storage_state"]),
+        Index(value = ["storage_state", "normalized_address", "timestamp_millis"]),
     ],
 )
 data class MessageMetaEntity(
@@ -96,6 +98,8 @@ data class MessageMetaEntity(
     val subscriptionId: Int? = null,
     @ColumnInfo(name = "sim_slot")
     val simSlot: Int? = null,
+    @ColumnInfo(name = "normalized_address", defaultValue = "''")
+    val normalizedAddress: String = SenderAddressNormalizer.DEFAULT.normalize(address),
 ) {
     fun toDomainModel(): MessageMetaRecord =
         MessageMetaRecord(

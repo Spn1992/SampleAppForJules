@@ -77,6 +77,7 @@ internal fun VaultTrashSmsRecord.toEntities(storageState: MessageStorageState): 
             updatedAtMillis = updatedAtMillis,
             subscriptionId = subscriptionId,
             simSlot = simSlot,
+            normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(address),
         )
     val envelope =
         ArchivedSmsEnvelopeEntity(
@@ -126,6 +127,7 @@ internal fun VaultTrashMmsRecord.toMetaAndPduEntities(storageState: MessageStora
             updatedAtMillis = updatedAtMillis,
             subscriptionId = subscriptionId,
             simSlot = simSlot,
+            normalizedAddress = SenderAddressNormalizer.DEFAULT.normalize(address),
         )
     return meta to pdu.toArchivedPduEntity()
 }
