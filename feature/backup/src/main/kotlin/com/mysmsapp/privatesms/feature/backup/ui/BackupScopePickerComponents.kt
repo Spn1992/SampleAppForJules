@@ -58,6 +58,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicator
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleProgressIndicatorVariant
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
@@ -132,12 +134,14 @@ internal fun PreBackupEstimateSection(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 if (isCalculating) {
-                    CircularProgressIndicator(
+                    AccessibleProgressIndicator(
+                        contentDescription = stringResource(R.string.backup_estimate_calculating),
+                        variant = AccessibleProgressIndicatorVariant.Circular,
+                        strokeWidth = 2.dp,
                         modifier =
                             Modifier
                                 .size(14.dp)
                                 .testTag(BackupScopeTestTags.ESTIMATE_LOADING),
-                        strokeWidth = 2.dp,
                     )
                 }
             }
@@ -145,7 +149,6 @@ internal fun PreBackupEstimateSection(
                 isCalculating && estimate == null -> {
                     Text(
                         text = stringResource(R.string.backup_estimate_calculating),
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -195,7 +198,10 @@ internal fun PreBackupEstimateSection(
                 hasError -> {
                     Text(
                         text = stringResource(R.string.backup_estimate_unavailable),
-                        modifier = Modifier.testTag(BackupScopeTestTags.ESTIMATE_UNAVAILABLE_TEXT),
+                        modifier =
+                            Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag(BackupScopeTestTags.ESTIMATE_UNAVAILABLE_TEXT),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -401,7 +407,13 @@ internal fun BackupConversationPickerSheet(
             when {
                 isLoading -> {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 16.dp)
+                                .semantics(mergeDescendants = true) {
+                                    liveRegion = LiveRegionMode.Polite
+                                },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -418,7 +430,10 @@ internal fun BackupConversationPickerSheet(
                         text = stringResource(R.string.backup_scope_conversation_empty),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp),
+                        modifier =
+                            Modifier
+                                .padding(vertical = 12.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
                 else -> {

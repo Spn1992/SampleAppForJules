@@ -4436,7 +4436,6 @@ private fun ContactSuggestionsCard(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     ContactSuggestionAvatar(
-                        displayName = contact.displayName,
                         initials = contact.avatarInitials,
                         photoUri = contact.photoThumbnailUri,
                     )
@@ -4490,7 +4489,6 @@ private fun ContactSuggestionsCard(
 
 @Composable
 private fun ContactSuggestionAvatar(
-    displayName: String,
     initials: String,
     photoUri: String?,
 ) {
@@ -4520,7 +4518,7 @@ private fun ContactSuggestionAvatar(
         if (loaded != null) {
             Image(
                 bitmap = loaded,
-                contentDescription = displayName,
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )

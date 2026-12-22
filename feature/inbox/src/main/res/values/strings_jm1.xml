@@ -90,6 +90,7 @@
     <string name="inbox_thread_search_jump_capped">This match is further back. Load older messages to reach it.</string>
     <string name="inbox_thread_search_search_older">Search older</string>
     <string name="inbox_gallery_storage_total_format">Attachments storage · %1$s</string>
+    <string name="inbox_gallery_storage_enriching_cd">Calculating attachment storage sizes</string>
     <string name="inbox_gallery_storage_photos_format">Photos (%1$d) · %2$s</string>
     <string name="inbox_gallery_storage_videos_format">Videos (%1$d) · %2$s</string>
     <string name="inbox_gallery_storage_audio_format">Audio (%1$d) · %2$s</string>

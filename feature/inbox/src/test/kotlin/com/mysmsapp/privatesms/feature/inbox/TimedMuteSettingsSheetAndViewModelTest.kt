@@ -296,6 +296,16 @@ class TimedMuteSettingsSheetAndViewModelTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("chat_notif_mute_custom_picker").assertIsDisplayed()
+        listOf(
+            "chat_notif_custom_day_value",
+            "chat_notif_custom_hour_value",
+            "chat_notif_custom_minute_value",
+        ).forEach { valueTag ->
+            composeRule
+                .onNodeWithTag(valueTag)
+                .assertIsDisplayed()
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+        }
         composeRule
             .onNodeWithTag("chat_notif_custom_day_inc")
             .assertHeightIsAtLeast(48.dp)

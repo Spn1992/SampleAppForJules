@@ -7480,7 +7480,7 @@ fun MoveMessageBottomSheetContent(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Info,
-                    contentDescription = stringResource(R.string.inbox_why_is_this_here_info_cd),
+                    contentDescription = null,
                     tint = colors.onSurfaceVariant,
                     modifier =
                         Modifier
