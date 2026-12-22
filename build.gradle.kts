@@ -1070,6 +1070,12 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
         val databaseVersionRegex = Regex("""\bversion\s*=\s*(\d+)\b""")
         val exportSchemaFalseRegex = Regex("""exportSchema\s*=\s*false""")
         val destructiveMigrationRegex = Regex("""fallbackToDestructiveMigration\w*\s*\(""")
+        val rawSharedPrefsEditRegex = Regex("""(?:\?\.|\.)edit\s*\(\s*\)""")
+        val rawSharedPrefsEditAllowlist =
+            setOf(
+                ":core:telephony/src/main/kotlin/com/mysmsapp/privatesms/core/telephony/TelephonyDataErasureCleaner.kt",
+                ":feature:backup/src/main/kotlin/com/mysmsapp/privatesms/feature/backup/BackupExternalPreferencesContributor.kt",
+            )
         var declaredDatabaseVersion: Int? = null
         var checkedFiles = 0
 
@@ -1139,6 +1145,16 @@ abstract class VerifyArchitectureBoundariesTask : DefaultTask() {
                                             violations += "$modulePath/$rel: references retired legacy symbol '$symbol'"
                                         }
                                     }
+                                    val qualifiedRelPath = "$modulePath/$rel"
+                                    if (
+                                        rel.startsWith("src/main/kotlin/") &&
+                                        entry.extension == "kt" &&
+                                        qualifiedRelPath !in rawSharedPrefsEditAllowlist &&
+                                        rawSharedPrefsEditRegex.containsMatchIn(text)
+                                    ) {
+                                        violations +=
+                                            "$qualifiedRelPath: raw SharedPreferences.edit() is forbidden; use androidx.core.content.edit { ... } or edit(commit = true) { ... }"
+                                    }
                                 }
                             }
                         }
@@ -1186,7 +1202,7 @@ val verifyArchitectureBoundaries =
     tasks.register<VerifyArchitectureBoundariesTask>("verifyArchitectureBoundaries") {
         group = "verification"
         description =
-            "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, and consolidated theme/logger boundaries."
+            "Verifies single namespace (com.mysmsapp.privatesms), single Room @Database (PrivateSmsDatabase), exportSchema=true, no destructive migrations, consolidated theme/logger boundaries, and SharedPreferences KTX edit usage."
         subprojectSourceDirs.from(subprojects.map { it.file("src") }.filter { it.exists() })
         schemaDirectory.set(layout.projectDirectory.dir("core/database/schemas/com.mysmsapp.privatesms.core.database.PrivateSmsDatabase"))
         rootDirectory.set(layout.projectDirectory)

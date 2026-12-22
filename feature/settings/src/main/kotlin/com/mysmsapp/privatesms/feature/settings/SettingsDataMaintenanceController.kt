@@ -1,6 +1,7 @@
 package com.mysmsapp.privatesms.feature.settings
 
 import android.content.Context
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.CustomFolderDao
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.database.DatabaseMigrations
@@ -338,9 +339,9 @@ class SettingsDataMaintenanceController internal constructor(
         runCatching {
             context
                 .getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-                .edit()
-                .clear()
-                .commit()
+                .edit(commit = true) {
+                    clear()
+                }
         }
         runCatching {
             context.deleteSharedPreferences(prefsName)

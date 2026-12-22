@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.feature.backup.worker
 
 import android.content.Context
 import android.os.UserManager
+import androidx.core.content.edit
 import androidx.work.WorkManager
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.model.BackupScheduleConfig
@@ -78,9 +79,9 @@ object BackupDataErasureCleanup {
         runCatching {
             context
                 .getSharedPreferences(SharedPrefsBackupConfigRepository.PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .clear()
-                .commit()
+                .edit(commit = true) {
+                    clear()
+                }
         }
         runCatching { KeystoreBackupCredentialStore(context).clearAll() }
         runCatching { DriveOAuthRedirectBridge.clearPendingRedirect(context) }

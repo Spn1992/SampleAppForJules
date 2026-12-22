@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.Telephony
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.DatabaseDataErasureNotifier
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
@@ -98,10 +99,9 @@ class SharedPreferencesMmsTransferJournal
 
         override fun record(metadata: MmsTransferMetadata) {
             if (metadata.transferId.isBlank() || metadata.slotId.isBlank()) return
-            prefs
-                .edit()
-                .putString(keyFor(metadata.transferId), encode(metadata))
-                .apply()
+            prefs.edit {
+                putString(keyFor(metadata.transferId), encode(metadata))
+            }
         }
 
         override fun find(transferId: String): MmsTransferMetadata? {
@@ -114,7 +114,7 @@ class SharedPreferencesMmsTransferJournal
             if (transferId.isBlank()) return null
             val key = keyFor(transferId)
             val existing = prefs.getString(key, null)?.let { decode(transferId, it) }
-            prefs.edit().remove(key).apply()
+            prefs.edit { remove(key) }
             return existing
         }
 
@@ -133,7 +133,7 @@ class SharedPreferencesMmsTransferJournal
 
         override fun clearAll() {
             runCatching {
-                prefs.edit().clear().commit()
+                prefs.edit(commit = true) { clear() }
             }
         }
 

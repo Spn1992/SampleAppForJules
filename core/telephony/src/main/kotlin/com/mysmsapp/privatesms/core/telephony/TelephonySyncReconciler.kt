@@ -2,6 +2,7 @@ package com.mysmsapp.privatesms.core.telephony
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.content.edit
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.MessageSearchFtsEntity
 import com.mysmsapp.privatesms.core.database.ProviderBackedDisplayTitleProjection
@@ -1548,7 +1549,7 @@ class SharedPreferencesReconcilerWatermarkStore(
     override fun setLastSmsId(id: Long) {
         runCatching {
             if (id > getLastSmsId()) {
-                prefs.edit().putLong(KEY_LAST_SMS_ID, id).apply()
+                prefs.edit { putLong(KEY_LAST_SMS_ID, id) }
             }
         }
     }
@@ -1556,17 +1557,14 @@ class SharedPreferencesReconcilerWatermarkStore(
     override fun setLastMmsId(id: Long) {
         runCatching {
             if (id > getLastMmsId()) {
-                prefs.edit().putLong(KEY_LAST_MMS_ID, id).apply()
+                prefs.edit { putLong(KEY_LAST_MMS_ID, id) }
             }
         }
     }
 
     override fun reset() {
         runCatching {
-            prefs
-                .edit()
-                .clear()
-                .commit()
+            prefs.edit(commit = true) { clear() }
         }
     }
 
