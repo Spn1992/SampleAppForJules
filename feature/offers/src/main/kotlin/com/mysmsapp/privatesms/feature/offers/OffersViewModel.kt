@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.offers
 import android.content.Context
 import android.content.res.Resources
 import androidx.annotation.StringRes
+import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.mysmsapp.privatesms.core.database.ExtractedOfferDao
@@ -904,9 +905,9 @@ class OffersViewModel
                 runCatching {
                     context
                         .getSharedPreferences(OFFERS_PREFS_NAME, Context.MODE_PRIVATE)
-                        .edit()
-                        .putBoolean(KEY_AUTO_REMIND_BOOKMARKED_OFFERS, enabled)
-                        .apply()
+                        .edit {
+                            putBoolean(KEY_AUTO_REMIND_BOOKMARKED_OFFERS, enabled)
+                        }
                 }
             }
         }
