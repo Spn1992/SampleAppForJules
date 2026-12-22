@@ -205,4 +205,55 @@
         <item quantity="other">Permanently deleted %1$d quarantined messages.</item>
     </plurals>
     <string name="blocking_error_bulk_delete">Could not remove quarantined messages. Make sure this app is your default SMS app and try again.</string>
+    <string name="blocking_more_options_cd">More blocklist options</string>
+    <string name="blocking_export_blocklist">Export blocklist</string>
+    <string name="blocking_import_blocklist">Import blocklist</string>
+    <string name="blocking_import_preview_title">Preview blocklist import</string>
+    <string name="blocking_import_preview_format_json">Detected format: MySMSApp JSON</string>
+    <string name="blocking_import_preview_format_txt">Detected format: Plain text (.txt)</string>
+    <string name="blocking_import_preview_format_csv">Detected format: CSV (.csv)</string>
+    <string name="blocking_import_preview_new_rules_label">New block rules</string>
+    <string name="blocking_import_preview_replace_rules_label">Block rules to import</string>
+    <string name="blocking_import_preview_new_trusted_label">New trusted senders</string>
+    <string name="blocking_import_preview_replace_trusted_label">Trusted senders to import</string>
+    <string name="blocking_import_preview_duplicates_label">Duplicates skipped</string>
+    <string name="blocking_import_preview_invalid_label">Invalid rows skipped</string>
+    <string name="blocking_import_mode_label">Import mode</string>
+    <string name="blocking_import_mode_merge">Merge</string>
+    <string name="blocking_import_mode_merge_hint">Keeps your existing block rules and trusted senders, and adds only new entries.</string>
+    <string name="blocking_import_mode_replace">Replace</string>
+    <string name="blocking_import_mode_replace_hint">Replaces all existing block rules and trusted senders with the entries in this file.</string>
+    <string name="blocking_import_preview_empty_notice">No valid block rules or trusted senders were found in this file.</string>
+    <string name="blocking_import_confirm_merge_cta">Merge blocklist</string>
+    <string name="blocking_import_confirm_replace_cta">Replace blocklist</string>
+    <string name="blocking_import_applying">Importing…</string>
+    <plurals name="blocking_count_block_rules">
+        <item quantity="one">%1$d block rule</item>
+        <item quantity="other">%1$d block rules</item>
+    </plurals>
+    <plurals name="blocking_count_trusted_senders">
+        <item quantity="one">%1$d trusted sender</item>
+        <item quantity="other">%1$d trusted senders</item>
+    </plurals>
+    <plurals name="blocking_count_duplicates">
+        <item quantity="one">%1$d duplicate</item>
+        <item quantity="other">%1$d duplicates</item>
+    </plurals>
+    <plurals name="blocking_count_invalid">
+        <item quantity="one">%1$d invalid skipped</item>
+        <item quantity="other">%1$d invalid skipped</item>
+    </plurals>
+    <string name="blocking_status_export_success_format">Exported %1$s and %2$s.</string>
+    <string name="blocking_status_import_merge_success_format">Merged %1$s and %2$s.</string>
+    <string name="blocking_status_import_merge_with_skipped_format">Merged %1$s and %2$s (%3$s).</string>
+    <string name="blocking_status_import_replace_success_format">Replaced blocklist with %1$s and %2$s.</string>
+    <string name="blocking_status_import_replace_with_skipped_format">Replaced blocklist with %1$s and %2$s (%3$s).</string>
+    <string name="blocking_error_import_empty">The selected file is empty.</string>
+    <string name="blocking_error_import_too_large">The selected file is too large (maximum 2 MB).</string>
+    <string name="blocking_error_import_too_many_rows">The selected file has too many entries to import at once.</string>
+    <string name="blocking_error_import_unsupported_version">This blocklist file uses a newer format that this app version cannot read.</string>
+    <string name="blocking_error_import_malformed_json">The selected JSON file is not a valid blocklist export.</string>
+    <string name="blocking_error_import_unreadable">Could not read the selected file. Please try again.</string>
+    <string name="blocking_error_export_failed">Could not export blocklist. Please try again.</string>
+    <string name="blocking_error_import_apply_failed">Could not import blocklist. Your existing rules were not changed.</string>
 </resources>

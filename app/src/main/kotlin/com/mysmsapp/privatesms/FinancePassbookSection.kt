@@ -271,6 +271,7 @@ internal fun FinancePassbookSection(
     vaultBiometricAuthenticator: VaultBiometricAuthenticator,
     onOpenSourceSms: (String) -> Unit,
     onOpenOffersClick: () -> Unit = {},
+    onOpenBillReminder: (String) -> Unit = {},
     passbookViewModel: PassbookViewModel = hiltViewModel(),
 ) {
     val passbookState by passbookViewModel.uiState.collectAsStateWithLifecycle()
@@ -357,6 +358,7 @@ internal fun FinancePassbookSection(
             onOpenSourceSms = onOpenSourceSms,
             onToggleAccountFilter = passbookViewModel::toggleAccountFilter,
             onOpenOffersClick = onOpenOffersClick,
+            onOpenBillReminder = onOpenBillReminder,
             authFeedbackMessage = passbookAuthFeedback,
             onPreviousMonthClick = passbookViewModel::previousMonth,
             onNextMonthClick = passbookViewModel::nextMonth,

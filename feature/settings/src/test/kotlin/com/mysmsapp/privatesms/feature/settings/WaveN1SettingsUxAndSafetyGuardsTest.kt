@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -181,7 +182,10 @@ class WaveN1SettingsUxAndSafetyGuardsTest {
 
         // Refresh encryption key: confirm triggers callback
         composeRule.onNodeWithTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_BUTTON).performScrollTo().performClick()
-        composeRule.onNodeWithTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_CONFIRM_BUTTON).performClick()
+        composeRule
+            .onNodeWithTag(SettingsWaveAj1TestTags.REKEY_SQLCIPHER_CONFIRM_BUTTON)
+            .assertContentDescriptionEquals("Refresh key: Refresh encryption key?")
+            .performClick()
         assertEquals(1, rekeyed)
     }
 

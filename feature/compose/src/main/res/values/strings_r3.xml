@@ -26,7 +26,6 @@
     <string name="compose_contacts_allow_cta">Allow contacts</string>
     <string name="compose_contacts_open_settings_cta">Open Settings</string>
     <string name="compose_open_system_contacts">Open system Contacts</string>
-    <string name="compose_attach_media_cd">Attach media</string>
     <string name="compose_attach_cta">Attach</string>
     <string name="compose_group_mms_label">Group MMS</string>
     <string name="compose_signature_preview_format">Signature: %1$s</string>

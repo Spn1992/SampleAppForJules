@@ -144,6 +144,70 @@ class WaveAk1ReflowAndDialogsA11yTest {
     }
 
     @Test
+    fun destructiveActionConfirmDialog_rendersExtraContentAndPreservesTalkBackSemanticsAt200PercentScale() {
+        var confirmed = false
+        var dismissed = false
+        var extraActionClicked = false
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(baseDensity.density, fontScale = 2.0f)) {
+                MySmsTheme {
+                    DestructiveActionConfirmDialog(
+                        title = "Remove quarantined messages?",
+                        impactSummary = "2 messages will be moved to the Recycle Bin.",
+                        confirmLabel = "Move 2 to Recycle Bin",
+                        onConfirm = { confirmed = true },
+                        onDismiss = { dismissed = true },
+                        extraContent = {
+                            PrivateSmsOutlinedButton(
+                                onClick = { extraActionClicked = true },
+                                modifier = Modifier.testTag("destructive_dialog_extra_action"),
+                            ) {
+                                Text("Delete permanently…")
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithText("Remove quarantined messages?")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("2 messages will be moved to the Recycle Bin.")
+            .assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("destructive_dialog_extra_action")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+        composeRule
+            .onNodeWithTag(DestructiveActionDialogTestTags.CONFIRM_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assert(
+                SemanticsMatcher.expectValue(
+                    SemanticsProperties.ContentDescription,
+                    listOf("Move 2 to Recycle Bin: Remove quarantined messages?"),
+                ),
+            ).performClick()
+        composeRule
+            .onNodeWithTag(DestructiveActionDialogTestTags.DISMISS_BUTTON)
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .performClick()
+
+        assertTrue(extraActionClicked)
+        assertTrue(confirmed)
+        assertTrue(dismissed)
+    }
+
+    @Test
     fun simPermissionRationaleDialog_exposesTitleHeadingAndAllowActionAt200PercentScale() {
         var simAllowed = false
 

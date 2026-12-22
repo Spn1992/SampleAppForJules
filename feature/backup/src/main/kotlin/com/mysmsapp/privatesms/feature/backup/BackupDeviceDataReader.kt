@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.backup
 import android.content.ContentResolver
 import android.database.Cursor
 import android.provider.Telephony
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.ReminderEntity
@@ -297,7 +298,7 @@ internal fun FinancialTransactionEntity.toFinanceTransactionRecord(): FinanceTra
         institution = institution,
         isCredit = direction == TransactionDirection.CREDIT,
         amountMinorUnits = amountPaise,
-        currency = "INR",
+        currency = InrCurrencyFormatter.normalizeCurrencyCode(currencyCode),
         maskedAccountLast4 = last4,
         timestampEpochMs = occurredAtEpochMillis,
         sourceMessageFingerprint = sourceSmsId,

@@ -37,8 +37,12 @@ import com.mysmsapp.privatesms.feature.inbox.UnansweredNudgeType
 import com.mysmsapp.privatesms.feature.inbox.persistUnansweredNudgeDismissal
 import com.mysmsapp.privatesms.feature.inbox.saveCustomGroupName
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,6 +58,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -473,6 +478,83 @@ class WaveG16AppInboxPolishTest {
 
             composeRule.onNodeWithText("Weekend Goa", useUnmergedTree = true).assertIsDisplayed()
         }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun customGroupNames_precedenceTrimmingInvalidFilteringAndUnrelatedWriteDeduplication() =
+        runTest {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val db = PrivateSmsDatabase.buildInMemoryForTest(context)
+            try {
+                val dao = db.appMetadataDao()
+                dao.upsertValue("custom_group_name:thread:10", "  Legacy Team  ", 1_000L)
+                dao.upsertValue("group_custom_name:thread:10", "  Authoritative Team  ", 1_000L)
+                dao.upsertValue("custom_group_name:thread:11", "  Fallback Survives  ", 1_000L)
+                dao.upsertValue("group_custom_name:thread:11", "   ", 1_000L)
+                dao.upsertValue("group_custom_name:   ", "Dropped Blank Thread Key", 1_000L)
+                dao.upsertValue("group_custom_name;boundary", "Excluded Boundary", 1_000L)
+                dao.upsertValue("custom_group_name;boundary", "Excluded Legacy Boundary", 1_000L)
+
+                val loaded = loadCustomGroupNamesByThreadKey(db)
+                assertEquals(
+                    mapOf(
+                        "thread:10" to "Authoritative Team",
+                        "thread:11" to "Fallback Survives",
+                    ),
+                    loaded,
+                )
+
+                val emissions = mutableListOf<Map<String, String>>()
+                val collectJob =
+                    launch(UnconfinedTestDispatcher(testScheduler)) {
+                        observeCustomGroupNamesByThreadKey(db, Dispatchers.Unconfined).collect { emissions += it }
+                    }
+                advanceUntilIdle()
+                assertEquals(1, emissions.size)
+                assertEquals(loaded, emissions.single())
+
+                // Unrelated metadata writes must not trigger duplicate downstream emissions.
+                dao.upsertValue("unrelated_setting:1", "true", 2_000L)
+                dao.upsertValue("reply_draft:thread:10", "On my way", 2_100L)
+                advanceUntilIdle()
+                assertEquals(1, emissions.size)
+
+                // Updating a group name emits once with the updated map.
+                saveCustomGroupName(dao, "thread:12", "  Book Club  ", 3_000L)
+                advanceUntilIdle()
+                assertEquals(2, emissions.size)
+                assertEquals("Book Club", emissions.last()["thread:12"])
+
+                collectJob.cancel()
+            } finally {
+                db.close()
+            }
+        }
+
+    @Test
+    fun inboxPolishHelpers_usesIndexedAppMetadataDaoPrefixQueriesWithoutRawLikeScan() {
+        val helperFile =
+            listOf(
+                File("src/main/kotlin/com/mysmsapp/privatesms/InboxPolishHelpers.kt"),
+                File("app/src/main/kotlin/com/mysmsapp/privatesms/InboxPolishHelpers.kt"),
+            ).firstOrNull(File::exists)
+        assertTrue("InboxPolishHelpers.kt must exist", helperFile != null)
+        val source = helperFile!!.readText()
+
+        assertFalse(
+            "InboxPolishHelpers.kt must not run raw LIKE queries against app_metadata",
+            source.contains("WHERE metadata_key LIKE", ignoreCase = true) ||
+                source.contains("LIKE '", ignoreCase = true),
+        )
+        assertFalse(
+            "InboxPolishHelpers.kt must not bypass AppMetadataDao via openHelper.readableDatabase",
+            source.contains("openHelper.readableDatabase"),
+        )
+        assertTrue(source.contains("observeByKeyPrefixIndexed(GROUP_CUSTOM_NAME_PREFIX)"))
+        assertTrue(source.contains("observeByKeyPrefixIndexed(LEGACY_CUSTOM_GROUP_NAME_PREFIX)"))
+        assertTrue(source.contains("getByKeyPrefix(GROUP_CUSTOM_NAME_PREFIX)"))
+        assertTrue(source.contains("getByKeyPrefix(LEGACY_CUSTOM_GROUP_NAME_PREFIX)"))
+    }
 
     @Test
     fun batchedTriageAutoUnarchive_avoidsPerThreadQueries() =
