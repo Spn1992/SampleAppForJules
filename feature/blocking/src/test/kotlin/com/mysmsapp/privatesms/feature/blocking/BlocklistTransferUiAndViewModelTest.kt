@@ -4,11 +4,15 @@ import android.content.Context
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -164,10 +168,7 @@ class BlocklistTransferUiAndViewModelTest {
             }
 
             composeRule.onNodeWithTag("blocklist_import_preview_card").assertIsDisplayed()
-            composeRule
-                .onNodeWithTag("blocklist_import_mode_hint")
-                .assertIsDisplayed()
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            assertImportModeRadioGroupSemantics()
             composeRule.onNodeWithTag("blocklist_import_count_rules").assertTextEquals("1")
             composeRule.onNodeWithTag("blocklist_import_count_trusted").assertTextEquals("1")
             composeRule.onNodeWithTag("blocklist_import_count_duplicates").assertTextEquals("2")
@@ -216,4 +217,62 @@ class BlocklistTransferUiAndViewModelTest {
                 viewModel.uiState.value.statusBannerMessage,
             )
         }
+
+    @Test
+    fun importPreview_disabledModeChipsExposeDisabledAndRadioSemanticsWhileApplying() =
+        runTest(testDispatcher) {
+            val viewModel = createViewModel()
+            advanceUntilIdle()
+            val csvContent = "number,type\n+15551112222,blacklist\n"
+            viewModel.prepareBlocklistImport(
+                fileNameHint = "list.csv",
+                openInputStream = { ByteArrayInputStream(csvContent.toByteArray(StandardCharsets.UTF_8)) },
+            )
+            advanceUntilIdle()
+            val overlay = viewModel.uiState.value.activeOverlay as BlockingOverlayState.BlocklistImportPreview
+
+            composeRule.setContent {
+                MySmsTheme {
+                    BlocklistImportPreviewOverlay(
+                        preview = overlay.preview,
+                        selectedMode = BlocklistImportMode.MERGE,
+                        isApplying = true,
+                        onSelectMode = {},
+                        onConfirm = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule
+                .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+                .assertExists()
+            composeRule
+                .onNodeWithTag("blocklist_import_mode_merge")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .assertIsNotEnabled()
+            composeRule
+                .onNodeWithTag("blocklist_import_mode_replace")
+                .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+                .assertIsNotEnabled()
+        }
+
+    private fun assertImportModeRadioGroupSemantics() {
+        composeRule
+            .onNode(
+                SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup) and
+                    hasAnyAncestor(hasTestTag("blocklist_import_preview_card")),
+            ).assertExists()
+        composeRule
+            .onNodeWithTag("blocklist_import_mode_merge")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        composeRule
+            .onNodeWithTag("blocklist_import_mode_replace")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
+        composeRule
+            .onNodeWithTag("blocklist_import_mode_hint")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+    }
 }

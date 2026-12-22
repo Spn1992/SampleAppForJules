@@ -7,11 +7,15 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
 import androidx.work.ListenableWorker
@@ -37,6 +41,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.BackupRestoreManager
 import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
+import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsTestFixtures
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
@@ -575,8 +580,15 @@ class WaveN137BackupVerifyHistoryAlertsTest {
         assertEquals(1, verifyClicks.get())
 
         composeRule.onNodeWithTag("recent_backup_history_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("recent_backup_history_toggle").performClick()
+        composeRule
+            .onNodeWithTag("recent_backup_history_toggle")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
+            .performClick()
         composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag("recent_backup_history_toggle")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
 
         composeRule.onNodeWithTag("backup_history_row_0").assertIsDisplayed()
         composeRule.onNodeWithTag("backup_history_row_1").assertIsDisplayed()
@@ -586,6 +598,30 @@ class WaveN137BackupVerifyHistoryAlertsTest {
         val screenshotFile = File("/tmp/backup_verify_history_alerts.png")
         saveRootScreenshot(screenshotFile)
         assertTrue("Screenshot must be non-empty", screenshotFile.exists() && screenshotFile.length() > 1024)
+    }
+
+    @Test
+    fun backupSettingsScreen_optionalDriveSyncCard_separatesHeadingFromSwitchRow() {
+        val state =
+            BackupSettingsTestFixtures
+                .previewMockupState(driveBannerAlert = null)
+                .copy(isDriveSupportedInFlavor = true)
+
+        composeRule.setContent {
+            MySmsTheme {
+                BackupSettingsScreen(state = state)
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule
+            .onNodeWithTag("drive_sync_switch")
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, androidx.compose.ui.semantics.Role.Switch))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
     }
 
     private fun sampleStaleAlertAndHistoryUiState(): BackupSettingsUiState {

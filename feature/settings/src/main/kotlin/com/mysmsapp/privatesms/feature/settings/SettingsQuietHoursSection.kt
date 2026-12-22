@@ -13,7 +13,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -31,14 +30,17 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveStepperRow
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsOutlinedButton
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
 import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 import com.mysmsapp.privatesms.core.notifications.QuietHoursDeliveryMode
 import java.time.DayOfWeek
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 private const val QUIET_HOURS_MINUTE_STEP = 15
 
@@ -116,36 +118,14 @@ internal fun SettingsQuietHoursSection(
         )
 
         if (config.enabled) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        editingTarget =
-                            if (editingTarget == QuietHoursTimeTarget.START) null else QuietHoursTimeTarget.START
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsTestTags.SETTINGS_QUIET_HOURS_START_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.settings_quiet_hours_start_label, startFormatted))
-                }
-                OutlinedButton(
-                    onClick = {
-                        editingTarget =
-                            if (editingTarget == QuietHoursTimeTarget.END) null else QuietHoursTimeTarget.END
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag(SettingsTestTags.SETTINGS_QUIET_HOURS_END_BUTTON),
-                ) {
-                    Text(text = stringResource(R.string.settings_quiet_hours_end_label, endFormatted))
-                }
-            }
+            QuietHoursTimeBoundaryButtons(
+                editingTarget = editingTarget,
+                startFormatted = startFormatted,
+                endFormatted = endFormatted,
+                onToggleTarget = { target ->
+                    editingTarget = if (editingTarget == target) null else target
+                },
+            )
 
             editingTarget?.let { target ->
                 val currentMinuteOfDay =
@@ -192,6 +172,46 @@ internal fun SettingsQuietHoursSection(
                 onToggleOtpExceptions = { allow -> onUpdateConfig(config.copy(allowOtpExceptions = allow)) },
                 onToggleVipExceptions = { allow -> onUpdateConfig(config.copy(allowVipExceptions = allow)) },
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuietHoursTimeBoundaryButtons(
+    editingTarget: QuietHoursTimeTarget?,
+    startFormatted: String,
+    endFormatted: String,
+    onToggleTarget: (QuietHoursTimeTarget) -> Unit,
+) {
+    val expandedStateLabel = stringResource(DesignSystemR.string.unlock_state_expanded)
+    val collapsedStateLabel = stringResource(DesignSystemR.string.unlock_state_collapsed)
+    val startStateDescription =
+        if (editingTarget == QuietHoursTimeTarget.START) expandedStateLabel else collapsedStateLabel
+    val endStateDescription =
+        if (editingTarget == QuietHoursTimeTarget.END) expandedStateLabel else collapsedStateLabel
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PrivateSmsOutlinedButton(
+            onClick = { onToggleTarget(QuietHoursTimeTarget.START) },
+            modifier =
+                Modifier
+                    .semantics { stateDescription = startStateDescription }
+                    .testTag(SettingsTestTags.SETTINGS_QUIET_HOURS_START_BUTTON),
+        ) {
+            Text(text = stringResource(R.string.settings_quiet_hours_start_label, startFormatted))
+        }
+        PrivateSmsOutlinedButton(
+            onClick = { onToggleTarget(QuietHoursTimeTarget.END) },
+            modifier =
+                Modifier
+                    .semantics { stateDescription = endStateDescription }
+                    .testTag(SettingsTestTags.SETTINGS_QUIET_HOURS_END_BUTTON),
+        ) {
+            Text(text = stringResource(R.string.settings_quiet_hours_end_label, endFormatted))
         }
     }
 }
@@ -312,10 +332,12 @@ private fun QuietHoursWeekdaySelector(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             dayEntries.forEach { (day, labelRes) ->
+                val isSelected = day in activeDays
                 PrivateSmsFilterChip(
-                    selected = day in activeDays,
+                    selected = isSelected,
                     onClick = { onToggleDay(day) },
                     label = { Text(text = stringResource(labelRes)) },
+                    enabled = !(isSelected && activeDays.size == 1),
                     modifier = Modifier.testTag("settings_quiet_hours_day_${day.value}"),
                 )
             }

@@ -5,7 +5,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -14,9 +21,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.pressKey
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
@@ -173,7 +182,16 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
             }
         }
 
-        composeRule.onNodeWithTag("vault_discreet_alerts_switch").performScrollTo().assertIsOn()
+        composeRule
+            .onNodeWithTag("vault_discreet_alerts_switch")
+            .performScrollTo()
+            .assertIsOn()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
+        val switchNode = composeRule.onNodeWithTag("vault_discreet_alerts_switch").fetchSemanticsNode()
+        val switchText = switchNode.config[SemanticsProperties.Text].joinToString(" ") { it.text }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        assertTrue(switchText.contains(context.getString(R.string.vault_discreet_alerts_toggle_title)))
+        assertTrue(switchText.contains(context.getString(R.string.vault_discreet_alerts_toggle_subtitle)))
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").performScrollTo().assertIsDisplayed()
         composeRule
             .onNodeWithText("Choose generic wording", substring = true)
@@ -220,5 +238,42 @@ class WaveN17VaultAndRepeatAlertsSettingsTest {
 
         composeRule.onNodeWithTag("vault_discreet_alerts_switch").performScrollTo().assertIsOff()
         composeRule.onNodeWithTag("vault_discreet_alerts_label_input").assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun `HubVaultPinDialog captures initial focus and dismisses on Escape`() {
+        var closedCount = 0
+        composeRule.setContent {
+            MySmsTheme {
+                HubVaultPinDialog(
+                    authUi =
+                        VaultAuthUiSnapshot(
+                            isVaultUnlocked = false,
+                            isAuthStateHydrated = true,
+                            isAppLockEnabled = true,
+                            isPinConfigured = true,
+                            hasPinStorageReadError = false,
+                            isBiometricAvailable = false,
+                            remainingThrottleSeconds = 0L,
+                            showPinSheet = true,
+                            isVerifyingPin = false,
+                        ),
+                    authFeedbackMessage = null,
+                    onClose = { closedCount += 1 },
+                    onRequestBiometricUnlock = {},
+                    onSubmitPinForUnlock = {},
+                    onConfigureNewPin = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("hub_vault_pin_dialog").assertIsDisplayed().assertIsFocused()
+        composeRule.onNodeWithTag("hub_vault_pin_dialog").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, closedCount)
     }
 }

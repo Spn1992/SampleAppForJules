@@ -22,6 +22,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -318,6 +320,38 @@ class QuietHoursSettingsUiTest {
 
             override fun createAppInfoSettingsIntent(): Intent = Intent()
         }
+
+    @Test
+    fun `SettingsQuietHoursSection exposes expanded collapsed stateDescription and disables last active weekday`() {
+        var latestConfig =
+            QuietHoursConfig(
+                enabled = true,
+                activeDays = setOf(DayOfWeek.MONDAY),
+            )
+        setQuietHoursContent(initial = latestConfig) { latestConfig = it }
+
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_QUIET_HOURS_START_BUTTON)
+            .performScrollTo()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_QUIET_HOURS_START_BUTTON)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_QUIET_HOURS_END_BUTTON)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Collapsed"))
+
+        composeRule
+            .onNodeWithTag("settings_quiet_hours_day_${DayOfWeek.MONDAY.value}")
+            .performScrollTo()
+            .assertIsNotEnabled()
+        composeRule
+            .onNodeWithTag("settings_quiet_hours_day_${DayOfWeek.TUESDAY.value}")
+            .performScrollTo()
+            .assertIsEnabled()
+    }
 
     private fun fakeBackgroundInboxSorter(): BackgroundInboxSorter =
         object : BackgroundInboxSorter {

@@ -44,7 +44,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsFilterChip
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSingleSelectChipGroup
+import com.mysmsapp.privatesms.core.designsystem.component.SingleSelectChipLayout
 
 @Composable
 internal fun BlocklistTransferOverflowMenu(
@@ -347,21 +348,23 @@ private fun ImportModeSelectorSection(
             style = MaterialTheme.typography.labelLarge,
             color = colors.onSurface,
         )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        PrivateSmsSingleSelectChipGroup(
+            layout = SingleSelectChipLayout.FlowWrap,
+            horizontalSpacing = 8.dp,
+            verticalSpacing = 8.dp,
         ) {
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = selectedMode == BlocklistImportMode.MERGE,
-                onClick = { if (enabled) onSelectMode(BlocklistImportMode.MERGE) },
+                onClick = { onSelectMode(BlocklistImportMode.MERGE) },
                 label = { Text(stringResource(R.string.blocking_import_mode_merge)) },
+                enabled = enabled,
                 modifier = Modifier.testTag("blocklist_import_mode_merge"),
             )
-            PrivateSmsFilterChip(
+            RadioChip(
                 selected = selectedMode == BlocklistImportMode.REPLACE,
-                onClick = { if (enabled) onSelectMode(BlocklistImportMode.REPLACE) },
+                onClick = { onSelectMode(BlocklistImportMode.REPLACE) },
                 label = { Text(stringResource(R.string.blocking_import_mode_replace)) },
+                enabled = enabled,
                 modifier = Modifier.testTag("blocklist_import_mode_replace"),
             )
         }

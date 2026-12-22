@@ -4,14 +4,17 @@ import android.content.Context
 import android.net.Uri
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -51,11 +54,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -66,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mysmsapp.privatesms.core.designsystem.component.AccessibleActionRowLayout
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholder
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatePlaceholderKind
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBanner
@@ -931,16 +937,6 @@ private fun ScheduledQueueCard(
         } else {
             withSimContentDescription
         }
-    val cardModifier =
-        modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .testTag("scheduled_queue_card_${item.scheduleUuid}")
-            .semantics {
-                if (onClick != null) {
-                    contentDescription = cardContentDescription
-                }
-            }
     val shape = MaterialTheme.shapes.large
     val border =
         BorderStroke(
@@ -948,33 +944,73 @@ private fun ScheduledQueueCard(
             color = LocalPrivateSmsExtendedColors.current.controlBorder,
         )
 
-    if (onClick != null) {
-        Surface(
-            onClick = onClick,
-            modifier = cardModifier,
-            shape = shape,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = border,
-        ) {
+    val hasFooterActions = onEditClick != null || onCancelClick != null
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = border,
+    ) {
+        AccessibleActionRowLayout(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+            horizontalSpacing = 0.dp,
+            footer =
+                if (hasFooterActions) {
+                    {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (onEditClick != null) {
+                                val editCd =
+                                    stringResource(R.string.scheduler_queue_card_edit_cd_format, item.recipientTitle)
+                                OutlinedButton(
+                                    onClick = onEditClick,
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("scheduled_edit_${item.scheduleUuid}")
+                                            .semantics { contentDescription = editCd },
+                                ) {
+                                    Text(stringResource(R.string.scheduler_queue_card_edit_cta))
+                                }
+                            }
+                            if (onCancelClick != null) {
+                                val cancelCd =
+                                    stringResource(R.string.scheduler_queue_card_cancel_cd_format, item.recipientTitle)
+                                TextButton(
+                                    onClick = onCancelClick,
+                                    modifier =
+                                        Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("scheduled_cancel_${item.scheduleUuid}")
+                                            .semantics { contentDescription = cancelCd },
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.scheduler_queue_card_cancel_cta),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    null
+                },
+        ) { primaryModifier ->
             ScheduledQueueCardContent(
                 item = item,
-                isInteractive = true,
-                onEditClick = onEditClick,
-                onCancelClick = onCancelClick,
-            )
-        }
-    } else {
-        Surface(
-            modifier = cardModifier,
-            shape = shape,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = border,
-        ) {
-            ScheduledQueueCardContent(
-                item = item,
-                isInteractive = false,
-                onEditClick = onEditClick,
-                onCancelClick = onCancelClick,
+                onClick = onClick,
+                cardContentDescription = cardContentDescription,
+                primaryModifier = primaryModifier,
             )
         }
     }
@@ -983,196 +1019,159 @@ private fun ScheduledQueueCard(
 @Composable
 private fun ScheduledQueueCardContent(
     item: ScheduledQueueItemUiModel,
-    isInteractive: Boolean,
-    onEditClick: (() -> Unit)? = null,
-    onCancelClick: (() -> Unit)? = null,
+    onClick: (() -> Unit)?,
+    cardContentDescription: String,
+    primaryModifier: Modifier,
 ) {
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    val isInteractive = onClick != null
+    val primaryRowModifier =
+        primaryModifier
+            .heightIn(min = 48.dp)
+            .clip(MaterialTheme.shapes.small)
+            .let { base ->
+                if (onClick != null) {
+                    base
+                        .clickable(role = Role.Button, onClick = onClick)
+                        .semantics { contentDescription = cardContentDescription }
+                } else {
+                    base
+                }
+            }.testTag("scheduled_queue_card_${item.scheduleUuid}")
+    Row(
+        modifier = primaryRowModifier,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                val trimmedSimBadge = item.simBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
-                val trimmedRecurrenceBadge = item.recurrenceBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = item.recipientTitle,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    if (item.isMms) {
-                        Surface(
-                            modifier = Modifier.testTag("scheduled_mms_badge_${item.scheduleUuid}"),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.scheduler_mms_badge),
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                    if (trimmedSimBadge != null) {
-                        SimBadgePill(
-                            label = trimmedSimBadge,
-                            modifier = Modifier.testTag("scheduled_sim_badge_${item.scheduleUuid}"),
-                        )
-                    }
-                    if (trimmedRecurrenceBadge != null) {
-                        Surface(
-                            modifier = Modifier.testTag("scheduled_recurrence_badge_${item.scheduleUuid}"),
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.tertiaryContainer,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Repeat,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(12.dp),
-                                )
-                                Text(
-                                    text = trimmedRecurrenceBadge,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
-                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                )
-                            }
-                        }
-                    }
-                }
-                Text(
-                    text = resolveScheduledTimingSubtitle(item),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (!item.mmsSubject.isNullOrBlank()) {
-                    Text(
-                        text = stringResource(R.string.scheduler_mms_subject_format, item.mmsSubject),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("scheduled_mms_subject_${item.scheduleUuid}"),
-                    )
-                }
-                val mmsMetaSummary =
-                    buildList {
-                        if (item.groupRecipientCount > 1) {
-                            add(
-                                stringResource(
-                                    R.string.scheduler_group_mms_badge_format,
-                                    item.groupRecipientCount,
-                                ),
-                            )
-                        }
-                        if (item.attachmentCount > 0) {
-                            add(
-                                pluralStringResource(
-                                    R.plurals.scheduler_mms_attachments_count,
-                                    item.attachmentCount,
-                                    item.attachmentCount,
-                                ),
-                            )
-                        }
-                    }
-                if (mmsMetaSummary.isNotEmpty()) {
-                    Text(
-                        text = mmsMetaSummary.joinToString(" · "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("scheduled_mms_meta_${item.scheduleUuid}"),
-                    )
-                }
-                if (item.bodyPreview.isNotBlank()) {
-                    Text(
-                        text = item.bodyPreview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("scheduled_body_preview_${item.scheduleUuid}"),
-                    )
-                }
-            }
-            Icon(
-                imageVector =
-                    if (isInteractive) {
-                        Icons.AutoMirrored.Outlined.KeyboardArrowRight
-                    } else {
-                        Icons.Outlined.Schedule
-                    },
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        if (onEditClick != null || onCancelClick != null) {
+            val trimmedSimBadge = item.simBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
+            val trimmedRecurrenceBadge = item.recurrenceBadgeLabel?.trim()?.takeIf { it.isNotEmpty() }
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
-                if (onEditClick != null) {
-                    val editCd = stringResource(R.string.scheduler_queue_card_edit_cd_format, item.recipientTitle)
-                    OutlinedButton(
-                        onClick = onEditClick,
+                Text(
+                    text = item.recipientTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (item.isMms) {
+                    Surface(
+                        modifier = Modifier.testTag("scheduled_mms_badge_${item.scheduleUuid}"),
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("scheduled_edit_${item.scheduleUuid}")
-                                .semantics {
-                                    contentDescription = editCd
-                                },
-                    ) {
-                        Text(stringResource(R.string.scheduler_queue_card_edit_cta))
-                    }
-                }
-                if (onCancelClick != null) {
-                    val cancelCd = stringResource(R.string.scheduler_queue_card_cancel_cd_format, item.recipientTitle)
-                    TextButton(
-                        onClick = onCancelClick,
-                        modifier =
-                            Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("scheduled_cancel_${item.scheduleUuid}")
-                                .semantics {
-                                    contentDescription = cancelCd
-                                },
+                        color = MaterialTheme.colorScheme.secondaryContainer,
                     ) {
                         Text(
-                            text = stringResource(R.string.scheduler_queue_card_cancel_cta),
-                            color = MaterialTheme.colorScheme.error,
+                            text = stringResource(R.string.scheduler_mms_badge),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
                 }
+                if (trimmedSimBadge != null) {
+                    SimBadgePill(
+                        label = trimmedSimBadge,
+                        modifier = Modifier.testTag("scheduled_sim_badge_${item.scheduleUuid}"),
+                    )
+                }
+                if (trimmedRecurrenceBadge != null) {
+                    Surface(
+                        modifier = Modifier.testTag("scheduled_recurrence_badge_${item.scheduleUuid}"),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Repeat,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = trimmedRecurrenceBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                text = resolveScheduledTimingSubtitle(item),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!item.mmsSubject.isNullOrBlank()) {
+                Text(
+                    text = stringResource(R.string.scheduler_mms_subject_format, item.mmsSubject),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("scheduled_mms_subject_${item.scheduleUuid}"),
+                )
+            }
+            val mmsMetaSummary =
+                buildList {
+                    if (item.groupRecipientCount > 1) {
+                        add(
+                            stringResource(
+                                R.string.scheduler_group_mms_badge_format,
+                                item.groupRecipientCount,
+                            ),
+                        )
+                    }
+                    if (item.attachmentCount > 0) {
+                        add(
+                            pluralStringResource(
+                                R.plurals.scheduler_mms_attachments_count,
+                                item.attachmentCount,
+                                item.attachmentCount,
+                            ),
+                        )
+                    }
+                }
+            if (mmsMetaSummary.isNotEmpty()) {
+                Text(
+                    text = mmsMetaSummary.joinToString(" · "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("scheduled_mms_meta_${item.scheduleUuid}"),
+                )
+            }
+            if (item.bodyPreview.isNotBlank()) {
+                Text(
+                    text = item.bodyPreview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("scheduled_body_preview_${item.scheduleUuid}"),
+                )
             }
         }
+        Icon(
+            imageVector =
+                if (isInteractive) {
+                    Icons.AutoMirrored.Outlined.KeyboardArrowRight
+                } else {
+                    Icons.Outlined.Schedule
+                },
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 

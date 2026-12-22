@@ -15,12 +15,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -30,6 +30,7 @@ import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.database.VaultTrashInventoryMetrics
 import com.mysmsapp.privatesms.core.designsystem.component.AccessibleStatusBannerSeverity
 import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
+import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalDialog
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.VaultTrashInventory
 import com.mysmsapp.privatesms.core.notifications.DiscreetVaultNotificationPreferences
@@ -1133,7 +1134,7 @@ private fun handleOffboardingRestoreAndSwitch(
 }
 
 @Composable
-private fun HubVaultPinDialog(
+internal fun HubVaultPinDialog(
     authUi: VaultAuthUiSnapshot,
     authFeedbackMessage: String?,
     onClose: () -> Unit,
@@ -1141,9 +1142,12 @@ private fun HubVaultPinDialog(
     onSubmitPinForUnlock: (CharArray) -> Unit,
     onConfigureNewPin: (CharArray) -> Unit,
 ) {
-    Dialog(
+    MySmsModalDialog(
         onDismissRequest = onClose,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        usePlatformDefaultWidth = false,
+        testTag = "hub_vault_pin_dialog",
+        shape = RectangleShape,
+        containerColor = Color.Transparent,
     ) {
         Box(
             modifier =

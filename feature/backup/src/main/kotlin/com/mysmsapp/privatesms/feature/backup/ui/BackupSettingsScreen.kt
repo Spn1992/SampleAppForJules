@@ -99,6 +99,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -123,6 +124,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAccentTextB
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsPrimaryButton
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsSwitch
+import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsToggleRow
 import com.mysmsapp.privatesms.core.designsystem.component.ScreenTopBar
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.component.SelectableRadioRow
@@ -163,6 +165,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
+import com.mysmsapp.privatesms.core.designsystem.R as DesignSystemR
 
 private enum class PendingBackupAuthAction(
     @StringRes val promptTitleRes: Int,
@@ -2079,53 +2082,35 @@ private fun OptionalDriveSyncCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Row(
+            SectionHeader(
+                title = stringResource(R.string.backup_drive_sync_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            PrivateSmsToggleRow(
+                title = stringResource(R.string.backup_drive_sync_toggle_title),
+                subtitle = stringResource(R.string.backup_drive_sync_subtitle),
+                checked = driveEnabled,
+                onCheckedChange = onToggleDriveSync,
+                enabled = canToggleDrive,
+                thumbContent =
+                    if (driveEnabled) {
+                        {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = LocalPrivateSmsExtendedColors.current.primaryAction.container,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    } else {
+                        null
+                    },
                 modifier =
                     Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
                         .clip(MaterialTheme.shapes.small)
-                        .toggleable(
-                            value = driveEnabled,
-                            enabled = canToggleDrive,
-                            role = Role.Switch,
-                            onValueChange = onToggleDriveSync,
-                        ).testTag("drive_sync_switch"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    SectionHeader(
-                        title = stringResource(R.string.backup_drive_sync_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.backup_drive_sync_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LocalPrivateSmsExtendedColors.current.subtleText,
-                    )
-                }
-
-                PrivateSmsSwitch(
-                    checked = driveEnabled,
-                    onCheckedChange = null,
-                    enabled = canToggleDrive,
-                    thumbContent =
-                        if (driveEnabled) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Check,
-                                    contentDescription = null,
-                                    tint = LocalPrivateSmsExtendedColors.current.primaryAction.container,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                )
-            }
+                        .testTag("drive_sync_switch"),
+            )
 
             if (state.isAuthorizingDrive) {
                 AccessibleProgressIndicator(
@@ -3287,6 +3272,15 @@ private fun RecentBackupHistoryCard(runs: List<BackupRunHistoryEntry>) {
     val locale = LocalLocale.current.platformLocale
     val extendedColors = LocalPrivateSmsExtendedColors.current
 
+    val historyStateDescription =
+        stringResource(
+            if (expanded) {
+                DesignSystemR.string.unlock_state_expanded
+            } else {
+                DesignSystemR.string.unlock_state_collapsed
+            },
+        )
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.medium,
@@ -3296,49 +3290,40 @@ private fun RecentBackupHistoryCard(runs: List<BackupRunHistoryEntry>) {
                 .testTag("recent_backup_history_card"),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            SectionHeader(
+                title = stringResource(R.string.backup_history_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp),
+            )
             Row(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 56.dp)
+                        .heightIn(min = 48.dp)
                         .clickable(
                             role = Role.Button,
                             onClick = { expanded = !expanded },
-                        ).padding(horizontal = 16.dp, vertical = 12.dp)
+                        ).semantics { stateDescription = historyStateDescription }
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                         .testTag("recent_backup_history_toggle"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(
+                Text(
+                    text =
+                        if (runs.isEmpty()) {
+                            stringResource(R.string.backup_history_empty)
+                        } else {
+                            pluralStringResource(R.plurals.backup_history_count_summary, runs.size, runs.size)
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extendedColors.subtleText,
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    SectionHeader(
-                        title = stringResource(R.string.backup_history_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text =
-                            if (runs.isEmpty()) {
-                                stringResource(R.string.backup_history_empty)
-                            } else {
-                                pluralStringResource(R.plurals.backup_history_count_summary, runs.size, runs.size)
-                            },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = extendedColors.subtleText,
-                    )
-                }
+                )
                 Icon(
                     imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription =
-                        stringResource(
-                            if (expanded) {
-                                R.string.backup_history_collapse_cd
-                            } else {
-                                R.string.backup_history_expand_cd
-                            },
-                        ),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(24.dp),
                 )

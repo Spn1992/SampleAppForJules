@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -26,6 +27,8 @@ import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
 import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.designsystem.component.SchedulePreviewFixtures
 import com.mysmsapp.privatesms.core.designsystem.component.ScheduleStatusTestTags
+import com.mysmsapp.privatesms.core.designsystem.component.assertClickableNodesHaveRole
+import com.mysmsapp.privatesms.core.designsystem.component.assertNoNestedInteractiveNodes
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.ScheduledMessageState
@@ -539,6 +542,10 @@ class SchedulerQueueControlsTest {
             "Expected interactive card contentDescription to include SIM badge, got: $cardSemantics",
             cardSemantics.contains("Airtel SIM 1"),
         )
+        composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode().assertNoNestedInteractiveNodes()
+        composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode().assertNoNestedInteractiveNodes()
+        composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode().assertClickableNodesHaveRole()
+        composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode().assertClickableNodesHaveRole()
     }
 
     @Test
