@@ -125,9 +125,9 @@ class OnboardingQuickSetupTest {
         }
 
     @Test
-    fun `quick setup writes preferences to store and keeps OTP auto-delete OFF by default`() =
+    fun `quick setup buffers preferences until finish and keeps OTP auto-delete OFF by default`() =
         runTest {
-            val quickSetupStore = InMemoryOnboardingQuickSetupPreferencesStore()
+            val quickSetupStore = RecordingQuickSetupPreferencesStore()
             val onboardingStore = FakeOnboardingStore()
             val vm = createViewModel(onboardingStore = onboardingStore, quickSetupStore = quickSetupStore)
 
@@ -138,6 +138,7 @@ class OnboardingQuickSetupTest {
             assertFalse(defaults.hideNotificationPreviews)
             assertFalse(defaults.wholeAppFlagSecureEnabled)
             assertFalse(defaults.hidePassbookBalances)
+            assertFalse(vm.uiState.value.hasUnsavedQuickSetupChanges)
 
             vm.onSkipNotificationsClicked()
             vm.onBackupRestoreCompleted()
@@ -150,6 +151,26 @@ class OnboardingQuickSetupTest {
             vm.onToggleWholeAppFlagSecure(true)
             vm.onToggleHidePassbookBalances(true)
 
+            val buffered = vm.uiState.value.quickSetup
+            assertEquals(ThemePreference.AMOLED, buffered.themePreference)
+            assertEquals(InboxFilterTab.PERSONAL, buffered.defaultInboxTab)
+            assertEquals(OtpRetentionWindow.DAYS_7, buffered.otpRetentionWindow)
+            assertTrue(buffered.hideNotificationPreviews)
+            assertTrue(buffered.wholeAppFlagSecureEnabled)
+            assertTrue(buffered.hidePassbookBalances)
+            assertTrue(vm.uiState.value.hasUnsavedQuickSetupChanges)
+
+            assertEquals(0, quickSetupStore.writeCount)
+            assertEquals(OnboardingQuickSetupPreferences(), quickSetupStore.currentPreferences)
+
+            vm.effects.test {
+                vm.onFinishQuickSetupClicked()
+                assertEquals(OnboardingEffect.NavigateToInbox, awaitItem())
+            }
+            assertTrue(onboardingStore.isOnboardingCompletedSync())
+            assertFalse(vm.uiState.value.hasUnsavedQuickSetupChanges)
+            assertEquals(6, quickSetupStore.writeCount)
+
             val saved = quickSetupStore.currentPreferences
             assertEquals(ThemePreference.AMOLED, saved.themePreference)
             assertEquals(InboxFilterTab.PERSONAL, saved.defaultInboxTab)
@@ -157,12 +178,87 @@ class OnboardingQuickSetupTest {
             assertTrue(saved.hideNotificationPreviews)
             assertTrue(saved.wholeAppFlagSecureEnabled)
             assertTrue(saved.hidePassbookBalances)
+        }
+
+    @Test
+    fun `skip quick setup discards buffered edits without writing to store`() =
+        runTest {
+            val baseline =
+                OnboardingQuickSetupPreferences(
+                    themePreference = ThemePreference.DARK,
+                    defaultInboxTab = InboxFilterTab.TRANSACTIONS,
+                    otpRetentionWindow = OtpRetentionWindow.OFF,
+                    hideNotificationPreviews = false,
+                    wholeAppFlagSecureEnabled = false,
+                    hidePassbookBalances = true,
+                )
+            val quickSetupStore = RecordingQuickSetupPreferencesStore(initialPreferences = baseline)
+            val onboardingStore = FakeOnboardingStore()
+            val vm = createViewModel(onboardingStore = onboardingStore, quickSetupStore = quickSetupStore)
+
+            vm.onSkipNotificationsClicked()
+            vm.onSkipBackupRestoreClicked()
+            assertEquals(OnboardingStep.QUICK_SETUP, vm.uiState.value.step)
+            assertEquals(baseline, vm.uiState.value.quickSetup)
+            assertFalse(vm.uiState.value.hasUnsavedQuickSetupChanges)
+
+            vm.onSelectThemePreference(ThemePreference.AMOLED)
+            vm.onSelectDefaultInboxTab(InboxFilterTab.PERSONAL)
+            vm.onSelectOtpRetentionWindow(OtpRetentionWindow.DAYS_7)
+            vm.onToggleHideNotificationPreviews(true)
+            vm.onToggleWholeAppFlagSecure(true)
+            vm.onToggleHidePassbookBalances(false)
+            assertTrue(vm.uiState.value.hasUnsavedQuickSetupChanges)
+            assertEquals(0, quickSetupStore.writeCount)
 
             vm.effects.test {
-                vm.onFinishQuickSetupClicked()
+                vm.onSkipQuickSetupClicked()
                 assertEquals(OnboardingEffect.NavigateToInbox, awaitItem())
             }
+
             assertTrue(onboardingStore.isOnboardingCompletedSync())
+            assertEquals(0, quickSetupStore.writeCount)
+            assertEquals(baseline, quickSetupStore.currentPreferences)
+            assertEquals(baseline, vm.uiState.value.quickSetup)
+            assertFalse(vm.uiState.value.hasUnsavedQuickSetupChanges)
+        }
+
+    @Test
+    fun `backup restored preferences populate quick setup before edits without overwriting active edits`() =
+        runTest {
+            val quickSetupStore = RecordingQuickSetupPreferencesStore()
+            val vm = createViewModel(quickSetupStore = quickSetupStore)
+
+            vm.onSkipNotificationsClicked()
+            assertEquals(OnboardingStep.BACKUP_RESTORE, vm.uiState.value.step)
+
+            val restored =
+                OnboardingQuickSetupPreferences(
+                    themePreference = ThemePreference.DARK,
+                    defaultInboxTab = InboxFilterTab.PERSONAL,
+                    otpRetentionWindow = OtpRetentionWindow.DAYS_3,
+                    hideNotificationPreviews = true,
+                    wholeAppFlagSecureEnabled = false,
+                    hidePassbookBalances = true,
+                )
+            quickSetupStore.emitExternalUpdate(restored)
+
+            vm.onBackupRestoreCompleted()
+            assertEquals(OnboardingStep.QUICK_SETUP, vm.uiState.value.step)
+            assertEquals(restored, vm.uiState.value.quickSetup)
+            assertEquals(restored, vm.uiState.value.quickSetupBaseline)
+            assertFalse(vm.uiState.value.hasUnsavedQuickSetupChanges)
+
+            vm.onSelectThemePreference(ThemePreference.AMOLED)
+            assertTrue(vm.uiState.value.hasUnsavedQuickSetupChanges)
+
+            val externalUpdate = restored.copy(wholeAppFlagSecureEnabled = true)
+            quickSetupStore.emitExternalUpdate(externalUpdate)
+
+            assertEquals(ThemePreference.AMOLED, vm.uiState.value.quickSetup.themePreference)
+            assertFalse(vm.uiState.value.quickSetup.wholeAppFlagSecureEnabled)
+            assertEquals(externalUpdate, vm.uiState.value.quickSetupBaseline)
+            assertTrue(vm.uiState.value.hasUnsavedQuickSetupChanges)
         }
 
     @Test
@@ -243,6 +339,50 @@ class OnboardingQuickSetupTest {
         assertEquals(1, backClicks)
     }
 
+    @Test
+    fun `quick setup CTAs reflect unsaved edits and revert when back to baseline`() {
+        val stateHolder =
+            mutableStateOf(
+                OnboardingUiState(
+                    step = OnboardingStep.QUICK_SETUP,
+                    installSource = InstallSourceClassification.fromApi33InstallSource(sdkInt = 34, rawPackageSource = 2),
+                    isSmsRoleHeld = true,
+                    statusAnnouncement = OnboardingUiText.Resource(R.string.onboarding_status_optional_quick_setup),
+                ),
+            )
+
+        setQuickSetupContent(
+            uiStateProvider = { stateHolder.value },
+            onUpdateState = { stateHolder.value = it },
+            onFinish = {},
+            onSkip = {},
+            onBack = {},
+        )
+
+        composeRule.onNodeWithText("Finish setup").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip for now").assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(OnboardingTestTags.quickSetupThemeOption(ThemePreference.AMOLED))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Save and finish").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip without saving").assertIsDisplayed()
+        composeRule.onNodeWithTag(OnboardingTestTags.QUICK_SETUP_FINISH_BUTTON).assertIsDisplayed()
+        composeRule.onNodeWithTag(OnboardingTestTags.QUICK_SETUP_SKIP_BUTTON).assertIsDisplayed()
+
+        composeRule
+            .onNodeWithTag(OnboardingTestTags.quickSetupThemeOption(ThemePreference.SYSTEM))
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Finish setup").assertIsDisplayed()
+        composeRule.onNodeWithText("Skip for now").assertIsDisplayed()
+    }
+
     private fun toggleAndAssertSwitch(tag: String) {
         composeRule
             .onNodeWithTag(tag)
@@ -311,6 +451,53 @@ class OnboardingQuickSetupTest {
             contactsResolver = contactsResolver,
             quickSetupPreferencesStore = quickSetupStore,
         )
+
+    private class RecordingQuickSetupPreferencesStore(
+        initialPreferences: OnboardingQuickSetupPreferences = OnboardingQuickSetupPreferences(),
+    ) : OnboardingQuickSetupPreferencesStore {
+        private val state = MutableStateFlow(initialPreferences)
+        override val preferences: StateFlow<OnboardingQuickSetupPreferences> = state
+
+        var writeCount: Int = 0
+            private set
+
+        val currentPreferences: OnboardingQuickSetupPreferences
+            get() = state.value
+
+        fun emitExternalUpdate(updated: OnboardingQuickSetupPreferences) {
+            state.value = updated
+        }
+
+        override suspend fun setThemePreference(preference: ThemePreference) {
+            writeCount++
+            state.value = state.value.copy(themePreference = preference)
+        }
+
+        override suspend fun setDefaultInboxTab(tab: InboxFilterTab) {
+            writeCount++
+            state.value = state.value.copy(defaultInboxTab = tab)
+        }
+
+        override suspend fun setOtpRetentionWindow(window: OtpRetentionWindow) {
+            writeCount++
+            state.value = state.value.copy(otpRetentionWindow = window)
+        }
+
+        override suspend fun setHideNotificationPreviews(enabled: Boolean) {
+            writeCount++
+            state.value = state.value.copy(hideNotificationPreviews = enabled)
+        }
+
+        override suspend fun setWholeAppFlagSecureEnabled(enabled: Boolean) {
+            writeCount++
+            state.value = state.value.copy(wholeAppFlagSecureEnabled = enabled)
+        }
+
+        override suspend fun setHidePassbookBalances(enabled: Boolean) {
+            writeCount++
+            state.value = state.value.copy(hidePassbookBalances = enabled)
+        }
+    }
 
     private class FakeOnboardingStore : OnboardingStateStore {
         private val state = MutableStateFlow<OnboardingCompletionState>(OnboardingCompletionState.Incomplete)
