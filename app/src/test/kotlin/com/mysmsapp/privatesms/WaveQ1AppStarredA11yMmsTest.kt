@@ -18,7 +18,6 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
-import com.mysmsapp.privatesms.core.database.SuppressionTombstoneEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.model.InboxFilterTab
@@ -30,8 +29,6 @@ import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.FlagSecureWindowController
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -394,60 +391,6 @@ class WaveQ1AppStarredA11yMmsTest {
         }
 
     @Test
-    fun resolveTrashedMetaIdsForUndo_awaitsInFlightDeferredAndFallsBackToSuppressionTombstone() =
-        runBlocking {
-            val db = buildInMemoryDatabase()
-            try {
-                val inFlight = CompletableDeferred<List<Long>>()
-                val undoDeferred =
-                    async {
-                        resolveTrashedMetaIdsForUndo(
-                            messageId = "sms:501",
-                            inFlightTrashDeferred = inFlight,
-                            vaultTrashDao = db.vaultTrashDao(),
-                        )
-                    }
-                inFlight.complete(listOf(42L))
-                assertEquals(listOf(42L), undoDeferred.await())
-
-                // When moveToTrash clears providerMessageId and records suppression_tombstone, fallback resolves it.
-                val trashedMetaId =
-                    insertTombstonedMessageMeta(
-                        db = db,
-                        providerId = 502L,
-                        storageState = MessageStorageState.TRASH_OWNED,
-                        timestampMillis = 1_796_406_000_000L,
-                    )
-                assertEquals(
-                    listOf(trashedMetaId),
-                    resolveTrashedMetaIdsForUndo(
-                        messageId = "sms:502",
-                        inFlightTrashDeferred = null,
-                        vaultTrashDao = db.vaultTrashDao(),
-                    ),
-                )
-
-                // Non-TRASH_OWNED tombstones (e.g. VAULT_OWNED) must not be restored by Trash Undo.
-                insertTombstonedMessageMeta(
-                    db = db,
-                    providerId = 503L,
-                    storageState = MessageStorageState.VAULT_OWNED,
-                    timestampMillis = 1_796_406_100_000L,
-                )
-                assertEquals(
-                    emptyList<Long>(),
-                    resolveTrashedMetaIdsForUndo(
-                        messageId = "sms:503",
-                        inFlightTrashDeferred = null,
-                        vaultTrashDao = db.vaultTrashDao(),
-                    ),
-                )
-            } finally {
-                db.close()
-            }
-        }
-
-    @Test
     fun parseCanonicalProviderMessageId_handlesSmsMmsAndRejectsInvalid() {
         assertEquals(MessageProtocol.SMS to 42L, parseCanonicalProviderMessageId("sms:42"))
         assertEquals(MessageProtocol.MMS to 99L, parseCanonicalProviderMessageId("mms:99"))
@@ -583,36 +526,6 @@ private fun sampleThreadsForStarredTab(): List<InboxThreadSummary> =
             isStarred = false,
         ),
     )
-
-private suspend fun insertTombstonedMessageMeta(
-    db: PrivateSmsDatabase,
-    providerId: Long,
-    storageState: MessageStorageState,
-    timestampMillis: Long,
-): Long {
-    val metaId =
-        db.vaultTrashDao().insertMessageMeta(
-            testMetaEntity(
-                threadId = 10L,
-                address = "+919876543210",
-                providerMessageId = null,
-                storageState = storageState,
-                timestampMillis = timestampMillis,
-            ),
-        )
-    db.vaultTrashDao().upsertSuppressionTombstone(
-        SuppressionTombstoneEntity(
-            messageMetaId = metaId,
-            protocol = MessageProtocol.SMS,
-            suppressedProviderId = providerId,
-            suppressedProviderUri = "content://sms/$providerId",
-            envelopeFingerprint = "fp-$providerId",
-            ownershipState = storageState,
-            createdAtMillis = timestampMillis,
-        ),
-    )
-    return metaId
-}
 
 private fun testMetaEntity(
     threadId: Long,

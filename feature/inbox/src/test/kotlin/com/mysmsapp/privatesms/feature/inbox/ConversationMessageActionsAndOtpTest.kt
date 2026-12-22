@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
@@ -237,7 +238,10 @@ class ConversationMessageActionsAndOtpTest {
 
         composeRule.onNodeWithTag("message_action_delete").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("delete_message_confirm_button").performClick()
+        composeRule
+            .onNodeWithTag("delete_message_confirm_button")
+            .assertContentDescriptionEquals("Delete: Delete message?")
+            .performClick()
         composeRule.waitForIdle()
         assertEquals(listOf("msg-outbound-today"), harness.deletedIds)
 

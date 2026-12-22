@@ -422,6 +422,21 @@ interface VaultTrashDao {
         """
         SELECT * FROM message_meta
         WHERE storage_state = 'TRASH_OWNED'
+          AND (origin_before_trash IS NULL OR origin_before_trash != 'VAULT_OWNED')
+          AND message_meta_id > :afterMessageMetaId
+        ORDER BY message_meta_id ASC
+        LIMIT :limit
+        """,
+    )
+    suspend fun getNonVaultTrashedMessageMetasPage(
+        afterMessageMetaId: Long,
+        limit: Int,
+    ): List<MessageMetaEntity>
+
+    @Query(
+        """
+        SELECT * FROM message_meta
+        WHERE storage_state = 'TRASH_OWNED'
           AND purge_eligible_at_millis IS NOT NULL
           AND purge_eligible_at_millis <= :cutoffMillis
         """,

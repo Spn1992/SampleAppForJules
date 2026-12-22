@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -25,11 +26,58 @@ import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.ceil
+
+internal suspend inline fun <T> runVaultGuarded(block: suspend () -> T): Result<T> =
+    runCatching { block() }
+        .onFailure { error ->
+            if (error is CancellationException) {
+                throw error
+            }
+        }
+
+@Suppress("LongParameterList")
+internal fun <T> launchGuardedVaultMutation(
+    scope: CoroutineScope,
+    feedback: VaultRouteFeedbackCoordinator,
+    errorMessage: String,
+    retryLabel: String? = null,
+    showErrorAsBanner: Boolean = false,
+    precondition: () -> Boolean = { true },
+    onAttemptStart: () -> Unit = {},
+    mutation: suspend () -> T,
+    onSuccess: (T) -> Unit,
+): Job {
+    fun attempt(): Job =
+        scope.launch {
+            if (!precondition()) return@launch
+            onAttemptStart()
+            runVaultGuarded(mutation)
+                .onSuccess(onSuccess)
+                .onFailure {
+                    if (showErrorAsBanner) {
+                        feedback.showErrorBanner(errorMessage)
+                    }
+                    feedback.showErrorFeedback(
+                        message = errorMessage,
+                        retryLabel = retryLabel,
+                        onRetry =
+                            if (retryLabel != null) {
+                                { attempt() }
+                            } else {
+                                null
+                            },
+                    )
+                }
+        }
+    return attempt()
+}
 
 internal data class VaultRouteBanner(
     val message: String,
@@ -55,11 +103,39 @@ internal class VaultRouteFeedbackCoordinator(
         }
     }
 
+    fun dismissTransientFeedback() {
+        snackbarHostState.currentSnackbarData?.dismiss()
+    }
+
+    fun showErrorFeedback(
+        message: String,
+        retryLabel: String? = null,
+        onRetry: (() -> Unit)? = null,
+    ) {
+        scope.launch(Dispatchers.Main.immediate) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result =
+                snackbarHostState.showSnackbar(
+                    message = message,
+                    actionLabel = if (onRetry != null) retryLabel else null,
+                    withDismissAction = true,
+                    duration = if (onRetry != null) SnackbarDuration.Long else SnackbarDuration.Short,
+                )
+            if (result == SnackbarResult.ActionPerformed) {
+                onRetry?.invoke()
+            }
+        }
+    }
+
     fun showStatusBanner(
         message: String,
         severity: AccessibleStatusBannerSeverity = AccessibleStatusBannerSeverity.Info,
     ) {
         statusBanner = VaultRouteBanner(message = message, severity = severity)
+    }
+
+    fun showErrorBanner(message: String) {
+        showStatusBanner(message = message, severity = AccessibleStatusBannerSeverity.Error)
     }
 
     fun dismissStatusBanner() {
@@ -95,6 +171,16 @@ internal data class VaultRouteStrings(
     val movedToBinMsg: String,
     val restoredToSmsMsg: String,
     val restoredToVaultMsg: String,
+    val retryActionLabel: String,
+    val unvaultErrorMsg: String,
+    val moveToBinErrorMsg: String,
+    val restoreFromBinErrorMsg: String,
+    val emptyBinErrorMsg: String,
+    val offboardingRestoreErrorMsg: String,
+    val discreetUnavailableErrorMsg: String,
+    val discreetSaveErrorMsg: String,
+    val vaultSearchLoadErrorMsg: String,
+    val vaultReaderLoadErrorMsg: String,
 )
 
 @Composable
@@ -119,6 +205,16 @@ internal fun rememberVaultRouteStrings(): VaultRouteStrings =
         movedToBinMsg = stringResource(R.string.vault_status_moved_to_bin),
         restoredToSmsMsg = stringResource(R.string.bin_status_restored_to_sms),
         restoredToVaultMsg = stringResource(R.string.bin_status_restored_to_vault),
+        retryActionLabel = stringResource(R.string.vault_action_retry),
+        unvaultErrorMsg = stringResource(R.string.vault_error_unvault_failed),
+        moveToBinErrorMsg = stringResource(R.string.vault_error_move_to_bin_failed),
+        restoreFromBinErrorMsg = stringResource(R.string.bin_error_restore_failed),
+        emptyBinErrorMsg = stringResource(R.string.bin_error_empty_failed),
+        offboardingRestoreErrorMsg = stringResource(R.string.offboarding_error_restore_failed),
+        discreetUnavailableErrorMsg = stringResource(R.string.vault_discreet_alerts_error_unavailable),
+        discreetSaveErrorMsg = stringResource(R.string.vault_discreet_alerts_error_save_failed),
+        vaultSearchLoadErrorMsg = stringResource(R.string.vault_error_search_load_failed),
+        vaultReaderLoadErrorMsg = stringResource(R.string.vault_error_reader_load_failed),
     )
 
 internal data class VaultAuthUiSnapshot(
@@ -563,7 +659,7 @@ internal fun formatLockedPurgeResultMessage(
     )
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod")
 internal suspend fun executeEmptyRecycleBinConfirm(
     confirmSource: VaultSettingsDestination,
     dao: VaultTrashDao,
@@ -574,36 +670,85 @@ internal suspend fun executeEmptyRecycleBinConfirm(
     context: Context,
     onNavigateToHub: () -> Unit,
     onPromptUnlockForLockedOnlyTrash: (VaultSettingsDestination) -> Unit,
+    emptyBinErrorMsg: String = context.getString(R.string.bin_error_empty_failed),
+    retryLabel: String? = context.getString(R.string.vault_action_retry),
+    onRetry: (() -> Unit)? = null,
 ) {
-    if (authSessionManager.isUnlocked.value) {
-        val purged = stateMachine.emptyRecycleBin()
-        val message =
-            context.resources.getQuantityString(
-                R.plurals.bin_status_purged_items,
-                purged,
-                purged,
-            )
-        if (confirmSource == VaultSettingsDestination.RECYCLE_BIN) {
-            onNavigateToHub()
+    val retryAction: () -> Unit =
+        onRetry ?: {
+            feedback.scope.launch {
+                executeEmptyRecycleBinConfirm(
+                    confirmSource = confirmSource,
+                    dao = dao,
+                    stateMachine = stateMachine,
+                    authSessionManager = authSessionManager,
+                    feedback = feedback,
+                    lockedPurgeRequiresUnlockMsg = lockedPurgeRequiresUnlockMsg,
+                    context = context,
+                    onNavigateToHub = onNavigateToHub,
+                    onPromptUnlockForLockedOnlyTrash = onPromptUnlockForLockedOnlyTrash,
+                    emptyBinErrorMsg = emptyBinErrorMsg,
+                    retryLabel = retryLabel,
+                )
+            }
         }
-        feedback.showStatusBanner(message, AccessibleStatusBannerSeverity.Info)
+    val showFailureFeedback = {
+        if (confirmSource == VaultSettingsDestination.HUB) {
+            feedback.showErrorBanner(emptyBinErrorMsg)
+        }
+        feedback.showErrorFeedback(
+            message = emptyBinErrorMsg,
+            retryLabel = retryLabel,
+            onRetry = if (retryLabel != null) retryAction else null,
+        )
+    }
+
+    if (authSessionManager.isUnlocked.value) {
+        runVaultGuarded {
+            stateMachine.emptyRecycleBin()
+        }.onSuccess { purged ->
+            val message =
+                context.resources.getQuantityString(
+                    R.plurals.bin_status_purged_items,
+                    purged,
+                    purged,
+                )
+            if (confirmSource == VaultSettingsDestination.RECYCLE_BIN) {
+                onNavigateToHub()
+            }
+            feedback.showStatusBanner(message, AccessibleStatusBannerSeverity.Info)
+        }.onFailure {
+            showFailureFeedback()
+        }
         return
     }
-    val nonVaultIds = dao.getNonVaultTrashedMessageIds()
-    val preservedVaultCount = dao.getHiddenMessageSummaryCounts().vaultOriginatedTrashCount
-    if (nonVaultIds.isNotEmpty()) {
-        val purged = stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
-        val message = formatLockedPurgeResultMessage(context, purged, preservedVaultCount)
-        if (confirmSource == VaultSettingsDestination.RECYCLE_BIN && preservedVaultCount == 0) {
-            onNavigateToHub()
-            feedback.showStatusBanner(message, AccessibleStatusBannerSeverity.Info)
-        } else if (confirmSource == VaultSettingsDestination.RECYCLE_BIN) {
-            feedback.showTransientFeedback(message)
-        } else {
-            feedback.showStatusBanner(message, AccessibleStatusBannerSeverity.Info)
+
+    runVaultGuarded {
+        val nonVaultIds = dao.getNonVaultTrashedMessageIds()
+        val preservedVaultCount = dao.getHiddenMessageSummaryCounts().vaultOriginatedTrashCount
+        val purged =
+            if (nonVaultIds.isNotEmpty()) {
+                stateMachine.emptyRecycleBin(specificMessageIds = nonVaultIds)
+            } else {
+                null
+            }
+        purged to preservedVaultCount
+    }.onSuccess { (purged, preservedVaultCount) ->
+        if (purged != null) {
+            val message = formatLockedPurgeResultMessage(context, purged, preservedVaultCount)
+            if (confirmSource == VaultSettingsDestination.RECYCLE_BIN && preservedVaultCount == 0) {
+                onNavigateToHub()
+                feedback.showStatusBanner(message, AccessibleStatusBannerSeverity.Info)
+            } else if (confirmSource == VaultSettingsDestination.RECYCLE_BIN) {
+                feedback.showTransientFeedback(message)
+            } else {
+                feedback.showStatusBanner(message, AccessibleStatusBannerSeverity.Info)
+            }
+        } else if (preservedVaultCount > 0) {
+            feedback.showAuthFeedback(lockedPurgeRequiresUnlockMsg)
+            onPromptUnlockForLockedOnlyTrash(confirmSource)
         }
-    } else if (preservedVaultCount > 0) {
-        feedback.showAuthFeedback(lockedPurgeRequiresUnlockMsg)
-        onPromptUnlockForLockedOnlyTrash(confirmSource)
+    }.onFailure {
+        showFailureFeedback()
     }
 }

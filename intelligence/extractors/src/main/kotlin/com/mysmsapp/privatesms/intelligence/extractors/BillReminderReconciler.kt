@@ -64,30 +64,22 @@ class BillReminderReconciler(
     ): List<BillReminderReconciliationMatch> {
         if (openReminders.isEmpty() || transactions.isEmpty()) return emptyList()
 
-        val eligibleBills = openReminders.filter(::isEligibleOpenBill)
-        if (eligibleBills.isEmpty()) return emptyList()
+        val billsByAmount = indexEligibleBillsByAmount(openReminders)
+        if (billsByAmount.isEmpty()) return emptyList()
 
         val settledPayments =
             transactions
-                .filter(::isEligibleSettledPayment)
-                .sortedWith(compareBy<FinancialTransaction> { it.occurredAtEpochMillis }.thenBy { it.id })
+                .filter { transaction ->
+                    isEligibleSettledPayment(transaction) && transaction.amountPaise in billsByAmount
+                }.sortedWith(compareBy<FinancialTransaction> { it.occurredAtEpochMillis }.thenBy { it.id })
         if (settledPayments.isEmpty()) return emptyList()
 
         val matches = mutableListOf<BillReminderReconciliationMatch>()
         val matchedReminderIds = HashSet<String>()
 
         for (payment in settledPayments) {
-            val candidateMatches =
-                eligibleBills.mapNotNull { bill ->
-                    if (bill.reminderId in matchedReminderIds) return@mapNotNull null
-                    val reason = evaluateMatchReason(bill = bill, payment = payment) ?: return@mapNotNull null
-                    bill to reason
-                }
-            if (candidateMatches.size != 1) {
-                // Skip unmatched payments and ambiguous multi-bill ties.
-                continue
-            }
-            val (matchedBill, reason) = candidateMatches.single()
+            val bucket = billsByAmount[payment.amountPaise] ?: continue
+            val (matchedBill, reason) = findUniqueMatch(bucket, payment, matchedReminderIds) ?: continue
             if (isBlockedByUserOverride(matchedBill, payment.occurredAtEpochMillis)) {
                 continue
             }
@@ -101,6 +93,48 @@ class BillReminderReconciler(
                 )
         }
         return matches
+    }
+
+    private fun indexEligibleBillsByAmount(openReminders: List<OpenBillReminderCandidate>): HashMap<Long, List<PreparedBill>> {
+        val buckets = HashMap<Long, MutableList<PreparedBill>>()
+        for (bill in openReminders) {
+            if (!isEligibleOpenBill(bill)) continue
+            val amountPaise = bill.amountPaise ?: continue
+            val prepared =
+                PreparedBill(
+                    bill = bill,
+                    cardLast4 = extractValidatedCardLast4(bill.referenceCode),
+                    normalizedProvider = normalizeProviderIdentity(bill.providerName),
+                )
+            buckets.getOrPut(amountPaise) { mutableListOf() }.add(prepared)
+        }
+        return HashMap<Long, List<PreparedBill>>(buckets)
+    }
+
+    private fun findUniqueMatch(
+        bucket: List<PreparedBill>,
+        payment: FinancialTransaction,
+        matchedReminderIds: Set<String>,
+    ): Pair<OpenBillReminderCandidate, BillReconciliationMatchReason>? {
+        val paymentKeys = PreparedPaymentKeys(payment)
+        var matchedBill: OpenBillReminderCandidate? = null
+        var matchedReason: BillReconciliationMatchReason? = null
+
+        for (preparedBill in bucket) {
+            val bill = preparedBill.bill
+            if (bill.reminderId in matchedReminderIds) continue
+            val reason = evaluateMatchReason(preparedBill, payment.occurredAtEpochMillis, paymentKeys) ?: continue
+            if (matchedBill != null) {
+                // Skip ambiguous multi-bill ties with early exit.
+                return null
+            }
+            matchedBill = bill
+            matchedReason = reason
+        }
+
+        val uniqueBill = matchedBill ?: return null
+        val uniqueReason = matchedReason ?: return null
+        return uniqueBill to uniqueReason
     }
 
     private fun isEligibleOpenBill(bill: OpenBillReminderCandidate): Boolean {
@@ -126,16 +160,16 @@ class BillReminderReconciler(
     }
 
     private fun evaluateMatchReason(
-        bill: OpenBillReminderCandidate,
-        payment: FinancialTransaction,
+        preparedBill: PreparedBill,
+        paymentEpochMillis: Long,
+        paymentKeys: PreparedPaymentKeys,
     ): BillReconciliationMatchReason? {
-        if (bill.amountPaise != payment.amountPaise) return null
-        if (!isWithinBillDueWindow(bill, payment.occurredAtEpochMillis)) return null
+        if (!isWithinBillDueWindow(preparedBill.bill, paymentEpochMillis)) return null
 
-        if (matchesCardLast4(bill, payment)) {
+        if (paymentKeys.matchesCardLast4(preparedBill.cardLast4)) {
             return BillReconciliationMatchReason.CARD_LAST4_AND_AMOUNT
         }
-        if (matchesNormalizedProvider(bill, payment)) {
+        if (paymentKeys.matchesNormalizedProvider(preparedBill.normalizedProvider)) {
             return BillReconciliationMatchReason.PROVIDER_AND_AMOUNT
         }
         return null
@@ -159,32 +193,42 @@ class BillReminderReconciler(
         return modifiedAt > paymentEpochMillis
     }
 
-    private fun matchesCardLast4(
-        bill: OpenBillReminderCandidate,
-        payment: FinancialTransaction,
-    ): Boolean {
-        val billCardLast4 = extractValidatedCardLast4(bill.referenceCode) ?: return false
-        val counterpartyLast4 = payment.counterpartyLast4?.let { safeValidateLast4(it) }
-        if (counterpartyLast4 != null && counterpartyLast4 == billCardLast4) {
-            return true
-        }
-        if (payment.accountKind == AccountKind.RUPAY_CREDIT_CARD) {
-            val accountLast4 = safeValidateLast4(payment.last4)
-            if (accountLast4 != null && accountLast4 == billCardLast4) {
-                return true
-            }
-        }
-        return false
-    }
+    private class PreparedBill(
+        val bill: OpenBillReminderCandidate,
+        val cardLast4: String?,
+        val normalizedProvider: String?,
+    )
 
-    private fun matchesNormalizedProvider(
-        bill: OpenBillReminderCandidate,
-        payment: FinancialTransaction,
-    ): Boolean {
-        val billProviderKey = normalizeProviderIdentity(bill.providerName) ?: return false
-        val paymentKeys = collectPaymentProviderKeys(payment)
-        return paymentKeys.any { paymentKey ->
-            areProviderIdentitiesEquivalent(billProviderKey, paymentKey)
+    private class PreparedPaymentKeys(
+        private val payment: FinancialTransaction,
+    ) {
+        private var cardLast4Computed = false
+        private var validatedCounterpartyLast4: String? = null
+        private var validatedRupayAccountLast4: String? = null
+        private var providerKeys: List<String>? = null
+
+        fun matchesCardLast4(billCardLast4: String?): Boolean {
+            if (billCardLast4 == null) return false
+            ensureCardLast4Computed()
+            return validatedCounterpartyLast4 == billCardLast4 || validatedRupayAccountLast4 == billCardLast4
+        }
+
+        fun matchesNormalizedProvider(billProviderKey: String?): Boolean {
+            if (billProviderKey == null) return false
+            val keys = providerKeys ?: collectPaymentProviderKeys(payment).also { providerKeys = it }
+            return keys.any { paymentKey -> areProviderIdentitiesEquivalent(billProviderKey, paymentKey) }
+        }
+
+        private fun ensureCardLast4Computed() {
+            if (cardLast4Computed) return
+            cardLast4Computed = true
+            validatedCounterpartyLast4 = payment.counterpartyLast4?.let(::safeValidateLast4)
+            validatedRupayAccountLast4 =
+                if (payment.accountKind == AccountKind.RUPAY_CREDIT_CARD) {
+                    safeValidateLast4(payment.last4)
+                } else {
+                    null
+                }
         }
     }
 

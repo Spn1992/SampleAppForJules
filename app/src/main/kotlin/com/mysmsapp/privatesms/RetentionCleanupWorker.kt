@@ -15,26 +15,39 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
+import com.mysmsapp.privatesms.core.database.CompiledBlockRuleSnapshot
+import com.mysmsapp.privatesms.core.database.KeywordSortingRuleDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.RetentionPreferencesStore
+import com.mysmsapp.privatesms.core.database.ScopedMoveRuleDao
 import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideEntity
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.TrustedSenderDao
+import com.mysmsapp.privatesms.core.database.TrustedSenderEntity
 import com.mysmsapp.privatesms.core.model.MessageLabel
+import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.RetentionPreferences
+import com.mysmsapp.privatesms.core.model.RuleScope
+import com.mysmsapp.privatesms.core.model.ScopedMoveRule
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
 import com.mysmsapp.privatesms.core.telephony.RetentionPolicy
 import com.mysmsapp.privatesms.core.telephony.TelephonyAccessGuard
+import com.mysmsapp.privatesms.core.telephony.TelephonyProviderGateway
 import com.mysmsapp.privatesms.core.telephony.VaultTrashStateMachine
 import com.mysmsapp.privatesms.feature.settings.RetentionCleanupTrigger
+import com.mysmsapp.privatesms.intelligence.rules.CompiledKeywordRuleMatcher
+import com.mysmsapp.privatesms.intelligence.rules.KeywordSortingRuleMatcher
+import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import dagger.Lazy
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -63,6 +76,9 @@ data class RetentionCleanupReport(
  * 2. Starred messages (`StarredMessageDao`) are never auto-deleted.
  * 3. `VAULT_OWNED` and `TRASH_OWNED` rows are never touched.
  * 4. Rows with unpopulated/non-positive timestamps (`<= 0L`) are never auto-deleted.
+ * 5. Live user overrides (`SingleMessageOverride`, `ScopedMoveRule`, and enabled
+ *    `KeywordSortingRule`) are resolved at read time using `JointSmsScorer` precedence, and
+ *    non-spam single-message rescue overrides are excluded from blocked retention windows.
  */
 @Suppress("LongParameterList")
 class RetentionCleanupCoordinator(
@@ -76,8 +92,26 @@ class RetentionCleanupCoordinator(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val singleMessageOverrideDao: SingleMessageOverrideDao? = null,
     private val trustedSenderDao: TrustedSenderDao? = null,
+    private val scopedMoveRuleDao: ScopedMoveRuleDao? = null,
+    private val keywordSortingRuleDao: KeywordSortingRuleDao? = null,
+    private val telephonyProviderGateway: TelephonyProviderGateway? = null,
 ) {
-    @Suppress("CyclomaticComplexMethod", "LongMethod")
+    private data class CleanupRuleSnapshot(
+        val starredIds: Set<String>,
+        val blockRuleSnapshot: CompiledBlockRuleSnapshot,
+        val fallbackTrustedSenders: List<TrustedSenderEntity>,
+        val scopedRulesBySender: Map<String, List<ScopedMoveRule>>,
+        val compiledKeywordRules: CompiledKeywordRuleMatcher,
+    )
+
+    private data class CategoryResolution(
+        val effectiveCategory: SmsCategory?,
+        val hasOtpLabel: Boolean,
+        val hasNonSpamOverride: Boolean,
+        val resolvedByHigherPrecedenceRule: Boolean,
+    )
+
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth")
     suspend fun runCleanup(): RetentionCleanupReport {
         if (!isSmsRoleHeld()) {
             return RetentionCleanupReport(skippedNoRole = true)
@@ -89,15 +123,7 @@ class RetentionCleanupCoordinator(
         }
 
         val now = EpochMillis(clockMillis())
-        val starredIds = starredMessageDao.getStarredMessageIds().toHashSet()
-        val nonSpamOverrideIds = singleMessageOverrideDao?.getNonSpamMessageIds()?.toHashSet().orEmpty()
-        val blockRuleSnapshot = blockRuleMatcher.loadCompiledSnapshot()
-        val fallbackTrustedSenders =
-            if (!blockRuleSnapshot.hasTrustedSenders && trustedSenderDao != null) {
-                trustedSenderDao.getAll()
-            } else {
-                emptyList()
-            }
+        val rules = loadRuleSnapshot()
 
         var afterMetaId = 0L
         var scannedCount = 0
@@ -120,12 +146,21 @@ class RetentionCleanupCoordinator(
                     canonicalIdByMetaId[entity.messageMetaId] = canonicalId
                 }
             }
+            val distinctCanonicalIds = canonicalIdByMetaId.values.distinct()
             val auditsByCanonicalId =
-                if (canonicalIdByMetaId.isEmpty()) {
+                if (distinctCanonicalIds.isEmpty()) {
                     emptyMap()
                 } else {
                     classificationAuditDao
-                        .getByMessageIds(canonicalIdByMetaId.values.distinct())
+                        .getByMessageIdsChunked(distinctCanonicalIds)
+                        .associateBy { it.messageId }
+                }
+            val overridesByCanonicalId =
+                if (distinctCanonicalIds.isEmpty() || singleMessageOverrideDao == null) {
+                    emptyMap()
+                } else {
+                    singleMessageOverrideDao
+                        .getByMessageIdsChunked(distinctCanonicalIds)
                         .associateBy { it.messageId }
                 }
 
@@ -135,34 +170,37 @@ class RetentionCleanupCoordinator(
                 if (entity.timestampMillis <= 0L) continue
 
                 val canonicalId = canonicalIdByMetaId[entity.messageMetaId]
-                if (canonicalId != null && canonicalId in starredIds) {
+                if (canonicalId != null && canonicalId in rules.starredIds) {
                     skippedStarredCount++
                     continue
                 }
 
                 val audit = canonicalId?.let { auditsByCanonicalId[it] }
+                val singleOverride = canonicalId?.let { overridesByCanonicalId[it] }
                 val isTrustedSender =
-                    blockRuleMatcher.isTrustedSender(blockRuleSnapshot, entity.address) ||
+                    blockRuleMatcher.isTrustedSender(rules.blockRuleSnapshot, entity.address) ||
                         (
-                            fallbackTrustedSenders.isNotEmpty() &&
-                                blockRuleMatcher.isTrustedSender(fallbackTrustedSenders, entity.address)
+                            rules.fallbackTrustedSenders.isNotEmpty() &&
+                                blockRuleMatcher.isTrustedSender(rules.fallbackTrustedSenders, entity.address)
                         )
-                val hasNonSpamOverride = canonicalId != null && canonicalId in nonSpamOverrideIds
+                val resolution = resolveCategory(entity, audit, singleOverride, rules)
                 val isBlocked =
                     !isTrustedSender &&
-                        !blockRuleSnapshot.isEmpty &&
+                        !resolution.hasNonSpamOverride &&
+                        !rules.blockRuleSnapshot.isEmpty &&
                         blockRuleMatcher.isBlocked(
-                            snapshot = blockRuleSnapshot,
+                            snapshot = rules.blockRuleSnapshot,
                             senderAddress = entity.address,
                             messageBody = entity.previewSummary,
                         )
                 val retentionWindowMillis =
                     resolveEffectiveRetentionWindowMillis(
                         entity = entity,
-                        audit = audit,
+                        hasOtpLabel = resolution.hasOtpLabel,
+                        effectiveCategory = resolution.effectiveCategory,
                         isBlocked = isBlocked,
                         isTrustedSender = isTrustedSender,
-                        hasNonSpamOverride = hasNonSpamOverride,
+                        hasNonSpamOverride = resolution.hasNonSpamOverride,
                         preferences = preferences,
                     ) ?: continue
 
@@ -176,7 +214,21 @@ class RetentionCleanupCoordinator(
                         keepUnread = preferences.keepUnread,
                     )
                 if (eligible) {
-                    expiredMetaIds += entity.messageMetaId
+                    val rescuedByFullBody =
+                        !resolution.resolvedByHigherPrecedenceRule &&
+                            !rules.compiledKeywordRules.isEmpty &&
+                            isRescuedByFullBodyKeywordRule(
+                                entity = entity,
+                                resolution = resolution,
+                                isBlocked = isBlocked,
+                                isTrustedSender = isTrustedSender,
+                                compiledKeywordRules = rules.compiledKeywordRules,
+                                preferences = preferences,
+                                now = now,
+                            )
+                    if (!rescuedByFullBody) {
+                        expiredMetaIds += entity.messageMetaId
+                    }
                 } else if (preferences.keepUnread && !entity.isRead) {
                     skippedUnreadCount++
                 }
@@ -201,10 +253,104 @@ class RetentionCleanupCoordinator(
         )
     }
 
+    private suspend fun loadRuleSnapshot(): CleanupRuleSnapshot {
+        val starredIds = starredMessageDao.getStarredMessageIds().toHashSet()
+        val blockRuleSnapshot = blockRuleMatcher.loadCompiledSnapshot()
+        val fallbackTrustedSenders =
+            if (!blockRuleSnapshot.hasTrustedSenders && trustedSenderDao != null) {
+                trustedSenderDao.getAll()
+            } else {
+                emptyList()
+            }
+        val scopedRulesBySender =
+            scopedMoveRuleDao
+                ?.getAllRules()
+                .orEmpty()
+                .mapNotNull { runCatching { it.toModel() }.getOrNull() }
+                .groupBy { it.normalizedSender.uppercase(Locale.ROOT) }
+        val compiledKeywordRules =
+            KeywordSortingRuleMatcher.compile(
+                keywordSortingRuleDao
+                    ?.getEnabledSnapshot()
+                    .orEmpty()
+                    .map { it.toMatchSpec() },
+            )
+        return CleanupRuleSnapshot(
+            starredIds = starredIds,
+            blockRuleSnapshot = blockRuleSnapshot,
+            fallbackTrustedSenders = fallbackTrustedSenders,
+            scopedRulesBySender = scopedRulesBySender,
+            compiledKeywordRules = compiledKeywordRules,
+        )
+    }
+
+    @Suppress("CyclomaticComplexMethod")
+    private fun resolveCategory(
+        entity: MessageMetaEntity,
+        audit: ClassificationAuditEntity?,
+        singleOverride: SingleMessageOverrideEntity?,
+        rules: CleanupRuleSnapshot,
+    ): CategoryResolution {
+        val auditLabels =
+            audit
+                ?.labelsCsv
+                ?.takeIf { it.isNotBlank() }
+                ?.split(',')
+                ?.mapNotNull { runCatching { MessageLabel.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull() }
+                ?.toSet()
+                .orEmpty()
+        val hasOtpLabel = MessageLabel.OTP in auditLabels
+
+        val overrideCategory =
+            singleOverride?.targetCategory?.let {
+                runCatching { SmsCategory.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull()
+            }
+        if (overrideCategory != null) {
+            return CategoryResolution(
+                effectiveCategory = overrideCategory,
+                hasOtpLabel = hasOtpLabel,
+                hasNonSpamOverride = overrideCategory != SmsCategory.SPAM,
+                resolvedByHigherPrecedenceRule = true,
+            )
+        }
+
+        if (rules.scopedRulesBySender.isNotEmpty()) {
+            val normalizedSender = TraiHeaderParser.parse(entity.address).normalizedSender.uppercase(Locale.ROOT)
+            val senderRules = rules.scopedRulesBySender[normalizedSender].orEmpty()
+            val templateHash = audit?.normalizedTemplateHash.orEmpty()
+            val matchingScopedRule =
+                senderRules.firstOrNull { rule ->
+                    templateHash.isNotEmpty() &&
+                        rule.scope == RuleScope.SIMILAR_MESSAGES &&
+                        rule.intentLabels == auditLabels &&
+                        rule.normalizedTemplateHash == templateHash
+                } ?: senderRules.firstOrNull { !hasOtpLabel && it.scope == RuleScope.ALL_NON_OTP }
+            if (matchingScopedRule != null) {
+                return CategoryResolution(
+                    effectiveCategory = matchingScopedRule.targetCategory,
+                    hasOtpLabel = hasOtpLabel,
+                    hasNonSpamOverride = false,
+                    resolvedByHigherPrecedenceRule = true,
+                )
+            }
+        }
+
+        val effectiveCategory =
+            rules.compiledKeywordRules.findFirstMatch(entity.previewSummary)?.targetCategory
+                ?: audit?.category?.let { runCatching { SmsCategory.valueOf(it.trim().uppercase(Locale.ROOT)) }.getOrNull() }
+        return CategoryResolution(
+            effectiveCategory = effectiveCategory,
+            hasOtpLabel = hasOtpLabel,
+            hasNonSpamOverride = false,
+            resolvedByHigherPrecedenceRule = false,
+        )
+    }
+
     @Suppress("LongParameterList")
     private fun resolveEffectiveRetentionWindowMillis(
         entity: MessageMetaEntity,
-        audit: ClassificationAuditEntity?,
+        hasOtpLabel: Boolean,
+        effectiveCategory: SmsCategory?,
         isBlocked: Boolean,
         isTrustedSender: Boolean,
         hasNonSpamOverride: Boolean,
@@ -213,34 +359,75 @@ class RetentionCleanupCoordinator(
         if (entity.storageState != MessageStorageState.PROVIDER_BACKED) return null
 
         val candidateWindows = ArrayList<Long>(4)
-        val hasOtpLabel =
-            audit
-                ?.labelsCsv
-                ?.split(',')
-                ?.any { it.trim().equals(MessageLabel.OTP.name, ignoreCase = true) } == true
+
+        fun addWindow(millis: Long) {
+            if (millis > 0L) candidateWindows += millis
+        }
         if (hasOtpLabel) {
-            preferences.otp.retentionMillis
-                .takeIf { it > 0L }
-                ?.let { candidateWindows += it }
+            addWindow(preferences.otp.retentionMillis)
         }
-        if (isBlocked && !isTrustedSender) {
-            preferences.blocked.retentionMillis
-                .takeIf { it > 0L }
-                ?.let { candidateWindows += it }
+        if (isBlocked && !isTrustedSender && !hasNonSpamOverride) {
+            addWindow(preferences.blocked.retentionMillis)
         }
-        when (audit?.category) {
-            SmsCategory.PROMOTIONS.name ->
-                preferences.promotions.retentionMillis
-                    .takeIf { it > 0L }
-                    ?.let { candidateWindows += it }
-            SmsCategory.SPAM.name ->
-                if (!isTrustedSender && !hasNonSpamOverride) {
-                    preferences.spam.retentionMillis
-                        .takeIf { it > 0L }
-                        ?.let { candidateWindows += it }
-                }
+        if (effectiveCategory == SmsCategory.PROMOTIONS) {
+            addWindow(preferences.promotions.retentionMillis)
+        } else if (effectiveCategory == SmsCategory.SPAM && !isTrustedSender && !hasNonSpamOverride) {
+            addWindow(preferences.spam.retentionMillis)
         }
         return candidateWindows.minOrNull()
+    }
+
+    @Suppress("LongParameterList")
+    private fun isRescuedByFullBodyKeywordRule(
+        entity: MessageMetaEntity,
+        resolution: CategoryResolution,
+        isBlocked: Boolean,
+        isTrustedSender: Boolean,
+        compiledKeywordRules: CompiledKeywordRuleMatcher,
+        preferences: RetentionPreferences,
+        now: EpochMillis,
+    ): Boolean {
+        val gateway = telephonyProviderGateway ?: return false
+        val providerId = entity.providerMessageId ?: return false
+        if (!isSmsRoleHeld()) return false
+
+        val fullBody =
+            when (entity.protocol) {
+                MessageProtocol.SMS -> gateway.readSmsEnvelope(providerId)?.body
+                MessageProtocol.MMS -> {
+                    val record = gateway.readMmsRecord(providerId) ?: return false
+                    record.parts
+                        .asSequence()
+                        .filter { it.contentType.startsWith("text/plain", ignoreCase = true) }
+                        .mapNotNull { it.textContent?.trim()?.takeIf { text -> text.isNotEmpty() } }
+                        .joinToString("\n")
+                        .ifBlank { record.pdu.subject }
+                }
+            }
+        if (fullBody == null || fullBody == entity.previewSummary) return false
+
+        val matchedRule = compiledKeywordRules.findFirstMatch(fullBody) ?: return false
+        if (matchedRule.targetCategory == resolution.effectiveCategory) return false
+
+        val updatedWindowMillis =
+            resolveEffectiveRetentionWindowMillis(
+                entity = entity,
+                hasOtpLabel = resolution.hasOtpLabel,
+                effectiveCategory = matchedRule.targetCategory,
+                isBlocked = isBlocked,
+                isTrustedSender = isTrustedSender,
+                hasNonSpamOverride = resolution.hasNonSpamOverride,
+                preferences = preferences,
+            ) ?: return true
+
+        return !RetentionPolicy.isEligibleForCleanup(
+            messageTimestamp = EpochMillis(entity.timestampMillis),
+            now = now,
+            retentionWindowMillis = updatedWindowMillis,
+            isStarred = false,
+            isRead = entity.isRead,
+            keepUnread = preferences.keepUnread,
+        )
     }
 
     private companion object {
@@ -331,6 +518,9 @@ class RetentionCleanupWorkerFactory
         private val vaultTrashStateMachine: Lazy<VaultTrashStateMachine>,
         private val singleMessageOverrideDao: Lazy<SingleMessageOverrideDao>,
         private val trustedSenderDao: Lazy<TrustedSenderDao>,
+        private val scopedMoveRuleDao: Lazy<ScopedMoveRuleDao>,
+        private val keywordSortingRuleDao: Lazy<KeywordSortingRuleDao>,
+        private val telephonyProviderGateway: Lazy<TelephonyProviderGateway>,
     ) : WorkerFactory() {
         override fun createWorker(
             appContext: Context,
@@ -352,6 +542,9 @@ class RetentionCleanupWorkerFactory
                     vaultTrashStateMachine = vaultTrashStateMachine.get(),
                     singleMessageOverrideDao = singleMessageOverrideDao.get(),
                     trustedSenderDao = trustedSenderDao.get(),
+                    scopedMoveRuleDao = scopedMoveRuleDao.get(),
+                    keywordSortingRuleDao = keywordSortingRuleDao.get(),
+                    telephonyProviderGateway = telephonyProviderGateway.get(),
                 )
             return RetentionCleanupWorker(
                 appContext = appContext,

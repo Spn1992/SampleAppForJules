@@ -42,7 +42,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onLongClick
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
@@ -340,7 +339,6 @@ private fun buildSelectableActionPrimaryModifier(
                     onClick = onToggleSelect,
                     onLongClick = onLongClick,
                 ).semantics {
-                    selected = isSelected
                     toggleableState = ToggleableState(isSelected)
                     if (!stateDescription.isNullOrBlank()) {
                         this.stateDescription = stateDescription

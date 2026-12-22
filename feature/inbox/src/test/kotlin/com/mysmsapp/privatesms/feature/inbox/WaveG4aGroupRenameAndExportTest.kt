@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -390,7 +391,11 @@ class WaveG4aGroupRenameAndExportTest {
         composeRule.onNodeWithTag("export_delivery_group").assertDoesNotExist()
         composeRule.onNodeWithTag("export_delivery_share").assertDoesNotExist()
         composeRule.onNodeWithTag("export_vault_share_disabled_notice").assertIsDisplayed()
-        composeRule.onNodeWithTag("export_format_option_xml").assertIsDisplayed()
+        composeRule.onNodeWithTag("export_format_option_xml").performScrollTo().assertIsDisplayed()
+        composeRule
+            .onNodeWithTag("export_format_confirm_button")
+            .assertIsDisplayed()
+            .assertTextContains("Save TXT")
     }
 
     @Test

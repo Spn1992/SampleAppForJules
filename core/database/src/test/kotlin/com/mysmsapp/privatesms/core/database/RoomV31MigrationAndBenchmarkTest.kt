@@ -27,9 +27,9 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
-class RoomV30MigrationAndBenchmarkTest {
+class RoomV31MigrationAndBenchmarkTest {
     private lateinit var db: PrivateSmsDatabase
-    private val migrationDbName = "room_v30_migration_29_30_test.db"
+    private val migrationDbName = "room_v31_migration_30_31_test.db"
 
     @Before
     fun setUp() {
@@ -45,13 +45,13 @@ class RoomV30MigrationAndBenchmarkTest {
     }
 
     @Test
-    fun `MIGRATION_29_30 upgrades v29 database without data loss, creates expected indexes, and is idempotent`() =
+    fun `MIGRATION_30_31 upgrades v30 database without data loss, creates expected indexes, and is idempotent`() =
         runTest {
             assertFalse(DatabaseMigrations.ALLOW_DESTRUCTIVE_MIGRATION)
             val context = ApplicationProvider.getApplicationContext<Context>()
             context.deleteDatabase(migrationDbName)
 
-            seedVersion29Database(context)
+            seedVersion30Database(context)
 
             val migratedDb =
                 Room
@@ -64,10 +64,10 @@ class RoomV30MigrationAndBenchmarkTest {
 
             try {
                 val threads = migratedDb.boundedMessageQueryDao().getInboxThreadSummariesPage(limit = 10)
-                assertEquals(listOf("v29_thread_1"), threads.map { it.threadKey })
+                assertEquals(listOf("v30_thread_1"), threads.map { it.threadKey })
 
                 val openMandates = migratedDb.passbookDao().getOpenUpcomingMandates()
-                assertEquals(listOf("v29_txn_1"), openMandates.map { it.id })
+                assertEquals(listOf("v30_txn_1"), openMandates.map { it.id })
 
                 val sqliteDb = migratedDb.openHelper.writableDatabase
                 val inboxIndexes = readIndexNames(sqliteDb, "inbox_thread_summaries")
@@ -85,8 +85,8 @@ class RoomV30MigrationAndBenchmarkTest {
                     "index_financial_transactions_state_mandateStatus" in txnIndexes,
                 )
 
-                // Verify idempotency: running MIGRATION_29_30 a second time must succeed without error
-                DatabaseMigrations.MIGRATION_29_30.migrate(sqliteDb)
+                // Verify idempotency: running MIGRATION_30_31 a second time must succeed without error
+                DatabaseMigrations.MIGRATION_30_31.migrate(sqliteDb)
                 assertEquals(1, migratedDb.boundedMessageQueryDao().getInboxThreadSummariesPage(limit = 10).size)
                 assertEquals(1, migratedDb.passbookDao().getOpenUpcomingMandates().size)
             } finally {
@@ -95,7 +95,7 @@ class RoomV30MigrationAndBenchmarkTest {
         }
 
     @Test
-    fun `benchmark compares v29 temp-sort queries against v30 index-aligned queries on populated tables`() =
+    fun `benchmark compares v30 temp-sort queries against v31 index-aligned queries on populated tables`() =
         runTest {
             val baseTime = 1_760_000_000_000L
             seedBenchmarkInbox(baseTime)
@@ -106,7 +106,7 @@ class RoomV30MigrationAndBenchmarkTest {
             val sqliteDb = db.openHelper.readableDatabase
             val iterations = 25
 
-            val inboxV29 =
+            val inboxV30 =
                 measureMedianAndP95Micros(iterations) {
                     sqliteDb
                         .query(
@@ -119,7 +119,7 @@ class RoomV30MigrationAndBenchmarkTest {
                             arrayOf<Any>(baseTime + 100_000L, baseTime + 100_000L, baseTime + 100_000L, "bench_thread_0200"),
                         ).use { it.count }
                 }
-            val inboxV30 =
+            val inboxV31 =
                 measureMedianAndP95Micros(iterations) {
                     sqliteDb
                         .query(
@@ -134,25 +134,25 @@ class RoomV30MigrationAndBenchmarkTest {
                         ).use { it.count }
                 }
 
-            val passbookV29 = measureQuery(sqliteDb, iterations, V29_MANDATES_SQL)
             val passbookV30 = measureQuery(sqliteDb, iterations, V30_MANDATES_SQL)
-            val remindersV29 = measureQuery(sqliteDb, iterations, V29_BILLS_SQL)
+            val passbookV31 = measureQuery(sqliteDb, iterations, V31_MANDATES_SQL)
             val remindersV30 = measureQuery(sqliteDb, iterations, V30_BILLS_SQL)
-            val vaultV29 = measureQuery(sqliteDb, iterations, V29_VAULT_SQL)
+            val remindersV31 = measureQuery(sqliteDb, iterations, V31_BILLS_SQL)
             val vaultV30 = measureQuery(sqliteDb, iterations, V30_VAULT_SQL)
+            val vaultV31 = measureQuery(sqliteDb, iterations, V31_VAULT_SQL)
 
             println(
-                "Room v30 Benchmark (median/p95 us over $iterations runs): " +
-                    "InboxPage v29=${inboxV29.first}/${inboxV29.second} -> " +
-                    "v30=${inboxV30.first}/${inboxV30.second} | " +
-                    "PassbookMandates v29=${passbookV29.first}/${passbookV29.second} -> " +
-                    "v30=${passbookV30.first}/${passbookV30.second} | " +
-                    "OpenBillReminders v29=${remindersV29.first}/${remindersV29.second} -> " +
-                    "v30=${remindersV30.first}/${remindersV30.second} | " +
-                    "VaultHiddenPage v29=${vaultV29.first}/${vaultV29.second} -> " +
-                    "v30=${vaultV30.first}/${vaultV30.second}",
+                "Room v31 Benchmark (median/p95 us over $iterations runs): " +
+                    "InboxPage v30=${inboxV30.first}/${inboxV30.second} -> " +
+                    "v31=${inboxV31.first}/${inboxV31.second} | " +
+                    "PassbookMandates v30=${passbookV30.first}/${passbookV30.second} -> " +
+                    "v31=${passbookV31.first}/${passbookV31.second} | " +
+                    "OpenBillReminders v30=${remindersV30.first}/${remindersV30.second} -> " +
+                    "v31=${remindersV31.first}/${remindersV31.second} | " +
+                    "VaultHiddenPage v30=${vaultV30.first}/${vaultV30.second} -> " +
+                    "v31=${vaultV31.first}/${vaultV31.second}",
             )
-            assertTrue(inboxV30.first >= 0 && passbookV30.first >= 0 && remindersV30.first >= 0 && vaultV30.first >= 0)
+            assertTrue(inboxV31.first >= 0 && passbookV31.first >= 0 && remindersV31.first >= 0 && vaultV31.first >= 0)
         }
 
     private suspend fun seedBenchmarkInbox(baseTime: Long) {
@@ -280,18 +280,18 @@ class RoomV30MigrationAndBenchmarkTest {
         metas.forEach { db.vaultTrashDao().insertMessageMeta(it) }
     }
 
-    private fun seedVersion29Database(context: Context) {
-        val pre30Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 29 }
-        val v29Config =
+    private fun seedVersion30Database(context: Context) {
+        val pre31Migrations = DatabaseMigrations.allMigrations.filter { it.endVersion <= 30 }
+        val v30Config =
             SupportSQLiteOpenHelper.Configuration
                 .builder(context)
                 .name(migrationDbName)
                 .callback(
-                    object : SupportSQLiteOpenHelper.Callback(29) {
+                    object : SupportSQLiteOpenHelper.Callback(30) {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             createBaseAppMetadataTable(db)
-                            pre30Migrations.forEach { it.migrate(db) }
-                            insertV29SampleRows(db)
+                            pre31Migrations.forEach { it.migrate(db) }
+                            insertV30SampleRows(db)
                         }
 
                         override fun onUpgrade(
@@ -301,7 +301,7 @@ class RoomV30MigrationAndBenchmarkTest {
                         ) = Unit
                     },
                 ).build()
-        FrameworkSQLiteOpenHelperFactory().create(v29Config).use { helper ->
+        FrameworkSQLiteOpenHelperFactory().create(v30Config).use { helper ->
             helper.writableDatabase.version
         }
     }
@@ -323,7 +323,7 @@ class RoomV30MigrationAndBenchmarkTest {
         )
     }
 
-    private fun insertV29SampleRows(db: SupportSQLiteDatabase) {
+    private fun insertV30SampleRows(db: SupportSQLiteDatabase) {
         db.execSQL(
             """
             INSERT INTO `inbox_thread_summaries` (
@@ -332,7 +332,7 @@ class RoomV30MigrationAndBenchmarkTest {
                 `sub_id`, `mms_download_state`, `unread_count`, `is_otp`,
                 `has_autopay_notice`, `category`, `updated_at_epoch_ms`
             ) VALUES (
-                'v29_thread_1', 101, 1001, 0, '+919820100001', 'Hello v29',
+                'v30_thread_1', 101, 1001, 0, '+919820100001', 'Hello v30',
                 1760000000000, 1, 1, 'NONE', 0, 0, 0, 'PERSONAL', 1760000000000
             )
             """.trimIndent(),
@@ -343,7 +343,7 @@ class RoomV30MigrationAndBenchmarkTest {
                 `smsId`, `senderAddress`, `previewBody`, `timestampEpochMillis`,
                 `simSlot`, `category`, `createdAt`, `updatedAt`
             ) VALUES (
-                'sms:v29_1', 'VM-HDFC', 'AutoPay alert', 1760000000000,
+                'sms:v30_1', 'VM-HDFC', 'AutoPay alert', 1760000000000,
                 0, 'FINANCIAL', 1760000000000, 1760000000000
             )
             """.trimIndent(),
@@ -359,7 +359,7 @@ class RoomV30MigrationAndBenchmarkTest {
                 `paymentRail`, `direction`, `reportedBalanceAfterPaise`, `availableLimitAfterPaise`,
                 `confidence`, `userOverridden`, `createdAt`, `updatedAt`, `currencyCode`
             ) VALUES (
-                'v29_txn_1', 'sms:v29_1', NULL, 'acct_1', NULL,
+                'v30_txn_1', 'sms:v30_1', NULL, 'acct_1', NULL,
                 'HDFC', 'BANK_ACCOUNT', '1234', NULL, 'UPCOMING_MANDATE',
                 'OPEN', NULL, NULL, NULL,
                 'RRN999', 'Netflix', 'netflix', 'Netflix', 64900,
@@ -411,7 +411,7 @@ class RoomV30MigrationAndBenchmarkTest {
     }
 
     companion object {
-        private val V29_MANDATES_SQL =
+        private val V30_MANDATES_SQL =
             """
             SELECT * FROM financial_transactions
             WHERE state = 'UPCOMING_MANDATE'
@@ -420,7 +420,7 @@ class RoomV30MigrationAndBenchmarkTest {
             ORDER BY occurredAtEpochMillis ASC
             """.trimIndent()
 
-        private val V30_MANDATES_SQL =
+        private val V31_MANDATES_SQL =
             """
             SELECT * FROM financial_transactions
             WHERE state = 'UPCOMING_MANDATE'
@@ -433,7 +433,7 @@ class RoomV30MigrationAndBenchmarkTest {
             ORDER BY occurredAtEpochMillis ASC
             """.trimIndent()
 
-        private val V29_BILLS_SQL =
+        private val V30_BILLS_SQL =
             """
             SELECT r.* FROM reminders r
             WHERE r.reminder_type = 'BILL'
@@ -443,7 +443,7 @@ class RoomV30MigrationAndBenchmarkTest {
             ORDER BY r.event_epoch_millis ASC
             """.trimIndent()
 
-        private val V30_BILLS_SQL =
+        private val V31_BILLS_SQL =
             """
             SELECT r.* FROM reminders r
             WHERE r.status = 'ACTIVE'
@@ -459,7 +459,7 @@ class RoomV30MigrationAndBenchmarkTest {
             ORDER BY event_epoch_millis ASC
             """.trimIndent()
 
-        private val V29_VAULT_SQL =
+        private val V30_VAULT_SQL =
             """
             SELECT * FROM (
                 SELECT * FROM (
@@ -477,7 +477,7 @@ class RoomV30MigrationAndBenchmarkTest {
             ORDER BY message_meta_id ASC LIMIT 50
             """.trimIndent()
 
-        private val V30_VAULT_SQL =
+        private val V31_VAULT_SQL =
             """
             SELECT * FROM message_meta
             WHERE storage_state = 'VAULT_OWNED' AND message_meta_id > 50

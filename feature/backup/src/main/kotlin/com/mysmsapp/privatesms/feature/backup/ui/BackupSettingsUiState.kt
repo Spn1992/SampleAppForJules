@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.feature.backup.saf.SafArchiveEntry
 import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConversationSummary
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimate
+import com.mysmsapp.privatesms.feature.backup.worker.BackupRunHistoryEntry
 
 enum class RestoreUnlockMode {
     PASSPHRASE,
@@ -111,13 +112,30 @@ sealed interface BackupRetryOperation {
     data object DriveDeleteAll : BackupRetryOperation
 
     data object XmlImport : BackupRetryOperation
+
+    data object VerifyLatestBackup : BackupRetryOperation
 }
+
+enum class StaleBackupAlertAction {
+    REAUTHORIZE_FOLDER,
+    BACKUP_NOW,
+}
+
+data class StaleBackupAlert(
+    val title: String,
+    val message: String,
+    val action: StaleBackupAlertAction,
+    val isCritical: Boolean = false,
+)
 
 data class BackupSettingsUiState(
     val safFolder: SafFolderConfig? = null,
     val lastVerifiedLabel: String = "No verified backup yet · Choose a backup folder",
     val isBackingUp: Boolean = false,
+    val isVerifyingBackup: Boolean = false,
     val isRestoring: Boolean = false,
+    val recentBackupRuns: List<BackupRunHistoryEntry> = emptyList(),
+    val staleBackupAlert: StaleBackupAlert? = null,
     val isAuthorizingDrive: Boolean = false,
     val isDriveSupportedInFlavor: Boolean = true,
     val driveStatus: DriveSyncStatus = DriveSyncStatus(),

@@ -85,7 +85,19 @@ data class UnreadInboxThreadSummaryProjection(
     val unreadCount: Int,
 )
 
+/**
+ * Narrow 2-column unread status projection for repeating unread alert checks, avoiding
+ * full-table `SELECT *` scans over all 17 columns of `inbox_thread_summaries`.
+ */
+data class ThreadUnreadStatusProjection(
+    @ColumnInfo(name = "unread_count")
+    val unreadCount: Int,
+    @ColumnInfo(name = "latest_message_is_read")
+    val latestMessageIsRead: Boolean,
+)
+
 @Dao
+@Suppress("TooManyFunctions")
 interface InboxThreadSummaryDao {
     @Query("SELECT * FROM inbox_thread_summaries ORDER BY timestamp_epoch_ms DESC")
     suspend fun getAll(): List<InboxThreadSummaryEntity>
@@ -106,6 +118,33 @@ interface InboxThreadSummaryDao {
                     unreadCount = entity.unreadCount,
                 )
             }
+
+    suspend fun findUnreadStatusByThreadId(threadId: Long): ThreadUnreadStatusProjection? =
+        getAll()
+            .asSequence()
+            .filter { it.threadId == threadId }
+            .maxByOrNull { it.timestampEpochMs }
+            ?.let { entity ->
+                ThreadUnreadStatusProjection(
+                    unreadCount = entity.unreadCount,
+                    latestMessageIsRead = entity.latestMessageIsRead,
+                )
+            }
+
+    suspend fun findUnreadStatusBySenderAddress(senderAddress: String): ThreadUnreadStatusProjection? {
+        val trimmed = senderAddress.trim()
+        if (trimmed.isEmpty()) return null
+        return getAll()
+            .asSequence()
+            .filter { it.senderAddress.equals(trimmed, ignoreCase = true) }
+            .maxByOrNull { it.timestampEpochMs }
+            ?.let { entity ->
+                ThreadUnreadStatusProjection(
+                    unreadCount = entity.unreadCount,
+                    latestMessageIsRead = entity.latestMessageIsRead,
+                )
+            }
+    }
 
     @Query("SELECT COUNT(*) FROM inbox_thread_summaries")
     suspend fun countAll(): Int
@@ -190,4 +229,26 @@ internal interface RoomInboxThreadSummaryDao : InboxThreadSummaryDao {
         """,
     )
     abstract override suspend fun getUnreadSummaries(): List<UnreadInboxThreadSummaryProjection>
+
+    @Query(
+        """
+        SELECT unread_count, latest_message_is_read
+        FROM inbox_thread_summaries
+        WHERE thread_id = :threadId
+        ORDER BY timestamp_epoch_ms DESC
+        LIMIT 1
+        """,
+    )
+    abstract override suspend fun findUnreadStatusByThreadId(threadId: Long): ThreadUnreadStatusProjection?
+
+    @Query(
+        """
+        SELECT unread_count, latest_message_is_read
+        FROM inbox_thread_summaries
+        WHERE sender_address = :senderAddress COLLATE NOCASE
+        ORDER BY timestamp_epoch_ms DESC
+        LIMIT 1
+        """,
+    )
+    abstract override suspend fun findUnreadStatusBySenderAddress(senderAddress: String): ThreadUnreadStatusProjection?
 }

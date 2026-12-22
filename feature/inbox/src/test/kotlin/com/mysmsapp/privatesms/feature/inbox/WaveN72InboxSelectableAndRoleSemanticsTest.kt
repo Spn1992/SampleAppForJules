@@ -5,30 +5,33 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.designsystem.component.assertClickableNodesHaveRole
+import com.mysmsapp.privatesms.core.designsystem.component.assertNoNestedInteractiveNodes
+import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -91,19 +94,25 @@ class WaveN72InboxSelectableAndRoleSemanticsTest {
         selected = false
         composeRule.waitForIdle()
         assertNoNestedInteractiveNodes()
+        assertCheckboxSemantics(itemNode, expectedState = "Not selected", isOn = false)
+        itemNode.performClick()
+        composeRule.waitForIdle()
+        assertCheckboxSemantics(itemNode, expectedState = "Selected", isOn = true)
+    }
+
+    private fun assertCheckboxSemantics(
+        itemNode: androidx.compose.ui.test.SemanticsNodeInteraction,
+        expectedState: String,
+        isOn: Boolean,
+    ) {
         itemNode
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
-            .assertIsNotSelected()
-            .assertIsOff()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, expectedState))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick))
             .assert(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
-            .performClick()
-        composeRule.waitForIdle()
-        itemNode
-            .assertIsSelected()
-            .assertIsOn()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        if (isOn) itemNode.assertIsOn() else itemNode.assertIsOff()
+        itemNode.fetchSemanticsNode().assertVoiceLabelAndToggleSemantics()
     }
 
     @Test
@@ -157,8 +166,9 @@ class WaveN72InboxSelectableAndRoleSemanticsTest {
         )
     }
 
+    @OptIn(ExperimentalTestApi::class)
     @Test
-    fun customFolderPickerOverlay_scrimExposesButtonRoleAndLocalizedDismissLabel() {
+    fun customFolderPickerOverlay_rendersNonFullscreenModalWithoutNestedScrimAndDismissesOnEscape() {
         var dismissed = false
         composeRule.setContent {
             MySmsTheme {
@@ -173,17 +183,14 @@ class WaveN72InboxSelectableAndRoleSemanticsTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("custom_folder_picker_overlay").assertIsDisplayed()
-        val scrim = composeRule.onNodeWithTag("custom_folder_picker_scrim")
-        scrim
-            .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
-        assertEquals(
-            "Dismiss folder picker",
-            scrim.fetchSemanticsNode().config[SemanticsActions.OnClick].label,
-        )
+        composeRule.onNodeWithTag("custom_folder_picker_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("custom_folder_picker_scrim").assertDoesNotExist()
+        assertNoNestedInteractiveNodes()
 
-        val clickAction = scrim.fetchSemanticsNode().config[SemanticsActions.OnClick]
-        assertTrue(clickAction.action?.invoke() == true)
+        composeRule.onNodeWithTag("custom_folder_picker_overlay").performKeyInput {
+            pressKey(Key.Escape)
+        }
+        composeRule.waitForIdle()
         assertTrue(dismissed)
     }
 
@@ -204,27 +211,13 @@ class WaveN72InboxSelectableAndRoleSemanticsTest {
         )
 
     private fun assertNoNestedInteractiveNodes() {
-        checkNoNestedInteractiveNodes(composeRule.onRoot(useUnmergedTree = false).fetchSemanticsNode())
-        checkNoNestedInteractiveNodes(composeRule.onRoot(useUnmergedTree = true).fetchSemanticsNode())
-    }
-
-    private fun checkNoNestedInteractiveNodes(root: SemanticsNode) {
-        fun SemanticsNode.isInteractive(): Boolean = SemanticsActions.OnClick in config || SemanticsProperties.ToggleableState in config
-
-        fun walk(
-            node: SemanticsNode,
-            interactiveAncestor: SemanticsNode?,
-        ) {
-            val currentIsInteractive = node.isInteractive()
-            if (currentIsInteractive && interactiveAncestor != null) {
-                fail(
-                    "Nested interactive semantics node ${node.config} found inside ancestor ${interactiveAncestor.config}",
-                )
-            }
-            val nextAncestor = if (currentIsInteractive) node else interactiveAncestor
-            node.children.forEach { child -> walk(child, nextAncestor) }
+        composeRule.onAllNodes(isRoot(), useUnmergedTree = false).fetchSemanticsNodes().forEach { root ->
+            root.assertNoNestedInteractiveNodes()
+            root.assertClickableNodesHaveRole()
         }
-
-        walk(root, interactiveAncestor = null)
+        composeRule.onAllNodes(isRoot(), useUnmergedTree = true).fetchSemanticsNodes().forEach { root ->
+            root.assertNoNestedInteractiveNodes()
+            root.assertClickableNodesHaveRole()
+        }
     }
 }

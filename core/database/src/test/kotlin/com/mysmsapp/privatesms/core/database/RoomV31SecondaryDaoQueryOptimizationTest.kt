@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
-class RoomV30SecondaryDaoQueryOptimizationTest {
+class RoomV31SecondaryDaoQueryOptimizationTest {
     private lateinit var db: PrivateSmsDatabase
 
     @Before
@@ -41,7 +41,7 @@ class RoomV30SecondaryDaoQueryOptimizationTest {
 
     @Test
     @Suppress("LongMethod")
-    fun `EXPLAIN QUERY PLAN on schema v30 reports zero USE TEMP B-TREE across all eight secondary DAO queries`() =
+    fun `EXPLAIN QUERY PLAN on schema v31 reports zero USE TEMP B-TREE across all eight secondary DAO queries`() =
         runTest {
             seedRepresentativeData(db)
             val sqliteDb = db.openHelper.readableDatabase
