@@ -214,6 +214,12 @@ sealed interface NdjsonArchiveRecord {
     ) : NdjsonArchiveRecord
 
     @Serializable
+    @SerialName("passbook_recurring_commitment")
+    data class PassbookRecurringCommitment(
+        val record: PassbookRecurringCommitmentBackupRecord,
+    ) : NdjsonArchiveRecord
+
+    @Serializable
     @SerialName("saved_offer_bookmark")
     data class SavedOfferBookmark(
         val record: SavedOfferBookmarkBackupRecord,

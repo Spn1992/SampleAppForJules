@@ -18,10 +18,8 @@ import com.mysmsapp.privatesms.feature.backup.BackupArchiveNdjsonCodec
 import com.mysmsapp.privatesms.feature.backup.BackupSettingsAllowlist
 import com.mysmsapp.privatesms.feature.backup.CanonicalMessageIdCodec
 import com.mysmsapp.privatesms.feature.backup.NdjsonArchiveRecord
-import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
-import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
@@ -377,13 +375,10 @@ class BackupOrchestrator
                                 }
                                 if (contentSelection.includeFinance) {
                                     dataSource.financeTransactions().collect { finance ->
-                                        val parsed =
-                                            CanonicalMessageIdCodec.parse(finance.sourceMessageFingerprint)
-                                                ?: CanonicalMessageIdCodec.parseTransactionId(finance.id)
-                                        collectReferencedProviderId(
-                                            parsed,
-                                            referencedSmsProviderIds,
-                                            referencedMmsProviderIds,
+                                        collectFinanceReferencedProviderIds(
+                                            finance = finance,
+                                            referencedSmsProviderIds = referencedSmsProviderIds,
+                                            referencedMmsProviderIds = referencedMmsProviderIds,
                                         )
                                     }
                                 }
@@ -761,6 +756,11 @@ class BackupOrchestrator
                                             )
                                         ndjsonWriter.writeRecord(NdjsonArchiveRecord.PassbookRefundLink(enriched))
                                     }
+                                    dataSource.passbookRecurringCommitments().collect { commitment ->
+                                        ndjsonWriter.writeRecord(
+                                            NdjsonArchiveRecord.PassbookRecurringCommitment(commitment),
+                                        )
+                                    }
                                 }
                                 val vaultBlobDelta =
                                     writeVaultAndTrashRecords(
@@ -1130,116 +1130,6 @@ private fun resolveScheduledMmsAttachmentForBackup(
             backupId = backupId,
         )
     return att.copy(blobSha256 = sha256Hex, plaintextByteSize = byteSize) to delta
-}
-
-private fun collectReferencedProviderId(
-    parsed: ParsedCanonicalMessageId?,
-    referencedSmsProviderIds: MutableSet<Long>,
-    referencedMmsProviderIds: MutableSet<Long>,
-) {
-    if (parsed == null) return
-    if (parsed.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS) {
-        referencedMmsProviderIds.add(parsed.providerId)
-    } else {
-        referencedSmsProviderIds.add(parsed.providerId)
-        if (parsed.prefix.isEmpty() || parsed.prefix.equals("txn_", ignoreCase = true)) {
-            referencedMmsProviderIds.add(parsed.providerId)
-        }
-    }
-}
-
-internal fun resolveFingerprintAndProtocol(
-    parsed: ParsedCanonicalMessageId?,
-    existingProtocol: String?,
-    smsFingerprintsByProviderId: Map<Long, String>,
-    mmsFingerprintsByProviderId: Map<Long, String>,
-): Pair<String?, String?> {
-    if (parsed == null) return null to existingProtocol
-    if (parsed.protocol == CanonicalMessageIdCodec.PROTOCOL_MMS) {
-        return mmsFingerprintsByProviderId[parsed.providerId] to CanonicalMessageIdCodec.PROTOCOL_MMS
-    }
-    val smsFingerprint = smsFingerprintsByProviderId[parsed.providerId]
-    if (smsFingerprint != null) {
-        return smsFingerprint to CanonicalMessageIdCodec.PROTOCOL_SMS
-    }
-    val isProtocolAmbiguous = parsed.prefix.isEmpty() || parsed.prefix.equals("txn_", ignoreCase = true)
-    if (isProtocolAmbiguous) {
-        val mmsFingerprint = mmsFingerprintsByProviderId[parsed.providerId]
-        if (mmsFingerprint != null) {
-            return mmsFingerprint to CanonicalMessageIdCodec.PROTOCOL_MMS
-        }
-    }
-    return null to (existingProtocol ?: parsed.protocol)
-}
-
-internal fun enrichFinanceRecord(
-    finance: com.mysmsapp.privatesms.core.model.FinanceTransactionRecord,
-    smsFingerprintsByProviderId: Map<Long, String>,
-    mmsFingerprintsByProviderId: Map<Long, String>,
-): NdjsonArchiveRecord.Finance {
-    val parsed =
-        CanonicalMessageIdCodec.parse(finance.sourceMessageFingerprint)
-            ?: CanonicalMessageIdCodec.parseTransactionId(finance.id)
-    val enriched =
-        if (parsed == null) {
-            finance
-        } else {
-            val (resolvedFp, resolvedProtocol) =
-                resolveFingerprintAndProtocol(
-                    parsed = parsed,
-                    existingProtocol = finance.protocol,
-                    smsFingerprintsByProviderId = smsFingerprintsByProviderId,
-                    mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
-                )
-            finance.copy(
-                sourceMessageFingerprint = resolvedFp ?: finance.sourceMessageFingerprint,
-                protocol = resolvedProtocol ?: finance.protocol,
-            )
-        }
-    val envelopeFingerprint =
-        enriched.sourceMessageFingerprint
-            .trim()
-            .takeIf { it.isNotEmpty() && CanonicalMessageIdCodec.parse(it) == null }
-    return NdjsonArchiveRecord.Finance(
-        record = enriched,
-        sourceMessageFingerprint = envelopeFingerprint,
-        protocol = enriched.protocol,
-    )
-}
-
-internal fun enrichRefundLinkRecord(
-    refundLink: PassbookRefundLinkBackupRecord,
-    smsFingerprintsByProviderId: Map<Long, String>,
-    mmsFingerprintsByProviderId: Map<Long, String>,
-): PassbookRefundLinkBackupRecord {
-    val (refundFp, refundProtocol) =
-        if (!refundLink.refundSourceMessageFingerprint.isNullOrBlank()) {
-            refundLink.refundSourceMessageFingerprint to refundLink.refundProtocol
-        } else {
-            resolveFingerprintAndProtocol(
-                parsed = CanonicalMessageIdCodec.parseTransactionId(refundLink.refundTransactionId),
-                existingProtocol = refundLink.refundProtocol,
-                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
-                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
-            )
-        }
-    val (debitFp, debitProtocol) =
-        if (!refundLink.debitSourceMessageFingerprint.isNullOrBlank()) {
-            refundLink.debitSourceMessageFingerprint to refundLink.debitProtocol
-        } else {
-            resolveFingerprintAndProtocol(
-                parsed = CanonicalMessageIdCodec.parseTransactionId(refundLink.debitTransactionId),
-                existingProtocol = refundLink.debitProtocol,
-                smsFingerprintsByProviderId = smsFingerprintsByProviderId,
-                mmsFingerprintsByProviderId = mmsFingerprintsByProviderId,
-            )
-        }
-    return refundLink.copy(
-        refundSourceMessageFingerprint = refundFp,
-        refundProtocol = refundProtocol,
-        debitSourceMessageFingerprint = debitFp,
-        debitProtocol = debitProtocol,
-    )
 }
 
 private suspend fun filterSettingsForBackup(

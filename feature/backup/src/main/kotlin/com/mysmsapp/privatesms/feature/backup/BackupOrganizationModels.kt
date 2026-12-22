@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.backup
 
+import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
 import com.mysmsapp.privatesms.core.model.SenderRuleRecord
 import kotlinx.coroutines.flow.Flow
@@ -17,11 +18,14 @@ object BackupSettingsAllowlist {
     const val CHAT_THEME_COLOR_KEY_PREFIX: String = "chat_theme_color:"
     const val PASSBOOK_CUSTOM_CATEGORIES_KEY: String = "passbook_custom_categories_json"
     const val PASSBOOK_MERCHANT_CATEGORY_RULES_KEY: String = "passbook_merchant_category_rules_json"
+    const val PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY: String =
+        PassbookLocalMetadataJsonCodec.METADATA_KEY_FINANCIAL_MONTH_START_DAY
 
     val PASSBOOK_METADATA_KEYS: Set<String> =
         setOf(
             PASSBOOK_CUSTOM_CATEGORIES_KEY,
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
+            PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
         )
 
     val ALLOWED_KEYS: Set<String> =
@@ -63,13 +67,34 @@ object BackupSettingsAllowlist {
             "recent_otp_expiry_minutes",
             PASSBOOK_CUSTOM_CATEGORIES_KEY,
             PASSBOOK_MERCHANT_CATEGORY_RULES_KEY,
+            PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY,
         )
 
     fun isAllowedKey(key: String): Boolean =
         key in ALLOWED_KEYS ||
             (key.startsWith(SIM_SIGNATURE_KEY_PREFIX) && key.substring(SIM_SIGNATURE_KEY_PREFIX.length).toIntOrNull() != null)
 
-    fun filterAllowed(entries: Map<String, String>): Map<String, String> = entries.filterKeys(::isAllowedKey)
+    fun normalizeAllowedValue(
+        key: String,
+        value: String,
+    ): String? {
+        if (!isAllowedKey(key)) return null
+        if (key == PASSBOOK_FINANCIAL_MONTH_START_DAY_KEY) {
+            val day = value.trim().toIntOrNull() ?: return null
+            val validRange =
+                PassbookLocalMetadataJsonCodec.MIN_FINANCIAL_MONTH_START_DAY..PassbookLocalMetadataJsonCodec.MAX_FINANCIAL_MONTH_START_DAY
+            return if (day in validRange) day.toString() else null
+        }
+        return value
+    }
+
+    fun filterAllowed(entries: Map<String, String>): Map<String, String> =
+        buildMap(entries.size) {
+            for ((key, value) in entries) {
+                val normalized = normalizeAllowedValue(key, value) ?: continue
+                put(key, normalized)
+            }
+        }
 }
 
 @Serializable
@@ -247,6 +272,16 @@ data class PassbookAccountNicknameBackupRecord(
 )
 
 @Serializable
+data class PassbookRecurringCommitmentBackupRecord(
+    val merchantKey: String,
+    val lifecycleState: String,
+    val remainingInstallments: Int? = null,
+    val cadenceOverride: String? = null,
+    val commitmentKindOverride: String? = null,
+    val updatedAtEpochMillis: Long,
+)
+
+@Serializable
 data class SavedOfferBookmarkBackupRecord(
     val offerId: String,
     val sourceSmsId: String,
@@ -359,6 +394,7 @@ data class RestoredOrganizationCounts(
     val savedOfferBookmarksRestored: Int = 0,
     val threadCustomizationsRestored: Int = 0,
     val passbookRefundLinksRestored: Int = 0,
+    val passbookRecurringCommitmentsRestored: Int = 0,
 ) {
     val totalItems: Int
         get() =
@@ -381,7 +417,8 @@ data class RestoredOrganizationCounts(
                 passbookAccountNicknamesRestored +
                 savedOfferBookmarksRestored +
                 threadCustomizationsRestored +
-                passbookRefundLinksRestored
+                passbookRefundLinksRestored +
+                passbookRecurringCommitmentsRestored
 }
 
 internal data class ParsedCanonicalMessageId(
