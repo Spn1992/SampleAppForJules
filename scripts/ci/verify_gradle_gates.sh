@@ -261,7 +261,7 @@ PR_UNIT_TEST_TASKS=(
 )
 
 # Balanced deterministic unit-test shards partitioning all 25 active modules from settings.gradle.kts.
-# Heavy modules (:app, :feature:backup with forkEvery=1L split across standard/offline flavor shards,
+# Heavy modules (:app, :feature:backup with bounded fork batching split across standard/offline flavor shards,
 # :feature:settings, :core:telephony) are isolated on distinct runners; :build-logic:convention:check
 # runs only on app-and-core.
 UNIT_TEST_SHARD_NAMES=(
@@ -279,6 +279,8 @@ UNIT_TEST_SHARD_APP_AND_CORE_MODULES=(
   :core:logging
   :core:model
   :domain
+  :feature:onboarding
+  :feature:applock
 )
 
 UNIT_TEST_SHARD_BACKUP_STANDARD_MODULES=(
@@ -297,10 +299,6 @@ UNIT_TEST_SHARD_SETTINGS_AND_FEATURES_MODULES=(
   :feature:settings
   :feature:inbox
   :feature:finance
-  :feature:reminders
-  :feature:offers
-  :feature:onboarding
-  :feature:applock
 )
 
 UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES=(
@@ -311,6 +309,8 @@ UNIT_TEST_SHARD_TELEPHONY_AND_MESSAGING_MODULES=(
   :feature:blocking
   :feature:search
   :feature:scheduler
+  :feature:reminders
+  :feature:offers
 )
 
 ROBORAZZI_VERIFY_TASKS=(
