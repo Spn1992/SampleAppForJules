@@ -4830,53 +4830,77 @@ private fun MmsVideoPosterTile(
                             LocalPrivateSmsExtendedColors.current.controlBorder
                         },
                     shape = MaterialTheme.shapes.medium,
-                ).clickable(
-                    role = Role.Button,
-                    onClickLabel = stringResource(R.string.inbox_media_play_video_action),
-                    onClick = onClick,
-                ).testTag("mms_video_part_${part.partId}"),
+                ),
     ) {
-        val poster = videoMeta.thumbnail
-        val videoAttachmentCd = part.filename ?: stringResource(R.string.inbox_gallery_video_attachment_cd)
-        if (poster != null) {
-            Image(
-                bitmap = poster,
-                contentDescription = videoAttachmentCd,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Icon(
-                imageVector = Icons.Outlined.Videocam,
-                contentDescription = videoAttachmentCd,
-                tint = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant,
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = stringResource(R.string.inbox_media_play_video_action),
+                        onClick = onClick,
+                    ).testTag("mms_video_part_${part.partId}"),
+        ) {
+            val poster = videoMeta.thumbnail
+            val videoAttachmentCd = part.filename ?: stringResource(R.string.inbox_gallery_video_attachment_cd)
+            if (poster != null) {
+                Image(
+                    bitmap = poster,
+                    contentDescription = videoAttachmentCd,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Outlined.Videocam,
+                    contentDescription = videoAttachmentCd,
+                    tint = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .align(Alignment.Center)
+                            .size(36.dp),
+                )
+            }
+
+            // Centered Play badge overlay
+            Surface(
+                color = colors.inverseSurface.copy(alpha = 0.78f),
+                shape = CircleShape,
                 modifier =
                     Modifier
                         .align(Alignment.Center)
-                        .size(36.dp),
-            )
-        }
+                        .size(48.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = colors.inverseOnSurface,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
 
-        // Centered Play badge overlay
-        Surface(
-            color = colors.inverseSurface.copy(alpha = 0.78f),
-            shape = CircleShape,
-            modifier =
-                Modifier
-                    .align(Alignment.Center)
-                    .size(48.dp),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = null,
-                    tint = colors.inverseOnSurface,
-                    modifier = Modifier.size(28.dp),
+            // Bottom-end duration badge pill
+            Surface(
+                color = colors.inverseSurface.copy(alpha = 0.80f),
+                shape = CircleShape,
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp),
+            ) {
+                Text(
+                    text = videoMeta.durationLabel ?: stringResource(R.string.inbox_media_video_label),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = colors.inverseOnSurface,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
         }
 
-        // Top-end Save action button (48dp touch target)
+        // Top-end Save action button (48dp touch target, sibling of clickable video body)
         IconButton(
             onClick = onSaveClick,
             modifier =
@@ -4903,23 +4927,6 @@ private fun MmsVideoPosterTile(
                     )
                 }
             }
-        }
-
-        // Bottom-end duration badge pill
-        Surface(
-            color = colors.inverseSurface.copy(alpha = 0.80f),
-            shape = CircleShape,
-            modifier =
-                Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp),
-        ) {
-            Text(
-                text = videoMeta.durationLabel ?: stringResource(R.string.inbox_media_video_label),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = colors.inverseOnSurface,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-            )
         }
     }
 }
@@ -5096,54 +5103,62 @@ private fun MmsVCardAttachmentCard(
     val subFg = if (isOutbound) outboundAttachment.content else colors.onSurfaceVariant
 
     Surface(
-        onClick = onClick,
         color = cardBg,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, if (isOutbound) extended.outboundAttachmentBorder else extended.controlBorder),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("mms_attachment_chip_${part.partId}"),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(
-                color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
-                shape = CircleShape,
-                modifier = Modifier.size(36.dp),
+            Row(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = onClick,
+                        ).testTag("mms_attachment_chip_${part.partId}"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.ContactPage,
-                        contentDescription = null,
-                        tint = if (isOutbound) outboundAttachment.content else colors.primary,
-                        modifier = Modifier.size(20.dp),
+                Surface(
+                    color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
+                    shape = CircleShape,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContactPage,
+                            contentDescription = null,
+                            tint = if (isOutbound) outboundAttachment.content else colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = contactDisplayName ?: part.filename ?: stringResource(R.string.inbox_media_contact_card_cd),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = cardFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text =
+                            part.filename
+                                ?.takeIf { contactDisplayName != null && it != contactDisplayName }
+                                ?.let { stringResource(R.string.inbox_media_contact_card_named_subtitle, it) }
+                                ?: stringResource(R.string.inbox_media_contact_card_default_subtitle),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = contactDisplayName ?: part.filename ?: stringResource(R.string.inbox_media_contact_card_cd),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = cardFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text =
-                        part.filename
-                            ?.takeIf { contactDisplayName != null && it != contactDisplayName }
-                            ?.let { stringResource(R.string.inbox_media_contact_card_named_subtitle, it) }
-                            ?: stringResource(R.string.inbox_media_contact_card_default_subtitle),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = subFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             IconButton(
                 onClick = onSaveClick,
@@ -5270,50 +5285,58 @@ private fun MmsAttachmentFileChip(
     val (icon, typeLabel) = attachmentFileIconAndLabel(part)
 
     Surface(
-        onClick = onClick,
         color = chipBg,
         shape = MaterialTheme.shapes.medium,
         border = BorderStroke(1.dp, if (isOutbound) extended.outboundAttachmentBorder else extended.controlBorder),
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .testTag("mms_attachment_chip_${part.partId}"),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(
-                color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.size(36.dp),
+            Row(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClick = onClick,
+                        ).testTag("mms_attachment_chip_${part.partId}"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = if (isOutbound) outboundAttachment.content else colors.primary,
-                        modifier = Modifier.size(20.dp),
+                Surface(
+                    color = if (isOutbound) outboundAttachment.content.copy(alpha = 0.16f) else colors.secondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (isOutbound) outboundAttachment.content else colors.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = part.filename ?: typeLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        color = chipFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = typeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = subFg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = part.filename ?: typeLabel,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                    color = chipFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = typeLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = subFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             IconButton(
                 onClick = onSaveClick,
@@ -6891,139 +6914,120 @@ internal fun CustomFolderPickerOverlay(
     val errorText = resolveCustomFolderErrorText(validateCustomFolderName(newFolderName), hasAttemptedSave)
     val inputContentDescription = stringResource(R.string.inbox_custom_folder_name_input_cd)
     val helperText = stringResource(R.string.inbox_custom_folder_name_helper)
-    val dismissScrimLabel = stringResource(R.string.inbox_custom_folder_dismiss_scrim_action)
 
     MySmsModalDialog(
         onDismissRequest = onDismiss,
-        fullScreen = true,
-        containerColor = Color.Transparent,
+        fullScreen = false,
+        usePlatformDefaultWidth = false,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = colors.surfaceContainerLowest,
         contentColor = colors.onSurface,
         testTag = "custom_folder_picker_overlay",
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .imePadding()
+                .navigationBarsPadding(),
     ) {
-        Box(
+        Column(
             modifier =
                 Modifier
-                    .fillMaxSize()
-                    .background(colors.onSurface.copy(alpha = 0.45f))
-                    .imePadding()
-                    .navigationBarsPadding()
-                    .clickable(
-                        role = Role.Button,
-                        onClickLabel = dismissScrimLabel,
-                        onClick = onDismiss,
-                    ).testTag("custom_folder_picker_scrim"),
-            contentAlignment = Alignment.Center,
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp)
+                    .testTag("custom_folder_picker_card"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(
-                color = colors.surfaceContainerLowest,
-                shape = MaterialTheme.shapes.extraLarge,
-                shadowElevation = 12.dp,
+            SectionHeader(
+                title = stringResource(R.string.inbox_custom_folder_dialog_title),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.onSurface,
+            )
+            Text(
+                text = stringResource(R.string.inbox_custom_folder_dialog_subtitle),
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+            )
+
+            if (existingFolders.isNotEmpty()) {
+                CustomFolderExistingOptionsList(
+                    existingFolders = existingFolders,
+                    selectedFolderName = selectedFolderName,
+                    onSelectFolder = onSelectFolder,
+                )
+            }
+
+            OutlinedTextField(
+                value = newFolderName,
+                onValueChange = { updated ->
+                    newFolderName = updated
+                    if (hasAttemptedSave && updated.trim().isNotEmpty()) {
+                        hasAttemptedSave = false
+                    }
+                },
+                label = { Text(stringResource(R.string.inbox_custom_folder_name_label)) },
+                placeholder = { Text(stringResource(R.string.inbox_custom_folder_name_placeholder)) },
+                isError = errorText != null,
+                supportingText = {
+                    if (errorText != null) {
+                        Text(
+                            text = errorText,
+                            color = colors.error,
+                            modifier =
+                                Modifier
+                                    .semantics { liveRegion = LiveRegionMode.Polite }
+                                    .testTag("custom_folder_name_error"),
+                        )
+                    } else {
+                        Text(
+                            text = helperText,
+                            color = colors.onSurfaceVariant,
+                            modifier = Modifier.testTag("custom_folder_name_helper"),
+                        )
+                    }
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.medium,
+                colors = PrivateSmsTextFieldDefaults.outlinedColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 24.dp)
-                        .clickable(enabled = false, onClick = {})
-                        .testTag("custom_folder_picker_card"),
+                        .semantics {
+                            contentDescription = inputContentDescription
+                            if (errorText != null) {
+                                error(errorText)
+                            }
+                        }.testTag("custom_folder_name_input"),
+            )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Column(
+                TextButton(
+                    onClick = onDismiss,
                     modifier =
                         Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .heightIn(min = 48.dp)
+                            .testTag("custom_folder_cancel_button"),
                 ) {
-                    SectionHeader(
-                        title = stringResource(R.string.inbox_custom_folder_dialog_title),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                        color = colors.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.inbox_custom_folder_dialog_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-
-                    if (existingFolders.isNotEmpty()) {
-                        CustomFolderExistingOptionsList(
-                            existingFolders = existingFolders,
-                            selectedFolderName = selectedFolderName,
-                            onSelectFolder = onSelectFolder,
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = newFolderName,
-                        onValueChange = { updated ->
-                            newFolderName = updated
-                            if (hasAttemptedSave && updated.trim().isNotEmpty()) {
-                                hasAttemptedSave = false
-                            }
-                        },
-                        label = { Text(stringResource(R.string.inbox_custom_folder_name_label)) },
-                        placeholder = { Text(stringResource(R.string.inbox_custom_folder_name_placeholder)) },
-                        isError = errorText != null,
-                        supportingText = {
-                            if (errorText != null) {
-                                Text(
-                                    text = errorText,
-                                    color = colors.error,
-                                    modifier =
-                                        Modifier
-                                            .semantics { liveRegion = LiveRegionMode.Polite }
-                                            .testTag("custom_folder_name_error"),
-                                )
-                            } else {
-                                Text(
-                                    text = helperText,
-                                    color = colors.onSurfaceVariant,
-                                    modifier = Modifier.testTag("custom_folder_name_helper"),
-                                )
-                            }
-                        },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.medium,
-                        colors = PrivateSmsTextFieldDefaults.outlinedColors(),
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .semantics {
-                                    contentDescription = inputContentDescription
-                                    if (errorText != null) {
-                                        error(errorText)
-                                    }
-                                }.testTag("custom_folder_name_input"),
-                    )
-
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        TextButton(
-                            onClick = onDismiss,
-                            modifier =
-                                Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("custom_folder_cancel_button"),
-                        ) {
-                            Text(stringResource(R.string.inbox_vault_lock_cancel_cta))
+                    Text(stringResource(R.string.inbox_vault_lock_cancel_cta))
+                }
+                PrivateSmsPrimaryButton(
+                    onClick = {
+                        hasAttemptedSave = true
+                        if (validateCustomFolderName(newFolderName) == null) {
+                            onSelectFolder(newFolderName.trim())
                         }
-                        PrivateSmsPrimaryButton(
-                            onClick = {
-                                hasAttemptedSave = true
-                                if (validateCustomFolderName(newFolderName) == null) {
-                                    onSelectFolder(newFolderName.trim())
-                                }
-                            },
-                            shape = CircleShape,
-                            modifier =
-                                Modifier
-                                    .testTag("custom_folder_save_button"),
-                        ) {
-                            Text(stringResource(R.string.inbox_custom_folder_use_cta))
-                        }
-                    }
+                    },
+                    shape = CircleShape,
+                    modifier =
+                        Modifier
+                            .testTag("custom_folder_save_button"),
+                ) {
+                    Text(stringResource(R.string.inbox_custom_folder_use_cta))
                 }
             }
         }
