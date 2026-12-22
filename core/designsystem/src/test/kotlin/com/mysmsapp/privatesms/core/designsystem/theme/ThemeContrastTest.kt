@@ -768,3 +768,251 @@ class ThemeBoundaryAndOverlayContrastTest {
 
     private fun linearize(channel: Double): Double = if (channel <= 0.04045) channel / 12.92 else ((channel + 0.055) / 1.055).pow(2.4)
 }
+
+class QuoteAndInteractiveChipGuardrailTest {
+    private val matrices =
+        listOf(
+            Triple("Light", LightColors, LightExtendedColors),
+            Triple("Dark", DarkColors, DarkExtendedColors),
+            Triple("AMOLED", AmoledColors, AmoledExtendedColors),
+        )
+
+    @Test
+    fun `outbound QuotedMessageCard default palette meets WCAG 2_2 AA across Light, Dark, and AMOLED`() {
+        matrices.forEach { (name, _, extended) ->
+            val bubbleBg = extended.prominentContainer.container
+            val contentColor = extended.prominentContainer.content
+            val quoteBg = contentColor.copy(alpha = 0.10f).compositeOver(bubbleBg)
+            assertContrast(
+                "$name: outbound QuotedMessageCard opaque content on 0.10f tint",
+                contentColor,
+                quoteBg,
+                4.5,
+            )
+
+            val legacyQuoteBg = contentColor.copy(alpha = 0.14f).compositeOver(bubbleBg)
+            val legacyQuoteFg = contentColor.copy(alpha = 0.92f).compositeOver(legacyQuoteBg)
+            assertTrue(
+                contrastRatio(legacyQuoteFg, legacyQuoteBg) < 4.5,
+                "Expected legacy $name outbound QuotedMessageCard (0.92f on 0.14f) to fail 4.5:1",
+            )
+        }
+    }
+
+    @Test
+    fun `delivery mode card and recipient chip borders meet WCAG 2_2 AA across Light, Dark, and AMOLED`() {
+        matrices.forEach { (name, scheme, extended) ->
+            assertContrast(
+                "$name: QuietHoursDeliveryModeSelector selected border (primary) on secondaryContainer",
+                scheme.primary,
+                scheme.secondaryContainer,
+                3.0,
+            )
+            assertContrast(
+                "$name: QuietHoursDeliveryModeSelector unselected border (controlBorder) on surfaceContainerLow",
+                extended.controlBorder,
+                scheme.surfaceContainerLow,
+                3.0,
+            )
+            assertContrast(
+                "$name: ComposeRecipientInputChip border (controlBorder) on surface",
+                extended.controlBorder,
+                scheme.surface,
+                3.0,
+            )
+            assertContrast(
+                "$name: ComposeRecipientInputChip border (controlBorder) on surfaceContainerLow",
+                extended.controlBorder,
+                scheme.surfaceContainerLow,
+                3.0,
+            )
+        }
+    }
+
+    @Test
+    fun `raw FilterChip and interactive outlineVariant border detectors catch violations and allow compliant code`() {
+        assertTrue(
+            findRawFilterChipCalls("FilterChip(selected = true, onClick = {}, label = {})").isNotEmpty(),
+            "Expected detector to catch raw FilterChip(",
+        )
+        assertTrue(
+            findRawFilterChipCalls("PrivateSmsFilterChip(selected = true, onClick = {}, label = {})").isEmpty(),
+            "Expected detector to allow PrivateSmsFilterChip(",
+        )
+        assertTrue(
+            findInteractiveOutlineVariantBorders(
+                """
+                Surface(
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.selectable(selected = true, role = Role.RadioButton, onClick = {}),
+                )
+                """.trimIndent(),
+            ).isNotEmpty(),
+            "Expected detector to catch selectable Surface with outlineVariant border",
+        )
+        assertTrue(
+            findInteractiveOutlineVariantBorders(
+                """
+                Surface(
+                    shape = InputChipDefaults.shape,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                )
+                """.trimIndent(),
+            ).isNotEmpty(),
+            "Expected detector to catch InputChip Surface with outlineVariant border",
+        )
+        assertTrue(
+            findInteractiveOutlineVariantBorders(
+                """
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    border = BorderStroke(1.dp, colors.outlineVariant),
+                )
+                """.trimIndent(),
+            ).isEmpty(),
+            "Expected detector to allow decorative non-interactive card borders",
+        )
+        assertTrue(
+            findInteractiveOutlineVariantBorders(
+                """
+                Surface(
+                    shape = InputChipDefaults.shape,
+                    border = BorderStroke(1.dp, LocalPrivateSmsExtendedColors.current.controlBorder),
+                )
+                """.trimIndent(),
+            ).isEmpty(),
+            "Expected detector to allow controlBorder on interactive InputChip Surface",
+        )
+    }
+
+    @Test
+    fun `ui sources outside core designsystem do not call raw FilterChip`() {
+        val root = repoRoot()
+        val violations = mutableListOf<String>()
+        mainUiKotlinFiles(root).forEach { file ->
+            val relativePath = file.relativeTo(root).path.replace(File.separatorChar, '/')
+            if (!relativePath.startsWith("core/designsystem/")) {
+                findRawFilterChipCalls(file.readText()).forEach { match ->
+                    violations += "$relativePath: $match"
+                }
+            }
+        }
+        assertTrue(
+            violations.isEmpty(),
+            "Raw FilterChip() calls outside :core:designsystem are forbidden; " +
+                "use PrivateSmsFilterChip or PrivateSmsSingleSelectChipGroup:\n" +
+                violations.joinToString("\n"),
+        )
+    }
+
+    @Test
+    fun `ui sources do not use outlineVariant borders on interactive chip or selectable controls`() {
+        val root = repoRoot()
+        val violations = mutableListOf<String>()
+        mainUiKotlinFiles(root).forEach { file ->
+            val relativePath = file.relativeTo(root).path.replace(File.separatorChar, '/')
+            findInteractiveOutlineVariantBorders(file.readText()).forEach { match ->
+                violations += "$relativePath: $match"
+            }
+        }
+        assertTrue(
+            violations.isEmpty(),
+            "Interactive chip and selectable controls must use controlBorder/primary instead of outlineVariant:\n" +
+                violations.joinToString("\n"),
+        )
+    }
+
+    private fun mainUiKotlinFiles(root: File): List<File> =
+        listOf(File(root, "app/src/main"), File(root, "core"), File(root, "feature"))
+            .filter(File::exists)
+            .flatMap { baseDir ->
+                baseDir
+                    .walkTopDown()
+                    .filter { file ->
+                        file.isFile &&
+                            file.extension == "kt" &&
+                            file.path.contains("${File.separator}src${File.separator}main${File.separator}")
+                    }.toList()
+            }
+
+    private fun repoRoot(): File {
+        var dir: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
+        while (dir != null && !File(dir, "settings.gradle.kts").exists()) {
+            dir = dir.parentFile
+        }
+        return requireNotNull(dir) { "Could not locate repository root" }
+    }
+
+    private fun findRawFilterChipCalls(source: String): List<String> =
+        Regex("""(?<![A-Za-z0-9_])FilterChip\s*\(""")
+            .findAll(source)
+            .map { it.value.trim() }
+            .toList()
+
+    private fun findInteractiveOutlineVariantBorders(source: String): List<String> {
+        val findings = mutableListOf<String>()
+        val borderOutlineVariantRegex = Regex("""\bborder\s*=\s*BorderStroke\([^)]*\boutlineVariant\b""")
+        val interactiveControlRegex = Regex("""(\.selectable\s*\(|\.toggleable\s*\(|InputChipDefaults\.shape)""")
+        extractCallBlocks(source, Regex("""(?<![A-Za-z0-9_])Surface\s*\(""")).forEach { args ->
+            if (borderOutlineVariantRegex.containsMatchIn(args) && interactiveControlRegex.containsMatchIn(args)) {
+                findings += "Surface(..., border = BorderStroke(..., outlineVariant))"
+            }
+        }
+        val chipBorderCallRegex = Regex("""(?:FilterChipDefaults\.filterChipBorder|InputChipDefaults\.inputChipBorder)\s*\(""")
+        extractCallBlocks(source, chipBorderCallRegex).forEach { args ->
+            if (Regex("""\boutlineVariant\b""").containsMatchIn(args)) {
+                findings += "ChipDefaults.*ChipBorder(..., outlineVariant)"
+            }
+        }
+        return findings
+    }
+
+    private fun extractCallBlocks(
+        source: String,
+        callRegex: Regex,
+    ): List<String> =
+        callRegex
+            .findAll(source)
+            .map { match ->
+                val openParenIndex = match.range.last
+                var depth = 1
+                var index = openParenIndex + 1
+                while (index < source.length && depth > 0) {
+                    when (source[index]) {
+                        '(' -> depth++
+                        ')' -> depth--
+                    }
+                    index++
+                }
+                source.substring(openParenIndex + 1, (index - 1).coerceAtLeast(openParenIndex + 1))
+            }.toList()
+
+    private fun assertContrast(
+        label: String,
+        foreground: Color,
+        background: Color,
+        minimumRatio: Double,
+    ) {
+        val ratio = contrastRatio(foreground, background)
+        assertTrue(
+            ratio >= minimumRatio,
+            "Contrast failure for $label: got ${"%.2f".format(ratio)}:1, expected >= $minimumRatio:1",
+        )
+    }
+
+    private fun contrastRatio(
+        foreground: Color,
+        background: Color,
+    ): Double {
+        val l1 = luminance(foreground)
+        val l2 = luminance(background)
+        return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    private fun luminance(color: Color): Double =
+        0.2126 * linearize(color.red.toDouble()) +
+            0.7152 * linearize(color.green.toDouble()) +
+            0.0722 * linearize(color.blue.toDouble())
+
+    private fun linearize(channel: Double): Double = if (channel <= 0.04045) channel / 12.92 else ((channel + 0.055) / 1.055).pow(2.4)
+}

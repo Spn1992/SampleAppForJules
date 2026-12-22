@@ -271,12 +271,12 @@ internal fun QuotedMessageCard(
     val colors = MaterialTheme.colorScheme
     val containerColor =
         if (isOutbound) {
-            contentColor.copy(alpha = 0.14f)
+            contentColor.copy(alpha = 0.10f)
         } else {
             colors.surfaceContainerLowest.copy(alpha = 0.85f)
         }
     val accentColor = if (isOutbound) contentColor else colors.primary
-    val quoteTextColor = if (isOutbound) contentColor.copy(alpha = 0.92f) else colors.onSurfaceVariant
+    val quoteTextColor = if (isOutbound) contentColor else colors.onSurfaceVariant
     val cardDescription =
         if (onJumpToOriginal != null) {
             stringResource(R.string.inbox_quote_jump_to_original_cd, quotedText)

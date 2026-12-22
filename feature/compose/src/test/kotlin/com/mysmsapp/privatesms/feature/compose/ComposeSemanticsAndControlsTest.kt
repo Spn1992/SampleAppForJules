@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.core.designsystem.component.assertClickableNodesH
 import com.mysmsapp.privatesms.core.designsystem.component.assertNoNestedInteractiveNodes
 import com.mysmsapp.privatesms.core.designsystem.component.assertVoiceLabelAndToggleSemantics
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
+import com.mysmsapp.privatesms.core.designsystem.theme.ThemePreference
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -98,6 +99,36 @@ class ComposeSemanticsAndControlsTest {
             .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
             .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Role))
         composeRule.onNodeWithTag(ComposeTestTags.recipientChipRemove(0)).assertDoesNotExist()
+    }
+
+    @Test
+    fun recipientInputChip_preservesTouchTargetsInAmoledTheme() {
+        composeRule.setContent {
+            MySmsTheme(themePreference = ThemePreference.AMOLED) {
+                ComposeRecipientChipsField(
+                    selectedRecipients = listOf(SelectedRecipientChip(phoneNumber = "+15551234567", displayName = "Priya Verma")),
+                    queryText = "",
+                    isEditingScheduledSms = false,
+                    isError = false,
+                    onQueryChange = {},
+                    onCommitQuery = {},
+                    onRemoveRecipient = {},
+                    onPickContactClick = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTreeSemanticsClean()
+        composeRule
+            .onNodeWithTag(ComposeTestTags.recipientChip(0))
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+        composeRule
+            .onNodeWithTag(ComposeTestTags.recipientChipRemove(0))
+            .assertIsDisplayed()
+            .assertHeightIsAtLeast(48.dp)
+            .assertWidthIsAtLeast(48.dp)
     }
 
     @Test

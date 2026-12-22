@@ -16,11 +16,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -30,6 +33,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.designsystem.component.PRIVATE_SMS_FILTER_CHIP_CHECK_TAG
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.InstallSourceClassification
@@ -123,18 +127,41 @@ class QuietHoursSettingsUiTest {
         var latestConfig = QuietHoursConfig(enabled = true)
         setQuietHoursContent(initial = latestConfig) { latestConfig = it }
 
+        val sundayTag = "settings_quiet_hours_day_${DayOfWeek.SUNDAY.value}"
         composeRule
-            .onNodeWithTag("settings_quiet_hours_day_${DayOfWeek.SUNDAY.value}")
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(sundayTag)),
+                useUnmergedTree = true,
+            ).assertExists()
+
+        composeRule
+            .onNodeWithTag(sundayTag)
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
         composeRule.waitForIdle()
         assertFalse(DayOfWeek.SUNDAY in latestConfig.activeDays)
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and hasAnyAncestor(hasTestTag(sundayTag)),
+                useUnmergedTree = true,
+            ).assertDoesNotExist()
+        composeRule
+            .onNode(
+                hasTestTag(PRIVATE_SMS_FILTER_CHIP_CHECK_TAG) and
+                    hasAnyAncestor(hasTestTag("settings_quiet_hours_day_${DayOfWeek.MONDAY.value}")),
+                useUnmergedTree = true,
+            ).assertExists()
+
+        composeRule
+            .onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.SelectableGroup))
+            .assertExists()
 
         composeRule
             .onNodeWithTag("settings_quiet_hours_mode_SUPPRESS")
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
             .performClick()
         composeRule.waitForIdle()
         assertEquals(QuietHoursDeliveryMode.SUPPRESS, latestConfig.deliveryMode)
