@@ -73,7 +73,6 @@
     <string name="passbook_account_balance_unavailable">Not reported</string>
     <string name="passbook_account_limit_unavailable">Not reported</string>
     <string name="passbook_account_bank_cd">%1$s, Available balance %2$s, %3$s. %4$s</string>
-    <string name="passbook_account_rupay_cd">%1$s, Card Liability, UPI Spend %2$s, Available Limit %3$s, %4$s. %5$s</string>
     <string name="passbook_account_credit_card_cd">%1$s, Card Liability, %2$s, Available Limit %3$s%4$s, %5$s. %6$s</string>
     <string name="passbook_account_wallet_cd">%1$s, Balance %2$s, %3$s. %4$s</string>
     <string name="passbook_export_csv_button">Export CSV</string>
