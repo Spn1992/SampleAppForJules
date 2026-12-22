@@ -428,6 +428,14 @@ private fun buildActiveFilterSummaries(
                 onRemove = { callbacks.onToggleUnreadOnly?.invoke() },
             )
     }
+    if (filters.draftsOnly) {
+        items +=
+            ActiveFilterSummaryItem(
+                testTag = "search_active_filter_drafts",
+                label = stringResource(R.string.offline_search_filter_drafts),
+                onRemove = { callbacks.onToggleDraftsOnly?.invoke() },
+            )
+    }
     if (filters.linksOnly) {
         items +=
             ActiveFilterSummaryItem(

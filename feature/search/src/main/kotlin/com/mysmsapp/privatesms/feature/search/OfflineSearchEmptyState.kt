@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.Drafts
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
@@ -183,6 +184,16 @@ private fun buildQuickBrowseShortcuts(callbacks: OfflineSearchFilterCallbacks): 
                     "search_quick_browse_unread",
                     R.string.offline_search_filter_unread,
                     Icons.Outlined.MarkEmailUnread,
+                    it,
+                ),
+            )
+        }
+        callbacks.onToggleDraftsOnly?.let {
+            add(
+                QuickBrowseShortcutItem(
+                    "search_quick_browse_drafts",
+                    R.string.offline_search_filter_drafts,
+                    Icons.Outlined.Drafts,
                     it,
                 ),
             )

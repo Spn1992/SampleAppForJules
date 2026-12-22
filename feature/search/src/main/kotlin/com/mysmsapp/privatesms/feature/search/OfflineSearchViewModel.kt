@@ -537,6 +537,14 @@ class OfflineSearchViewModel(
         scheduleSearch(debounce = false, recordRecent = false)
     }
 
+    fun toggleDraftsOnly() {
+        pendingRetryAction = null
+        _uiState.update { current ->
+            current.copy(filters = current.filters.copy(draftsOnly = !current.filters.draftsOnly))
+        }
+        scheduleSearch(debounce = false, recordRecent = false)
+    }
+
     fun toggleLinksOnly() {
         pendingRetryAction = null
         _uiState.update { current ->

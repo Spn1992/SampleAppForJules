@@ -20,6 +20,7 @@
     <string name="offline_search_filter_promotions">Promotions</string>
     <string name="offline_search_filter_personal">Personal</string>
     <string name="offline_search_filter_unread">Unread</string>
+    <string name="offline_search_filter_drafts">Drafts</string>
     <string name="offline_search_filter_links">Links</string>
     <string name="offline_search_filter_sender_value">Sender: %1$s</string>
     <string name="offline_search_filter_attachments">Attachments</string>

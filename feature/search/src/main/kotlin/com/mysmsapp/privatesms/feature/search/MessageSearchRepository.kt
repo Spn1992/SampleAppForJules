@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.search
 
+import com.mysmsapp.privatesms.core.database.AppMetadataDao
 import com.mysmsapp.privatesms.core.database.BoundedMessageQueryDao
 import com.mysmsapp.privatesms.core.database.ClassificationAuditDao
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
@@ -14,9 +15,11 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
+import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
 import com.mysmsapp.privatesms.core.telephony.ContactsResolver
 import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.EmptyContactsResolver
+import com.mysmsapp.privatesms.core.telephony.ThreadDraftSummary
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,6 +71,7 @@ data class SearchFilterCriteria(
     val attachmentsOnly: Boolean = false,
     val amountOnly: Boolean = false,
     val unreadOnly: Boolean = false,
+    val draftsOnly: Boolean = false,
     val linksOnly: Boolean = false,
     val mediaFilter: SearchMediaFilter = SearchMediaFilter.ANY,
     val contactFilter: String = "",
@@ -93,6 +97,7 @@ data class SearchFilterCriteria(
             if (contactFilter.isNotBlank()) count++
             if (starredOnly) count++
             if (unreadOnly) count++
+            if (draftsOnly) count++
             if (linksOnly) count++
             if (amountOnly) count++
             return count
@@ -135,9 +140,36 @@ class MessageSearchRepository private constructor(
     private val starredMessageDao: StarredMessageDao?,
     private val contactsResolver: ContactsResolver,
     private val singleMessageOverrideDao: SingleMessageOverrideDao?,
+    private val appMetadataDao: AppMetadataDao?,
+    private val backgroundInboxSorter: BackgroundInboxSorter?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
+    constructor(
+        dao: VaultTrashDao,
+        boundedQueryDao: BoundedMessageQueryDao,
+        recentSearchQueryDao: RecentSearchQueryDao,
+        classificationAuditDao: ClassificationAuditDao,
+        activeSimProvider: ActiveSimProvider,
+        starredMessageDao: StarredMessageDao,
+        contactsResolver: ContactsResolver,
+        singleMessageOverrideDao: SingleMessageOverrideDao,
+        appMetadataDao: AppMetadataDao,
+        backgroundInboxSorter: BackgroundInboxSorter,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = boundedQueryDao,
+        recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = classificationAuditDao,
+        activeSimProvider = activeSimProvider,
+        starredMessageDao = starredMessageDao,
+        contactsResolver = contactsResolver,
+        singleMessageOverrideDao = singleMessageOverrideDao,
+        appMetadataDao = appMetadataDao,
+        backgroundInboxSorter = backgroundInboxSorter,
+        internalMarker = 0,
+    )
+
     constructor(
         dao: VaultTrashDao,
         boundedQueryDao: BoundedMessageQueryDao,
@@ -156,6 +188,45 @@ class MessageSearchRepository private constructor(
         starredMessageDao = starredMessageDao,
         contactsResolver = contactsResolver,
         singleMessageOverrideDao = singleMessageOverrideDao,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
+        internalMarker = 0,
+    )
+
+    constructor(
+        dao: VaultTrashDao,
+        boundedQueryDao: BoundedMessageQueryDao,
+        appMetadataDao: AppMetadataDao?,
+        backgroundInboxSorter: BackgroundInboxSorter?,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = boundedQueryDao,
+        recentSearchQueryDao = null,
+        classificationAuditDao = null,
+        activeSimProvider = EmptyActiveSimProvider,
+        starredMessageDao = null,
+        contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = null,
+        appMetadataDao = appMetadataDao,
+        backgroundInboxSorter = backgroundInboxSorter,
+        internalMarker = 0,
+    )
+
+    constructor(
+        dao: VaultTrashDao,
+        appMetadataDao: AppMetadataDao?,
+        backgroundInboxSorter: BackgroundInboxSorter?,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = null,
+        recentSearchQueryDao = null,
+        classificationAuditDao = null,
+        activeSimProvider = EmptyActiveSimProvider,
+        starredMessageDao = null,
+        contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = null,
+        appMetadataDao = appMetadataDao,
+        backgroundInboxSorter = backgroundInboxSorter,
         internalMarker = 0,
     )
 
@@ -176,6 +247,8 @@ class MessageSearchRepository private constructor(
         starredMessageDao = starredMessageDao,
         contactsResolver = contactsResolver,
         singleMessageOverrideDao = null,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
         internalMarker = 0,
     )
 
@@ -195,6 +268,8 @@ class MessageSearchRepository private constructor(
         starredMessageDao = starredMessageDao,
         contactsResolver = EmptyContactsResolver,
         singleMessageOverrideDao = null,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
         internalMarker = 0,
     )
 
@@ -213,6 +288,8 @@ class MessageSearchRepository private constructor(
         starredMessageDao = null,
         contactsResolver = EmptyContactsResolver,
         singleMessageOverrideDao = null,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
         internalMarker = 0,
     )
 
@@ -233,6 +310,8 @@ class MessageSearchRepository private constructor(
         starredMessageDao = starredMessageDao,
         contactsResolver = contactsResolver,
         singleMessageOverrideDao = singleMessageOverrideDao,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
         internalMarker = 0,
     )
 
@@ -245,6 +324,8 @@ class MessageSearchRepository private constructor(
         starredMessageDao = null,
         contactsResolver = EmptyContactsResolver,
         singleMessageOverrideDao = null,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
         internalMarker = 0,
     )
 
@@ -260,6 +341,8 @@ class MessageSearchRepository private constructor(
         starredMessageDao = null,
         contactsResolver = contactsResolver,
         singleMessageOverrideDao = null,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
         internalMarker = 0,
     )
 
@@ -275,6 +358,8 @@ class MessageSearchRepository private constructor(
         starredMessageDao = starredMessageDao,
         contactsResolver = EmptyContactsResolver,
         singleMessageOverrideDao = null,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
         internalMarker = 0,
     )
 
@@ -290,6 +375,8 @@ class MessageSearchRepository private constructor(
         starredMessageDao = null,
         contactsResolver = EmptyContactsResolver,
         singleMessageOverrideDao = null,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
         internalMarker = 0,
     )
 
@@ -306,6 +393,8 @@ class MessageSearchRepository private constructor(
         starredMessageDao = null,
         contactsResolver = EmptyContactsResolver,
         singleMessageOverrideDao = null,
+        appMetadataDao = null,
+        backgroundInboxSorter = null,
         internalMarker = 0,
     )
 
@@ -322,13 +411,15 @@ class MessageSearchRepository private constructor(
         maxScannedPages: Int = MAX_SCANNED_PAGES_PER_SEARCH,
     ): SearchQueryResults {
         val trimmed = rawQuery.trim()
-        if (trimmed.isEmpty() && !filters.hasActiveFilters) {
+        if (!canExecuteSearch(trimmed, filters)) {
             return SearchQueryResults(emptyList())
         }
 
-        if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY && !contactsResolver.hasReadContactsPermission()) {
+        val ftsMatchExpression = if (trimmed.isNotEmpty()) buildFtsMatchExpression(trimmed) else null
+        if (trimmed.isNotEmpty() && ftsMatchExpression == null) {
             return SearchQueryResults(emptyList())
         }
+        val draftThreadIndex = resolveDraftThreadIndexOrNull(filters.draftsOnly) ?: return SearchQueryResults(emptyList())
 
         val effectivePageSize = pageSize.coerceAtLeast(1)
         val effectiveMaxScannedPages = maxScannedPages.coerceAtLeast(1)
@@ -337,10 +428,6 @@ class MessageSearchRepository private constructor(
                 .getActiveSims()
                 .associate { it.subscriptionId to it.slotNumber }
         val (minTimestampMillis, maxTimestampMillis) = resolveDateWindow(filters, nowMillis)
-        val ftsMatchExpression = if (trimmed.isNotEmpty()) buildFtsMatchExpression(trimmed) else null
-        if (trimmed.isNotEmpty() && ftsMatchExpression == null) {
-            return SearchQueryResults(emptyList())
-        }
 
         val boundedDao = boundedQueryDao
         return when {
@@ -351,6 +438,7 @@ class MessageSearchRepository private constructor(
                     minTimestampMillis = minTimestampMillis,
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
+                    draftThreadIndex = draftThreadIndex,
                     pageSize = effectivePageSize,
                     cursorTimestampMillis = cursorTimestampMillis,
                     cursorMessageMetaId = cursorMessageMetaId,
@@ -363,6 +451,7 @@ class MessageSearchRepository private constructor(
                     minTimestampMillis = minTimestampMillis,
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
+                    draftThreadIndex = draftThreadIndex,
                     pageSize = effectivePageSize,
                     initialCursorTimestampMillis = cursorTimestampMillis,
                     initialCursorMessageMetaId = cursorMessageMetaId,
@@ -375,11 +464,31 @@ class MessageSearchRepository private constructor(
                     minTimestampMillis = minTimestampMillis,
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
+                    draftThreadIndex = draftThreadIndex,
                     pageSize = effectivePageSize,
                     cursorTimestampMillis = cursorTimestampMillis,
                     cursorMessageMetaId = cursorMessageMetaId,
                 )
         }
+    }
+
+    private fun canExecuteSearch(
+        trimmedQuery: String,
+        filters: SearchFilterCriteria,
+    ): Boolean {
+        if (trimmedQuery.isEmpty() && !filters.hasActiveFilters) {
+            return false
+        }
+        if (filters.senderTypeFilter != SearchSenderTypeFilter.ANY && !contactsResolver.hasReadContactsPermission()) {
+            return false
+        }
+        return true
+    }
+
+    private suspend fun resolveDraftThreadIndexOrNull(draftsOnly: Boolean): DraftThreadIndex? {
+        if (!draftsOnly) return DraftThreadIndex.Empty
+        val index = loadActiveDraftThreadIndex()
+        return index.takeUnless { it.isEmpty() }
     }
 
     private fun resolveDateWindow(
@@ -402,6 +511,7 @@ class MessageSearchRepository private constructor(
         minTimestampMillis: Long?,
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
+        draftThreadIndex: DraftThreadIndex,
         pageSize: Int,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
@@ -443,6 +553,7 @@ class MessageSearchRepository private constructor(
                         slotBySubId = slotBySubId,
                         starredMessageIds = preloadedStarredIds,
                         savedStatusByAddress = savedStatusByAddress,
+                        draftThreadIndex = draftThreadIndex,
                     )
                 }.map { record -> enrichResolvedSimSlot(record, slotBySubId) }
                 .take(pageSize + 1)
@@ -757,6 +868,7 @@ class MessageSearchRepository private constructor(
         minTimestampMillis: Long?,
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
+        draftThreadIndex: DraftThreadIndex,
         pageSize: Int,
         initialCursorTimestampMillis: Long?,
         initialCursorMessageMetaId: Long,
@@ -792,6 +904,7 @@ class MessageSearchRepository private constructor(
                     maxTimestampMillis,
                     slotBySubId,
                     savedStatusCache,
+                    draftThreadIndex,
                     pageSize,
                     collected,
                 )
@@ -848,6 +961,7 @@ class MessageSearchRepository private constructor(
         minTimestampMillis: Long?,
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
+        draftThreadIndex: DraftThreadIndex,
         pageSize: Int,
         cursorTimestampMillis: Long? = null,
         cursorMessageMetaId: Long = Long.MAX_VALUE,
@@ -890,6 +1004,7 @@ class MessageSearchRepository private constructor(
                     slotBySubId = slotBySubId,
                     starredMessageIds = starredIdSet,
                     savedStatusByAddress = savedStatusByAddress,
+                    draftThreadIndex = draftThreadIndex,
                 )
             if (!matched) continue
             matchedUpToPagePlusOne += enrichResolvedSimSlot(record, slotBySubId)
@@ -947,6 +1062,7 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         savedStatusByAddress: Map<String, Boolean>,
+        draftThreadIndex: DraftThreadIndex,
         pageSize: Int,
         collected: MutableList<MessageMetaRecord>,
     ): Int {
@@ -967,6 +1083,7 @@ class MessageSearchRepository private constructor(
                     maxTimestampMillis = maxTimestampMillis,
                     slotBySubId = slotBySubId,
                     savedStatusByAddress = savedStatusByAddress,
+                    draftThreadIndex = draftThreadIndex,
                 )
             if (!matched) continue
             collected += enrichResolvedSimSlot(record, slotBySubId)
@@ -1171,6 +1288,7 @@ class MessageSearchRepository private constructor(
         slotBySubId: Map<Int, Int>,
         starredMessageIds: Set<String> = emptySet(),
         savedStatusByAddress: Map<String, Boolean> = emptyMap(),
+        draftThreadIndex: DraftThreadIndex = DraftThreadIndex.Empty,
     ): Boolean {
         if (record.storageState != MessageStorageState.PROVIDER_BACKED) return false
         if (filters.attachmentsOnly && !hasAttachment(record)) return false
@@ -1189,6 +1307,7 @@ class MessageSearchRepository private constructor(
             maxTimestampMillis = maxTimestampMillis,
             slotBySubId = slotBySubId,
             savedStatusByAddress = savedStatusByAddress,
+            draftThreadIndex = draftThreadIndex,
         )
     }
 
@@ -1201,11 +1320,13 @@ class MessageSearchRepository private constructor(
         maxTimestampMillis: Long?,
         slotBySubId: Map<Int, Int>,
         savedStatusByAddress: Map<String, Boolean> = emptyMap(),
+        draftThreadIndex: DraftThreadIndex = DraftThreadIndex.Empty,
     ): Boolean {
         if (minTimestampMillis != null && record.timestampMillis < minTimestampMillis) return false
         if (maxTimestampMillis != null && record.timestampMillis > maxTimestampMillis) return false
         if (filters.amountOnly && !containsAmount(candidateBody)) return false
         if (filters.unreadOnly && record.isRead) return false
+        if (filters.draftsOnly && !draftThreadIndex.matches(record)) return false
         if (filters.linksOnly && !containsLink(candidateBody)) return false
         if (filters.mediaFilter != SearchMediaFilter.ANY && !matchesMediaFilter(record, candidateBody, filters.mediaFilter)) {
             return false
@@ -1313,9 +1434,105 @@ class MessageSearchRepository private constructor(
         }
     }
 
+    private suspend fun loadActiveDraftThreadIndex(): DraftThreadIndex {
+        val threadIds = HashSet<Long>()
+        val addressOnlyTargets = HashSet<String>()
+        val allAddresses = HashSet<String>()
+        collectProviderDraftTargets(
+            draftsByThreadKey = backgroundInboxSorter?.draftsByThreadKey?.value.orEmpty(),
+            threadIds = threadIds,
+            addressOnlyTargets = addressOnlyTargets,
+            allAddresses = allAddresses,
+        )
+        val fallbackRows =
+            appMetadataDao
+                ?.let { dao ->
+                    runCatching { dao.getByKeyPrefix(REPLY_DRAFT_KEY_PREFIX) }
+                        .onFailure { error -> if (error is CancellationException) throw error }
+                        .getOrDefault(emptyList())
+                }.orEmpty()
+        for (row in fallbackRows) {
+            if (row.metadataValue.isBlank()) continue
+            val key = row.metadataKey
+            when {
+                key.startsWith(REPLY_DRAFT_THREAD_PREFIX) -> {
+                    key
+                        .removePrefix(REPLY_DRAFT_THREAD_PREFIX)
+                        .toLongOrNull()
+                        ?.takeIf { it > 0L }
+                        ?.let { threadIds += it }
+                }
+                key.startsWith(REPLY_DRAFT_ADDR_PREFIX) -> {
+                    val normalized = key.removePrefix(REPLY_DRAFT_ADDR_PREFIX).trim().lowercase(Locale.ROOT)
+                    if (normalized.isNotEmpty()) {
+                        addressOnlyTargets += normalized
+                        allAddresses += normalized
+                    }
+                }
+            }
+        }
+        return DraftThreadIndex(
+            threadIds = threadIds,
+            addressOnlyTargets = addressOnlyTargets,
+            allAddresses = allAddresses,
+        )
+    }
+
+    private fun collectProviderDraftTargets(
+        draftsByThreadKey: Map<String, ThreadDraftSummary>,
+        threadIds: MutableSet<Long>,
+        addressOnlyTargets: MutableSet<String>,
+        allAddresses: MutableSet<String>,
+    ) {
+        for (draft in draftsByThreadKey.values) {
+            if (draft.draftBody.isBlank()) continue
+            val resolvedThreadId =
+                draft.threadId?.takeIf { it > 0L }
+                    ?: draft.threadKey
+                        .removePrefix(THREAD_KEY_PREFIX)
+                        .toLongOrNull()
+                        ?.takeIf { it > 0L }
+            val normalizedAddress = draft.senderAddress.trim().lowercase(Locale.ROOT)
+            if (resolvedThreadId != null) {
+                threadIds += resolvedThreadId
+                if (normalizedAddress.isNotEmpty()) allAddresses += normalizedAddress
+            } else if (normalizedAddress.isNotEmpty()) {
+                addressOnlyTargets += normalizedAddress
+                allAddresses += normalizedAddress
+            }
+        }
+    }
+
+    private data class DraftThreadIndex(
+        val threadIds: Set<Long> = emptySet(),
+        val addressOnlyTargets: Set<String> = emptySet(),
+        val allAddresses: Set<String> = emptySet(),
+    ) {
+        fun isEmpty(): Boolean = threadIds.isEmpty() && addressOnlyTargets.isEmpty() && allAddresses.isEmpty()
+
+        fun matches(record: MessageMetaRecord): Boolean {
+            if (record.threadId > 0L && record.threadId in threadIds) return true
+            val normalizedAddress = record.address.trim().lowercase(Locale.ROOT)
+            if (normalizedAddress.isEmpty()) return false
+            return if (record.threadId > 0L) {
+                normalizedAddress in addressOnlyTargets
+            } else {
+                normalizedAddress in allAddresses
+            }
+        }
+
+        companion object {
+            val Empty = DraftThreadIndex()
+        }
+    }
+
     companion object {
         const val DEFAULT_SEARCH_PAGE_LIMIT = 200
         const val MAX_SCANNED_PAGES_PER_SEARCH = 10
+        private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
+        private const val REPLY_DRAFT_THREAD_PREFIX = "reply_draft:thread:"
+        private const val REPLY_DRAFT_ADDR_PREFIX = "reply_draft:addr:"
+        private const val THREAD_KEY_PREFIX = "thread:"
         private const val MILLIS_PER_DAY = 24L * 60L * 60L * 1000L
         private const val AUDIT_QUERY_CHUNK_SIZE = 500
         private const val ASCII_MAX_CODE = 128
