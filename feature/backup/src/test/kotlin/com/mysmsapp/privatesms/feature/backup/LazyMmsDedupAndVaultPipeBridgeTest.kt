@@ -4,6 +4,7 @@ import com.mysmsapp.privatesms.core.model.MmsAddressRecord
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.MmsPartRecord
 import com.mysmsapp.privatesms.core.model.SidecarBlobReference
+import com.mysmsapp.privatesms.core.security.AttachmentDiskFlushHook
 import com.mysmsapp.privatesms.core.security.SidecarBlobCipher
 import com.mysmsapp.privatesms.core.security.TinkStreamingAttachmentCrypto
 import com.mysmsapp.privatesms.feature.backup.restore.LazyProviderMmsIndex
@@ -26,6 +27,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
@@ -444,6 +446,170 @@ class LazyMmsDedupAndVaultPipeBridgeTest {
                 "Upstream cause must not suppress the outer IOException circularly",
                 cause!!.suppressed.any { it === caught },
             )
+            val leakedTinkFiles = attachmentDir.walkTopDown().filter { it.isFile && it.name.endsWith(".tink") }.toList()
+            assertEquals("No partial .tink files should remain after integrity failure", 0, leakedTinkFiles.size)
+        }
+
+    @Test
+    fun streamSidecarBlobToTinkAttachment_customStemAndSubdirectory_writesExpectedPathAndRoundTrips() =
+        runBlocking {
+            val attachmentDir = tempFolder.newFolder("scheduled_tink_custom")
+            val crypto = TinkStreamingAttachmentCrypto(attachmentDir, PassThroughMasterKeyWrapper())
+            val plaintext = ByteArray(128 * 1024) { idx -> ((idx * 31 + 7) and 0xFF).toByte() }
+            val sha = PartPayloadHasher.sha256Hex(plaintext)
+            val backupId = UUID.randomUUID()
+            val encryptedOut = ByteArrayOutputStream()
+            val encMeta =
+                SidecarBlobCipher.encryptBlob(
+                    plaintextInput = ByteArrayInputStream(plaintext),
+                    ciphertextOutput = encryptedOut,
+                    expectedSha256Hex = sha,
+                    backupId = backupId,
+                )
+            val ciphertext = encryptedOut.toByteArray()
+            val blobSource =
+                object : SidecarBlobSource {
+                    override fun blobExists(sha256Hex: String): Boolean = true
+
+                    override fun openBlobInputStream(sha256Hex: String): InputStream = ByteArrayInputStream(ciphertext)
+                }
+            val blobRef =
+                SidecarBlobReference(
+                    sha256Hex = sha,
+                    keyBase64 = encMeta.keyBase64,
+                    plaintextSizeBytes = plaintext.size.toLong(),
+                    originBackupId = backupId.toString(),
+                )
+            val customStem = "sched_custom-stem-123"
+            val customSubdirectory = TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME
+
+            val attachmentMeta =
+                streamSidecarBlobToTinkAttachment(
+                    blobSource = blobSource,
+                    blobRef = blobRef,
+                    blobSha256 = sha,
+                    attachmentCrypto = crypto,
+                    associatedData = "privatesms:scheduled-mms:test",
+                    ioDispatcher = Dispatchers.IO,
+                    attachmentFileStem = customStem,
+                    subdirectory = customSubdirectory,
+                    restoreContextLabel = "scheduled MMS restore",
+                )
+
+            assertEquals("$customSubdirectory/$customStem.tink", attachmentMeta.relativeFilePath)
+            assertTrue(
+                "Expected encrypted file to exist at ${attachmentMeta.relativeFilePath}",
+                File(attachmentDir, attachmentMeta.relativeFilePath).isFile,
+            )
+            val decrypted = crypto.openDecryptingInputStream(attachmentMeta).use { it.readBytes() }
+            assertArrayEquals(plaintext, decrypted)
+        }
+
+    @Test
+    fun streamSidecarBlobToTinkAttachment_customRestoreContextLabel_interpolatedInDecryptErrorMessage() =
+        runBlocking {
+            val attachmentDir = tempFolder.newFolder("scheduled_tink_decrypt_label")
+            val crypto =
+                TinkStreamingAttachmentCrypto(
+                    appFilesDir = attachmentDir,
+                    keyWrapper = PassThroughMasterKeyWrapper(),
+                    diskFlushHook = AttachmentDiskFlushHook { _, _, _ -> throw IOException("simulated disk flush failure") },
+                )
+            val customLabel = "scheduled MMS restore"
+            val customSubdirectory = TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME
+            val failingSha = "e".repeat(64)
+            val failingRef =
+                SidecarBlobReference(
+                    sha256Hex = failingSha,
+                    keyBase64 =
+                        java.util.Base64
+                            .getEncoder()
+                            .encodeToString(ByteArray(32) { 2 }),
+                    plaintextSizeBytes = 64L,
+                    originBackupId = UUID.randomUUID().toString(),
+                )
+            val failingSource =
+                object : SidecarBlobSource {
+                    override fun blobExists(sha256Hex: String): Boolean = true
+
+                    override fun openBlobInputStream(sha256Hex: String): InputStream = throw IOException("simulated scheduled blob failure")
+                }
+
+            var decryptError: IOException? = null
+            try {
+                streamSidecarBlobToTinkAttachment(
+                    blobSource = failingSource,
+                    blobRef = failingRef,
+                    blobSha256 = failingSha,
+                    attachmentCrypto = crypto,
+                    associatedData = "privatesms:scheduled-mms:fail",
+                    ioDispatcher = Dispatchers.IO,
+                    attachmentFileStem = "sched_fail-stem",
+                    subdirectory = customSubdirectory,
+                    restoreContextLabel = customLabel,
+                )
+            } catch (e: IOException) {
+                decryptError = e
+            }
+
+            assertNotNull("Expected IOException for producer failure", decryptError)
+            assertEquals("Failed to decrypt sidecar blob during $customLabel", decryptError!!.message)
+            val leakedTinkFiles = attachmentDir.walkTopDown().filter { it.isFile && it.name.endsWith(".tink") }.toList()
+            assertEquals("No partial .tink files should remain after decrypt failure", 0, leakedTinkFiles.size)
+        }
+
+    @Test
+    fun streamSidecarBlobToTinkAttachment_customRestoreContextLabel_interpolatedInIntegrityErrorMessage() =
+        runBlocking {
+            val attachmentDir = tempFolder.newFolder("scheduled_tink_integrity_label")
+            val crypto = TinkStreamingAttachmentCrypto(attachmentDir, PassThroughMasterKeyWrapper())
+            val customLabel = "scheduled MMS restore"
+            val customSubdirectory = TinkStreamingAttachmentCrypto.SCHEDULED_MMS_ATTACHMENTS_DIR_NAME
+            val plaintext = "scheduled-mms-integrity-mismatch".toByteArray()
+            val realSha = PartPayloadHasher.sha256Hex(plaintext)
+            val wrongSha = "1".repeat(64)
+            val backupId = UUID.randomUUID()
+            val encryptedOut = ByteArrayOutputStream()
+            val encMeta =
+                SidecarBlobCipher.encryptBlob(
+                    plaintextInput = ByteArrayInputStream(plaintext),
+                    ciphertextOutput = encryptedOut,
+                    expectedSha256Hex = realSha,
+                    backupId = backupId,
+                )
+            val integritySource =
+                object : SidecarBlobSource {
+                    override fun blobExists(sha256Hex: String): Boolean = true
+
+                    override fun openBlobInputStream(sha256Hex: String): InputStream = ByteArrayInputStream(encryptedOut.toByteArray())
+                }
+            val integrityRef =
+                SidecarBlobReference(
+                    sha256Hex = wrongSha,
+                    keyBase64 = encMeta.keyBase64,
+                    plaintextSizeBytes = plaintext.size.toLong(),
+                    originBackupId = backupId.toString(),
+                )
+
+            var integrityError: IOException? = null
+            try {
+                streamSidecarBlobToTinkAttachment(
+                    blobSource = integritySource,
+                    blobRef = integrityRef,
+                    blobSha256 = wrongSha,
+                    attachmentCrypto = crypto,
+                    associatedData = "privatesms:scheduled-mms:integrity",
+                    ioDispatcher = Dispatchers.IO,
+                    attachmentFileStem = "sched_integrity-stem",
+                    subdirectory = customSubdirectory,
+                    restoreContextLabel = customLabel,
+                )
+            } catch (e: IOException) {
+                integrityError = e
+            }
+
+            assertNotNull("Expected IOException for integrity failure", integrityError)
+            assertEquals("Sidecar blob integrity verification failed during $customLabel", integrityError!!.message)
             val leakedTinkFiles = attachmentDir.walkTopDown().filter { it.isFile && it.name.endsWith(".tink") }.toList()
             assertEquals("No partial .tink files should remain after integrity failure", 0, leakedTinkFiles.size)
         }
