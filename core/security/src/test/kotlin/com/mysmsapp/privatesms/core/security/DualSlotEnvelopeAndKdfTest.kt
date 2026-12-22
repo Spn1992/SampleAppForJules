@@ -119,23 +119,25 @@ class DualSlotEnvelopeAndKdfTest {
         // Default STRICT_ARGON2ID must pause with LowMemoryKdfFallbackRequiredException instead of silently downgrading
         val exception =
             assertThrows(LowMemoryKdfFallbackRequiredException::class.java) {
-                partialOomManager.createEnvelope(
-                    passphrase = passphrase,
-                    recoveryKey = recoveryKey,
-                    argon2Config = Argon2idConfig(), // 64 MiB default
-                )
+                partialOomManager
+                    .createEnvelopeSession(
+                        passphrase = passphrase,
+                        recoveryKey = recoveryKey,
+                        argon2Config = Argon2idConfig(), // 64 MiB default
+                    ).use { it.envelope }
             }
         assertEquals(Argon2idConfig.DEFAULT_MEMORY_KIB, exception.requestedMemoryKiB)
         assertEquals(Argon2idConfig.MIN_MEMORY_KIB, exception.recommendedRetryMemoryKiB)
 
         // Retrying with 16 MiB Argon2id succeeds under STRICT_ARGON2ID
         val retried16MiB =
-            partialOomManager.createEnvelope(
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-                argon2Config = fastTestArgon2Config,
-                kdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
-            )
+            partialOomManager
+                .createEnvelopeSession(
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = fastTestArgon2Config,
+                    kdfFallbackPolicy = KdfFallbackPolicy.STRICT_ARGON2ID,
+                ).use { it.envelope }
         assertEquals(Slot1KdfAlgorithm.ARGON2ID_V13, retried16MiB.header.slot1KdfSpec.algorithm)
         assertEquals(Argon2idConfig.MIN_MEMORY_KIB, retried16MiB.header.slot1KdfSpec.memoryKiB)
 
@@ -148,20 +150,22 @@ class DualSlotEnvelopeAndKdfTest {
             )
         val totalOomManager = DualSlotEnvelopeManager(keyDerivation = totalOomKdf)
         assertThrows(LowMemoryKdfFallbackRequiredException::class.java) {
-            totalOomManager.createEnvelope(
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-                argon2Config = fastTestArgon2Config,
-            )
+            totalOomManager
+                .createEnvelopeSession(
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = fastTestArgon2Config,
+                ).use { it.envelope }
         }
 
         val consentedPbkdf2 =
-            totalOomManager.createEnvelope(
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-                argon2Config = fastTestArgon2Config,
-                kdfFallbackPolicy = KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE,
-            )
+            totalOomManager
+                .createEnvelopeSession(
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = fastTestArgon2Config,
+                    kdfFallbackPolicy = KdfFallbackPolicy.USER_CONSENTED_PBKDF2_ONCE,
+                ).use { it.envelope }
         assertEquals(Slot1KdfAlgorithm.PBKDF2_HMAC_SHA256, consentedPbkdf2.header.slot1KdfSpec.algorithm)
         assertEquals(600_000, consentedPbkdf2.header.slot1KdfSpec.iterations)
         assertEquals(DerivedSlot1Kek.Backend.PBKDF2_HMAC_SHA256, consentedPbkdf2.slot1BackendUsed)
@@ -235,12 +239,13 @@ class DualSlotEnvelopeAndKdfTest {
         val payload = "Sensitive OTP 482910 and bank alert".toByteArray(StandardCharsets.UTF_8)
 
         val created =
-            manager.createEnvelope(
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-                argon2Config = fastTestArgon2Config,
-                backupId = UUID.randomUUID(),
-            )
+            manager
+                .createEnvelopeSession(
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = fastTestArgon2Config,
+                    backupId = UUID.randomUUID(),
+                ).use { it.envelope }
 
         val cipherOut = ByteArrayOutputStream()
         cipherOut.write(created.header.rawHeaderBytes)
@@ -292,11 +297,12 @@ class DualSlotEnvelopeAndKdfTest {
         val recoveryKey = RecoveryKey.generate()
 
         val created =
-            manager.createEnvelope(
-                passphrase = passphrase,
-                recoveryKey = recoveryKey,
-                argon2Config = fastTestArgon2Config,
-            )
+            manager
+                .createEnvelopeSession(
+                    passphrase = passphrase,
+                    recoveryKey = recoveryKey,
+                    argon2Config = fastTestArgon2Config,
+                ).use { it.envelope }
 
         val originalHeaderBytes = created.header.rawHeaderBytes
         val slot2Bytes = created.header.slot2WrappedKeyset
@@ -409,7 +415,10 @@ class DualSlotEnvelopeAndKdfTest {
         val passphrase = "session-close-passphrase-2026!".toCharArray()
         val recoveryKey = RecoveryKey.generate()
         val session = manager.createEnvelopeSession(passphrase, recoveryKey, fastTestArgon2Config, UUID.randomUUID())
-        val otherEnvelope = manager.createEnvelope(passphrase, recoveryKey, fastTestArgon2Config, UUID.randomUUID())
+        val otherEnvelope =
+            manager
+                .createEnvelopeSession(passphrase, recoveryKey, fastTestArgon2Config, UUID.randomUUID())
+                .use { it.envelope }
 
         assertThrows(GeneralSecurityException::class.java) {
             session.unwrapForVerification(otherEnvelope.header)
