@@ -494,7 +494,8 @@
     <string name="settings_search_placeholder">Search privacy, backups, signatures…</string>
     <string name="settings_search_clear_cd">Clear search</string>
     <string name="settings_search_empty_state">No settings match \"%1$s\".</string>
-    <string name="settings_section_messaging">Messaging &amp; Appearance</string>
+    <string name="settings_section_appearance_inbox">Appearance &amp; Inbox</string>
+    <string name="settings_section_messaging">Messaging &amp; SIM</string>
     <string name="settings_section_notifications_privacy">Notifications &amp; Privacy</string>
     <string name="settings_section_backup_storage">Backup &amp; Storage</string>
     <string name="settings_section_advanced">Advanced &amp; Maintenance</string>
@@ -838,7 +839,13 @@
     </plurals>
 
     <!-- Wave R1: Categorized Settings Hub & Sub-Screens -->
-    <string name="settings_hub_messaging_summary_format">%1$s • %2$s • Default tab: %3$s</string>
+    <string name="settings_hub_appearance_inbox_summary_format">%1$s • %2$s • Default tab: %3$s</string>
+    <string name="settings_hub_messaging_sim_summary_format">Delivery reports %1$s • Ask SIM %2$s • %3$s</string>
+    <plurals name="settings_hub_shortcuts_count">
+        <item quantity="one">%1$d shortcut</item>
+        <item quantity="other">%1$d shortcuts</item>
+    </plurals>
+    <string name="settings_restricted_unlock_guide_title">Restricted settings unlock guide</string>
     <string name="settings_hub_notifications_summary_format">Notifications %1$s • Screen block %2$s</string>
     <string name="settings_hub_advanced_summary">Database encryption, key rotation, and storage maintenance</string>
     <string name="settings_hub_about_summary_format">Version %1$s • Privacy policy, FAQ &amp; diagnostics</string>

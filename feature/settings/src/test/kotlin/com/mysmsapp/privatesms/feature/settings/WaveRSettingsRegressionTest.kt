@@ -83,7 +83,7 @@ class WaveRSettingsRegressionTest {
             .assertIsDisplayed()
 
         composeRule.navigateBackSettingsSubScreen()
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
 
         composeRule
             .scrollToSettingsTag(SettingsTestTags.SETTINGS_SWIPE_GESTURES_CARD)

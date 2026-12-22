@@ -163,6 +163,10 @@ class SettingsPrivacyUxCopyA11yTest {
 
         // Section headers expose heading semantics on the Hub (merged inside clickable hub cards)
         val isHeading = SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)
+        composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
+        composeRule
+            .onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_APPEARANCE_INBOX, useUnmergedTree = true)
+            .assert(isHeading)
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
         composeRule.onNodeWithTag(SettingsTestTags.SETTINGS_SECTION_MESSAGING, useUnmergedTree = true).assert(isHeading)
         composeRule.scrollToSettingsTag(SettingsTestTags.SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY)

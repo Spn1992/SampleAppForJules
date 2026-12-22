@@ -121,7 +121,7 @@ class SwipeGestureSettingsTest {
                     }
                 }
                 composeRule.waitForIdle()
-                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
 
                 composeRule
                     .scrollToSettingsTag(SettingsTestTags.leftSwipeOption(InboxSwipeAction.ARCHIVE))

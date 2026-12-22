@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -189,12 +190,14 @@ object SettingsTestTags {
     const val SETTINGS_SEARCH_CLEAR_BUTTON = "settings_search_clear_button"
     const val SETTINGS_SEARCH_EMPTY_STATE = "settings_search_empty_state"
     const val SETTINGS_DEFAULT_SMS_ROLE_CARD = "settings_default_sms_role_card"
+    const val SETTINGS_SECTION_APPEARANCE_INBOX = "settings_section_appearance_inbox"
     const val SETTINGS_SECTION_MESSAGING = "settings_section_messaging"
     const val SETTINGS_SECTION_NOTIFICATIONS_PRIVACY = "settings_section_notifications_privacy"
     const val SETTINGS_SECTION_BACKUP_STORAGE = "settings_section_backup_storage"
     const val SETTINGS_SECTION_ADVANCED = "settings_section_advanced"
     const val SETTINGS_SECTION_ABOUT_SUPPORT = "settings_section_about_support"
     const val SETTINGS_HUB_LIST = "settings_hub_list"
+    const val SETTINGS_HUB_CARD_APPEARANCE_INBOX = "settings_hub_card_appearance_inbox"
     const val SETTINGS_HUB_CARD_MESSAGING = "settings_hub_card_messaging"
     const val SETTINGS_HUB_CARD_NOTIFICATIONS_PRIVACY = "settings_hub_card_notifications_privacy"
     const val SETTINGS_HUB_CARD_BACKUP_STORAGE = "settings_hub_card_backup_storage"
@@ -980,11 +983,19 @@ fun SettingsScreen(
     ) { innerPadding ->
         val snackbarClearance = if (snackbarHostState.currentSnackbarData != null) 88.dp else 0.dp
         val isSearching = searchQuery.isNotBlank()
+        val effectiveVaultAndBinClick = if (hideVaultEntryPoints) null else onOpenVaultAndRecycleBinClick
+        val callbackAvailability =
+            SettingsCallbackAvailability(
+                hasAppLock = onOpenAppLockClick != null,
+                hasVaultAndBin = effectiveVaultAndBinClick != null,
+                hasSpamAndBlocked = onOpenSpamAndBlockedClick != null,
+                hasBackup = onOpenBackupClick != null,
+            )
         LaunchedEffect(currentSubScreen, isSearching) {
             val targetKey = pendingScrollTargetKey
             val targetIndex =
                 if (targetKey != null) {
-                    settingsSubScreenItemKeys(currentSubScreen, uiState)
+                    settingsSubScreenItemKeys(currentSubScreen, uiState, callbackAvailability)
                         .indexOf(targetKey)
                         .takeIf { it >= 0 }
                         ?: 0
@@ -996,15 +1007,14 @@ fun SettingsScreen(
         }
         val summaries = SettingsHubSummaries(uiState = uiState)
 
-        val effectiveVaultAndBinClick = if (hideVaultEntryPoints) null else onOpenVaultAndRecycleBinClick
         val visibility =
             evaluateSettingsSearchVisibility(
                 searchQuery = searchQuery,
                 uiState = uiState,
-                hasAppLockCallback = onOpenAppLockClick != null,
-                hasVaultAndBinCallback = effectiveVaultAndBinClick != null,
-                hasSpamAndBlockedCallback = onOpenSpamAndBlockedClick != null,
-                hasBackupCallback = onOpenBackupClick != null,
+                hasAppLockCallback = callbackAvailability.hasAppLock,
+                hasVaultAndBinCallback = callbackAvailability.hasVaultAndBin,
+                hasSpamAndBlockedCallback = callbackAvailability.hasSpamAndBlocked,
+                hasBackupCallback = callbackAvailability.hasBackup,
             )
         val searchResults =
             if (isSearching && visibility.hasAnyMatch) {
@@ -1110,16 +1120,32 @@ fun SettingsScreen(
                             }
                         }
 
+                        item(key = "hub_card_appearance_inbox") {
+                            SettingsHubCategoryCard(
+                                title = stringResource(R.string.settings_section_appearance_inbox),
+                                summary = summaries.appearanceInbox,
+                                icon = Icons.Filled.Palette,
+                                cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX,
+                                headingTestTag = SettingsTestTags.SETTINGS_SECTION_APPEARANCE_INBOX,
+                                onClick = {
+                                    navigateToSubScreen(
+                                        target = SettingsSubScreen.APPEARANCE_INBOX,
+                                        from = SettingsSubScreen.HUB,
+                                    )
+                                },
+                            )
+                        }
+
                         item(key = "hub_card_messaging") {
                             SettingsHubCategoryCard(
                                 title = stringResource(R.string.settings_section_messaging),
-                                summary = summaries.messaging,
+                                summary = summaries.messagingSim,
                                 icon = Icons.Filled.ChatBubbleOutline,
                                 cardTestTag = SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING,
                                 headingTestTag = SettingsTestTags.SETTINGS_SECTION_MESSAGING,
                                 onClick = {
                                     navigateToSubScreen(
-                                        target = SettingsSubScreen.MESSAGING_APPEARANCE,
+                                        target = SettingsSubScreen.MESSAGING_SIM,
                                         from = SettingsSubScreen.HUB,
                                     )
                                 },
@@ -1192,16 +1218,10 @@ fun SettingsScreen(
                     }
                 }
 
-                SettingsSubScreen.MESSAGING_APPEARANCE -> {
-                    messagingAppearanceSubScreenItems(
+                SettingsSubScreen.APPEARANCE_INBOX -> {
+                    appearanceInboxSubScreenItems(
                         uiState = uiState,
-                        summaries = summaries,
                         showDynamicColorToggle = showDynamicColorToggle,
-                        onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
-                        onToggleOemGuide = onToggleOemGuide,
-                        onSelectOemSkin = onSelectOemSkin,
-                        onOpenAppInfoClick = onOpenAppInfoClick,
-                        onRetryRolePromptClick = onRetryRolePromptClick,
                         onSelectThemePreference = onSelectThemePreference,
                         onSelectChatFontSize = onSelectChatFontSize,
                         onToggleDynamicColor = onToggleDynamicColor,
@@ -1211,6 +1231,18 @@ fun SettingsScreen(
                         onSelectInboxPreviewLineDensity = onSelectInboxPreviewLineDensity,
                         onToggleShowIphoneReactionsAsEmoji = onToggleShowIphoneReactionsAsEmoji,
                         onToggleUnansweredNudges = onToggleUnansweredNudges,
+                    )
+                }
+
+                SettingsSubScreen.MESSAGING_SIM -> {
+                    messagingSimSubScreenItems(
+                        uiState = uiState,
+                        summaries = summaries,
+                        onRestoreDefaultSmsClick = onRestoreDefaultSmsClick,
+                        onToggleOemGuide = onToggleOemGuide,
+                        onSelectOemSkin = onSelectOemSkin,
+                        onOpenAppInfoClick = onOpenAppInfoClick,
+                        onRetryRolePromptClick = onRetryRolePromptClick,
                         onToggleSmsDeliveryReports = onToggleSmsDeliveryReports,
                         onToggleSimpleCharacters = onToggleSimpleCharacters,
                         onSelectLongSmsToMmsMode = onSelectLongSmsToMmsMode,
@@ -1223,19 +1255,19 @@ fun SettingsScreen(
                         onOpenSmsSignatures = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.SMS_SIGNATURES,
-                                from = SettingsSubScreen.MESSAGING_APPEARANCE,
+                                from = SettingsSubScreen.MESSAGING_SIM,
                             )
                         },
                         onOpenQuickReplies = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.QUICK_REPLIES,
-                                from = SettingsSubScreen.MESSAGING_APPEARANCE,
+                                from = SettingsSubScreen.MESSAGING_SIM,
                             )
                         },
                         onOpenAutoReply = {
                             navigateToSubScreen(
                                 target = SettingsSubScreen.AUTO_REPLY,
-                                from = SettingsSubScreen.MESSAGING_APPEARANCE,
+                                from = SettingsSubScreen.MESSAGING_SIM,
                             )
                         },
                     )
@@ -1284,46 +1316,27 @@ fun SettingsScreen(
                 }
 
                 SettingsSubScreen.ADVANCED_MAINTENANCE -> {
-                    item(key = "advanced_db_encryption") {
-                        SettingsDatabaseEncryptionCard(
-                            encryptionState = uiState.databaseEncryptionState,
-                            onRefreshStatus = onRefreshDatabaseEncryptionStatus,
-                            onRotateWrappingKeyClick = onRotateWrappingKeyClick,
-                            onRekeyDatabaseClick = onRekeySqlCipherDatabaseClick,
-                        )
-                    }
-                    item(key = "advanced_data_management") {
-                        SettingsDataManagementCard(
-                            storageBreakdown = uiState.storageBreakdown,
-                            maintenanceResult = uiState.dbMaintenanceResult,
-                            onRefreshStorage = onRefreshStorageUsage,
-                            onRunIntegrityCheck = onRunDatabaseIntegrityCheck,
-                            onRunVacuum = onRunDatabaseVacuum,
-                            onClearCaches = onClearCaches,
-                            onSelectiveClear = onClearSelectiveData,
-                            onEraseAllAppData = onEraseAllAppData,
-                        )
-                    }
+                    advancedMaintenanceSubScreenItems(
+                        uiState = uiState,
+                        onRefreshDatabaseEncryptionStatus = onRefreshDatabaseEncryptionStatus,
+                        onRotateWrappingKeyClick = onRotateWrappingKeyClick,
+                        onRekeySqlCipherDatabaseClick = onRekeySqlCipherDatabaseClick,
+                        onRefreshStorageUsage = onRefreshStorageUsage,
+                        onRunDatabaseIntegrityCheck = onRunDatabaseIntegrityCheck,
+                        onRunDatabaseVacuum = onRunDatabaseVacuum,
+                        onClearCaches = onClearCaches,
+                        onClearSelectiveData = onClearSelectiveData,
+                        onEraseAllAppData = onEraseAllAppData,
+                    )
                 }
 
                 SettingsSubScreen.ABOUT_SUPPORT -> {
-                    item(key = "about_legal") {
-                        SettingsAboutAndLegalCard()
-                    }
-                    item(key = "about_diagnostics") {
-                        SettingsUnifiedDiagnosticsCard(
-                            uiState = uiState,
-                            onCopyDiagnosticsClick = onCopyDiagnosticsClick,
-                            onExportDiagnosticsFileClick = onExportDiagnosticsFileClick,
-                            onShareDiagnosticsClick = onShareDiagnosticsClick,
-                        )
-                    }
-                    item(key = "about_help_support") {
-                        SettingsHelpAndSupportCard(
-                            onShareDiagnosticsClick = onShareDiagnosticsClick,
-                            showShareDiagnosticsButton = false,
-                        )
-                    }
+                    aboutSupportSubScreenItems(
+                        uiState = uiState,
+                        onCopyDiagnosticsClick = onCopyDiagnosticsClick,
+                        onExportDiagnosticsFileClick = onExportDiagnosticsFileClick,
+                        onShareDiagnosticsClick = onShareDiagnosticsClick,
+                    )
                 }
 
                 SettingsSubScreen.SMS_SIGNATURES -> {
@@ -1500,7 +1513,7 @@ internal fun SettingsRestrictedUnlockChecklistCard(
 }
 
 @Composable
-private fun SettingsUnifiedDiagnosticsCard(
+internal fun SettingsUnifiedDiagnosticsCard(
     uiState: SettingsUiState,
     onCopyDiagnosticsClick: () -> Unit,
     onExportDiagnosticsFileClick: () -> Unit,

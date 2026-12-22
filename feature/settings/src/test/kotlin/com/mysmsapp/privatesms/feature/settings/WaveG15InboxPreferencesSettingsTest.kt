@@ -202,7 +202,7 @@ class WaveG15InboxPreferencesSettingsTest {
             }
         }
 
-        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+        composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
 
         composeRule
             .scrollToSettingsTag(SettingsWaveG15TestTags.INBOX_EXPERIENCE_CARD)

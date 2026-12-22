@@ -172,7 +172,7 @@ class WaveBSettingsUiAndViewModelTest {
                 composeRule.waitForIdle()
 
                 // 1. Default Inbox Tab selection & persistence
-                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_MESSAGING)
+                composeRule.openSettingsHubCategory(SettingsTestTags.SETTINGS_HUB_CARD_APPEARANCE_INBOX)
                 composeRule
                     .scrollToSettingsTag(SettingsTestTags.defaultInboxTabOption(InboxFilterTab.TRANSACTIONS))
                     .assertHeightIsAtLeast(48.dp)
