@@ -347,7 +347,7 @@ class BackupRestoreSimRemappingFeedbackTest {
                 argon2Config = fastArgon2,
             )
         val runResult = orchestrator.runBackupNow(nowEpochMs = 1_765_000_000_000L)
-        return gateway.readArchive(treeUri, runResult.safResult.writtenEntry.name)
+        return gateway.openArchiveInputStream(treeUri, runResult.safResult.writtenEntry.name).use { it.readBytes() }
     }
 
     private fun createTestViewModel(

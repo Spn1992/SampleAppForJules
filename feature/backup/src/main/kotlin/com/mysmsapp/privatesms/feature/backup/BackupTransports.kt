@@ -108,8 +108,4 @@ class SafDocumentBackupStore(
 
     override fun openInputStream(): InputStream =
         inputOpener() ?: throw IllegalStateException("SAF ContentResolver returned null InputStream")
-
-    companion object {
-        const val WRITE_TRUNCATE_MODE = "wt"
-    }
 }

@@ -200,30 +200,6 @@ class BoundedLegacyArchiveReadTest {
     }
 
     @Test
-    fun safTreeGateway_readArchive_throwsIoExceptionOnOversizedStream() {
-        val delegate = DirectoryBackedSafTreeGateway(tempFolder.newFolder("saf_read_oversized"))
-        val oversizedUri = "content://saf/oversized-read.psmsbak"
-        val gateway =
-            OversizedLegacyInjectingGateway(
-                delegate = delegate,
-                oversizedEntry =
-                    SafArchiveEntry(
-                        name = "oversized.psmsbak",
-                        uriString = oversizedUri,
-                        sizeBytes = 128L * 1024L * 1024L,
-                        lastModifiedEpochMs = 1_700_000_000_000L,
-                    ),
-            )
-
-        try {
-            gateway.readArchive("content://saf/tree", oversizedUri)
-            fail("Expected IOException when SafTreeGateway.readArchive exceeds byte cap")
-        } catch (expected: IOException) {
-            assertTrue(expected.message.orEmpty().contains("exceeds maximum legacy size"))
-        }
-    }
-
-    @Test
     fun backupSettingsViewModel_onResolveRestoreConflict_handlesRevokedSafPermissionCleanly() =
         runTest {
             val mainDispatcher = StandardTestDispatcher(testScheduler)
@@ -319,11 +295,6 @@ class BoundedLegacyArchiveReadTest {
         private val oversizedEntry: SafArchiveEntry,
     ) : SafTreeGateway by delegate {
         override fun listArchives(treeUri: String): List<SafArchiveEntry> = delegate.listArchives(treeUri) + oversizedEntry
-
-        override fun readArchive(
-            treeUri: String,
-            fileUriOrName: String,
-        ): ByteArray = super.readArchive(treeUri, fileUriOrName)
 
         override fun openArchiveInputStream(
             treeUri: String,

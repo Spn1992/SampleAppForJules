@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.backup
 
-import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -20,15 +19,11 @@ data class PartPayloadDigest(
  * - Binary attachments (`image/jpeg`, `video/mp4`, `audio/amr`, etc.) are streamed in fixed
  *   [BUFFER_SIZE_BYTES] (`8 KiB`) chunks so large media payloads never allocate full-attachment
  *   heap buffers under the `256 MiB` heap cap.
- * - Textual parts (`text/<subtype>`, `application/smil`, `application/smil+xml`) up to
- *   [MAX_NORMALIZED_TEXT_BYTES] are decoded as UTF-8 and normalized to Unicode NFC so file-backed
- *   `_data` parts produce the exact same [PartPayloadDigest] (`sha256Hex` and canonical UTF-8
- *   `byteSize`) as inline `Telephony.Mms.Part.TEXT` rows; oversized textual streams fall back
- *   seamlessly to `8 KiB` chunked hashing.
+ * - Inline textual parts (`Telephony.Mms.Part.TEXT`) are normalized to Unicode NFC and encoded as
+ *   UTF-8 via [hashTextNfc] / [sha256TextNfcHex] to produce canonical [PartPayloadDigest] values.
  */
 object PartPayloadHasher {
     const val BUFFER_SIZE_BYTES: Int = 8 * 1024
-    const val MAX_NORMALIZED_TEXT_BYTES: Int = 1 * 1024 * 1024
 
     /**
      * Streams [inputStream] into `SHA-256` in [BUFFER_SIZE_BYTES] chunks and returns both its
@@ -91,58 +86,6 @@ object PartPayloadHasher {
      * Normalizes [text] to Unicode NFC, encodes as UTF-8, and returns its lowercase hex `SHA-256` digest.
      */
     fun sha256TextNfcHex(text: String): String = hashTextNfc(text).sha256Hex
-
-    internal fun hashTextStreamWithCap(
-        inputStream: InputStream,
-        inlineText: String? = null,
-        maxNormalizedBytes: Int = MAX_NORMALIZED_TEXT_BYTES,
-    ): PartPayloadDigest {
-        val buffer = ByteArray(BUFFER_SIZE_BYTES)
-        var collected: ByteArrayOutputStream? = ByteArrayOutputStream()
-        var overflowDigest: MessageDigest? = null
-        var overflowTotalBytes = 0L
-
-        while (true) {
-            val read = inputStream.read(buffer)
-            if (read < 0) break
-            if (read == 0) continue
-
-            val activeCollector = collected
-            if (activeCollector != null) {
-                if (activeCollector.size().toLong() + read.toLong() <= maxNormalizedBytes.toLong()) {
-                    activeCollector.write(buffer, 0, read)
-                } else {
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    val prefix = activeCollector.toByteArray()
-                    collected = null
-                    if (prefix.isNotEmpty()) {
-                        digest.update(prefix)
-                    }
-                    digest.update(buffer, 0, read)
-                    overflowTotalBytes = prefix.size.toLong() + read.toLong()
-                    overflowDigest = digest
-                }
-            } else {
-                overflowDigest!!.update(buffer, 0, read)
-                overflowTotalBytes += read.toLong()
-            }
-        }
-
-        val finalDigest = overflowDigest
-        if (finalDigest != null) {
-            return PartPayloadDigest(
-                sha256Hex = finalDigest.digest().toLowercaseHex(),
-                byteSize = overflowTotalBytes,
-            )
-        }
-
-        val rawBytes = collected!!.toByteArray()
-        if (rawBytes.isEmpty() && !inlineText.isNullOrEmpty()) {
-            return hashTextNfc(inlineText)
-        }
-        val decoded = String(rawBytes, StandardCharsets.UTF_8)
-        return hashTextNfc(decoded)
-    }
 }
 
 internal fun ByteArray.toLowercaseHex(): String {

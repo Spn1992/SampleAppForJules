@@ -559,21 +559,19 @@ class MmsRestoreFingerprintRobolectricTest {
                 contentResolver.openInputStream(partUri)
             } catch (_: FileNotFoundException) {
                 null
+            } ?: return PartPayloadHasher.hashTextNfc(inlineText.orEmpty())
+        return stream.use { input ->
+            if (!isTextualMmsContentType(contentType)) {
+                return@use PartPayloadHasher.hashStream(input)
             }
-        return if (stream != null) {
-            stream.use { input ->
-                if (isTextualMmsContentType(contentType)) {
-                    PartPayloadHasher.hashTextStreamWithCap(
-                        inputStream = input,
-                        inlineText = inlineText,
-                        maxNormalizedBytes = PartPayloadHasher.MAX_NORMALIZED_TEXT_BYTES,
-                    )
+            val rawBytes = input.readBytes()
+            val text =
+                if (rawBytes.isEmpty() && !inlineText.isNullOrEmpty()) {
+                    inlineText
                 } else {
-                    PartPayloadHasher.hashStream(input)
+                    String(rawBytes, StandardCharsets.UTF_8)
                 }
-            }
-        } else {
-            PartPayloadHasher.hashTextNfc(inlineText.orEmpty())
+            PartPayloadHasher.hashTextNfc(text)
         }
     }
 

@@ -326,7 +326,6 @@
     <ID>NestedBlockDepth:JointSmsScorer.kt$JointSmsScorer$fun classify( sms: IncomingSms, scopedRules: List&lt;ScopedMoveRule&gt; = emptyList(), singleMessageOverrides: Map&lt;String, SingleMessageOverride&gt; = emptyMap(), ): ClassificationDecision</ID>
     <ID>NestedBlockDepth:MmsNotificationIndParser.kt$MmsNotificationIndParser$fun parse( pduBytes: ByteArray, receivedAtEpochSeconds: Long = System.currentTimeMillis() / 1000L, ): MmsNotificationInd?</ID>
     <ID>NestedBlockDepth:MmsTransportAndProviderRobolectricTest.kt$MmsTransportAndProviderRobolectricTest.InMemoryTelephonyMmsProvider$override fun update( uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array&lt;out String&gt;?, ): Int</ID>
-    <ID>NestedBlockDepth:PartPayloadHasher.kt$PartPayloadHasher$internal fun hashTextStreamWithCap( inputStream: InputStream, inlineText: String? = null, maxNormalizedBytes: Int = MAX_NORMALIZED_TEXT_BYTES, ): PartPayloadDigest</ID>
     <ID>NestedBlockDepth:PrivacySearchNotificationAndArchitectureTest.kt$PrivacySearchNotificationAndArchitectureTest$@Test fun architectureGuardrails_zeroNetworkCallsOutsideFeatureBackupAndStrictPermissions()</ID>
     <ID>NestedBlockDepth:RecoveryKey.kt$RecoveryKey.Companion$@PublishedApi internal fun decodePrintable(input: CharSequence): ByteArray</ID>
     <ID>NestedBlockDepth:SafBackupStorage.kt$SafBackupStorage$fun loadExistingBlobReferences( treeUri: String, credential: StreamingUnlockCredential, ): Map&lt;String, SidecarBlobReference&gt;</ID>
@@ -356,7 +355,6 @@
     <ID>TooGenericExceptionCaught:PsmsbakArchiveCodec.kt$PsmsbakArchiveCodec$e: Exception</ID>
     <ID>TooGenericExceptionCaught:RecoveryKey.kt$RecoveryKey.Companion$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:SafBackupStorage.kt$AndroidDocumentFileTreeGateway$t: Throwable</ID>
-    <ID>TooGenericExceptionCaught:SafBackupStorage.kt$DirectoryBackedSafTreeGateway$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:SafBackupStorage.kt$SafBackupStorage$e: Exception</ID>
     <ID>TooGenericExceptionCaught:ScheduledSmsRadioDispatcher.kt$ScheduledSmsRadioDispatcher$t: Throwable</ID>
     <ID>TooGenericExceptionCaught:StreamingBackupEngine.kt$StreamingBackupEngine$t: Throwable</ID>
@@ -394,7 +392,6 @@
     <ID>TooManyFunctions:PrivacySafeLogger.kt$PrivacySafeLogger : AppLoggerDiagnosticLogger</ID>
     <ID>TooManyFunctions:PrivateSmsDatabase.kt$DatabaseModule</ID>
     <ID>TooManyFunctions:SafBackupStorage.kt$AndroidDocumentFileTreeGateway : SafTreeGateway</ID>
-    <ID>TooManyFunctions:SafBackupStorage.kt$DirectoryBackedSafTreeGateway : SafTreeGateway</ID>
     <ID>TooManyFunctions:SafBackupStorage.kt$SafBackupStorage</ID>
     <ID>TooManyFunctions:SafBackupStorage.kt$SafTreeGateway</ID>
     <ID>TooManyFunctions:ScheduleAndReminderEntities.kt$ScheduledMessageLedgerDao</ID>
