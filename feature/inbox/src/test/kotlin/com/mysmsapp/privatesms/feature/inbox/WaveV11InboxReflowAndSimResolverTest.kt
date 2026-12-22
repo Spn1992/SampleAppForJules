@@ -503,4 +503,53 @@ class WaveV11InboxReflowAndSimResolverTest {
             )
         }
     }
+
+    @Test
+    fun inboxSimColorResolver_resolveColorsForSimBadgeLabelDisambiguatesCollidingTintsAndHandlesFallbacks() {
+        val collidingTint = 0xFF1976D2.toInt()
+        val sim1 = ActiveSimSlot(1, 0, "Airtel", "Airtel", iconTintArgb = collidingTint)
+        val sim2 = ActiveSimSlot(2, 1, "Jio", "Jio", iconTintArgb = collidingTint)
+        val sims = listOf(sim1, sim2)
+        val themeSurfaces =
+            listOf(
+                Triple("Light", Color(0xFFFCFBF8), false),
+                Triple("Dark", Color(0xFF121413), true),
+                Triple("AMOLED", Color(0xFF000000), true),
+            )
+        for ((themeName, surface, isDark) in themeSurfaces) {
+            val expectedMap = InboxSimColorResolver.resolveColorsForSims(sims, surfaceColor = surface, isDarkTheme = isDark)
+            val badge1 =
+                InboxSimColorResolver.resolveColorsForSimBadgeLabel(
+                    simBadgeLabel = "SIM 1",
+                    availableSims = sims,
+                    surfaceColor = surface,
+                    isDarkTheme = isDark,
+                )
+            val badge2 =
+                InboxSimColorResolver.resolveColorsForSimBadgeLabel(
+                    simBadgeLabel = "SIM 2",
+                    availableSims = sims,
+                    surfaceColor = surface,
+                    isDarkTheme = isDark,
+                )
+            assertEquals("$themeName: SIM 1 badge must match disambiguated map", expectedMap[1], badge1)
+            assertEquals("$themeName: SIM 2 badge must match disambiguated map", expectedMap[2], badge2)
+            assertTrue("$themeName: colliding SIMs must produce distinct containers", badge1!!.containerColor != badge2!!.containerColor)
+            assertTrue(
+                "$themeName SIM 1 text contrast >= 4.5",
+                SimColorResolver.contrastRatio(badge1.contentColor, badge1.containerColor) >= SimColorResolver.MIN_TEXT_CONTRAST_RATIO,
+            )
+            assertTrue(
+                "$themeName SIM 2 border contrast >= 3.0",
+                SimColorResolver.contrastRatio(badge2.borderColor, surface) >= SimColorResolver.MIN_BORDER_CONTRAST_RATIO,
+            )
+        }
+        val lightSurface = Color(0xFFFCFBF8)
+        assertNull(InboxSimColorResolver.resolveColorsForSimBadgeLabel("", sims, surfaceColor = lightSurface))
+        assertNull(InboxSimColorResolver.resolveColorsForSimBadgeLabel("Work", sims, surfaceColor = lightSurface))
+        assertEquals(
+            SimColorResolver.resolveColors(iconTint = null, slotIndex = 1, surfaceColor = lightSurface, isDarkTheme = false),
+            InboxSimColorResolver.resolveColorsForSimBadgeLabel("SIM 2", surfaceColor = lightSurface, isDarkTheme = false),
+        )
+    }
 }

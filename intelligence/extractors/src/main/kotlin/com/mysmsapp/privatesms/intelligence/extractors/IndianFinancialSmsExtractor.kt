@@ -143,14 +143,16 @@ class IndianFinancialSmsExtractor {
         if (!isSpecializedState && !hasDebitVerb && !hasCreditOnly) return null
 
         val isStandardCreditCard = !isSpecializedState && isCreditCardSpendAlert(lower)
+        val isRuPayCard = isRuPayCardUpi || lower.contains("rupay")
         val accountKind =
             when {
-                isRuPayCardUpi || isCardBillReceipt || isStandardCreditCard -> AccountKind.RUPAY_CREDIT_CARD
+                isRuPayCardUpi -> AccountKind.RUPAY_CREDIT_CARD
+                isCardBillReceipt || isStandardCreditCard ->
+                    if (isRuPayCard) AccountKind.RUPAY_CREDIT_CARD else AccountKind.CREDIT_CARD
                 !isWalletLoad && isWalletSpendOnly(lower) -> AccountKind.WALLET
                 else -> AccountKind.BANK_ACCOUNT
             }
 
-        val isRuPayCard = isRuPayCardUpi || lower.contains("rupay")
         val institution = IndianInstitutionResolver.resolveInstitution(header, lower, accountKind, isRuPayCard)
         val last4 = extractPrimaryLast4(lower, accountKind) ?: defaultLast4ForAccountKind(accountKind)
         val counterpartyLast4 = if (isCardBillDebit) extractCounterpartyCardLast4(lower, last4) else null
@@ -171,6 +173,13 @@ class IndianFinancialSmsExtractor {
                 null
             }
         val limitAfterPaise = limitMatch?.paise
+        val totalLimitMatch =
+            if (limitIdx >= 0) {
+                extractTotalCreditLimitMatch(lower, limitMatch)
+            } else {
+                null
+            }
+        val totalLimitAfterPaise = totalLimitMatch?.paise
         val maxCapPaise =
             if (lower.contains("max") || SmsFastTextScanners.containsUpToToken(lower)) {
                 extractLabeledMoneyPaise(lower, MAX_CAP_REGEX)
@@ -178,7 +187,7 @@ class IndianFinancialSmsExtractor {
                 null
             }
         val primaryAmount =
-            extractPrimaryTransactionAmount(lower, maxCapPaise, balanceMatch, limitMatch)
+            extractPrimaryTransactionAmount(lower, maxCapPaise, balanceMatch, limitMatch, totalLimitMatch)
                 ?: return null
         val primaryAmountPaise = primaryAmount.amountMinorUnits
         val currencyCode = primaryAmount.currencyCode
@@ -284,12 +293,15 @@ class IndianFinancialSmsExtractor {
         val accountId = buildAccountId(institution, accountKind, last4)
         val counterpartyAccountId =
             if (isCardBillDebit && counterpartyLast4 != null) {
+                val isCounterpartyRuPay = lower.contains("rupay")
                 val counterpartyCardInstitution =
                     IndianInstitutionResolver.formatCardInstitutionName(
                         issuer = cardBillIssuer,
-                        isRuPay = lower.contains("rupay"),
+                        isRuPay = isCounterpartyRuPay,
                     )
-                buildAccountId(counterpartyCardInstitution, AccountKind.RUPAY_CREDIT_CARD, counterpartyLast4)
+                val counterpartyKind =
+                    if (isCounterpartyRuPay) AccountKind.RUPAY_CREDIT_CARD else AccountKind.CREDIT_CARD
+                buildAccountId(counterpartyCardInstitution, counterpartyKind, counterpartyLast4)
             } else if (isWalletLoad) {
                 val targetWallet = walletLoadInstitution ?: IndianInstitutionResolver.UNKNOWN_WALLET_LABEL
                 buildAccountId(targetWallet, AccountKind.WALLET, UNKNOWN_LAST4)
@@ -328,9 +340,10 @@ class IndianFinancialSmsExtractor {
             occurredAtEpochMillis = sms.timestampEpochMillis,
             paymentRail = paymentRail,
             direction = direction,
-            reportedBalanceAfterPaise = if (accountKind != AccountKind.RUPAY_CREDIT_CARD) balanceAfterPaise else null,
-            availableLimitAfterPaise = if (accountKind == AccountKind.RUPAY_CREDIT_CARD) limitAfterPaise else null,
+            reportedBalanceAfterPaise = if (!accountKind.isCreditCard) balanceAfterPaise else null,
+            availableLimitAfterPaise = if (accountKind.isCreditCard) limitAfterPaise else null,
             currencyCode = currencyCode,
+            totalLimitAfterPaise = if (accountKind.isCreditCard) totalLimitAfterPaise else null,
         )
     }
 
@@ -498,14 +511,18 @@ class IndianFinancialSmsExtractor {
     ): String? {
         val specificStart =
             when (kind) {
-                AccountKind.RUPAY_CREDIT_CARD -> SmsFastTextScanners.minPositiveIndex(lower.indexOf("card"), lower.indexOf("cc"))
+                AccountKind.CREDIT_CARD,
+                AccountKind.RUPAY_CREDIT_CARD,
+                -> SmsFastTextScanners.minPositiveIndex(lower.indexOf("card"), lower.indexOf("cc"))
                 AccountKind.WALLET -> lower.indexOf("wallet")
                 AccountKind.BANK_ACCOUNT -> SmsFastTextScanners.minPositiveIndex(lower.indexOf("a/c"), lower.indexOf("ac"))
             }
         if (specificStart >= 0) {
             val specificRegex =
                 when (kind) {
-                    AccountKind.RUPAY_CREDIT_CARD -> CARD_LAST4_REGEX
+                    AccountKind.CREDIT_CARD,
+                    AccountKind.RUPAY_CREDIT_CARD,
+                    -> CARD_LAST4_REGEX
                     AccountKind.WALLET -> WALLET_LAST4_REGEX
                     AccountKind.BANK_ACCOUNT -> ACCOUNT_LAST4_REGEX
                 }
@@ -557,6 +574,7 @@ class IndianFinancialSmsExtractor {
     private fun defaultLast4ForAccountKind(kind: AccountKind): String =
         when (kind) {
             AccountKind.WALLET,
+            AccountKind.CREDIT_CARD,
             AccountKind.RUPAY_CREDIT_CARD,
             AccountKind.BANK_ACCOUNT,
             -> UNKNOWN_LAST4
@@ -586,15 +604,38 @@ class IndianFinancialSmsExtractor {
         return LabeledMoneyMatch(paise = paise, range = match.range)
     }
 
+    private fun extractTotalCreditLimitMatch(
+        lower: String,
+        avlLimitMatch: LabeledMoneyMatch?,
+    ): LabeledMoneyMatch? {
+        for (match in TOTAL_LIMIT_REGEX.findAll(lower)) {
+            if (avlLimitMatch != null &&
+                match.range.first <= avlLimitMatch.range.last &&
+                match.range.last >= avlLimitMatch.range.first
+            ) {
+                continue
+            }
+            val currencyToken = match.groups[1]?.value ?: continue
+            val numericText = match.groups[2]?.value ?: continue
+            val currencyCode = SmsFastTextScanners.normalizeCurrencyToken(currencyToken)
+            val paise = SmsFastTextScanners.parseAmountToMinorUnits(numericText, currencyCode) ?: continue
+            if (paise > 0L) {
+                return LabeledMoneyMatch(paise = paise, range = match.range)
+            }
+        }
+        return null
+    }
+
     private fun extractPrimaryTransactionAmount(
         lower: String,
         maxCapPaise: Long?,
         balanceMatch: LabeledMoneyMatch?,
         limitMatch: LabeledMoneyMatch?,
+        totalLimitMatch: LabeledMoneyMatch? = null,
     ): CurrencyAmountMatch? {
         extractVerbAdjacentCurrencyAmount(lower)?.let { return it }
 
-        val excludedRanges = collectExcludedAmountRanges(lower, balanceMatch, limitMatch)
+        val excludedRanges = collectExcludedAmountRanges(lower, balanceMatch, limitMatch, totalLimitMatch)
         for (match in CURRENCY_AMOUNT_REGEX.findAll(lower)) {
             val overlapsExcluded = excludedRanges.any { match.range.first >= it.first && match.range.last <= it.last }
             if (!overlapsExcluded) {
@@ -637,6 +678,7 @@ class IndianFinancialSmsExtractor {
         lower: String,
         balanceMatch: LabeledMoneyMatch?,
         limitMatch: LabeledMoneyMatch?,
+        totalLimitMatch: LabeledMoneyMatch? = null,
     ): List<IntRange> =
         buildList {
             if (balanceMatch != null) {
@@ -652,6 +694,9 @@ class IndianFinancialSmsExtractor {
                 if (nextStart < lower.length && lower.indexOf("limit", nextStart) >= 0) {
                     AVL_LIMIT_REGEX.findAll(lower, nextStart).forEach { add(it.range) }
                 }
+            }
+            if (totalLimitMatch != null) {
+                add(totalLimitMatch.range)
             }
             if (lower.contains("due")) {
                 MIN_DUE_REGEX.findAll(lower).forEach { add(it.range) }
@@ -827,6 +872,7 @@ class IndianFinancialSmsExtractor {
         val kindPrefix =
             when (kind) {
                 AccountKind.BANK_ACCOUNT -> "bank_account_"
+                AccountKind.CREDIT_CARD -> "credit_card_"
                 AccountKind.RUPAY_CREDIT_CARD -> "rupay_credit_card_"
                 AccountKind.WALLET -> "wallet_"
             }
@@ -937,6 +983,10 @@ class IndianFinancialSmsExtractor {
         private val AVL_LIMIT_REGEX =
             Regex(
                 "(?:avl\\.?\\s*(?:credit\\s*)?limit|available\\s*(?:credit\\s*)?limit)\\s*(?:is|:|-)?\\s*$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
+            )
+        private val TOTAL_LIMIT_REGEX =
+            Regex(
+                "(?:total\\s*(?:credit\\s*|card\\s*)?limit|sanctioned\\s*(?:credit\\s*)?limit|(?<!avl\\s)(?<!avl\\.\\s)(?<!available\\s)(?<!max\\s)(?<!maximum\\s)(?:credit|card)\\s*limit)\\s*(?:is|:|-)?\\s*$CURRENCY_TOKEN_GROUP\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
             )
         private val MAX_CAP_REGEX =
             Regex(

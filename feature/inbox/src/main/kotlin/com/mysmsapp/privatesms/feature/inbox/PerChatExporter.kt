@@ -55,6 +55,7 @@ import com.mysmsapp.privatesms.core.common.CsvSanitizer
 import com.mysmsapp.privatesms.core.common.PdfTextEncoder
 import com.mysmsapp.privatesms.core.common.XmlExportSupport
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
+import com.mysmsapp.privatesms.core.designsystem.component.AdaptiveActionRow
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.SectionHeader
 import com.mysmsapp.privatesms.core.designsystem.theme.LocalPrivateSmsExtendedColors
@@ -993,13 +994,8 @@ internal fun ChatExportFormatDialog(
 
             // Sticky Footer
             HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.6f))
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+            AdaptiveActionRow(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
             ) {
                 TextButton(
                     onClick = onDismiss,

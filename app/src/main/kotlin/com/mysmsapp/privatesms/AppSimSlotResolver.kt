@@ -1,11 +1,7 @@
 package com.mysmsapp.privatesms
 
-import android.content.Context
 import androidx.compose.runtime.Immutable
-import androidx.compose.ui.graphics.Color
-import com.mysmsapp.privatesms.core.designsystem.component.SimChipColors
 import com.mysmsapp.privatesms.core.designsystem.component.SimColorResolver
-import com.mysmsapp.privatesms.core.designsystem.component.SimSelectorOption
 import com.mysmsapp.privatesms.core.model.InboxThreadSummary
 import com.mysmsapp.privatesms.core.telephony.ActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
@@ -59,94 +55,16 @@ internal data class AppSimTintPalette(
     val subscriptionTints: Map<Int, Int> = emptyMap(),
 )
 
-/**
- * Resolves accessible per-SIM color accents for the app inbox host from Android's
- * `SubscriptionInfo.iconTint` / [ActiveSimSlot.iconTintArgb] via `:core:telephony`'s
- * [ActiveSimProvider] and `:core:designsystem`'s [SimColorResolver], guaranteeing WCAG 2.2 AA
- * text (>= 4.5:1) and border (>= 3.0:1) contrast across Light, Dark, and AMOLED themes and
- * disambiguating colliding OEM tints identically to `feature/inbox`'s `InboxSimColorResolver`.
- */
-internal object AppSimColorResolver {
-    private val defaultLightSurface = Color(0xFFFCFBF8)
-    private val defaultDarkSurface = Color(0xFF121413)
-
-    fun readSubscriptionTintMap(context: Context): Map<Int, Int> = ActiveSimProvider.readSubscriptionTintMap(context)
-
-    fun toSelectorOptions(
-        availableSims: List<ActiveSimSlot>,
-        subscriptionTints: Map<Int, Int> = emptyMap(),
-    ): List<SimSelectorOption> =
-        availableSims.map { sim ->
-            SimSelectorOption(
-                subscriptionId = sim.subscriptionId,
-                chipLabel = sim.chipLabel,
-                iconTint =
-                    SimColorResolver.resolveGuardedIconTint(
-                        subscriptionId = sim.subscriptionId,
-                        subscriptionTints = subscriptionTints,
-                        fallbackIconTint = sim.iconTintArgb,
-                    ),
-                slotIndex = sim.simSlotIndex,
-            )
-        }
-
-    fun resolveColorsForSim(
-        sim: ActiveSimSlot,
-        subscriptionTints: Map<Int, Int> = emptyMap(),
-        isDarkTheme: Boolean = false,
-        surfaceColor: Color = if (isDarkTheme) defaultDarkSurface else defaultLightSurface,
-    ): SimChipColors =
-        SimColorResolver.resolveColors(
-            iconTint =
-                SimColorResolver.resolveGuardedIconTint(
-                    subscriptionId = sim.subscriptionId,
-                    subscriptionTints = subscriptionTints,
-                    fallbackIconTint = sim.iconTintArgb,
-                ),
-            slotIndex = sim.simSlotIndex,
-            surfaceColor = surfaceColor,
-            isDarkTheme = isDarkTheme,
-        )
-
-    fun resolveColorsForSims(
-        availableSims: List<ActiveSimSlot>,
-        subscriptionTints: Map<Int, Int> = emptyMap(),
-        isDarkTheme: Boolean = false,
-        surfaceColor: Color = if (isDarkTheme) defaultDarkSurface else defaultLightSurface,
-    ): Map<Int, SimChipColors> {
-        if (availableSims.isEmpty()) return emptyMap()
-        return SimColorResolver.resolveColorsForOptions(
-            options = toSelectorOptions(availableSims, subscriptionTints),
-            surfaceColor = surfaceColor,
-            isDarkTheme = isDarkTheme,
-        )
-    }
-
-    fun resolveColorsForSimBadgeLabel(
-        simBadgeLabel: String?,
-        availableSims: List<ActiveSimSlot> = emptyList(),
-        subscriptionTints: Map<Int, Int> = emptyMap(),
-        isDarkTheme: Boolean = false,
-        surfaceColor: Color = if (isDarkTheme) defaultDarkSurface else defaultLightSurface,
-    ): SimChipColors? =
-        SimColorResolver.resolveColorsForBadgeLabel(
-            simBadgeLabel = simBadgeLabel,
-            options = toSelectorOptions(availableSims, subscriptionTints),
-            surfaceColor = surfaceColor,
-            isDarkTheme = isDarkTheme,
-        )
-
-    fun threadMatchesSimFilter(
-        thread: InboxThreadSummary,
-        selectedSimSubscriptionId: Int?,
-        availableSims: List<ActiveSimSlot>,
-    ): Boolean {
-        if (selectedSimSubscriptionId == null) return true
-        val selectedSim = availableSims.firstOrNull { it.subscriptionId == selectedSimSubscriptionId } ?: return false
-        val label = thread.simBadgeLabel?.trim().orEmpty()
-        if (label.isEmpty()) return false
-        if (label.equals(selectedSim.chipLabel, ignoreCase = true)) return true
-        val parsedSlotNumber = SimColorResolver.parseSimSlotNumber(label)
-        return parsedSlotNumber != null && parsedSlotNumber == selectedSim.slotNumber
-    }
+internal fun threadMatchesSimFilter(
+    thread: InboxThreadSummary,
+    selectedSimSubscriptionId: Int?,
+    availableSims: List<ActiveSimSlot>,
+): Boolean {
+    if (selectedSimSubscriptionId == null) return true
+    val selectedSim = availableSims.firstOrNull { it.subscriptionId == selectedSimSubscriptionId } ?: return false
+    val label = thread.simBadgeLabel?.trim().orEmpty()
+    if (label.isEmpty()) return false
+    if (label.equals(selectedSim.chipLabel, ignoreCase = true)) return true
+    val parsedSlotNumber = SimColorResolver.parseSimSlotNumber(label)
+    return parsedSlotNumber != null && parsedSlotNumber == selectedSim.slotNumber
 }

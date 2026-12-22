@@ -5,18 +5,13 @@ package com.mysmsapp.privatesms.core.model
  * Defaults to [ALL_MESSAGES] so every incoming SMS and MMS in Android `TelephonyProvider` is
  * immediately reachable (`SPEC.md` Section 4 Golden Rule).
  */
-enum class InboxFilterTab(
-    @Deprecated(
-        message = "Use labelRes() or localizedLabel() from :core:designsystem for localized UI text.",
-    )
-    val label: String,
-) {
-    ALL_MESSAGES("All Messages"),
-    PERSONAL("Personal"),
-    TRANSACTIONS("Transactions"),
-    PROMOTIONS("Promotions"),
-    STARRED("Starred"),
-    ARCHIVED("Archived"),
+enum class InboxFilterTab {
+    ALL_MESSAGES,
+    PERSONAL,
+    TRANSACTIONS,
+    PROMOTIONS,
+    STARRED,
+    ARCHIVED,
     ;
 
     companion object {
@@ -34,19 +29,14 @@ enum class InboxFilterTab(
  * Configurable swipe gesture actions supported on `InboxThreadRow`.
  * Persisted in `AppMetadataDao` so users can match Microsoft SMS Organizer or Google Messages habits.
  */
-enum class InboxSwipeAction(
-    @Deprecated(
-        message = "Use labelRes() or localizedLabel() from :core:designsystem for localized UI text.",
-    )
-    val label: String,
-) {
-    OFF("Off"),
-    PIN("Pin / Unpin"),
-    MARK_READ_UNREAD("Mark read / unread"),
-    ARCHIVE("Archive"),
-    MOVE_TO("Move to"),
-    STAR("Star"),
-    MOVE_TO_TRASH("Move to Trash"),
+enum class InboxSwipeAction {
+    OFF,
+    PIN,
+    MARK_READ_UNREAD,
+    ARCHIVE,
+    MOVE_TO,
+    STAR,
+    MOVE_TO_TRASH,
     ;
 
     val requiresDefaultSmsRole: Boolean

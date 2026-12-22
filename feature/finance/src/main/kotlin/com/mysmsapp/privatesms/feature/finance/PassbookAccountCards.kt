@@ -10,16 +10,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -44,14 +47,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
+import com.mysmsapp.privatesms.core.common.CreditCardUtilizationCalculator
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 object PassbookAccountCardsTestTags {
     const val MANAGE_ACCOUNTS_BUTTON = "passbook_manage_accounts_button"
@@ -72,6 +80,22 @@ object PassbookAccountCardsTestTags {
     fun cardBillSummary(accountId: String): String = "card_bill_summary_$accountId"
 
     fun cardViewBillButton(accountId: String): String = "card_view_bill_$accountId"
+
+    fun cardUtilization(accountId: String): String = "card_utilization_$accountId"
+
+    fun cardTotalLimit(accountId: String): String = "card_total_limit_$accountId"
+
+    fun cardBillingCycle(accountId: String): String = "card_billing_cycle_$accountId"
+
+    fun accountCardSettingsButton(accountId: String): String = "passbook_account_card_settings_$accountId"
+
+    fun accountTotalLimitInput(accountId: String): String = "passbook_account_total_limit_input_$accountId"
+
+    fun accountBillingCycleInput(accountId: String): String = "passbook_account_billing_cycle_input_$accountId"
+
+    fun accountCardSettingsSaveButton(accountId: String): String = "passbook_account_card_settings_save_$accountId"
+
+    fun accountCardSettingsClearButton(accountId: String): String = "passbook_account_card_settings_clear_$accountId"
 }
 
 @Suppress("LongParameterList")
@@ -135,8 +159,10 @@ internal fun AccountAndCardGrid(
                                 onClick = { onToggleAccountFilter(account.accountId) },
                             )
 
-                        AccountKind.RUPAY_CREDIT_CARD ->
-                            RuPayCardCarouselCard(
+                        AccountKind.CREDIT_CARD,
+                        AccountKind.RUPAY_CREDIT_CARD,
+                        ->
+                            CreditCardCarouselCard(
                                 account = account,
                                 displayLabel = resolveAccountDisplayName(account, accountNicknames),
                                 isSelected = isSelected,
@@ -281,6 +307,9 @@ private fun partitionPassbookAccounts(accounts: List<FinancialAccountRef>): Part
                 carousel.add(account)
                 if (bankId == null) bankId = account.accountId
             }
+            AccountKind.CREDIT_CARD -> {
+                carousel.add(account)
+            }
             AccountKind.RUPAY_CREDIT_CARD -> {
                 carousel.add(account)
                 if (rupayId == null) rupayId = account.accountId
@@ -408,9 +437,9 @@ private fun BankAccountCarouselCard(
     }
 }
 
-@Suppress("LongParameterList", "LongMethod")
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
-private fun RuPayCardCarouselCard(
+private fun CreditCardCarouselCard(
     account: FinancialAccountRef,
     displayLabel: String,
     isSelected: Boolean,
@@ -428,27 +457,96 @@ private fun RuPayCardCarouselCard(
             R.string.passbook_as_per_last_sms,
             PassbookDateFormatters.formatDayMonth(account.lastSmsTimestampMillis),
         )
-    val upiSpendText =
-        InrCurrencyFormatter.formatMaskedOrValue(
-            account.cycleUpiSpendPaise,
-            hideBalances,
-        )
+    val effectiveTotalSpendPaise = maxOf(account.cycleTotalSpendPaise, account.cycleUpiSpendPaise)
+    val isRuPayCard = account.accountKind == AccountKind.RUPAY_CREDIT_CARD
+    val showSeparateUpiBreakdown = isRuPayCard && effectiveTotalSpendPaise > account.cycleUpiSpendPaise
+    val primarySpendLabelPrefix =
+        if (isRuPayCard && !showSeparateUpiBreakdown) {
+            stringResource(R.string.passbook_account_upi_spend_prefix)
+        } else {
+            stringResource(R.string.passbook_account_card_spend_prefix)
+        }
+    val primarySpendValuePaise =
+        if (isRuPayCard && !showSeparateUpiBreakdown) {
+            account.cycleUpiSpendPaise
+        } else {
+            effectiveTotalSpendPaise
+        }
+    val primarySpendText = InrCurrencyFormatter.formatMaskedOrValue(primarySpendValuePaise, hideBalances)
+    val upiSpendText = InrCurrencyFormatter.formatMaskedOrValue(account.cycleUpiSpendPaise, hideBalances)
     val limitText =
         account.availableCreditLimitPaise?.let { paise ->
             InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
         } ?: stringResource(R.string.passbook_account_limit_unavailable)
+    val totalLimitText =
+        account.totalCreditLimitPaise?.let { paise ->
+            InrCurrencyFormatter.formatMaskedOrValue(paise, hideBalances)
+        }
+    val utilization =
+        remember(
+            account.totalCreditLimitPaise,
+            account.availableCreditLimitPaise,
+            effectiveTotalSpendPaise,
+            billDue?.totalDuePaise,
+        ) {
+            CreditCardUtilizationCalculator.compute(
+                totalCreditLimitPaise = account.totalCreditLimitPaise,
+                availableCreditLimitPaise = account.availableCreditLimitPaise,
+                cycleTotalSpendPaise = effectiveTotalSpendPaise,
+                billDuePaise = billDue?.totalDuePaise,
+            )
+        }
+    val billingCycleWindowText =
+        account.billingCycleDay?.let { cycleDay ->
+            val window =
+                remember(cycleDay, referenceTimeMillis) {
+                    CreditCardCycleCalculator.activeCycleWindow(
+                        referenceTimeEpochMillis = referenceTimeMillis,
+                        billingCycleDay = cycleDay,
+                    )
+                }
+            stringResource(
+                R.string.passbook_account_billing_cycle,
+                PassbookDateFormatters.formatDayMonth(window.startInclusiveMillis),
+                PassbookDateFormatters.formatDayMonth(CreditCardCycleCalculator.endInclusiveEpochMillis(window)),
+            )
+        }
     val filterActionHint =
         if (isSelected) {
             stringResource(R.string.passbook_account_selected_hint)
         } else {
             stringResource(R.string.passbook_account_unselected_hint)
         }
+    val utilizationText =
+        utilization?.let { util ->
+            if (hideBalances) {
+                stringResource(R.string.passbook_account_utilization_masked)
+            } else {
+                stringResource(R.string.passbook_account_utilization_pct, util.utilizationPercent)
+            }
+        }
+    val extraCdDetails =
+        buildString {
+            if (totalLimitText != null) {
+                append(", ")
+                append(stringResource(R.string.passbook_account_total_limit, totalLimitText))
+            }
+            if (utilizationText != null) {
+                append(", ")
+                append(utilizationText)
+            }
+            if (billingCycleWindowText != null) {
+                append(", ")
+                append(billingCycleWindowText)
+            }
+        }
     val cardDescription =
         stringResource(
-            R.string.passbook_account_rupay_cd,
+            R.string.passbook_account_credit_card_cd,
             displayLabel,
-            upiSpendText,
+            "$primarySpendLabelPrefix$primarySpendText",
             limitText,
+            extraCdDetails,
             dateDisclosure,
             filterActionHint,
         )
@@ -515,13 +613,17 @@ private fun RuPayCardCarouselCard(
                         )
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        val upiSpendPrefix = stringResource(R.string.passbook_account_upi_spend_prefix)
                         Text(
                             text =
                                 buildAnnotatedString {
-                                    append(upiSpendPrefix)
-                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)) {
-                                        append(upiSpendText)
+                                    append(primarySpendLabelPrefix)
+                                    withStyle(
+                                        SpanStyle(
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        ),
+                                    ) {
+                                        append(primarySpendText)
                                     }
                                 },
                             style = MaterialTheme.typography.labelMedium,
@@ -529,6 +631,16 @@ private fun RuPayCardCarouselCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (showSeparateUpiBreakdown && account.cycleUpiSpendPaise > 0L) {
+                            val upiPrefix = stringResource(R.string.passbook_account_upi_spend_prefix)
+                            Text(
+                                text = "$upiPrefix$upiSpendText",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Text(
                             text = stringResource(R.string.passbook_account_avl_limit, limitText),
                             style = MaterialTheme.typography.labelSmall,
@@ -536,6 +648,60 @@ private fun RuPayCardCarouselCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        if (totalLimitText != null) {
+                            Text(
+                                text = stringResource(R.string.passbook_account_total_limit, totalLimitText),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardTotalLimit(account.accountId)),
+                            )
+                        }
+                        if (utilization != null && utilizationText != null) {
+                            val barColor =
+                                when {
+                                    utilization.utilizationPercent >= UTILIZATION_HIGH_PCT -> MaterialTheme.colorScheme.error
+                                    utilization.utilizationPercent >= UTILIZATION_MEDIUM_PCT -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.primary
+                                }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                modifier =
+                                    Modifier
+                                        .padding(top = 2.dp)
+                                        .testTag(PassbookAccountCardsTestTags.cardUtilization(account.accountId)),
+                            ) {
+                                Text(
+                                    text = utilizationText,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (hideBalances) MaterialTheme.colorScheme.onSurfaceVariant else barColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (!hideBalances) {
+                                    LinearProgressIndicator(
+                                        progress = { utilization.utilizationFraction },
+                                        color = barColor,
+                                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .height(4.dp),
+                                    )
+                                }
+                            }
+                        }
+                        if (billingCycleWindowText != null) {
+                            Text(
+                                text = billingCycleWindowText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardBillingCycle(account.accountId)),
+                            )
+                        }
                         Text(
                             text = dateDisclosure,
                             style = MaterialTheme.typography.labelSmall,
@@ -563,6 +729,9 @@ private fun RuPayCardCarouselCard(
         }
     }
 }
+
+private const val UTILIZATION_MEDIUM_PCT = 50
+private const val UTILIZATION_HIGH_PCT = 80
 
 @Composable
 private fun CardBillDueSection(
@@ -736,7 +905,7 @@ private fun WalletAccountStrip(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
 internal fun PassbookManageAccountsSheet(
     visibleAccounts: List<FinancialAccountRef>,
@@ -745,23 +914,37 @@ internal fun PassbookManageAccountsSheet(
     onSetAccountHidden: (String, Boolean) -> Unit,
     onRestoreAllHiddenAccounts: () -> Unit,
     onSetAccountNickname: (String, String) -> Unit = { _, _ -> },
+    onSetCreditCardConfig: (String, Long?, Int?) -> Unit = { _, _, _ -> },
     onDismiss: () -> Unit,
 ) {
     val allEntries =
         remember(visibleAccounts, hiddenAccounts) {
             visibleAccounts.map { it to false } + hiddenAccounts.map { it to true }
         }
+    val accountsById = remember(allEntries) { allEntries.associate { (acc, _) -> acc.accountId to acc } }
     var editingAccountId by remember { mutableStateOf<String?>(null) }
     var nicknameDraft by remember { mutableStateOf("") }
+    var editingCardConfigAccountId by remember { mutableStateOf<String?>(null) }
+    var totalLimitDraft by remember { mutableStateOf("") }
+    var billingCycleDayDraft by remember { mutableStateOf("") }
+    var totalLimitInvalid by remember { mutableStateOf(false) }
+    var billingCycleDayInvalid by remember { mutableStateOf(false) }
     var showDiscardConfirm by remember { mutableStateOf(false) }
 
     val hasUnsavedNicknameEdit =
         editingAccountId?.let { activeId ->
             nicknameDraft.trim() != accountNicknames[activeId].orEmpty().trim()
         } == true
+    val hasUnsavedCardConfigEdit =
+        editingCardConfigAccountId?.let { activeId ->
+            val current = accountsById[activeId]
+            val initialLimit = formatLimitPaiseForEdit(current?.totalCreditLimitPaise)
+            val initialCycle = current?.billingCycleDay?.toString().orEmpty()
+            totalLimitDraft.trim() != initialLimit || billingCycleDayDraft.trim() != initialCycle
+        } == true
 
     val requestDismiss: () -> Unit = {
-        if (hasUnsavedNicknameEdit) {
+        if (hasUnsavedNicknameEdit || hasUnsavedCardConfigEdit) {
             showDiscardConfirm = true
         } else {
             onDismiss()
@@ -797,6 +980,7 @@ internal fun PassbookManageAccountsSheet(
                 }
                 val currentNickname = accountNicknames[account.accountId].orEmpty()
                 val isEditing = editingAccountId == account.accountId
+                val isEditingCardConfig = editingCardConfigAccountId == account.accountId
                 ManageAccountRow(
                     account = account,
                     displayLabel = resolveAccountDisplayName(account, accountNicknames),
@@ -804,7 +988,13 @@ internal fun PassbookManageAccountsSheet(
                     isHidden = isHidden,
                     isEditing = isEditing,
                     nicknameDraft = if (isEditing) nicknameDraft else "",
+                    isEditingCardConfig = isEditingCardConfig,
+                    totalLimitDraft = if (isEditingCardConfig) totalLimitDraft else "",
+                    billingCycleDayDraft = if (isEditingCardConfig) billingCycleDayDraft else "",
+                    totalLimitInvalid = isEditingCardConfig && totalLimitInvalid,
+                    billingCycleDayInvalid = isEditingCardConfig && billingCycleDayInvalid,
                     onStartEdit = {
+                        editingCardConfigAccountId = null
                         editingAccountId = account.accountId
                         nicknameDraft = currentNickname
                     },
@@ -819,6 +1009,45 @@ internal fun PassbookManageAccountsSheet(
                         editingAccountId = null
                     },
                     onCancelEdit = { editingAccountId = null },
+                    onStartEditCardConfig = {
+                        editingAccountId = null
+                        editingCardConfigAccountId = account.accountId
+                        totalLimitDraft = formatLimitPaiseForEdit(account.totalCreditLimitPaise)
+                        billingCycleDayDraft = account.billingCycleDay?.toString().orEmpty()
+                        totalLimitInvalid = false
+                        billingCycleDayInvalid = false
+                    },
+                    onTotalLimitDraftChange = {
+                        totalLimitDraft = it
+                        totalLimitInvalid = false
+                    },
+                    onBillingCycleDayDraftChange = {
+                        billingCycleDayDraft = it
+                        billingCycleDayInvalid = false
+                    },
+                    onSaveCardConfig = {
+                        val parsedLimit = parseOptionalRupeesToPaise(totalLimitDraft)
+                        val parsedCycle = parseOptionalBillingCycleDay(billingCycleDayDraft)
+                        totalLimitInvalid = !parsedLimit.isValid
+                        billingCycleDayInvalid = !parsedCycle.isValid
+                        if (parsedLimit.isValid && parsedCycle.isValid) {
+                            onSetCreditCardConfig(account.accountId, parsedLimit.value, parsedCycle.value)
+                            editingCardConfigAccountId = null
+                        }
+                    },
+                    onClearCardConfig = {
+                        onSetCreditCardConfig(account.accountId, null, null)
+                        totalLimitDraft = ""
+                        billingCycleDayDraft = ""
+                        totalLimitInvalid = false
+                        billingCycleDayInvalid = false
+                        editingCardConfigAccountId = null
+                    },
+                    onCancelCardConfigEdit = {
+                        editingCardConfigAccountId = null
+                        totalLimitInvalid = false
+                        billingCycleDayInvalid = false
+                    },
                     onToggleHidden = { onSetAccountHidden(account.accountId, !isHidden) },
                 )
             }
@@ -855,13 +1084,14 @@ internal fun PassbookManageAccountsSheet(
             onDiscard = {
                 showDiscardConfirm = false
                 editingAccountId = null
+                editingCardConfigAccountId = null
                 onDismiss()
             },
         )
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
 private fun ManageAccountRow(
     account: FinancialAccountRef,
@@ -870,13 +1100,39 @@ private fun ManageAccountRow(
     isHidden: Boolean,
     isEditing: Boolean,
     nicknameDraft: String,
+    isEditingCardConfig: Boolean,
+    totalLimitDraft: String,
+    billingCycleDayDraft: String,
+    totalLimitInvalid: Boolean,
+    billingCycleDayInvalid: Boolean,
     onStartEdit: () -> Unit,
     onNicknameDraftChange: (String) -> Unit,
     onSaveNickname: () -> Unit,
     onClearNickname: () -> Unit,
     onCancelEdit: () -> Unit,
+    onStartEditCardConfig: () -> Unit,
+    onTotalLimitDraftChange: (String) -> Unit,
+    onBillingCycleDayDraftChange: (String) -> Unit,
+    onSaveCardConfig: () -> Unit,
+    onClearCardConfig: () -> Unit,
+    onCancelCardConfigEdit: () -> Unit,
     onToggleHidden: () -> Unit,
 ) {
+    val cardConfigSummary =
+        if (account.accountKind.isCreditCard) {
+            val limit = account.totalCreditLimitPaise?.let { InrCurrencyFormatter.formatMaskedOrValue(it, false) }
+            val cycleDay = account.billingCycleDay
+            when {
+                limit != null && cycleDay != null ->
+                    stringResource(R.string.passbook_accounts_card_config_summary, limit, cycleDay)
+                limit != null -> stringResource(R.string.passbook_accounts_card_limit_only_summary, limit)
+                cycleDay != null -> stringResource(R.string.passbook_accounts_card_cycle_only_summary, cycleDay)
+                else -> null
+            }
+        } else {
+            null
+        }
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -903,6 +1159,13 @@ private fun ManageAccountRow(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                if (cardConfigSummary != null) {
+                    Text(
+                        text = cardConfigSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 Text(
                     text =
                         stringResource(
@@ -926,6 +1189,17 @@ private fun ManageAccountRow(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
                 itemVerticalAlignment = Alignment.CenterVertically,
             ) {
+                if (account.accountKind.isCreditCard) {
+                    TextButton(
+                        onClick = onStartEditCardConfig,
+                        modifier =
+                            Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag(PassbookAccountCardsTestTags.accountCardSettingsButton(account.accountId)),
+                    ) {
+                        Text(text = stringResource(R.string.passbook_accounts_card_settings_action))
+                    }
+                }
                 TextButton(
                     onClick = onStartEdit,
                     modifier =
@@ -966,6 +1240,156 @@ private fun ManageAccountRow(
                 onCancelEdit = onCancelEdit,
             )
         }
+        if (isEditingCardConfig) {
+            CreditCardSettingsEditorRow(
+                accountId = account.accountId,
+                totalLimitDraft = totalLimitDraft,
+                billingCycleDayDraft = billingCycleDayDraft,
+                totalLimitInvalid = totalLimitInvalid,
+                billingCycleDayInvalid = billingCycleDayInvalid,
+                hasExistingConfig = account.totalCreditLimitPaise != null || account.billingCycleDay != null,
+                onTotalLimitDraftChange = onTotalLimitDraftChange,
+                onBillingCycleDayDraftChange = onBillingCycleDayDraftChange,
+                onSaveCardConfig = onSaveCardConfig,
+                onClearCardConfig = onClearCardConfig,
+                onCancelEdit = onCancelCardConfigEdit,
+            )
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun CreditCardSettingsEditorRow(
+    accountId: String,
+    totalLimitDraft: String,
+    billingCycleDayDraft: String,
+    totalLimitInvalid: Boolean,
+    billingCycleDayInvalid: Boolean,
+    hasExistingConfig: Boolean,
+    onTotalLimitDraftChange: (String) -> Unit,
+    onBillingCycleDayDraftChange: (String) -> Unit,
+    onSaveCardConfig: () -> Unit,
+    onClearCardConfig: () -> Unit,
+    onCancelEdit: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        PrivateSmsLabeledTextField(
+            value = totalLimitDraft,
+            onValueChange = onTotalLimitDraftChange,
+            label = stringResource(R.string.passbook_accounts_total_limit_label),
+            placeholder = stringResource(R.string.passbook_accounts_total_limit_placeholder),
+            singleLine = true,
+            isError = totalLimitInvalid,
+            supportingText =
+                if (totalLimitInvalid) {
+                    stringResource(R.string.passbook_accounts_total_limit_error)
+                } else {
+                    null
+                },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(PassbookAccountCardsTestTags.accountTotalLimitInput(accountId)),
+        )
+        PrivateSmsLabeledTextField(
+            value = billingCycleDayDraft,
+            onValueChange = onBillingCycleDayDraftChange,
+            label = stringResource(R.string.passbook_accounts_billing_cycle_label),
+            placeholder = stringResource(R.string.passbook_accounts_billing_cycle_placeholder),
+            singleLine = true,
+            isError = billingCycleDayInvalid,
+            supportingText =
+                if (billingCycleDayInvalid) {
+                    stringResource(R.string.passbook_accounts_billing_cycle_error)
+                } else {
+                    null
+                },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(PassbookAccountCardsTestTags.accountBillingCycleInput(accountId)),
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = onSaveCardConfig,
+                modifier =
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag(PassbookAccountCardsTestTags.accountCardSettingsSaveButton(accountId)),
+            ) {
+                Text(text = stringResource(R.string.passbook_accounts_card_settings_save))
+            }
+            if (hasExistingConfig) {
+                OutlinedButton(
+                    onClick = onClearCardConfig,
+                    modifier =
+                        Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag(PassbookAccountCardsTestTags.accountCardSettingsClearButton(accountId)),
+                ) {
+                    Text(text = stringResource(R.string.passbook_accounts_card_settings_clear))
+                }
+            }
+            TextButton(
+                onClick = onCancelEdit,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(text = stringResource(R.string.passbook_cancel))
+            }
+        }
+    }
+}
+
+private data class ParsedOptionalField<T>(
+    val isValid: Boolean,
+    val value: T?,
+)
+
+private fun formatLimitPaiseForEdit(paise: Long?): String {
+    if (paise == null || paise <= 0L) return ""
+    val rupees = BigDecimal.valueOf(paise).movePointLeft(2).stripTrailingZeros()
+    return rupees.toPlainString()
+}
+
+private fun parseOptionalRupeesToPaise(raw: String): ParsedOptionalField<Long> {
+    val trimmed = raw.trim().replace(",", "")
+    if (trimmed.isEmpty()) return ParsedOptionalField(isValid = true, value = null)
+    return try {
+        val paise =
+            BigDecimal(trimmed)
+                .movePointRight(2)
+                .setScale(0, RoundingMode.HALF_UP)
+                .longValueExact()
+        if (paise > 0L) {
+            ParsedOptionalField(isValid = true, value = paise)
+        } else {
+            ParsedOptionalField(isValid = false, value = null)
+        }
+    } catch (_: NumberFormatException) {
+        ParsedOptionalField(isValid = false, value = null)
+    } catch (_: ArithmeticException) {
+        ParsedOptionalField(isValid = false, value = null)
+    }
+}
+
+private fun parseOptionalBillingCycleDay(raw: String): ParsedOptionalField<Int> {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ParsedOptionalField(isValid = true, value = null)
+    val parsed = trimmed.toIntOrNull()
+    return if (parsed != null && parsed in FinancialAccountRef.MIN_BILLING_CYCLE_DAY..FinancialAccountRef.MAX_BILLING_CYCLE_DAY) {
+        ParsedOptionalField(isValid = true, value = parsed)
+    } else {
+        ParsedOptionalField(isValid = false, value = null)
     }
 }
 

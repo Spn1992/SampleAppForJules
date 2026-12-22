@@ -83,6 +83,22 @@ fun interface ReminderCleanupHook {
 }
 
 /**
+ * Callback invoked whenever messages transition into `VAULT_OWNED` so pending scheduled
+ * SMS/MMS rows, Direct Boot trigger entries, armed alarms, and staged MMS attachments for
+ * the vaulted threads and normalized addresses are cancelled and removed atomically.
+ */
+fun interface ScheduledMessageCleanupHook {
+    suspend fun onConversationsVaulted(
+        threadIds: List<Long>,
+        normalizedAddresses: List<String>,
+    )
+
+    companion object {
+        val NO_OP = ScheduledMessageCleanupHook { _, _ -> }
+    }
+}
+
+/**
  * Explicit state machine coordinating all eight Private Vault (`VAULT_OWNED`) and
  * 30-day Recycle Bin (`TRASH_OWNED`) transitions across `TelephonyProvider`, SQLCipher,
  * and Google Tink `StreamingAead` app-private media storage.
@@ -97,6 +113,7 @@ class VaultTrashStateMachine(
     private val passbookCleanupHook: PassbookCleanupHook = PassbookCleanupHook.NO_OP,
     private val reminderCleanupHook: ReminderCleanupHook = ReminderCleanupHook.NO_OP,
     private val ioDispatcher: CoroutineDispatcher? = null,
+    private val scheduledMessageCleanupHook: ScheduledMessageCleanupHook = ScheduledMessageCleanupHook.NO_OP,
 ) {
     private val transitionMutex = Mutex()
 
@@ -398,12 +415,20 @@ class VaultTrashStateMachine(
     private suspend fun flushDeferredCleanupHooks(
         passbookIds: Set<String>,
         reminderSmsIds: Set<Long>,
+        vaultedThreadIds: Set<Long> = emptySet(),
+        vaultedAddresses: Set<String> = emptySet(),
     ) {
         if (passbookIds.isNotEmpty()) {
             passbookCleanupHook.onMessagesHiddenOrPurged(passbookIds.toList())
         }
         if (reminderSmsIds.isNotEmpty()) {
             reminderCleanupHook.onMessagesHiddenOrPurged(reminderSmsIds.toList())
+        }
+        if (vaultedThreadIds.isNotEmpty() || vaultedAddresses.isNotEmpty()) {
+            scheduledMessageCleanupHook.onConversationsVaulted(
+                threadIds = vaultedThreadIds.toList(),
+                normalizedAddresses = vaultedAddresses.toList(),
+            )
         }
     }
 
@@ -421,6 +446,8 @@ class VaultTrashStateMachine(
         val providerPrefetch = prefetchProviderRecords(prefetchedById.values)
         val pendingPassbookIds = LinkedHashSet<String>()
         val pendingReminderSmsIds = LinkedHashSet<Long>()
+        val pendingVaultedThreadIds = LinkedHashSet<Long>()
+        val pendingVaultedAddresses = LinkedHashSet<String>()
 
         val expectedEncryptedSource =
             when (targetState) {
@@ -444,6 +471,8 @@ class VaultTrashStateMachine(
                             targetState = targetState,
                             deferredPassbookIds = pendingPassbookIds,
                             deferredReminderSmsIds = pendingReminderSmsIds,
+                            deferredVaultedThreadIds = pendingVaultedThreadIds,
+                            deferredVaultedAddresses = pendingVaultedAddresses,
                         ).associateBy { it.messageMetaId }
                     } else {
                         emptyMap()
@@ -459,6 +488,8 @@ class VaultTrashStateMachine(
                                 prefetchedMms = current.providerMessageId?.let { providerPrefetch.mmsByProviderId[it] },
                                 deferredPassbookIds = pendingPassbookIds,
                                 deferredReminderSmsIds = pendingReminderSmsIds,
+                                deferredVaultedThreadIds = pendingVaultedThreadIds,
+                                deferredVaultedAddresses = pendingVaultedAddresses,
                             )
                         expectedEncryptedSource ->
                             encryptedResultsById[current.messageMetaId]
@@ -468,6 +499,8 @@ class VaultTrashStateMachine(
                                     targetState = targetState,
                                     deferredPassbookIds = pendingPassbookIds,
                                     deferredReminderSmsIds = pendingReminderSmsIds,
+                                    deferredVaultedThreadIds = pendingVaultedThreadIds,
+                                    deferredVaultedAddresses = pendingVaultedAddresses,
                                 )
                         else -> current.toDomainModel()
                     }
@@ -503,6 +536,8 @@ class VaultTrashStateMachine(
                                 },
                             deferredPassbookIds = pendingPassbookIds,
                             deferredReminderSmsIds = pendingReminderSmsIds,
+                            deferredVaultedThreadIds = pendingVaultedThreadIds,
+                            deferredVaultedAddresses = pendingVaultedAddresses,
                         )
                     expectedEncryptedSource ->
                         moveEncryptedInternal(
@@ -511,12 +546,19 @@ class VaultTrashStateMachine(
                             targetState = targetState,
                             deferredPassbookIds = pendingPassbookIds,
                             deferredReminderSmsIds = pendingReminderSmsIds,
+                            deferredVaultedThreadIds = pendingVaultedThreadIds,
+                            deferredVaultedAddresses = pendingVaultedAddresses,
                         )
                     else -> current.toDomainModel()
                 }
             }
         } finally {
-            flushDeferredCleanupHooks(pendingPassbookIds, pendingReminderSmsIds)
+            flushDeferredCleanupHooks(
+                passbookIds = pendingPassbookIds,
+                reminderSmsIds = pendingReminderSmsIds,
+                vaultedThreadIds = pendingVaultedThreadIds,
+                vaultedAddresses = pendingVaultedAddresses,
+            )
         }
     }
 
@@ -529,6 +571,8 @@ class VaultTrashStateMachine(
         prefetchedMms: ProviderMmsRecord? = null,
         deferredPassbookIds: MutableSet<String>? = null,
         deferredReminderSmsIds: MutableSet<Long>? = null,
+        deferredVaultedThreadIds: MutableSet<Long>? = null,
+        deferredVaultedAddresses: MutableSet<String>? = null,
     ): MessageMetaRecord {
         require(transition.requiresProviderSnapshotAndDelete)
         val providerId =
@@ -763,6 +807,13 @@ class VaultTrashStateMachine(
                 reminderCleanupHook.onMessagesHiddenOrPurged(listOf(providerId))
             }
         }
+        if (targetState == MessageStorageState.VAULT_OWNED) {
+            recordOrDispatchScheduledMessageCleanup(
+                metas = listOf(meta),
+                deferredVaultedThreadIds = deferredVaultedThreadIds,
+                deferredVaultedAddresses = deferredVaultedAddresses,
+            )
+        }
 
         return committedMeta.toDomainModel()
     }
@@ -932,12 +983,15 @@ class VaultTrashStateMachine(
             MessageStorageState.PROVIDER_BACKED -> error("Unreachable state")
         }
 
+    @Suppress("LongParameterList")
     private suspend fun moveEncryptedInternal(
         meta: MessageMetaEntity,
         transition: VaultTrashTransition,
         targetState: MessageStorageState,
         deferredPassbookIds: MutableSet<String>? = null,
         deferredReminderSmsIds: MutableSet<Long>? = null,
+        deferredVaultedThreadIds: MutableSet<Long>? = null,
+        deferredVaultedAddresses: MutableSet<String>? = null,
     ): MessageMetaRecord {
         require(!transition.requiresProviderSnapshotAndDelete && !transition.requiresProviderRematerialization)
         val updatedMeta = buildEncryptedTransitionMeta(meta, targetState, clockMillis())
@@ -952,17 +1006,27 @@ class VaultTrashStateMachine(
                 senderAddresses = listOf(meta.address),
             )
         }
+        if (targetState == MessageStorageState.VAULT_OWNED) {
+            recordOrDispatchScheduledMessageCleanup(
+                metas = listOf(meta),
+                deferredVaultedThreadIds = deferredVaultedThreadIds,
+                deferredVaultedAddresses = deferredVaultedAddresses,
+            )
+        }
         val passbookIds = resolvePassbookSmsIds(listOf(meta))
         recordOrDispatchPassbookCleanup(passbookIds, deferredPassbookIds, deferredReminderSmsIds)
         return updatedMeta.toDomainModel()
     }
 
+    @Suppress("LongParameterList")
     private suspend fun moveEncryptedBatchInternal(
         metas: List<MessageMetaEntity>,
         transition: VaultTrashTransition,
         targetState: MessageStorageState,
         deferredPassbookIds: MutableSet<String>,
         deferredReminderSmsIds: MutableSet<Long>,
+        deferredVaultedThreadIds: MutableSet<Long>,
+        deferredVaultedAddresses: MutableSet<String>,
     ): List<MessageMetaRecord> {
         require(!transition.requiresProviderSnapshotAndDelete && !transition.requiresProviderRematerialization)
         if (metas.isEmpty()) return emptyList()
@@ -984,9 +1048,39 @@ class VaultTrashStateMachine(
                 )
             }
         }
+        if (targetState == MessageStorageState.VAULT_OWNED) {
+            recordOrDispatchScheduledMessageCleanup(
+                metas = metas,
+                deferredVaultedThreadIds = deferredVaultedThreadIds,
+                deferredVaultedAddresses = deferredVaultedAddresses,
+            )
+        }
         val passbookIds = resolvePassbookSmsIds(metas)
         recordOrDispatchPassbookCleanup(passbookIds, deferredPassbookIds, deferredReminderSmsIds)
         return updatedMetas.map { it.toDomainModel() }
+    }
+
+    private suspend fun recordOrDispatchScheduledMessageCleanup(
+        metas: List<MessageMetaEntity>,
+        deferredVaultedThreadIds: MutableSet<Long>?,
+        deferredVaultedAddresses: MutableSet<String>?,
+    ) {
+        val threadIds = metas.mapNotNull { it.threadId.takeIf { id -> id > 0L } }.distinct()
+        val addresses =
+            metas
+                .map { SenderAddressNormalizer.DEFAULT.normalize(it.address) }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        if (threadIds.isEmpty() && addresses.isEmpty()) return
+        if (deferredVaultedThreadIds != null && deferredVaultedAddresses != null) {
+            deferredVaultedThreadIds.addAll(threadIds)
+            deferredVaultedAddresses.addAll(addresses)
+        } else {
+            scheduledMessageCleanupHook.onConversationsVaulted(
+                threadIds = threadIds,
+                normalizedAddresses = addresses,
+            )
+        }
     }
 
     private suspend fun cleanupVaultedThreadRulesIfEmpty(

@@ -17,7 +17,9 @@ internal object IndianInstitutionResolver {
         isRuPay: Boolean,
     ): String =
         when (kind) {
-            AccountKind.RUPAY_CREDIT_CARD -> {
+            AccountKind.CREDIT_CARD,
+            AccountKind.RUPAY_CREDIT_CARD,
+            -> {
                 val issuer = resolveCardReceiptIssuer(header, lower)
                 formatCardInstitutionName(issuer = issuer, isRuPay = isRuPay, header = header)
             }

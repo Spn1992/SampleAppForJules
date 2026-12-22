@@ -52,7 +52,7 @@ class OffersFilteredQueryTest {
     }
 
     @Test
-    fun offersViewModel_usesObserveVisibleOffers_andExcludesDismissedAndExpiredInSql() =
+    fun offersViewModel_usesObserveVisibleOffers_excludesDismissedInSql_andBucketsExpiredSeparately() =
         runBlocking {
             seedOffers()
             val spyDao = SpyExtractedOfferDao(database.extractedOfferDao())
@@ -71,16 +71,35 @@ class OffersFilteredQueryTest {
 
             val emittedIds = spyDao.lastEmittedIds
             assertFalse("DISMISSED offer must be excluded in SQL", "offer-dismissed" in emittedIds)
-            assertFalse("Expired ACTIVE offer must be excluded in SQL", "offer-expired-active" in emittedIds)
+            assertTrue("Expired ACTIVE offer must be surfaced for Expired tab", "offer-expired-active" in emittedIds)
             assertTrue("Future ACTIVE offer must be returned", "offer-active-future" in emittedIds)
             assertTrue("No-expiry ACTIVE offer must be returned", "offer-active-no-expiry" in emittedIds)
             assertTrue("USED offer must remain visible in Used tab", "offer-used-expired" in emittedIds)
 
             assertEquals(2, state.activeCount)
             assertEquals(1, state.usedCount)
+            assertEquals(1, state.expiredCount)
             val allVisibleActiveIds =
                 listOfNotNull(state.expiringTonightFeatured?.offerId) + state.visibleOffers.map { it.offerId }
             assertEquals(setOf("offer-active-future", "offer-active-no-expiry"), allVisibleActiveIds.toSet())
+            assertFalse("Expired offer must not appear in ALL_ACTIVE", "offer-expired-active" in allVisibleActiveIds)
+
+            viewModel.onSelectFilter(OfferFilterTab.EXPIRING_SOON)
+            val expiringSoonState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { it.selectedFilter == OfferFilterTab.EXPIRING_SOON }
+                }
+            val expiringSoonIds =
+                listOfNotNull(expiringSoonState.expiringTonightFeatured?.offerId) +
+                    expiringSoonState.visibleOffers.map { it.offerId }
+            assertFalse("Expired offer must not appear in EXPIRING_SOON", "offer-expired-active" in expiringSoonIds)
+
+            viewModel.onSelectFilter(OfferFilterTab.EXPIRED)
+            val expiredState =
+                withTimeout(5_000L) {
+                    viewModel.uiState.first { it.selectedFilter == OfferFilterTab.EXPIRED }
+                }
+            assertEquals(listOf("offer-expired-active"), expiredState.visibleOffers.map { it.offerId })
         }
 
     private suspend fun seedOffers() {

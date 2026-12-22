@@ -22,6 +22,8 @@ import com.mysmsapp.privatesms.feature.backup.ParsedCanonicalMessageId
 import com.mysmsapp.privatesms.feature.backup.PartPayloadHasher
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PendingScheduledMmsAttachmentBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
 import com.mysmsapp.privatesms.feature.backup.StreamingBackupDataSource
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthClient
 import com.mysmsapp.privatesms.feature.backup.drive.DriveOAuthRedirectBridge
@@ -604,8 +606,21 @@ class BackupOrchestrator
                                         NdjsonArchiveRecord.ThreadCustomization(customization),
                                     )
                                 }
+                                val scheduledMmsOpener = dataSource as? ScheduledMmsAttachmentStreamProvider
                                 dataSource.pendingScheduledSms().collect { scheduledSms ->
-                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.PendingScheduledSms(scheduledSms))
+                                    val (resolvedRecord, delta) =
+                                        resolvePendingScheduledSmsForBackup(
+                                            record = scheduledSms,
+                                            attachmentOpener = scheduledMmsOpener,
+                                            blobIndex = blobIndex,
+                                            existingBlobRefs = existingBlobRefs,
+                                            referencedBlobTable = referencedBlobTable,
+                                            backupId = backupId,
+                                            includeMmsAttachments = contentSelection.includeMmsAttachments,
+                                        )
+                                    newBlobsEncrypted += delta.newlyEncrypted
+                                    existingBlobsSkipped += delta.existingSkipped
+                                    ndjsonWriter.writeRecord(NdjsonArchiveRecord.PendingScheduledSms(resolvedRecord))
                                 }
                                 for (savedOffer in savedOfferBookmarks) {
                                     val enriched =
@@ -1021,6 +1036,95 @@ internal fun classifyDriveFailureCategory(
                 BackupOrchestrator.FAILURE_CATEGORY_DRIVE_SYNC
             }
     }
+
+@Suppress("LongParameterList")
+private fun resolvePendingScheduledSmsForBackup(
+    record: PendingScheduledSmsBackupRecord,
+    attachmentOpener: ScheduledMmsAttachmentStreamProvider?,
+    blobIndex: com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex,
+    existingBlobRefs: Map<String, SidecarBlobReference>,
+    referencedBlobTable: MutableMap<String, SidecarBlobReference>,
+    backupId: UUID,
+    includeMmsAttachments: Boolean,
+): Pair<PendingScheduledSmsBackupRecord, SidecarBlobCountsDelta> {
+    if (!record.isMms || record.attachments.isEmpty()) {
+        return record to SidecarBlobCountsDelta()
+    }
+    var newlyEncrypted = 0
+    var existingSkipped = 0
+    val resolvedAttachments = ArrayList<PendingScheduledMmsAttachmentBackupRecord>(record.attachments.size)
+    for (att in record.attachments) {
+        val (resolved, delta) =
+            resolveScheduledMmsAttachmentForBackup(
+                scheduleUuid = record.scheduleUuid,
+                att = att,
+                attachmentOpener = attachmentOpener,
+                blobIndex = blobIndex,
+                existingBlobRefs = existingBlobRefs,
+                referencedBlobTable = referencedBlobTable,
+                backupId = backupId,
+                includeMmsAttachments = includeMmsAttachments,
+            )
+        newlyEncrypted += delta.newlyEncrypted
+        existingSkipped += delta.existingSkipped
+        resolvedAttachments.add(resolved)
+    }
+    return record.copy(attachments = resolvedAttachments) to
+        SidecarBlobCountsDelta(newlyEncrypted = newlyEncrypted, existingSkipped = existingSkipped)
+}
+
+@Suppress("LongParameterList")
+private fun resolveScheduledMmsAttachmentForBackup(
+    scheduleUuid: String,
+    att: PendingScheduledMmsAttachmentBackupRecord,
+    attachmentOpener: ScheduledMmsAttachmentStreamProvider?,
+    blobIndex: com.mysmsapp.privatesms.feature.backup.saf.SafBlobIndex,
+    existingBlobRefs: Map<String, SidecarBlobReference>,
+    referencedBlobTable: MutableMap<String, SidecarBlobReference>,
+    backupId: UUID,
+    includeMmsAttachments: Boolean,
+): Pair<PendingScheduledMmsAttachmentBackupRecord, SidecarBlobCountsDelta> {
+    if (!includeMmsAttachments) {
+        return att.copy(blobSha256 = null) to SidecarBlobCountsDelta()
+    }
+    val knownSha =
+        att.blobSha256
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.length == 64 }
+    val streamOpener = attachmentOpener?.openScheduledMmsAttachmentStream(scheduleUuid, att.sortOrder)
+    if (streamOpener == null) {
+        val reused =
+            if (knownSha != null && blobIndex.contains(knownSha) && !referencedBlobTable.containsKey(knownSha)) {
+                existingBlobRefs[knownSha]?.let { ref ->
+                    referencedBlobTable[knownSha] = ref
+                    1
+                } ?: 0
+            } else {
+                0
+            }
+        return att.copy(blobSha256 = knownSha) to SidecarBlobCountsDelta(existingSkipped = reused)
+    }
+    val knownSize = att.plaintextByteSize.takeIf { it >= 0L }
+    val (sha256Hex, byteSize) =
+        if (knownSha != null && knownSize != null) {
+            knownSha to knownSize
+        } else {
+            val digest = streamOpener().use { input -> PartPayloadHasher.hashStream(input) }
+            digest.sha256Hex to digest.byteSize
+        }
+    val delta =
+        ensureSidecarBlobEncrypted(
+            sha256Hex = sha256Hex,
+            contentType = att.contentType,
+            openPlaintextStream = streamOpener,
+            blobIndex = blobIndex,
+            existingBlobRefs = existingBlobRefs,
+            referencedBlobTable = referencedBlobTable,
+            backupId = backupId,
+        )
+    return att.copy(blobSha256 = sha256Hex, plaintextByteSize = byteSize) to delta
+}
 
 private fun collectReferencedProviderId(
     parsed: ParsedCanonicalMessageId?,

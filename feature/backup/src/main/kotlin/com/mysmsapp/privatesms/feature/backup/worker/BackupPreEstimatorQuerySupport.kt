@@ -2,14 +2,16 @@ package com.mysmsapp.privatesms.feature.backup.worker
 
 import android.content.ContentResolver
 import android.database.Cursor
+import android.database.sqlite.SQLiteException
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.telephony.EpochMillis
+import com.mysmsapp.privatesms.core.telephony.MmsBatchQueryHelper
+import com.mysmsapp.privatesms.core.telephony.MmsUris
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import java.io.File
 
 internal data class MutableEstimateAccumulator(
     var smsCount: Int = 0,
@@ -92,24 +94,39 @@ private val MMS_PART_ESTIMATE_PROJECTION =
         Telephony.Mms.Part.TEXT,
     )
 
+private val MMS_PART_BATCH_ESTIMATE_PROJECTION =
+    arrayOf(
+        Telephony.Mms.Part._ID,
+        Telephony.Mms.Part.MSG_ID,
+        Telephony.Mms.Part.CONTENT_TYPE,
+        Telephony.Mms.Part._DATA,
+        Telephony.Mms.Part.TEXT,
+    )
+
 internal suspend fun accumulateTelephonySmsEstimate(
     contentResolver: ContentResolver,
     scopeFilter: BackupScopeFilter,
     acc: MutableEstimateAccumulator,
 ) {
-    val cursor = querySafe(contentResolver, Telephony.Sms.CONTENT_URI, SMS_ESTIMATE_PROJECTION) ?: return
-    cursor.use { c ->
-        val threadIdCol = c.getColumnIndex(Telephony.Sms.THREAD_ID)
-        val dateCol = c.getColumnIndex(Telephony.Sms.DATE)
-        val dateSentCol = c.getColumnIndex(Telephony.Sms.DATE_SENT)
-        while (c.moveToNext()) {
-            currentCoroutineContext().ensureActive()
-            val threadId = c.longOrNull(threadIdCol)?.takeIf { it > 0L }
-            val date = c.longOrNull(dateCol) ?: 0L
-            val effectiveDate = if (date > 0L) date else (c.longOrNull(dateSentCol) ?: 0L)
-            if (scopeFilter.matchesMessage(effectiveDate, threadId)) {
-                acc.smsCount++
-            }
+    val context = currentCoroutineContext()
+    for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
+        context.ensureActive()
+        val predicate = BackupPreEstimatorSqlPredicates.buildSmsPredicate(chunkScope)
+        val cursor =
+            querySafe(
+                contentResolver = contentResolver,
+                uri = Telephony.Sms.CONTENT_URI,
+                projection = SMS_ESTIMATE_PROJECTION,
+                selection = predicate.selection,
+                selectionArgs = predicate.selectionArgs,
+            ) ?: continue
+        cursor.use { c ->
+            BackupPreEstimatorCursorSupport.accumulateSmsCursor(
+                cursor = c,
+                scopeFilter = chunkScope,
+                acc = acc,
+                ensureActive = { context.ensureActive() },
+            )
         }
     }
 }
@@ -120,69 +137,104 @@ internal suspend fun accumulateTelephonyMmsEstimate(
     includeMmsAttachments: Boolean,
     acc: MutableEstimateAccumulator,
 ) {
-    val cursor = querySafe(contentResolver, Telephony.Mms.CONTENT_URI, MMS_ESTIMATE_PROJECTION) ?: return
-    cursor.use { c ->
-        val idCol = c.getColumnIndex(Telephony.Mms._ID)
-        val threadIdCol = c.getColumnIndex(Telephony.Mms.THREAD_ID)
-        val dateCol = c.getColumnIndex(Telephony.Mms.DATE)
-        val msgSizeCol = c.getColumnIndex(Telephony.Mms.MESSAGE_SIZE)
-        while (c.moveToNext()) {
-            currentCoroutineContext().ensureActive()
-            val mmsId = c.longOrNull(idCol) ?: continue
-            val threadId = c.longOrNull(threadIdCol)?.takeIf { it > 0L }
-            val dateSeconds = c.longOrNull(dateCol) ?: 0L
-            val timestampMs = EpochMillis.fromMmsProvider(dateSeconds).value
-            if (!scopeFilter.matchesMessage(timestampMs, threadId)) continue
-            acc.mmsCount++
-            if (includeMmsAttachments) {
-                val pduMessageSize = (c.longOrNull(msgSizeCol) ?: 0L).coerceAtLeast(0L)
-                accumulateMmsPartMetadataSizes(contentResolver, mmsId, pduMessageSize, acc)
-            }
+    val context = currentCoroutineContext()
+    val pendingChunk = LinkedHashMap<Long, Long>(MmsBatchQueryHelper.MMS_IN_CLAUSE_CHUNK_SIZE)
+    var collectionPartQuerySupported = true
+    for (chunkScope in BackupPreEstimatorSqlPredicates.chunkedScopes(scopeFilter)) {
+        context.ensureActive()
+        val predicate = BackupPreEstimatorSqlPredicates.buildMmsPredicate(chunkScope)
+        val cursor =
+            querySafe(
+                contentResolver = contentResolver,
+                uri = Telephony.Mms.CONTENT_URI,
+                projection = MMS_ESTIMATE_PROJECTION,
+                selection = predicate.selection,
+                selectionArgs = predicate.selectionArgs,
+            ) ?: continue
+        cursor.use { c ->
+            BackupPreEstimatorCursorSupport.accumulateMmsCursor(
+                cursor = c,
+                scopeFilter = chunkScope,
+                includeMmsAttachments = includeMmsAttachments,
+                acc = acc,
+                onMatchingMms = { mmsId, pduMessageSize ->
+                    pendingChunk[mmsId] = pduMessageSize
+                    if (pendingChunk.size >= MmsBatchQueryHelper.MMS_IN_CLAUSE_CHUNK_SIZE) {
+                        collectionPartQuerySupported =
+                            accumulateMmsPartMetadataBatchChunk(
+                                contentResolver = contentResolver,
+                                pendingChunk = pendingChunk,
+                                collectionPartQuerySupported = collectionPartQuerySupported,
+                                acc = acc,
+                            )
+                        pendingChunk.clear()
+                    }
+                },
+            )
         }
+    }
+    if (includeMmsAttachments && pendingChunk.isNotEmpty()) {
+        accumulateMmsPartMetadataBatchChunk(
+            contentResolver = contentResolver,
+            pendingChunk = pendingChunk,
+            collectionPartQuerySupported = collectionPartQuerySupported,
+            acc = acc,
+        )
+        pendingChunk.clear()
     }
 }
 
-private fun accumulateMmsPartMetadataSizes(
+private suspend fun accumulateMmsPartMetadataBatchChunk(
     contentResolver: ContentResolver,
-    mmsId: Long,
-    pduMessageSize: Long,
+    pendingChunk: Map<Long, Long>,
+    collectionPartQuerySupported: Boolean,
     acc: MutableEstimateAccumulator,
-) {
-    val partUri =
-        Telephony.Mms.CONTENT_URI
-            .buildUpon()
-            .appendPath(mmsId.toString())
-            .appendPath("part")
-            .build()
-    val partCursor = querySafe(contentResolver, partUri, MMS_PART_ESTIMATE_PROJECTION) ?: return
-    var binaryPartCount = 0
-    var measuredBytes = 0L
-    partCursor.use { c ->
-        val contentTypeCol = c.getColumnIndex(Telephony.Mms.Part.CONTENT_TYPE)
-        val dataCol = c.getColumnIndex(Telephony.Mms.Part._DATA)
-        val textCol = c.getColumnIndex(Telephony.Mms.Part.TEXT)
-        while (c.moveToNext()) {
-            val contentType = c.stringOrNull(contentTypeCol).orEmpty()
-            val dataPath = c.stringOrNull(dataCol)
-            val textContent = c.stringOrNull(textCol)
-            val isTextOrSmil =
-                contentType.equals("application/smil", ignoreCase = true) ||
-                    contentType.startsWith("text/plain", ignoreCase = true)
-            val isBinary = !dataPath.isNullOrBlank() || (textContent == null && !isTextOrSmil)
-            if (!isBinary) continue
-            binaryPartCount++
-            if (!dataPath.isNullOrBlank()) {
-                measuredBytes += runCatching { File(dataPath).length() }.getOrDefault(0L).coerceAtLeast(0L)
+): Boolean {
+    val context = currentCoroutineContext()
+    context.ensureActive()
+    if (collectionPartQuerySupported) {
+        val partStatsByMmsId = HashMap<Long, MutableMmsPartStats>(pendingChunk.size)
+        val batchSucceeded =
+            MmsBatchQueryHelper.queryPartBatchChunk(
+                contentResolver = contentResolver,
+                chunk = pendingChunk.keys.toList(),
+                projection = MMS_PART_BATCH_ESTIMATE_PROJECTION,
+            ) { partCursor, idSet ->
+                BackupPreEstimatorSqlPredicates.accumulateBatchPartCursor(
+                    cursor = partCursor,
+                    idSet = idSet,
+                    partStatsByMmsId = partStatsByMmsId,
+                    ensureActive = { context.ensureActive() },
+                )
             }
+        if (batchSucceeded) {
+            for ((mmsId, pduMessageSize) in pendingChunk) {
+                val stats = partStatsByMmsId[mmsId] ?: continue
+                acc.mmsAttachmentCount += stats.binaryPartCount
+                acc.attachmentBytes +=
+                    BackupPreEstimatorSqlPredicates.resolveMmsAttachmentBytes(
+                        measuredBytes = stats.measuredBytes,
+                        binaryPartCount = stats.binaryPartCount,
+                        pduMessageSize = pduMessageSize,
+                    )
+            }
+            return true
         }
     }
-    acc.mmsAttachmentCount += binaryPartCount
-    acc.attachmentBytes +=
-        when {
-            measuredBytes > 0L -> measuredBytes
-            binaryPartCount > 0 && pduMessageSize > 0L -> pduMessageSize
-            else -> 0L
+    for ((mmsId, pduMessageSize) in pendingChunk) {
+        context.ensureActive()
+        val partUri = MmsUris.partUriForMessage(mmsId)
+        val partCursor = querySafe(contentResolver, partUri, MMS_PART_ESTIMATE_PROJECTION) ?: continue
+        partCursor.use { c ->
+            BackupPreEstimatorSqlPredicates.accumulateSinglePartCursor(
+                cursor = c,
+                pduMessageSize = pduMessageSize,
+                acc = acc,
+                ensureActive = { context.ensureActive() },
+            )
         }
+    }
+    return false
 }
 
 internal suspend fun accumulateVaultTrashEstimate(
@@ -291,12 +343,26 @@ private fun querySafe(
     contentResolver: ContentResolver,
     uri: android.net.Uri,
     projection: Array<String>,
+    selection: String? = null,
+    selectionArgs: Array<String>? = null,
 ): Cursor? =
     try {
         try {
-            contentResolver.query(uri, projection, null, null, null)
+            contentResolver.query(uri, projection, selection, selectionArgs, null)
         } catch (_: IllegalArgumentException) {
-            contentResolver.query(uri, null, null, null, null)
+            BackupPreEstimatorSqlPredicates.queryFallback(
+                contentResolver = contentResolver,
+                uri = uri,
+                projection = projection,
+                hadSelection = selection != null,
+            )
+        } catch (_: SQLiteException) {
+            BackupPreEstimatorSqlPredicates.queryFallback(
+                contentResolver = contentResolver,
+                uri = uri,
+                projection = projection,
+                hadSelection = selection != null,
+            )
         }
     } catch (_: SecurityException) {
         null

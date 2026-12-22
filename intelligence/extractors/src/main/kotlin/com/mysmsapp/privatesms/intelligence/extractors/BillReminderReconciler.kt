@@ -204,13 +204,13 @@ class BillReminderReconciler(
     ) {
         private var cardLast4Computed = false
         private var validatedCounterpartyLast4: String? = null
-        private var validatedRupayAccountLast4: String? = null
+        private var validatedCreditCardAccountLast4: String? = null
         private var providerKeys: List<String>? = null
 
         fun matchesCardLast4(billCardLast4: String?): Boolean {
             if (billCardLast4 == null) return false
             ensureCardLast4Computed()
-            return validatedCounterpartyLast4 == billCardLast4 || validatedRupayAccountLast4 == billCardLast4
+            return validatedCounterpartyLast4 == billCardLast4 || validatedCreditCardAccountLast4 == billCardLast4
         }
 
         fun matchesNormalizedProvider(billProviderKey: String?): Boolean {
@@ -223,8 +223,8 @@ class BillReminderReconciler(
             if (cardLast4Computed) return
             cardLast4Computed = true
             validatedCounterpartyLast4 = payment.counterpartyLast4?.let(::safeValidateLast4)
-            validatedRupayAccountLast4 =
-                if (payment.accountKind == AccountKind.RUPAY_CREDIT_CARD) {
+            validatedCreditCardAccountLast4 =
+                if (payment.accountKind.isCreditCard) {
                     safeValidateLast4(payment.last4)
                 } else {
                     null
@@ -302,7 +302,7 @@ private fun collectPaymentProviderKeys(payment: FinancialTransaction): List<Stri
         normalizeProviderIdentity(payment.merchantRaw)?.let(::add)
         if (
             payment.state == FinancialTransactionState.INTERNAL_TRANSFER &&
-            payment.accountKind == AccountKind.RUPAY_CREDIT_CARD
+            payment.accountKind.isCreditCard
         ) {
             normalizeProviderIdentity(payment.institution)?.let(::add)
         }

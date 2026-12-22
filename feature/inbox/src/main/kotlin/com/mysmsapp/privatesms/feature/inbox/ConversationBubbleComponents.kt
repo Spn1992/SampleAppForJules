@@ -25,6 +25,8 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SimCard
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -807,6 +809,116 @@ internal fun outboundBubbleWidthModifier(
         hasMmsParts -> Modifier.fillMaxWidth()
         else -> Modifier.width(IntrinsicSize.Max)
     }
+
+@Composable
+internal fun MessageEntityActionChipsRow(
+    messageId: String,
+    candidates: MessageActionChipCandidates,
+    isOutbound: Boolean,
+    onAddToCalendarClick: (ExtractedCalendarEvent) -> Unit,
+    onOpenInMapsClick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (candidates.isEmpty) return
+    val colors = MaterialTheme.colorScheme
+    val containerColor =
+        if (isOutbound) {
+            colors.surfaceContainerLowest.copy(alpha = 0.92f)
+        } else {
+            colors.secondaryContainer
+        }
+    val contentColor =
+        if (isOutbound) {
+            colors.primary
+        } else {
+            colors.onSecondaryContainer
+        }
+    val borderStroke =
+        if (isOutbound) {
+            BorderStroke(1.dp, colors.outlineVariant)
+        } else {
+            null
+        }
+
+    FlowRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        candidates.calendarEvent?.let { event ->
+            val label = stringResource(R.string.inbox_action_chip_add_to_calendar)
+            val description = stringResource(R.string.inbox_action_chip_add_to_calendar_cd, event.matchedText)
+            BubbleEntityActionChip(
+                label = label,
+                contentDescription = description,
+                icon = Icons.Outlined.Event,
+                containerColor = containerColor,
+                contentColor = contentColor,
+                border = borderStroke,
+                testTagValue = "add_to_calendar_chip_$messageId",
+                onClick = { onAddToCalendarClick(event) },
+            )
+        }
+        candidates.streetAddress?.let { address ->
+            val label = stringResource(R.string.inbox_action_chip_open_in_maps)
+            val description = stringResource(R.string.inbox_action_chip_open_in_maps_cd, address.query)
+            BubbleEntityActionChip(
+                label = label,
+                contentDescription = description,
+                icon = Icons.Outlined.LocationOn,
+                containerColor = containerColor,
+                contentColor = contentColor,
+                border = borderStroke,
+                testTagValue = "open_in_maps_chip_$messageId",
+                onClick = { onOpenInMapsClick(address.query) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun BubbleEntityActionChip(
+    label: String,
+    contentDescription: String,
+    icon: ImageVector,
+    containerColor: Color,
+    contentColor: Color,
+    border: BorderStroke?,
+    testTagValue: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        color = containerColor,
+        shape = CircleShape,
+        border = border,
+        modifier =
+            modifier
+                .heightIn(min = 48.dp)
+                .clickable(role = Role.Button, onClick = onClick)
+                .semantics { this.contentDescription = contentDescription }
+                .testTag(testTagValue),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = contentColor,
+            )
+        }
+    }
+}
 
 @Composable
 internal fun BubbleReactionsSection(

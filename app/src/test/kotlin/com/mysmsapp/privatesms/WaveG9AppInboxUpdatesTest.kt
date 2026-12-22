@@ -26,6 +26,7 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
+import com.mysmsapp.privatesms.feature.inbox.InboxSimColorResolver
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -385,25 +386,26 @@ class WaveG9AppInboxUpdatesTest {
     }
 
     @Test
-    fun `AppSimColorResolver differentiates SIM slots and honors tint overrides`() {
+    fun `InboxSimColorResolver differentiates SIM slots and honors tint overrides`() {
         val sim1 = ActiveSimSlot(subscriptionId = 10, simSlotIndex = 0, displayName = "Carrier A", carrierName = "Carrier A")
         val sim2 = ActiveSimSlot(subscriptionId = 20, simSlotIndex = 1, displayName = "Carrier B", carrierName = "Carrier B")
+        val lightSurface = Color(0xFFFCFBF8)
+        val darkSurface = Color(0xFF121413)
 
-        val lightSim1 = AppSimColorResolver.resolveColorsForSim(sim = sim1, isDarkTheme = false)
-        val lightSim2 = AppSimColorResolver.resolveColorsForSim(sim = sim2, isDarkTheme = false)
+        val lightSim1 = InboxSimColorResolver.resolveColorsForSim(sim = sim1, surfaceColor = lightSurface, isDarkTheme = false)
+        val lightSim2 = InboxSimColorResolver.resolveColorsForSim(sim = sim2, surfaceColor = lightSurface, isDarkTheme = false)
         assertNotEquals(lightSim1.contentColor, lightSim2.contentColor)
 
-        val darkSim1 = AppSimColorResolver.resolveColorsForSim(sim = sim1, isDarkTheme = true)
+        val darkSim1 = InboxSimColorResolver.resolveColorsForSim(sim = sim1, surfaceColor = darkSurface, isDarkTheme = true)
         assertNotEquals(lightSim1.contentColor, darkSim1.contentColor)
 
         val customTint = 0xFF1E88E5.toInt()
-        val lightSurface = Color(0xFFFCFBF8)
         val tinted =
-            AppSimColorResolver.resolveColorsForSim(
+            InboxSimColorResolver.resolveColorsForSim(
                 sim = sim1,
                 subscriptionTints = mapOf(10 to customTint),
-                isDarkTheme = false,
                 surfaceColor = lightSurface,
+                isDarkTheme = false,
             )
         assertNotEquals(lightSim1.contentColor, tinted.contentColor)
         assertTrue(
@@ -416,14 +418,22 @@ class WaveG9AppInboxUpdatesTest {
         )
 
         val badgeColors =
-            AppSimColorResolver.resolveColorsForSimBadgeLabel(
+            InboxSimColorResolver.resolveColorsForSimBadgeLabel(
                 simBadgeLabel = "SIM 2",
                 availableSims = listOf(sim1, sim2),
+                surfaceColor = lightSurface,
                 isDarkTheme = false,
             )
         assertNotNull(badgeColors)
         assertEquals(lightSim2.contentColor, badgeColors?.contentColor)
-        assertNull(AppSimColorResolver.resolveColorsForSimBadgeLabel(simBadgeLabel = "", availableSims = listOf(sim1, sim2)))
+        assertNull(
+            InboxSimColorResolver.resolveColorsForSimBadgeLabel(
+                simBadgeLabel = "",
+                availableSims = listOf(sim1, sim2),
+                surfaceColor = lightSurface,
+                isDarkTheme = false,
+            ),
+        )
     }
 
     @Test

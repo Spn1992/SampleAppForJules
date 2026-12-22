@@ -35,6 +35,7 @@ import com.mysmsapp.privatesms.feature.backup.restore.InMemorySmsRestoreStore
 import com.mysmsapp.privatesms.feature.backup.saf.DirectoryBackedSafTreeGateway
 import com.mysmsapp.privatesms.feature.backup.saf.SafBackupStorage
 import com.mysmsapp.privatesms.feature.backup.ui.BackupArchiveStreamOpener
+import com.mysmsapp.privatesms.feature.backup.ui.BackupHubTestTags
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsScreen
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsUiState
 import com.mysmsapp.privatesms.feature.backup.ui.BackupSettingsViewModel
@@ -82,14 +83,23 @@ class BackupSettingsComposeAndScreenshotTest {
         composeRule.onNodeWithText("Primary backup folder").assertIsDisplayed()
         composeRule.onNodeWithText("Active · No Google sign-in needed").assertIsDisplayed()
         composeRule.onNodeWithText("Documents/SMSBackups (Syncthing)").assertIsDisplayed()
-        composeRule.onNodeWithText("Visible Google Drive folder").assertIsDisplayed()
-        composeRule.onNodeWithText("Hidden app storage").assertIsDisplayed()
-        composeRule.onNodeWithText("Google Drive sign-in expires in 2 days. Reconnect soon to keep cloud sync active.").assertIsDisplayed()
+        composeRule.onNodeWithText("Restore messages").assertIsDisplayed()
         composeRule.onNodeWithText("Restore from .psmsbak file").assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_SECURITY_RECOVERY).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CONTENT_SELECTION).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_IMPORT_EXPORT).performScrollTo().assertIsDisplayed()
 
         val primaryScreenshot = tempFolder.newFile("backup_settings_saf_primary.png")
         saveAllRootViewsScreenshot(primaryScreenshot)
         assertTrue("Primary screenshot must be non-empty", primaryScreenshot.length() > 1024)
+
+        // Open Cloud sync & schedule sub-screen and verify Drive controls and warning banner
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Visible Google Drive folder").assertIsDisplayed()
+        composeRule.onNodeWithText("Hidden app storage").assertIsDisplayed()
+        composeRule.onNodeWithText("Google Drive sign-in expires in 2 days. Reconnect soon to keep cloud sync active.").assertIsDisplayed()
     }
 
     @Test
@@ -164,6 +174,10 @@ class BackupSettingsComposeAndScreenshotTest {
         }
         composeRule.waitForIdle()
 
+        // Navigate into Cloud sync & schedule sub-screen
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         // Tap Hidden appDataFolder -> must display keystore lock-in warning BEFORE changing scope!
         composeRule.onNodeWithTag("radio_drive_appdata_hidden").performClick()
         composeRule.waitForIdle()
@@ -201,11 +215,15 @@ class BackupSettingsComposeAndScreenshotTest {
             .onNodeWithText(
                 "Google Drive sign-in expired or was revoked. Your local folder backups continue normally.",
             ).assertIsDisplayed()
-        composeRule.onNodeWithText("Active · No Google sign-in needed").assertIsDisplayed()
 
         val errorBannerScreenshot = tempFolder.newFile("backup_settings_oauth_error.png")
         saveAllRootViewsScreenshot(errorBannerScreenshot)
         assertTrue("Error banner screenshot must be non-empty", errorBannerScreenshot.length() > 1024)
+
+        // Return to hub and verify SAF stays Active
+        composeRule.onNodeWithTag(BackupHubTestTags.TOP_BAR_BACK_BUTTON).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Active · No Google sign-in needed").assertIsDisplayed()
     }
 
     @Test
@@ -477,12 +495,29 @@ class BackupSettingsComposeAndScreenshotTest {
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         composeRule
+            .onNodeWithText("Restore messages")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
+            .onNodeWithText("Backup settings")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+
+        composeRule.onNodeWithTag(BackupHubTestTags.HUB_CARD_CLOUD_SYNC_SCHEDULE).performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule
+            .onNodeWithText("Cloud sync & schedule")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        composeRule
             .onNodeWithText("Optional Google Drive Sync")
             .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
         composeRule
-            .onNodeWithText("Schedule & Encryption")
+            .onNodeWithText("Schedule & retention")
             .performScrollTo()
             .assertIsDisplayed()
             .assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))

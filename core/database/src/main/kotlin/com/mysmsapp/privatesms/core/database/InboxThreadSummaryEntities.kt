@@ -18,6 +18,7 @@ import androidx.room.Upsert
     indices = [
         Index(value = ["thread_id"]),
         Index(value = ["timestamp_epoch_ms"]),
+        Index(value = ["timestamp_epoch_ms", "thread_key"], orders = [Index.Order.DESC, Index.Order.ASC]),
         Index(value = ["category"]),
         Index(value = ["custom_folder_name"]),
         Index(value = ["unread_count", "timestamp_epoch_ms"]),

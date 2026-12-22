@@ -18,6 +18,8 @@
     <string name="offers_filter_expiring_soon">Expiring Soon</string>
     <string name="offers_filter_saved">Saved</string>
     <string name="offers_filter_used">Used</string>
+    <string name="offers_filter_expired">Expired</string>
+    <string name="offers_filter_expired_cd">Filter offers by Expired, %1$d expired</string>
     <string name="offers_filter_all_brands">All Brands</string>
     <string name="offers_filter_brand_chip">Brand</string>
     <string name="offers_filter_brand_selected">Brand: %1$s</string>
@@ -34,6 +36,13 @@
     <string name="offers_section_expiring_soon">Expiring Soon (%1$d)</string>
     <string name="offers_section_saved">Saved Coupons (%1$d)</string>
     <string name="offers_section_used">Used Coupons (%1$d)</string>
+    <string name="offers_section_expired">Expired Coupons (%1$d)</string>
+    <string name="offers_clear_expired_action">Clear expired</string>
+    <string name="offers_clear_expired_cd">Clear all %1$d expired offers</string>
+    <string name="offers_auto_remind_enabled_cd">Automatic pre-expiry alerts for saved offers enabled</string>
+    <string name="offers_auto_remind_disabled_cd">Automatic pre-expiry alerts for saved offers paused</string>
+    <string name="offers_auto_remind_enabled_snackbar">Auto-alerts enabled for saved offers</string>
+    <string name="offers_auto_remind_disabled_snackbar">Auto-alerts paused for saved offers</string>
     <string name="offers_inspect_offer_action">Inspect %1$s offer</string>
     <string name="offers_view_details_action">View %1$s coupon details</string>
     <string name="offers_copy_code_action">Copy coupon code %1$s</string>
@@ -69,6 +78,8 @@
     <string name="offers_empty_saved_body">Bookmark deals you want to redeem later and they will appear here.</string>
     <string name="offers_empty_used_title">No used coupons yet</string>
     <string name="offers_empty_used_body">Coupons you mark as used stay neatly tucked away here.</string>
+    <string name="offers_empty_expired_title">No expired offers</string>
+    <string name="offers_empty_expired_body">Expired promotional offers will appear here so you can review or clear them anytime without deleting your SMS.</string>
     <string name="offers_empty_active_title">No active offers yet</string>
     <string name="offers_empty_active_body">Promotional SMS with coupon codes or discounts are mined strictly on-device and appear here automatically.</string>
     <string name="offers_empty_clear_search">Clear search</string>
@@ -104,5 +115,9 @@
     <plurals name="offers_expiry_days_left">
         <item quantity="one">%1$d day left</item>
         <item quantity="other">%1$d days left</item>
+    </plurals>
+    <plurals name="offers_cleared_expired_snackbar">
+        <item quantity="one">Cleared %1$d expired offer</item>
+        <item quantity="other">Cleared %1$d expired offers</item>
     </plurals>
 </resources>

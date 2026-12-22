@@ -154,6 +154,8 @@ interface TelephonySyncWatermarkStore {
     fun setLastMmsId(id: Long)
 
     fun reset()
+
+    fun hasCompletedBaselineHydration(): Boolean = getLastSmsId() > 0L || getLastMmsId() > 0L
 }
 
 class InMemoryTelephonySyncWatermarkStore(

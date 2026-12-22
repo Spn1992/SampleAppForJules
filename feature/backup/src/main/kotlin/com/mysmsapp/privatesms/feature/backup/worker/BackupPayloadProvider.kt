@@ -124,7 +124,11 @@ class DeviceBackupPayloadProvider(
                 .observeAllRemindersWithSchedules()
                 .first()
                 .map { it.toReminderRecord() }
-        val finance = db.passbookDao().getTransactionsSnapshot().map { it.toFinanceTransactionRecord() }
+        val accountsById = db.passbookDao().getAccountsSnapshot().associateBy { it.accountId }
+        val finance =
+            db.passbookDao().getTransactionsSnapshot().map {
+                it.toFinanceTransactionRecord(accountsById[it.accountId])
+            }
         val audits =
             db
                 .classificationAuditDao()

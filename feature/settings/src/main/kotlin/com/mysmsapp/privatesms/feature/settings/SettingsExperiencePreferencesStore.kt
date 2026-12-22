@@ -17,16 +17,12 @@ import kotlin.math.abs
  */
 enum class ChatFontSizeOption(
     val storageValue: String,
-    @Deprecated(
-        message = "Use labelRes() or localizedLabel() for localized UI text.",
-    )
-    val label: String,
     val scaleFactor: Float,
 ) {
-    SMALL(storageValue = "SMALL", label = "Small", scaleFactor = 0.85f),
-    NORMAL(storageValue = "NORMAL", label = "Normal", scaleFactor = 1.0f),
-    LARGE(storageValue = "LARGE", label = "Large", scaleFactor = 1.25f),
-    EXTRA_LARGE(storageValue = "EXTRA_LARGE", label = "Extra Large", scaleFactor = 1.5f),
+    SMALL(storageValue = "SMALL", scaleFactor = 0.85f),
+    NORMAL(storageValue = "NORMAL", scaleFactor = 1.0f),
+    LARGE(storageValue = "LARGE", scaleFactor = 1.25f),
+    EXTRA_LARGE(storageValue = "EXTRA_LARGE", scaleFactor = 1.5f),
     ;
 
     companion object {
@@ -43,37 +39,28 @@ enum class ChatFontSizeOption(
  */
 enum class SwipeActionUiOption(
     val storageValue: String,
-    @Deprecated(
-        message = "Use labelRes() or localizedLabel() for localized UI text.",
-    )
-    val label: String,
     val coreAction: InboxSwipeAction?,
 ) {
-    OFF(storageValue = "OFF", label = "Off", coreAction = null),
-    PIN(storageValue = "PIN", label = "Pin / Unpin", coreAction = null),
+    OFF(storageValue = "OFF", coreAction = null),
+    PIN(storageValue = "PIN", coreAction = null),
     MARK_READ_UNREAD(
         storageValue = InboxSwipeAction.MARK_READ_UNREAD.name,
-        label = "Mark read / unread",
         coreAction = InboxSwipeAction.MARK_READ_UNREAD,
     ),
     ARCHIVE(
         storageValue = InboxSwipeAction.ARCHIVE.name,
-        label = "Archive",
         coreAction = InboxSwipeAction.ARCHIVE,
     ),
     MOVE_TO(
         storageValue = InboxSwipeAction.MOVE_TO.name,
-        label = "Move to",
         coreAction = InboxSwipeAction.MOVE_TO,
     ),
     STAR(
         storageValue = InboxSwipeAction.STAR.name,
-        label = "Star",
         coreAction = InboxSwipeAction.STAR,
     ),
     MOVE_TO_TRASH(
         storageValue = InboxSwipeAction.MOVE_TO_TRASH.name,
-        label = "Move to Trash",
         coreAction = InboxSwipeAction.MOVE_TO_TRASH,
     ),
     ;

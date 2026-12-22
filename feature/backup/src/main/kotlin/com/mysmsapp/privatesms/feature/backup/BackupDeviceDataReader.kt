@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.database.Cursor
 import android.provider.Telephony
 import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
+import com.mysmsapp.privatesms.core.database.FinancialAccountEntity
 import com.mysmsapp.privatesms.core.database.FinancialTransactionEntity
 import com.mysmsapp.privatesms.core.database.KeywordSortingRuleEntity
 import com.mysmsapp.privatesms.core.database.ReminderEntity
@@ -292,7 +293,7 @@ internal fun ReminderEntity.toReminderRecord(schedules: List<ReminderScheduleEnt
 
 internal fun ReminderWithSchedules.toReminderRecord(): ReminderRecord = reminder.toReminderRecord(schedules)
 
-internal fun FinancialTransactionEntity.toFinanceTransactionRecord(): FinanceTransactionRecord =
+internal fun FinancialTransactionEntity.toFinanceTransactionRecord(account: FinancialAccountEntity? = null): FinanceTransactionRecord =
     FinanceTransactionRecord(
         id = id,
         institution = institution,
@@ -310,6 +311,8 @@ internal fun FinancialTransactionEntity.toFinanceTransactionRecord(): FinanceTra
         mandateStatus = mandateStatus.name,
         paymentRail = paymentRail.name,
         availableLimitAfterPaise = availableLimitAfterPaise,
+        totalCreditLimitPaise = account?.totalCreditLimitPaise,
+        billingCycleDay = account?.billingCycleDay,
         maxMandateCapPaise = maxMandateCapPaise,
         scheduledDebitEpochMillis = scheduledDebitEpochMillis,
         umnOrMandateRef = umnOrMandateRef,

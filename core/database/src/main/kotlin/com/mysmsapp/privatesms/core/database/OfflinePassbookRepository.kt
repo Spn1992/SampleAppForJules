@@ -454,6 +454,9 @@ class OfflinePassbookRepository
                 lastSmsId = lastSmsId,
                 createdAt = nowMillis,
                 updatedAt = nowMillis,
+                totalCreditLimitPaise = totalCreditLimitPaise,
+                cycleTotalSpendPaise = cycleTotalSpendPaise,
+                billingCycleDay = billingCycleDay,
             )
 
         private fun FinancialTransaction.toEntity(nowMillis: Long): FinancialTransactionEntity =
@@ -506,6 +509,25 @@ class OfflinePassbookRepository
                 createdAt = nowMillis,
                 updatedAt = nowMillis,
             )
+
+        suspend fun updateAccountCreditCardConfig(
+            accountId: String,
+            totalCreditLimitPaise: Long?,
+            billingCycleDay: Int?,
+            nowMillis: Long = System.currentTimeMillis(),
+        ): Int {
+            val normalizedLimit = totalCreditLimitPaise?.takeIf { it > 0L }
+            val normalizedCycleDay =
+                billingCycleDay?.takeIf {
+                    it in FinancialAccountRef.MIN_BILLING_CYCLE_DAY..FinancialAccountRef.MAX_BILLING_CYCLE_DAY
+                }
+            return dao.updateAccountCreditCardConfig(
+                accountId = accountId,
+                totalCreditLimitPaise = normalizedLimit,
+                billingCycleDay = normalizedCycleDay,
+                updatedAt = nowMillis,
+            )
+        }
 
         suspend fun saveUserOverride(
             transactionId: String,

@@ -24,6 +24,7 @@ import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.SharedPreferencesReconcilerWatermarkStore
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.TelephonyThreadRepository
 import com.mysmsapp.privatesms.core.telephony.ThreadMessageCursor
@@ -642,9 +643,14 @@ class WaveN16FullHistoryThreadSearchTest {
                 ),
             )
 
-            // Part 1: Indexed thread with zero FTS matches -> zero loadMessagesPageForThread & zero filtered search fallback calls
+            // Part 1: Verified-hydrated indexed thread with zero matches -> zero loadMessagesPageForThread & zero filtered search fallback calls
             val indexedRepo = CountingTelephonyRepo(records)
-            val indexedVm = createViewModel(repo = indexedRepo, includeDao = true)
+            val indexedVm =
+                createViewModel(
+                    repo = indexedRepo,
+                    includeDao = true,
+                    baselineHydrationVerifiedProvider = { true },
+                )
             indexedVm.bindConversation(senderAddress = sender, threadId = threadId)
             val pageCallsAfterBind = indexedRepo.loadPageFallbackCalls
             indexedVm.openThreadSearch()
@@ -813,6 +819,7 @@ class WaveN16FullHistoryThreadSearchTest {
                     oldestLoadedCursor = oldestLoadedCursor,
                     hasMoreOlderMessages = true,
                     pageSize = 50,
+                    isBaselineHydrationVerified = true,
                 )
             var afterResult: ThreadFullHistorySearchResult? = null
             val afterElapsedNs =
@@ -849,6 +856,301 @@ class WaveN16FullHistoryThreadSearchTest {
                     "olderCheckQueries=${countingDao.olderCheckCalls}, telephonyPageCalls=${afterRepo.loadPageFallbackCalls}, " +
                     "filteredTelephonyCalls=${afterRepo.filteredSearchCalls}, elapsedMs=${"%.2f".format(Locale.US, afterMs)})",
             )
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun fullHistorySearch_matchesMidWordNumericAndSymbolSubstringsAndEscapesSqlWildcards() =
+        runBlocking {
+            val threadId = 95L
+            val sender = "+919820144120"
+            val vaultDao = db.vaultTrashDao()
+            val allRecords =
+                (1..65).map { idx ->
+                    val body =
+                        when (idx) {
+                            5 -> "Card XX4567 debited $50 (₹500 eq)"
+                            6 -> "Save 50% off today"
+                            7 -> "Earn 500 reward points"
+                            8 -> "Token user_id ready"
+                            9 -> "Token userXid ready"
+                            10 -> "Saved to C:\\temp\\export.txt"
+                            11 -> "Saved to C:tempexport.txt"
+                            62 -> "Recent alert for XX4567"
+                            else -> "Regular chat #$idx"
+                        }
+                    ThreadSmsRecord(
+                        providerId = idx.toLong(),
+                        threadId = threadId,
+                        address = sender,
+                        body = body,
+                        timestampEpochMs = 1_700_000_000_000L + idx * 1_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    )
+                }
+
+            allRecords.forEach { rec ->
+                insertIndexedRow(
+                    vaultDao,
+                    IndexedRowSpec(
+                        threadId = threadId,
+                        address = sender,
+                        providerId = rec.providerId,
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMs = rec.timestampEpochMs,
+                        body = rec.body,
+                    ),
+                )
+            }
+            // Vault and Trash rows with matching tokens must remain isolated
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(threadId, sender, 900L, MessageStorageState.VAULT_OWNED, 1_700_000_900_000L, "Vault XX4567 $50 50%"),
+            )
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(threadId, sender, 901L, MessageStorageState.TRASH_OWNED, 1_700_000_901_000L, "Trash XX4567 ₹500 user_id"),
+            )
+
+            val repo = CountingTelephonyRepo(allRecords)
+            val vm =
+                createViewModel(
+                    repo = repo,
+                    includeDao = true,
+                    baselineHydrationVerifiedProvider = { true },
+                )
+            vm.bindConversation(senderAddress = sender, threadId = threadId)
+            vm.openThreadSearch()
+
+            // Mid-word numeric suffix across older indexed + recent loaded
+            vm.onThreadSearchQueryChange("4567")
+            assertEquals(listOf("sms:5", "sms:62"), vm.uiState.value.threadSearchMatchIds)
+            assertEquals(0, repo.filteredSearchCalls)
+
+            // Symbols ($50, ₹500)
+            vm.onThreadSearchQueryChange("$50")
+            assertEquals(listOf("sms:5"), vm.uiState.value.threadSearchMatchIds)
+            vm.onThreadSearchQueryChange("₹500")
+            assertEquals(listOf("sms:5"), vm.uiState.value.threadSearchMatchIds)
+
+            // Escaped SQL wildcards: %, _, \
+            vm.onThreadSearchQueryChange("50%")
+            assertEquals(listOf("sms:6"), vm.uiState.value.threadSearchMatchIds)
+            vm.onThreadSearchQueryChange("user_id")
+            assertEquals(listOf("sms:8"), vm.uiState.value.threadSearchMatchIds)
+            vm.onThreadSearchQueryChange("C:\\temp")
+            assertEquals(listOf("sms:10"), vm.uiState.value.threadSearchMatchIds)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun fullHistorySearch_fallsBackToTelephonyWhenBaselineHydrationIncompleteDespiteOlderIndexedRow() =
+        runBlocking {
+            val threadId = 96L
+            val sender = "+919820144120"
+            val vaultDao = db.vaultTrashDao()
+            val records =
+                (1..65).map { idx ->
+                    val body =
+                        when (idx) {
+                            3 -> "Older unindexed receipt XX4567"
+                            10 -> "Single indexed older receipt XX4567"
+                            else -> "Regular message #$idx"
+                        }
+                    ThreadSmsRecord(
+                        providerId = idx.toLong(),
+                        threadId = threadId,
+                        address = sender,
+                        body = body,
+                        timestampEpochMs = 1_700_000_000_000L + idx * 1_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    )
+                }
+
+            // Seed ONLY one older row (#10) in message_meta to simulate incomplete cold-start hydration
+            insertIndexedRow(
+                vaultDao,
+                IndexedRowSpec(
+                    threadId = threadId,
+                    address = sender,
+                    providerId = 10L,
+                    storageState = MessageStorageState.PROVIDER_BACKED,
+                    timestampMs = records[9].timestampEpochMs,
+                    body = records[9].body,
+                ),
+            )
+
+            val oldestLoadedCursor = records[15].toCursor()
+            val incompleteRequest =
+                ThreadFullHistorySearchRequest(
+                    threadId = threadId,
+                    fallbackAddress = sender,
+                    query = "4567",
+                    inMemoryMessages = emptyList(),
+                    oldestLoadedCursor = oldestLoadedCursor,
+                    hasMoreOlderMessages = true,
+                    pageSize = 50,
+                    isBaselineHydrationVerified = false,
+                )
+            assertTrue(
+                "Expected shouldFallbackToTelephony to return true when baseline hydration is incomplete",
+                shouldFallbackToTelephony(
+                    request = incompleteRequest,
+                    startCursor = oldestLoadedCursor,
+                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                ),
+            )
+
+            val repo = CountingTelephonyRepo(records)
+            val result =
+                ThreadFullHistorySearchHelper.searchFullThreadHistoryWithMetadata(
+                    request = incompleteRequest,
+                    boundedMessageQueryDao = db.boundedMessageQueryDao(),
+                    telephonyThreadRepository = repo,
+                )
+            assertEquals(listOf("sms:3", "sms:10"), result.matchIds)
+            assertEquals(1, repo.filteredSearchCalls)
+
+            // Verify real SharedPreferencesReconcilerWatermarkStore + BackgroundInboxSorter wiring in ViewModel
+            val watermarkStore = SharedPreferencesReconcilerWatermarkStore(context).also { it.reset() }
+            val sortingStateFlow = MutableStateFlow<InboxSortingState>(InboxSortingState.UpToDate(65))
+            val fakeSorter =
+                object : BackgroundInboxSorter {
+                    override val sortingState: StateFlow<InboxSortingState> = sortingStateFlow
+
+                    override fun syncAuthorizationState() = Unit
+
+                    override fun startInitialSortIfAuthorized() = Unit
+                }
+
+            val vmRepo = CountingTelephonyRepo(records)
+            val vm =
+                createViewModel(
+                    repo = vmRepo,
+                    includeDao = true,
+                    appContext = context,
+                    backgroundInboxSorter = fakeSorter,
+                )
+            vm.bindConversation(senderAddress = sender, threadId = threadId)
+            vm.openThreadSearch()
+
+            // Watermark store is reset (0) -> hydration unverified -> telephony fallback runs on zero-hit query
+            vm.onThreadSearchQueryChange("nonexistent_token_unverified")
+            assertEquals(1, vmRepo.filteredSearchCalls)
+
+            // Watermark committed + sorter still SortingInBackground -> still incomplete -> telephony fallback runs
+            watermarkStore.setLastSmsId(65L)
+            sortingStateFlow.value = InboxSortingState.SortingInBackground(processedMessages = 10, totalMessages = 65)
+            vm.onThreadSearchQueryChange("nonexistent_token_abc")
+            assertEquals(2, vmRepo.filteredSearchCalls)
+
+            // Watermark committed + sorter UpToDate -> verified baseline hydration -> skips telephony fallback
+            sortingStateFlow.value = InboxSortingState.UpToDate(65)
+            vm.onThreadSearchQueryChange("nonexistent_token_def")
+            assertEquals(2, vmRepo.filteredSearchCalls)
+
+            // Reset watermark again -> incomplete hydration -> telephony fallback discovers unindexed sms:3
+            watermarkStore.reset()
+            vm.onThreadSearchQueryChange("4567")
+            assertEquals(listOf("sms:3", "sms:10"), vm.uiState.value.threadSearchMatchIds)
+            assertEquals(3, vmRepo.filteredSearchCalls)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun fullHistorySearch_reportsTruncationAndContinuesBoundedIndexedAndTelephonyBatches() =
+        runBlocking {
+            val threadId = 97L
+            val sender = "+919820144120"
+            val vaultDao = db.vaultTrashDao()
+            // Include match #60 (already loaded in memory) so active highlight stays on #60
+            // without auto-paging older records #1..#5 into memory before continueThreadSearchHistory().
+            val records =
+                (1..60).map { idx ->
+                    val body =
+                        if (idx in 1..5 || idx == 60) {
+                            "Archived invoice XX4567 #$idx"
+                        } else {
+                            "Filler chat #$idx"
+                        }
+                    ThreadSmsRecord(
+                        providerId = idx.toLong(),
+                        threadId = threadId,
+                        address = sender,
+                        body = body,
+                        timestampEpochMs = 1_700_000_000_000L + idx * 1_000L,
+                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                        subId = 1,
+                        isRead = true,
+                    )
+                }
+            (1..5).forEach { idx ->
+                insertIndexedRow(
+                    vaultDao,
+                    IndexedRowSpec(
+                        threadId = threadId,
+                        address = sender,
+                        providerId = idx.toLong(),
+                        storageState = MessageStorageState.PROVIDER_BACKED,
+                        timestampMs = records[idx - 1].timestampEpochMs,
+                        body = records[idx - 1].body,
+                    ),
+                )
+            }
+
+            // Part A: Indexed substring pagination cap + continueThreadSearchHistory()
+            val indexedRepo = CountingTelephonyRepo(records)
+            val indexedVm =
+                createViewModel(
+                    repo = indexedRepo,
+                    includeDao = true,
+                    baselineHydrationVerifiedProvider = { true },
+                    threadSearchIndexedPageLimit = 2,
+                    threadSearchMaxIndexedPages = 1,
+                )
+            indexedVm.bindConversation(senderAddress = sender, threadId = threadId)
+            indexedVm.openThreadSearch()
+            indexedVm.onThreadSearchQueryChange("4567")
+
+            assertEquals(listOf("sms:4", "sms:5", "sms:60"), indexedVm.uiState.value.threadSearchMatchIds)
+            assertTrue(indexedVm.uiState.value.isThreadSearchTruncated)
+            assertEquals(0, indexedRepo.filteredSearchCalls)
+
+            indexedVm.continueThreadSearchHistory()
+            assertEquals(listOf("sms:2", "sms:3", "sms:4", "sms:5", "sms:60"), indexedVm.uiState.value.threadSearchMatchIds)
+            assertTrue(indexedVm.uiState.value.isThreadSearchTruncated)
+
+            indexedVm.continueThreadSearchHistory()
+            assertEquals(listOf("sms:1", "sms:2", "sms:3", "sms:4", "sms:5", "sms:60"), indexedVm.uiState.value.threadSearchMatchIds)
+            assertFalse(indexedVm.uiState.value.isThreadSearchTruncated)
+
+            // Part B: Telephony fallback pagination cap + continueThreadSearchHistory()
+            val telephonyRepo = CountingTelephonyRepo(records)
+            val telephonyVm =
+                createViewModel(
+                    repo = telephonyRepo,
+                    includeDao = false,
+                    initialPageSize = 2,
+                    threadSearchMaxTelephonyPages = 1,
+                )
+            telephonyVm.bindConversation(senderAddress = sender, threadId = threadId)
+            telephonyVm.openThreadSearch()
+            telephonyVm.onThreadSearchQueryChange("4567")
+
+            assertEquals(listOf("sms:4", "sms:5", "sms:60"), telephonyVm.uiState.value.threadSearchMatchIds)
+            assertTrue(telephonyVm.uiState.value.isThreadSearchTruncated)
+
+            telephonyVm.continueThreadSearchHistory()
+            assertEquals(listOf("sms:2", "sms:3", "sms:4", "sms:5", "sms:60"), telephonyVm.uiState.value.threadSearchMatchIds)
+            assertTrue(telephonyVm.uiState.value.isThreadSearchTruncated)
+
+            telephonyVm.continueThreadSearchHistory()
+            assertEquals(listOf("sms:1", "sms:2", "sms:3", "sms:4", "sms:5", "sms:60"), telephonyVm.uiState.value.threadSearchMatchIds)
+            assertFalse(telephonyVm.uiState.value.isThreadSearchTruncated)
         }
 
     private data class IndexedRowSpec(
@@ -890,12 +1192,20 @@ class WaveN16FullHistoryThreadSearchTest {
         )
     }
 
+    @Suppress("LongParameterList")
     private fun createViewModel(
         repo: TelephonyThreadRepository,
         includeDao: Boolean,
         overrideDao: BoundedMessageQueryDao? = null,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
         threadSearchDebounceMs: Long = 0L,
+        initialPageSize: Int = 50,
+        appContext: Context? = null,
+        backgroundInboxSorter: BackgroundInboxSorter? = null,
+        baselineHydrationVerifiedProvider: (() -> Boolean)? = null,
+        threadSearchIndexedPageLimit: Int = BoundedMessageQueryDao.DEFAULT_PAGE_LIMIT,
+        threadSearchMaxIndexedPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_INDEXED_PAGES,
+        threadSearchMaxTelephonyPages: Int = ThreadFullHistorySearchHelper.DEFAULT_MAX_TELEPHONY_SCAN_PAGES,
     ): LiveConversationViewModel =
         LiveConversationViewModel(
             scopedInboxRepository = scopedRepository,
@@ -917,11 +1227,17 @@ class WaveN16FullHistoryThreadSearchTest {
 
                     override fun createAppInfoSettingsIntent(): Intent = Intent()
                 },
+            backgroundInboxSorter = backgroundInboxSorter,
             ioDispatcher = ioDispatcher,
             draftSaveDebounceMs = 0L,
-            initialPageSize = 50,
+            initialPageSize = initialPageSize,
+            appContext = appContext,
             boundedMessageQueryDao = overrideDao ?: if (includeDao) db.boundedMessageQueryDao() else null,
             threadSearchDebounceMs = threadSearchDebounceMs,
+            baselineHydrationVerifiedProvider = baselineHydrationVerifiedProvider,
+            threadSearchIndexedPageLimit = threadSearchIndexedPageLimit,
+            threadSearchMaxIndexedPages = threadSearchMaxIndexedPages,
+            threadSearchMaxTelephonyPages = threadSearchMaxTelephonyPages,
         )
 
     private class CountingBoundedMessageQueryDao(
@@ -948,6 +1264,48 @@ class WaveN16FullHistoryThreadSearchTest {
                 delegate.searchProviderBackedFtsForThreadPage(
                     ftsQuery = ftsQuery,
                     threadId = threadId,
+                    rawAddress = rawAddress,
+                    normalizedAddress = normalizedAddress,
+                    cursorTimestampMillis = cursorTimestampMillis,
+                    cursorMessageMetaId = cursorMessageMetaId,
+                    limit = limit,
+                )
+            threadFtsRowsFetched += result.size
+            return result
+        }
+
+        override suspend fun searchProviderBackedSubstringForThreadIdPage(
+            likePattern: String,
+            threadId: Long,
+            cursorTimestampMillis: Long?,
+            cursorMessageMetaId: Long,
+            limit: Int,
+        ): List<MessageMetaEntity> {
+            threadFtsQueryCalls++
+            val result =
+                delegate.searchProviderBackedSubstringForThreadIdPage(
+                    likePattern = likePattern,
+                    threadId = threadId,
+                    cursorTimestampMillis = cursorTimestampMillis,
+                    cursorMessageMetaId = cursorMessageMetaId,
+                    limit = limit,
+                )
+            threadFtsRowsFetched += result.size
+            return result
+        }
+
+        override suspend fun searchProviderBackedSubstringForAddressPage(
+            likePattern: String,
+            rawAddress: String?,
+            normalizedAddress: String?,
+            cursorTimestampMillis: Long?,
+            cursorMessageMetaId: Long,
+            limit: Int,
+        ): List<MessageMetaEntity> {
+            threadFtsQueryCalls++
+            val result =
+                delegate.searchProviderBackedSubstringForAddressPage(
+                    likePattern = likePattern,
                     rawAddress = rawAddress,
                     normalizedAddress = normalizedAddress,
                     cursorTimestampMillis = cursorTimestampMillis,

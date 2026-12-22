@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package com.mysmsapp.privatesms.feature.inbox
 
 import android.app.Activity
@@ -5,6 +7,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.CalendarContract
 import android.provider.ContactsContract
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.heightIn
@@ -307,7 +310,7 @@ internal object ConversationLinkDetector {
         }
 }
 
-private val dateLikeCandidateRegex = Regex("""^\d{2,4}[-/]\d{1,2}[-/]\d{1,4}$""")
+private val dateLikeCandidateRegex = Regex("""^\d{2,4}[-/]\d{1,2}[-/]\d{1,4}(?:\s+\d{1,2})?$""")
 
 private fun looksLikeDateOrTime(candidate: String): Boolean {
     if (candidate.startsWith("+")) return false
@@ -524,6 +527,49 @@ internal fun launchOpenOrAddContactIntent(
         context.getString(R.string.inbox_intent_error_no_contacts),
     )
 }
+
+internal fun createAddToCalendarIntent(
+    context: Context,
+    event: ExtractedCalendarEvent,
+): Intent =
+    Intent(Intent.ACTION_INSERT).apply {
+        data = CalendarContract.Events.CONTENT_URI
+        putExtra(CalendarContract.Events.TITLE, event.title)
+        putExtra(CalendarContract.Events.DESCRIPTION, event.description)
+        putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, event.startEpochMillis)
+        putExtra(CalendarContract.EXTRA_EVENT_END_TIME, event.endEpochMillis)
+        if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+
+internal fun launchAddToCalendarIntent(
+    context: Context,
+    event: ExtractedCalendarEvent,
+): String? =
+    startExternalIntentSafely(
+        context = context,
+        intent = createAddToCalendarIntent(context, event),
+        fallbackErrorMessage = context.getString(R.string.inbox_intent_error_no_calendar),
+    )
+
+internal fun createOpenInMapsIntent(
+    context: Context,
+    addressQuery: String,
+): Intent {
+    val encodedQuery = Uri.encode(addressQuery.trim())
+    return Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=$encodedQuery")).apply {
+        if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+}
+
+internal fun launchOpenInMapsIntent(
+    context: Context,
+    addressQuery: String,
+): String? =
+    startExternalIntentSafely(
+        context = context,
+        intent = createOpenInMapsIntent(context, addressQuery),
+        fallbackErrorMessage = context.getString(R.string.inbox_intent_error_no_maps),
+    )
 
 private fun startExternalIntentSafely(
     context: Context,

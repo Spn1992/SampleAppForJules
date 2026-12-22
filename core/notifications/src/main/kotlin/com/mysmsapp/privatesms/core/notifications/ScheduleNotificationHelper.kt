@@ -249,18 +249,25 @@ class ScheduleNotificationHelper private constructor(
         scheduleUuid: String,
         succeeded: Boolean,
         summaryText: String,
+        isVaultedConversation: Boolean = false,
     ): Boolean {
+        val notificationId =
+            PendingIntentRequestCodes.forNotification(
+                itemType = DirectBootItemType.SCHEDULED_SMS,
+                scheduleUuid = scheduleUuid,
+            )
+        if (isVaultedConversation) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)?.cancel(notificationId)
+            }
+            return false
+        }
         ensureChannelsRegistered()
         if (!NotificationChannelSupport.canPostNotifications(context)) return false
         val manager = context.getSystemService(NotificationManager::class.java) ?: return false
 
         val isLocked = isWholeAppLocked
         val channelId = if (succeeded) CHANNEL_SCHEDULED_MESSAGES else CHANNEL_FAILED_MESSAGES
-        val notificationId =
-            PendingIntentRequestCodes.forNotification(
-                itemType = DirectBootItemType.SCHEDULED_SMS,
-                scheduleUuid = scheduleUuid,
-            )
         val outcomeTitle =
             if (succeeded) {
                 context.getString(R.string.notification_scheduled_sent_title)

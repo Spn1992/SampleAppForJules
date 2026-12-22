@@ -173,4 +173,16 @@ object OfferShareAndReminderHelper {
             referenceCode = offer.couponCode?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
+
+    fun buildAutoBookmarkExpiryReminderRequest(
+        offer: OfferCardItem,
+        autoRemindEnabled: Boolean,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): OfferExpiryReminderRequest? {
+        if (!autoRemindEnabled) return null
+        return buildExpiryReminderRequest(
+            offer = offer,
+            nowEpochMillis = nowEpochMillis,
+        )
+    }
 }
