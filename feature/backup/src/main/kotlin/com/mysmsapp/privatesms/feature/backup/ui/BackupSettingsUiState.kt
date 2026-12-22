@@ -27,6 +27,7 @@ enum class RestoreUnlockMode {
 enum class BackupStatusKind {
     INFO,
     SUCCESS,
+    WARNING,
     CONTENT_UPDATED,
     ERROR,
 }

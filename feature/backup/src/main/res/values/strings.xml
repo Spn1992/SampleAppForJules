@@ -245,7 +245,19 @@
         <item quantity="one">%1$d duplicate</item>
         <item quantity="other">%1$d duplicates</item>
     </plurals>
+    <plurals name="backup_xml_import_attachments_restored">
+        <item quantity="one">%1$d attachment</item>
+        <item quantity="other">%1$d attachments</item>
+    </plurals>
+    <plurals name="backup_xml_import_attachments_missing">
+        <item quantity="one">%1$d attachment could not be restored</item>
+        <item quantity="other">%1$d attachments could not be restored</item>
+    </plurals>
     <string name="backup_xml_import_complete">XML import complete: %1$d SMS and %2$d MMS imported, %3$s skipped.</string>
+    <string name="backup_xml_import_complete_with_attachments">XML import complete: %1$d SMS, %2$d MMS, and %3$s imported, %4$s skipped.</string>
+    <string name="backup_xml_import_complete_with_warnings">XML import complete with warnings: %1$d SMS and %2$d MMS imported; %3$s; %4$s skipped.</string>
+    <string name="backup_xml_import_complete_with_attachments_and_warnings">XML import complete with warnings: %1$d SMS, %2$d MMS, and %3$s imported; %4$s; %5$s skipped.</string>
+    <string name="backup_xml_import_role_required">Default SMS app role (ROLE_SMS) is required to import messages. Set MySMSApp as your default SMS app and retry.</string>
     <string name="backup_xml_import_progress">Processed %1$d · Imported %2$d SMS, %3$d MMS · Skipped %4$s</string>
     <plurals name="backup_plaintext_export_progress">
         <item quantity="one">Exported %1$d message to %2$s…</item>

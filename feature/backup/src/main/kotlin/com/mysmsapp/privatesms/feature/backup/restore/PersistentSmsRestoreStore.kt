@@ -432,9 +432,16 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         record: MmsMessageRecord,
         blobTable: Map<String, SidecarBlobReference>,
         blobSource: SidecarBlobSource?,
+        plaintextAttachmentSource: PlaintextAttachmentSource?,
     ): MmsRestoreRecordResult =
         withRestoreIoContext {
-            val result = mmsAndVaultHelper.insertRestoredMms(record, blobTable, blobSource)
+            val result =
+                mmsAndVaultHelper.insertRestoredMms(
+                    record = record,
+                    blobTable = blobTable,
+                    blobSource = blobSource,
+                    plaintextAttachmentSource = plaintextAttachmentSource,
+                )
             if (result.inserted) {
                 hasInsertedMmsSinceThreadScan = true
                 sessionIndex?.hasInsertedSinceThreadScan = true
