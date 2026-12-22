@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.EvaluatedSmsMessage
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderScheduleDao
+import com.mysmsapp.privatesms.core.database.ScheduledMessageLedgerDao
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.ClassificationDecision
@@ -42,14 +44,17 @@ import com.mysmsapp.privatesms.core.model.IncomingSms
 import com.mysmsapp.privatesms.core.model.MmsDownloadState
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.model.WhyIsThisHereInfo
+import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.notifications.SmsNotificationDispatcher
 import com.mysmsapp.privatesms.core.telephony.BackgroundInboxSorter
+import com.mysmsapp.privatesms.core.telephony.EmptyActiveSimProvider
 import com.mysmsapp.privatesms.core.telephony.SmsRoleController
 import com.mysmsapp.privatesms.core.telephony.SmsSegmentCounter
 import com.mysmsapp.privatesms.core.telephony.ThreadMmsPart
 import com.mysmsapp.privatesms.core.telephony.ThreadSmsRecord
 import com.mysmsapp.privatesms.core.telephony.custody.OutboundSmsCustodyHandler
 import com.mysmsapp.privatesms.core.telephony.custody.SmsTransportGateway
+import com.mysmsapp.privatesms.core.telephony.custody.TelephonyMetadataPreferenceReader
 import com.mysmsapp.privatesms.core.telephony.custody.TelephonySmsProviderStore
 import com.mysmsapp.privatesms.core.telephony.mms.carrier.MmsErrorMapper
 import com.mysmsapp.privatesms.core.telephony.mms.transport.InboundWapPushOutcome
@@ -57,12 +62,21 @@ import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsSubmissionResult
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransferState
 import com.mysmsapp.privatesms.core.telephony.mms.transport.MmsTransportCoordinator
 import com.mysmsapp.privatesms.core.telephony.mms.transport.OutboundMmsRequest
+import com.mysmsapp.privatesms.core.telephony.schedule.DirectBootScheduleCoordinator
+import com.mysmsapp.privatesms.core.telephony.schedule.ExactAlarmCapability
+import com.mysmsapp.privatesms.core.telephony.schedule.FallbackWorkScheduler
+import com.mysmsapp.privatesms.core.telephony.schedule.ScheduledSmsRadioDispatcher
+import com.mysmsapp.privatesms.core.telephony.schedule.SmsRadioTransport
+import com.mysmsapp.privatesms.core.telephony.schedule.UserUnlockedChecker
 import com.mysmsapp.privatesms.feature.compose.CarrierSmsToMmsThreshold
 import com.mysmsapp.privatesms.intelligence.rules.TraiHeaderParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -75,6 +89,11 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlarmManager
+import java.lang.reflect.Proxy
+import java.time.ZoneId
+import javax.crypto.KeyGenerator
+import javax.inject.Provider
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w390dp-h844dp-xxhdpi")
@@ -300,6 +319,69 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
             database.close()
         }
     }
+
+    @Test
+    fun viewModel_scheduleQuotedSms_preservesQuoteOnFailureAndClearsOnSuccess() =
+        runBlocking {
+            var shouldFail = true
+            withScheduledQuoteViewModel(threadId = 12L, body = "Dinner at 8?", shouldFail = { shouldFail }) { vm, db ->
+                val target = QuotedReplyTarget("sms:1", "Priya", "Dinner at 8?")
+                vm.onSetQuotedReply(target)
+                vm.onReplyDraftChanged("Sounds great!")
+                vm.confirmScheduleReply(nowMs = 1_765_000_000_000L)
+                assertEquals(target, vm.uiState.value.activeQuotedReply)
+                assertEquals("Sounds great!", vm.replyDraftState.value.draft)
+                assertTrue(db.allScheduledMessages().isEmpty())
+
+                shouldFail = false
+                vm.confirmScheduleReply(nowMs = 1_765_000_000_000L)
+                val scheduled = db.allScheduledMessages().single()
+                assertFalse(scheduled.isMms)
+                assertEquals("> \"Dinner at 8?\"\nSounds great!", scheduled.bodyText)
+                assertNull(vm.uiState.value.activeQuotedReply)
+                assertEquals("", vm.replyDraftState.value.draft)
+                assertEquals("", vm.uiState.value.replyDraft)
+            }
+        }
+
+    @Test
+    fun viewModel_scheduleQuotedMms_composesQuoteAndClearsOnSuccess() =
+        runBlocking {
+            val body = "Meet at \u201Cna\u00EFve\u201D \u2014 7?"
+            withScheduledQuoteViewModel(threadId = 13L, body = body) { vm, db ->
+                val target = QuotedReplyTarget("sms:1", "Priya", body)
+                vm.onSetQuotedReply(target)
+                vm.onToggleSubjectFieldVisibility()
+                vm.onReplySubjectChanged("Plans")
+                vm.onReplyDraftChanged("See you there!")
+                vm.confirmScheduleReply(nowMs = 1_765_000_000_000L)
+
+                vm.onSetQuotedReply(target)
+                vm.onToggleSubjectFieldVisibility()
+                vm.onReplySubjectChanged("Reminder")
+                vm.confirmScheduleReply(nowMs = 1_765_000_060_000L)
+
+                val scheduled = db.allScheduledMessages()
+                assertEquals(2, scheduled.size)
+                assertTrue(scheduled.all { it.isMms })
+                assertEquals("> \"$body\"\nSee you there!", scheduled.first { it.mmsSubject == "Plans" }.bodyText)
+                assertEquals("> \"$body\"", scheduled.first { it.mmsSubject == "Reminder" }.bodyText)
+                assertNull(vm.uiState.value.activeQuotedReply)
+            }
+        }
+
+    @Test
+    fun viewModel_rebindConversation_clearsActiveQuotedReply() =
+        runBlocking {
+            withScheduledQuoteViewModel(threadId = 14L, body = "Thread A message") { vm, _ ->
+                val target = QuotedReplyTarget("sms:1", "Priya", "Thread A message")
+                vm.onSetQuotedReply(target)
+                assertEquals(target, vm.uiState.value.activeQuotedReply)
+                vm.bindConversation(senderAddress = "+919811112222", threadId = 15L)
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertNull(vm.uiState.value.activeQuotedReply)
+            }
+        }
 
     @Test
     fun swipeInboundAndOutboundBubbles_showsDismissibleBannerAndUpdatesSegmentCounter() {
@@ -622,167 +704,6 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
         assertEquals(baselineRecompositions, contentRecompositionCount)
     }
 
-    private fun sampleEvaluated(
-        messageId: String,
-        sender: String,
-        body: String,
-        header: com.mysmsapp.privatesms.core.model.TraiHeaderInfo,
-    ): EvaluatedSmsMessage =
-        EvaluatedSmsMessage(
-            sms =
-                IncomingSms(
-                    messageId = messageId,
-                    sender = sender,
-                    body = body,
-                    timestampEpochMs = 1_765_000_000_000L,
-                    formattedTime = "10:15 AM",
-                ),
-            decision =
-                ClassificationDecision(
-                    messageId = messageId,
-                    category = SmsCategory.PERSONAL,
-                    customFolderName = null,
-                    labels = emptySet(),
-                    transactionScore = 0.0,
-                    promotionScore = 0.0,
-                    confidence = 0.95,
-                    traiHeader = header,
-                    phishingBanner = null,
-                    normalizedTemplateHash = "hash-$messageId",
-                    winningRuleId = "rule_personal",
-                    rulePackVersion = "1.0.0",
-                    whyIsThisHere =
-                        WhyIsThisHereInfo(
-                            traiSuffix = header.suffix,
-                            traiSignalSummary = "Personal sender",
-                            traiPriorWeight = 0.0,
-                            winningRuleId = "rule_personal",
-                            winningSignalSummary = "Personal conversation",
-                            compactCardSummary = "Personal",
-                            passbookNote = "",
-                        ),
-                ),
-            financialTransaction = null,
-        )
-
-    private fun createTestMmsMeta(
-        mmsId: Long,
-        partId: Long,
-        filename: String,
-    ): MmsMessageMeta =
-        MmsMessageMeta(
-            mmsId = mmsId,
-            downloadState = MmsDownloadState.DOWNLOADED,
-            parts =
-                listOf(
-                    ThreadMmsPart(
-                        partId = partId,
-                        partUri = Uri.parse("content://mms/part/$partId"),
-                        contentType = "image/jpeg",
-                        filename = filename,
-                    ),
-                ),
-        )
-
-    private fun createSingleInboundThreadRepo(
-        threadId: Long,
-        body: String,
-    ): FakeInMemoryTelephonyThreadRepository =
-        FakeInMemoryTelephonyThreadRepository(
-            initialRecords =
-                listOf(
-                    ThreadSmsRecord(
-                        providerId = 1L,
-                        threadId = threadId,
-                        address = "+919876543210",
-                        body = body,
-                        timestampEpochMs = 1_765_000_000_000L,
-                        smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
-                        subId = 1,
-                        isRead = true,
-                    ),
-                ),
-            resolvedThreadId = threadId,
-        )
-
-    private fun createRecordingCustodyHandler(
-        context: Context,
-        onSendText: (String) -> Unit,
-    ): OutboundSmsCustodyHandler =
-        OutboundSmsCustodyHandler(
-            context = context,
-            smsTransportGateway =
-                object : SmsTransportGateway {
-                    override fun sendTextSms(
-                        subId: Int,
-                        destinationAddress: String,
-                        body: String,
-                        sentIntent: PendingIntent?,
-                    ) {
-                        onSendText(body)
-                    }
-
-                    override fun downloadMultimediaMessage(
-                        subId: Int,
-                        contentLocation: String,
-                        destinationContentUri: Uri,
-                        downloadedIntent: PendingIntent?,
-                    ) = Unit
-                },
-            notificationDispatcher = noOpNotificationDispatcher(),
-            providerStore = TelephonySmsProviderStore(context, noOpInboxSorter()),
-            smsRoleController =
-                object : SmsRoleController {
-                    override val packageName: String = context.packageName
-                    override val sdkInt: Int = 34
-
-                    override fun isSmsRoleAvailable(): Boolean = true
-
-                    override fun isSmsRoleHeld(): Boolean = true
-
-                    override fun isNotificationsPermissionGranted(): Boolean = true
-
-                    override fun createRequestSmsRoleIntent(): Intent = Intent()
-
-                    override fun createAppInfoSettingsIntent(): Intent = Intent()
-                },
-        )
-
-    private fun createFailingMmsCoordinator(mmsRequests: MutableList<OutboundMmsRequest>): MmsTransportCoordinator =
-        object : MmsTransportCoordinator {
-            override val transferStates: StateFlow<Map<String, MmsTransferState>> = MutableStateFlow(emptyMap())
-
-            override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
-                mmsRequests.add(request)
-                return MmsSubmissionResult.Rejected(MmsErrorMapper.groupMmsUnsupported())
-            }
-
-            override fun handleInboundWapPush(
-                rawPduBytes: ByteArray,
-                subscriptionId: Int,
-                autoDownload: Boolean,
-            ): InboundWapPushOutcome = error("Not used")
-
-            override fun retryDownloadNotification(
-                notificationMmsId: Long,
-                contentLocation: String,
-                transactionId: String,
-                subscriptionId: Int,
-            ): MmsSubmissionResult = error("Not used")
-
-            override fun retryFailedOutboundMms(
-                mmsId: Long,
-                subscriptionIdOverride: Int?,
-            ): MmsSubmissionResult = error("Not used")
-
-            override fun onPendingIntentResult(
-                transferId: String,
-                resultCode: Int,
-                responseData: ByteArray?,
-                httpStatusCode: Int,
-            ) = Unit
-        }
-
     private fun findCustomAction(
         testTag: String,
         label: String,
@@ -791,41 +712,362 @@ class WaveN133SwipeToReplyAndInlineQuotesTest {
         .fetchSemanticsNode()
         .config[SemanticsActions.CustomActions]
         .firstOrNull { it.label == label }
-
-    private fun noOpNotificationDispatcher(): SmsNotificationDispatcher =
-        object : SmsNotificationDispatcher {
-            override fun ensureChannelsRegistered() = Unit
-
-            override fun notifyIncomingSms(
-                messageUri: Uri?,
-                sender: String,
-                body: String,
-                subId: Int,
-                threadId: Long?,
-            ) = Unit
-
-            override fun notifyIncomingMms(
-                mmsUri: Uri?,
-                sender: String?,
-                subject: String?,
-                retryableDownloadPending: Boolean,
-                subId: Int,
-                threadId: Long?,
-            ) = Unit
-
-            override fun notifyFailedMessage(
-                messageUri: Uri?,
-                recipient: String,
-            ) = Unit
-        }
-
-    private fun noOpInboxSorter(): BackgroundInboxSorter =
-        object : BackgroundInboxSorter {
-            override val sortingState: StateFlow<InboxSortingState> =
-                MutableStateFlow(InboxSortingState.UpToDate(0))
-
-            override fun syncAuthorizationState() = Unit
-
-            override fun startInitialSortIfAuthorized() = Unit
-        }
 }
+
+private fun sampleEvaluated(
+    messageId: String,
+    sender: String,
+    body: String,
+    header: com.mysmsapp.privatesms.core.model.TraiHeaderInfo,
+): EvaluatedSmsMessage =
+    EvaluatedSmsMessage(
+        sms =
+            IncomingSms(
+                messageId = messageId,
+                sender = sender,
+                body = body,
+                timestampEpochMs = 1_765_000_000_000L,
+                formattedTime = "10:15 AM",
+            ),
+        decision =
+            ClassificationDecision(
+                messageId = messageId,
+                category = SmsCategory.PERSONAL,
+                customFolderName = null,
+                labels = emptySet(),
+                transactionScore = 0.0,
+                promotionScore = 0.0,
+                confidence = 0.95,
+                traiHeader = header,
+                phishingBanner = null,
+                normalizedTemplateHash = "hash-$messageId",
+                winningRuleId = "rule_personal",
+                rulePackVersion = "1.0.0",
+                whyIsThisHere =
+                    WhyIsThisHereInfo(
+                        traiSuffix = header.suffix,
+                        traiSignalSummary = "Personal sender",
+                        traiPriorWeight = 0.0,
+                        winningRuleId = "rule_personal",
+                        winningSignalSummary = "Personal conversation",
+                        compactCardSummary = "Personal",
+                        passbookNote = "",
+                    ),
+            ),
+        financialTransaction = null,
+    )
+
+private fun createTestMmsMeta(
+    mmsId: Long,
+    partId: Long,
+    filename: String,
+): MmsMessageMeta =
+    MmsMessageMeta(
+        mmsId = mmsId,
+        downloadState = MmsDownloadState.DOWNLOADED,
+        parts =
+            listOf(
+                ThreadMmsPart(
+                    partId = partId,
+                    partUri = Uri.parse("content://mms/part/$partId"),
+                    contentType = "image/jpeg",
+                    filename = filename,
+                ),
+            ),
+    )
+
+private fun createSingleInboundThreadRepo(
+    threadId: Long,
+    body: String,
+): FakeInMemoryTelephonyThreadRepository =
+    FakeInMemoryTelephonyThreadRepository(
+        initialRecords =
+            listOf(
+                ThreadSmsRecord(
+                    providerId = 1L,
+                    threadId = threadId,
+                    address = "+919876543210",
+                    body = body,
+                    timestampEpochMs = 1_765_000_000_000L,
+                    smsType = Telephony.Sms.MESSAGE_TYPE_INBOX,
+                    subId = 1,
+                    isRead = true,
+                ),
+            ),
+        resolvedThreadId = threadId,
+    )
+
+private fun createRecordingCustodyHandler(
+    context: Context,
+    onSendText: (String) -> Unit,
+): OutboundSmsCustodyHandler =
+    OutboundSmsCustodyHandler(
+        context = context,
+        smsTransportGateway =
+            object : SmsTransportGateway {
+                override fun sendTextSms(
+                    subId: Int,
+                    destinationAddress: String,
+                    body: String,
+                    sentIntent: PendingIntent?,
+                ) {
+                    onSendText(body)
+                }
+
+                override fun downloadMultimediaMessage(
+                    subId: Int,
+                    contentLocation: String,
+                    destinationContentUri: Uri,
+                    downloadedIntent: PendingIntent?,
+                ) = Unit
+            },
+        notificationDispatcher = noOpNotificationDispatcher(),
+        providerStore = TelephonySmsProviderStore(context, noOpInboxSorter()),
+        smsRoleController = createHeldSmsRoleController(context),
+    )
+
+private fun createFailingMmsCoordinator(mmsRequests: MutableList<OutboundMmsRequest>): MmsTransportCoordinator =
+    object : MmsTransportCoordinator {
+        override val transferStates: StateFlow<Map<String, MmsTransferState>> = MutableStateFlow(emptyMap())
+
+        override fun sendMultimediaMessage(request: OutboundMmsRequest): MmsSubmissionResult {
+            mmsRequests.add(request)
+            return MmsSubmissionResult.Rejected(MmsErrorMapper.groupMmsUnsupported())
+        }
+
+        override fun handleInboundWapPush(
+            rawPduBytes: ByteArray,
+            subscriptionId: Int,
+            autoDownload: Boolean,
+        ): InboundWapPushOutcome = error("Not used")
+
+        override fun retryDownloadNotification(
+            notificationMmsId: Long,
+            contentLocation: String,
+            transactionId: String,
+            subscriptionId: Int,
+        ): MmsSubmissionResult = error("Not used")
+
+        override fun retryFailedOutboundMms(
+            mmsId: Long,
+            subscriptionIdOverride: Int?,
+        ): MmsSubmissionResult = error("Not used")
+
+        override fun onPendingIntentResult(
+            transferId: String,
+            resultCode: Int,
+            responseData: ByteArray?,
+            httpStatusCode: Int,
+        ) = Unit
+    }
+
+private fun noOpNotificationDispatcher(): SmsNotificationDispatcher =
+    object : SmsNotificationDispatcher {
+        override fun ensureChannelsRegistered() = Unit
+
+        override fun notifyIncomingSms(
+            messageUri: Uri?,
+            sender: String,
+            body: String,
+            subId: Int,
+            threadId: Long?,
+        ) = Unit
+
+        override fun notifyIncomingMms(
+            mmsUri: Uri?,
+            sender: String?,
+            subject: String?,
+            retryableDownloadPending: Boolean,
+            subId: Int,
+            threadId: Long?,
+        ) = Unit
+
+        override fun notifyFailedMessage(
+            messageUri: Uri?,
+            recipient: String,
+        ) = Unit
+    }
+
+private suspend fun withScheduledQuoteViewModel(
+    threadId: Long,
+    body: String,
+    shouldFail: () -> Boolean = { false },
+    block: suspend (LiveConversationViewModel, PrivateSmsDatabase) -> Unit,
+) {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+    try {
+        val viewModel =
+            LiveConversationViewModel(
+                scopedInboxRepository = ScopedInboxRepository(database, ioDispatcher = Dispatchers.Unconfined),
+                telephonyThreadRepository = createSingleInboundThreadRepo(threadId = threadId, body = body),
+                outboundSmsCustodyHandler = createNoOpOutboundSmsCustodyHandler(context),
+                scheduledSmsRadioDispatcher = createTestScheduledDispatcher(context, database, shouldFail),
+                ioDispatcher = Dispatchers.Unconfined,
+                draftSaveDebounceMs = 0L,
+            )
+        viewModel.bindConversation(senderAddress = "+919876543210", threadId = threadId)
+        block(viewModel, database)
+    } finally {
+        database.close()
+    }
+}
+
+private fun LiveConversationViewModel.confirmScheduleReply(nowMs: Long) {
+    onOpenScheduleSheet(nowEpochMillis = nowMs)
+    onConfirmScheduleReply(nowEpochMillis = nowMs)
+    Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+}
+
+private suspend fun PrivateSmsDatabase.allScheduledMessages() =
+    scheduledMessageLedgerDao()
+        .observeAllWithParts()
+        .first()
+        .map { it.message }
+
+private fun noOpInboxSorter(): BackgroundInboxSorter =
+    object : BackgroundInboxSorter {
+        override val sortingState: StateFlow<InboxSortingState> =
+            MutableStateFlow(InboxSortingState.UpToDate(0))
+
+        override fun syncAuthorizationState() = Unit
+
+        override fun startInitialSortIfAuthorized() = Unit
+    }
+
+private fun createTestScheduledDispatcher(
+    context: Context,
+    database: PrivateSmsDatabase,
+    shouldFail: () -> Boolean,
+): ScheduledSmsRadioDispatcher {
+    val directBootIndexStore = createTestDirectBootTriggerIndexStore(context)
+    ShadowAlarmManager.setCanScheduleExactAlarms(true)
+    val exactAlarmCapability =
+        object : ExactAlarmCapability {
+            override fun canScheduleExactAlarms(): Boolean = true
+
+            override fun createRequestExactAlarmIntent(): Intent = Intent()
+        }
+    val notificationHelper =
+        ScheduleNotificationHelper::class.java.constructors
+            .first { it.parameterCount == 2 && it.parameterTypes[1].name.endsWith("VaultAuthSessionManager") }
+            .newInstance(context, null) as ScheduleNotificationHelper
+    val smsRoleController = createHeldSmsRoleController(context)
+    val smsRadioTransport =
+        object : SmsRadioTransport {
+            override fun sendSinglePart(
+                subId: Int?,
+                recipientAddress: String,
+                text: String,
+                sentIntent: PendingIntent,
+            ) = Unit
+
+            override fun sendMultipart(
+                subId: Int?,
+                recipientAddress: String,
+                parts: List<String>,
+                sentIntents: List<PendingIntent>,
+            ) = Unit
+        }
+    val ledgerProvider =
+        Provider<ScheduledMessageLedgerDao> {
+            if (shouldFail()) error("Simulated schedule failure")
+            database.scheduledMessageLedgerDao()
+        }
+    lateinit var coordinator: DirectBootScheduleCoordinator
+    val dispatcherCtor = ScheduledSmsRadioDispatcher::class.java.constructors.first { it.parameterCount == 16 }
+    val dispatcher =
+        dispatcherCtor.newInstance(
+            context,
+            ledgerProvider,
+            directBootIndexStore,
+            notificationHelper,
+            exactAlarmCapability,
+            smsRadioTransport,
+            TelephonySmsProviderStore(context, noOpInboxSorter()),
+            smsRoleController,
+            Provider { coordinator },
+            Dispatchers.Unconfined,
+            TelephonyMetadataPreferenceReader.defaultDisabled(),
+            EmptyActiveSimProvider,
+            null,
+            null,
+            null,
+            null,
+        ) as ScheduledSmsRadioDispatcher
+    coordinator =
+        createTestScheduleCoordinator(
+            context = context,
+            directBootIndexStore = directBootIndexStore,
+            notificationHelper = notificationHelper,
+            exactAlarmCapability = exactAlarmCapability,
+            database = database,
+            dispatcher = dispatcher,
+        )
+    return dispatcher
+}
+
+private fun createTestDirectBootTriggerIndexStore(context: Context): Any {
+    val wrappingKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+    val providerInterface = Class.forName("com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider")
+    val wrappingKeyProvider =
+        Proxy.newProxyInstance(providerInterface.classLoader, arrayOf(providerInterface)) { _, _, _ ->
+            wrappingKey
+        }
+    val storeClass = Class.forName("com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore")
+    return storeClass.getConstructor(Context::class.java, providerInterface).newInstance(context, wrappingKeyProvider)
+}
+
+@Suppress("LongParameterList")
+private fun createTestScheduleCoordinator(
+    context: Context,
+    directBootIndexStore: Any,
+    notificationHelper: ScheduleNotificationHelper,
+    exactAlarmCapability: ExactAlarmCapability,
+    database: PrivateSmsDatabase,
+    dispatcher: ScheduledSmsRadioDispatcher,
+): DirectBootScheduleCoordinator {
+    val coordinatorCtor = DirectBootScheduleCoordinator::class.java.constructors.first { it.parameterCount == 11 }
+    val userUnlockedChecker =
+        object : UserUnlockedChecker {
+            override fun isUserUnlocked(): Boolean = true
+        }
+    val fallbackWorkScheduler =
+        object : FallbackWorkScheduler {
+            override fun scheduleInexactFallbackWork(
+                uniqueKey: String,
+                delayMillis: Long,
+            ) = Unit
+
+            override fun cancelInexactFallbackWork(uniqueKey: String) = Unit
+        }
+    return coordinatorCtor.newInstance(
+        context,
+        directBootIndexStore,
+        notificationHelper,
+        exactAlarmCapability,
+        userUnlockedChecker,
+        fallbackWorkScheduler,
+        Provider<ReminderScheduleDao> { database.reminderScheduleDao() },
+        Provider<ScheduledMessageLedgerDao> { database.scheduledMessageLedgerDao() },
+        Provider { dispatcher },
+        Dispatchers.Unconfined,
+        { ZoneId.systemDefault() },
+    ) as DirectBootScheduleCoordinator
+}
+
+private fun createHeldSmsRoleController(context: Context): SmsRoleController =
+    object : SmsRoleController {
+        override val packageName: String = context.packageName
+        override val sdkInt: Int = 34
+
+        override fun isSmsRoleAvailable(): Boolean = true
+
+        override fun isSmsRoleHeld(): Boolean = true
+
+        override fun isNotificationsPermissionGranted(): Boolean = true
+
+        override fun createRequestSmsRoleIntent(): Intent = Intent()
+
+        override fun createAppInfoSettingsIntent(): Intent = Intent()
+    }
