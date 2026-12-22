@@ -205,6 +205,7 @@ fun PassbookScreen(
     onSetFinancialMonthStartDay: ((Int) -> Unit)? = null,
     onSetRecurringCommitmentLifecycleState: ((String, PassbookCommitmentLifecycleState) -> Unit)? = null,
     onSetRecurringCommitmentRemainingInstallments: ((String, Int?) -> Unit)? = null,
+    onUpdateRecurringCommitmentOverride: ((String, PassbookCommitmentLifecycleState, Int?) -> Unit)? = null,
     onClearRecurringCommitmentOverride: ((String) -> Unit)? = null,
 ) {
     FlagSecureScreenEffect(enabled = true)
@@ -295,6 +296,20 @@ fun PassbookScreen(
                 .getOrCreate(context)
                 .setRemainingInstallments(merchantKey, remaining)
         }
+    val effectiveOnUpdateRecurringCommitmentOverride: (String, PassbookCommitmentLifecycleState, Int?) -> Unit =
+        onUpdateRecurringCommitmentOverride
+            ?: if (onSetRecurringCommitmentLifecycleState != null || onSetRecurringCommitmentRemainingInstallments != null) {
+                { merchantKey, lifecycleState, remaining ->
+                    effectiveOnSetRecurringLifecycleState(merchantKey, lifecycleState)
+                    effectiveOnSetRecurringRemainingInstallments(merchantKey, remaining)
+                }
+            } else {
+                { merchantKey, lifecycleState, remaining ->
+                    PassbookRecurringCommitmentStoreRegistry
+                        .getOrCreate(context)
+                        .updateCommitmentOverride(merchantKey, lifecycleState, remaining)
+                }
+            }
     val effectiveOnClearRecurringOverride: (String) -> Unit =
         onClearRecurringCommitmentOverride ?: { merchantKey ->
             PassbookRecurringCommitmentStoreRegistry
@@ -1240,9 +1255,12 @@ fun PassbookScreen(
                     onRowClick = { onSelectTransaction(it.id) },
                 )
 
+                val activePrecomputedAnalytics =
+                    if (effectiveState === state) effectiveState.precomputedAnalytics else null
+
                 item(key = "category_spend_breakdown") {
                     PassbookCategorySpendBreakdownCard(
-                        items = effectiveState.categorySpendBreakdown,
+                        items = activePrecomputedAnalytics?.categorySpendBreakdown ?: effectiveState.categorySpendBreakdown,
                         hideBalances = hideBalances,
                         selectedCategoryKey = effectiveSelectedCategoryKey,
                         onSelectCategory = { category ->
@@ -1262,7 +1280,7 @@ fun PassbookScreen(
 
                 item(key = "top_merchants_card") {
                     PassbookTopMerchantsCard(
-                        items = effectiveState.topMerchantSpends,
+                        items = activePrecomputedAnalytics?.topMerchantSpends ?: effectiveState.topMerchantSpends,
                         hideBalances = hideBalances,
                         selectedMerchantKey = effectiveState.selectedMerchantKey,
                         onSelectMerchant = { item ->
@@ -1278,7 +1296,7 @@ fun PassbookScreen(
 
                 item(key = "spend_trends_card") {
                     PassbookSpendTrendsCard(
-                        trend = effectiveState.spendTrendComparison,
+                        trend = activePrecomputedAnalytics?.spendTrendComparison ?: effectiveState.spendTrendComparison,
                         hideBalances = hideBalances,
                         selectedTrendYearMonth = effectiveState.selectedTrendYearMonth,
                         onSelectTrendMonth = { point ->
@@ -1294,7 +1312,7 @@ fun PassbookScreen(
 
                 item(key = "recurring_bills_card") {
                     PassbookRecurringBillsCard(
-                        summary = effectiveState.recurringBillsSummary,
+                        summary = activePrecomputedAnalytics?.recurringBillsSummary ?: effectiveState.recurringBillsSummary,
                         hideBalances = hideBalances,
                         selectedRecurringMerchantKey = effectiveState.selectedRecurringMerchantKey,
                         onSelectRecurringBill = { item ->
@@ -1313,7 +1331,7 @@ fun PassbookScreen(
 
                 item(key = "cashflow_trend_card") {
                     PassbookCashflowTrendCard(
-                        trend = effectiveState.cashflowTrendSummary,
+                        trend = activePrecomputedAnalytics?.cashflowTrendSummary ?: effectiveState.cashflowTrendSummary,
                         hideBalances = hideBalances,
                         modifier =
                             Modifier
@@ -1342,8 +1360,11 @@ fun PassbookScreen(
                 hasOverride = hasRecurringOverride,
                 onDismiss = { managingRecurringCommitment = null },
                 onSave = { lifecycleState, remainingInstallments ->
-                    effectiveOnSetRecurringLifecycleState(recurringTarget.merchantKey, lifecycleState)
-                    effectiveOnSetRecurringRemainingInstallments(recurringTarget.merchantKey, remainingInstallments)
+                    effectiveOnUpdateRecurringCommitmentOverride(
+                        recurringTarget.merchantKey,
+                        lifecycleState,
+                        remainingInstallments,
+                    )
                 },
                 onReset = {
                     effectiveOnClearRecurringOverride(recurringTarget.merchantKey)
