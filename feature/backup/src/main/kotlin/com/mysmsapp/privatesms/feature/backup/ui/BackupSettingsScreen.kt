@@ -1574,11 +1574,15 @@ fun BackupSettingsScreen(
     }
 }
 
-private fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolean =
+internal fun canRetryFailedBackupOperation(state: BackupSettingsUiState): Boolean =
     when (val op = state.failedOperation) {
         BackupRetryOperation.LocalBackup,
         null,
         -> state.safFolder?.hasPersistedReadWritePermission == true && !state.isBackingUp
+        BackupRetryOperation.VerifyLatestBackup ->
+            state.safFolder?.hasPersistedReadWritePermission == true &&
+                !state.isBackingUp &&
+                !state.isVerifyingBackup
         BackupRetryOperation.Restore -> !state.isRestoring
         is BackupRetryOperation.SafRestore -> !state.isRestoring && !state.isLoadingSafArchives
         BackupRetryOperation.PlaintextExport,
@@ -2045,9 +2049,15 @@ private fun PrimarySafBackupCard(
                 }
             }
 
-            if (state.isBackingUp) {
+            if (state.isBackingUp || state.isVerifyingBackup) {
+                val progressContentDescription =
+                    if (state.isVerifyingBackup) {
+                        stringResource(R.string.backup_verify_latest_progress_cd)
+                    } else {
+                        stringResource(R.string.backup_now_progress_cd)
+                    }
                 AccessibleProgressIndicator(
-                    contentDescription = stringResource(R.string.backup_now_progress_cd),
+                    contentDescription = progressContentDescription,
                     variant = AccessibleProgressIndicatorVariant.Linear,
                     modifier =
                         Modifier
@@ -3222,6 +3232,8 @@ private fun StaleBackupWarningBanner(
 ) {
     val actionLabel =
         when (alert.action) {
+            StaleBackupAlertAction.CHOOSE_FOLDER ->
+                stringResource(R.string.backup_choose_folder)
             StaleBackupAlertAction.REAUTHORIZE_FOLDER ->
                 stringResource(R.string.backup_stale_alert_action_reauthorize)
             StaleBackupAlertAction.BACKUP_NOW ->
@@ -3242,11 +3254,16 @@ private fun StaleBackupWarningBanner(
             OutlinedButton(
                 onClick = {
                     when (alert.action) {
-                        StaleBackupAlertAction.REAUTHORIZE_FOLDER -> onReauthorizeFolder()
+                        StaleBackupAlertAction.CHOOSE_FOLDER,
+                        StaleBackupAlertAction.REAUTHORIZE_FOLDER,
+                        -> onReauthorizeFolder()
                         StaleBackupAlertAction.BACKUP_NOW -> onBackUpNow()
                     }
                 },
-                enabled = !isBusy || alert.action == StaleBackupAlertAction.REAUTHORIZE_FOLDER,
+                enabled =
+                    !isBusy ||
+                        alert.action == StaleBackupAlertAction.CHOOSE_FOLDER ||
+                        alert.action == StaleBackupAlertAction.REAUTHORIZE_FOLDER,
                 shape = CircleShape,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.onErrorContainer),
                 colors =

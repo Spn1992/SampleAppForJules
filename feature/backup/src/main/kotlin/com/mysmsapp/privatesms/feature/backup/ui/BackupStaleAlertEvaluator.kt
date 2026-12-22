@@ -55,7 +55,7 @@ private fun evaluateFailedScheduledRunAlert(
     if (latestScheduledRun.outcome != BackupRunOutcome.FAILED) return null
     if (hasNewerSuccessfulBackup(recentRuns, latestScheduledRun.timestampEpochMs)) return null
 
-    val needsFolderAction = requiresFolderReauthorization(safFolder, latestScheduledRun.failureCategory)
+    val action = resolveFailedScheduledRunAction(safFolder, latestScheduledRun.failureCategory)
     val fallbackReason =
         resolveString(
             resources,
@@ -64,20 +64,28 @@ private fun evaluateFailedScheduledRunAlert(
         )
     val reason = sanitizeBackupErrorMessage(latestScheduledRun.failureCategory, fallbackReason)
     val message =
-        if (needsFolderAction) {
-            resolveFormattedString(
-                resources,
-                R.string.backup_stale_alert_scheduled_failed_reauthorize,
-                reason,
-                "$reason. Re-authorize your backup folder to resume automatic backups.",
-            )
-        } else {
-            resolveFormattedString(
-                resources,
-                R.string.backup_stale_alert_scheduled_failed_backup_now,
-                reason,
-                "$reason. Run a backup now to keep your messages protected.",
-            )
+        when (action) {
+            StaleBackupAlertAction.CHOOSE_FOLDER ->
+                resolveFormattedString(
+                    resources,
+                    R.string.backup_stale_alert_scheduled_failed_choose_folder,
+                    reason,
+                    "$reason. Choose a backup folder to start automatic backups.",
+                )
+            StaleBackupAlertAction.REAUTHORIZE_FOLDER ->
+                resolveFormattedString(
+                    resources,
+                    R.string.backup_stale_alert_scheduled_failed_reauthorize,
+                    reason,
+                    "$reason. Re-authorize your backup folder to resume automatic backups.",
+                )
+            StaleBackupAlertAction.BACKUP_NOW ->
+                resolveFormattedString(
+                    resources,
+                    R.string.backup_stale_alert_scheduled_failed_backup_now,
+                    reason,
+                    "$reason. Run a backup now to keep your messages protected.",
+                )
         }
     return StaleBackupAlert(
         title =
@@ -87,7 +95,7 @@ private fun evaluateFailedScheduledRunAlert(
                 "Scheduled backup failed",
             ),
         message = message,
-        action = if (needsFolderAction) StaleBackupAlertAction.REAUTHORIZE_FOLDER else StaleBackupAlertAction.BACKUP_NOW,
+        action = action,
         isCritical = true,
     )
 }
@@ -105,13 +113,19 @@ private fun hasNewerSuccessfulBackup(
     return latestSuccessTs != null && latestSuccessTs >= failedTimestampEpochMs
 }
 
-private fun requiresFolderReauthorization(
+private fun resolveFailedScheduledRunAction(
     safFolder: SafFolderConfig?,
     failureCategory: String?,
-): Boolean =
-    safFolder == null ||
-        failureCategory == BackupOrchestrator.FAILURE_CATEGORY_FOLDER_PERMISSION ||
-        failureCategory == BackupOrchestrator.FAILURE_CATEGORY_FOLDER_NOT_CONFIGURED
+): StaleBackupAlertAction =
+    when {
+        safFolder == null ||
+            failureCategory == BackupOrchestrator.FAILURE_CATEGORY_FOLDER_NOT_CONFIGURED ->
+            StaleBackupAlertAction.CHOOSE_FOLDER
+        !safFolder.hasPersistedReadWritePermission ||
+            failureCategory == BackupOrchestrator.FAILURE_CATEGORY_FOLDER_PERMISSION ->
+            StaleBackupAlertAction.REAUTHORIZE_FOLDER
+        else -> StaleBackupAlertAction.BACKUP_NOW
+    }
 
 private fun evaluateOverdueScheduleAlert(
     safFolder: SafFolderConfig?,
@@ -137,7 +151,7 @@ private fun evaluateOverdueScheduleAlert(
                     R.string.backup_stale_alert_no_folder_message,
                     "Choose a backup folder to start your scheduled backups.",
                 ),
-            action = StaleBackupAlertAction.REAUTHORIZE_FOLDER,
+            action = StaleBackupAlertAction.CHOOSE_FOLDER,
             isCritical = false,
         )
     }

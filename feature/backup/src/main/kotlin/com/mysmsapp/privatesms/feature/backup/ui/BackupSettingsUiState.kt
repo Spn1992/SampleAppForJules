@@ -116,6 +116,7 @@ sealed interface BackupRetryOperation {
 }
 
 enum class StaleBackupAlertAction {
+    CHOOSE_FOLDER,
     REAUTHORIZE_FOLDER,
     BACKUP_NOW,
 }
