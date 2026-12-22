@@ -840,7 +840,7 @@ open class PassbookLedgerEngine(
         }
     }
 
-    private fun shouldUnlinkBankSelfTransfer(
+    fun shouldUnlinkBankSelfTransfer(
         row: FinancialTransaction,
         newState: FinancialTransactionState,
     ): Boolean =
@@ -1784,6 +1784,7 @@ private object BankSelfTransferRules {
             row.accountKind == AccountKind.BANK_ACCOUNT &&
             row.pairedSourceSmsId == null &&
             row.matchedMandateId == null &&
+            !row.userOverridden &&
             row.amountPaise > 0L &&
             row.paymentRail in RAILS &&
             (

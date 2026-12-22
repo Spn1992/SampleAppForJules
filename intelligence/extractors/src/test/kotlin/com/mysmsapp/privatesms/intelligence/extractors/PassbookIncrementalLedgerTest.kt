@@ -575,5 +575,100 @@ class PassbookIncrementalLedgerTest {
         }
     }
 
+    @Test
+    @Suppress("LongMethod")
+    fun `reconcileIncrementalDelta does not re-pair unlinked bank self-transfer after user reclassification`() {
+        val baseTime = 1_793_600_000_000L
+        val minuteMs = 60L * 1000L
+        val debitSms =
+            PassbookSmsRecord(
+                smsId = "sms:unlink-debit-1",
+                senderAddress = "AD-HDFCBK-T",
+                body =
+                    "INR 9,000.00 debited from HDFC Bank A/c XX1234 to SBI Self via UPI. " +
+                        "UPI Ref 631599887766. Avl Bal: INR 76,000.00.",
+                timestampEpochMillis = baseTime,
+            )
+        val creditSms =
+            PassbookSmsRecord(
+                smsId = "sms:unlink-credit-1",
+                senderAddress = "VM-SBIINB-T",
+                body =
+                    "INR 9,000.00 credited to SBI A/c XX5678 via UPI. " +
+                        "UPI Ref 631599887766. Avl Bal: INR 64,000.00.",
+                timestampEpochMillis = baseTime + 2 * minuteMs,
+            )
+
+        val engine = PassbookLedgerEngine(IndianFinancialSmsExtractor())
+        val paired =
+            engine.processCorpus(
+                messages = listOf(debitSms, creditSms),
+                referenceTimeEpochMillis = baseTime + 10 * minuteMs,
+                alreadyGated = true,
+            )
+        val pairedDebit = paired.allTransactions.single()
+        val overrides =
+            mapOf(
+                pairedDebit.id to
+                    com.mysmsapp.privatesms.core.model.UserTransactionOverride(
+                        transactionId = pairedDebit.id,
+                        overriddenState = FinancialTransactionState.POSTED_EXPENSE,
+                        overriddenMerchantName = null,
+                        updatedAtEpochMillis = baseTime + 15 * minuteMs,
+                    ),
+            )
+        val unlinked =
+            engine.processCorpus(
+                messages = listOf(debitSms, creditSms),
+                userOverrides = overrides,
+                referenceTimeEpochMillis = baseTime + 20 * minuteMs,
+                alreadyGated = true,
+            )
+        val unlinkedDebit = unlinked.allTransactions.first { it.sourceSmsId == debitSms.smsId }
+        val restoredCredit = unlinked.allTransactions.first { it.sourceSmsId == creditSms.smsId }
+        assertTrue(unlinkedDebit.userOverridden)
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, restoredCredit.state)
+
+        // 1. Subsequent incremental sync where credit SMS is re-ingested against user-overridden debit
+        val creditExtraction = engine.extractDeltaCandidates(listOf(creditSms), alreadyGated = true)
+        val creditDelta =
+            engine.reconcileIncrementalDelta(
+                extractedTransactions = creditExtraction.extractedTransactions,
+                reconciliationCandidates = listOf(unlinkedDebit),
+                existingAccountTransactions = listOf(unlinkedDebit),
+                existingAccounts = unlinked.accounts,
+                userOverrides = overrides,
+                referenceTimeEpochMillis = baseTime + 30 * minuteMs,
+            )
+        assertTrue(
+            "Restored credit must not be hidden in deletedTransactionIds",
+            restoredCredit.id !in creditDelta.deletedTransactionIds,
+        )
+        val syncedCredit = creditDelta.upsertedTransactions.first { it.sourceSmsId == creditSms.smsId }
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, syncedCredit.state)
+        assertEquals(com.mysmsapp.privatesms.core.model.TransactionDirection.CREDIT, syncedCredit.direction)
+        assertEquals(null, syncedCredit.pairedSourceSmsId)
+
+        // 2. Subsequent incremental sync where debit SMS is re-ingested against restored credit with user override
+        val debitExtraction = engine.extractDeltaCandidates(listOf(debitSms), alreadyGated = true)
+        val debitDelta =
+            engine.reconcileIncrementalDelta(
+                extractedTransactions = debitExtraction.extractedTransactions,
+                reconciliationCandidates = listOf(restoredCredit),
+                existingAccountTransactions = listOf(restoredCredit),
+                existingAccounts = unlinked.accounts,
+                userOverrides = overrides,
+                referenceTimeEpochMillis = baseTime + 40 * minuteMs,
+            )
+        assertTrue(
+            "Restored credit must not be hidden when debit re-ingests with override",
+            restoredCredit.id !in debitDelta.deletedTransactionIds,
+        )
+        val syncedDebit = debitDelta.upsertedTransactions.first { it.sourceSmsId == debitSms.smsId }
+        assertEquals(FinancialTransactionState.POSTED_EXPENSE, syncedDebit.state)
+        assertEquals(com.mysmsapp.privatesms.core.model.TransactionDirection.DEBIT, syncedDebit.direction)
+        assertEquals(null, syncedDebit.pairedSourceSmsId)
+    }
+
     private fun upiSmsTime(txn: com.mysmsapp.privatesms.core.model.FinancialTransaction): Long = txn.occurredAtEpochMillis
 }
