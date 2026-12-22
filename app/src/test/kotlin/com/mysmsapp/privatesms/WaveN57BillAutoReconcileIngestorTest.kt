@@ -8,10 +8,14 @@ import android.content.Intent
 import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.mysmsapp.privatesms.core.database.OfflinePassbookRepository
+import com.mysmsapp.privatesms.core.database.PassbookDao
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.database.ScopedInboxRepository
+import com.mysmsapp.privatesms.core.database.SmsMessageMetaEntity
 import com.mysmsapp.privatesms.core.model.InboxSortingState
 import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.notifications.ScheduleNotificationHelper
 import com.mysmsapp.privatesms.core.security.DirectBootTriggerIndexStore
 import com.mysmsapp.privatesms.core.security.DirectBootWrappingKeyProvider
@@ -45,6 +49,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.inject.Provider
@@ -55,6 +60,7 @@ import javax.inject.Provider
 class WaveN57BillAutoReconcileIngestorTest {
     private lateinit var app: Application
     private lateinit var database: PrivateSmsDatabase
+    private lateinit var countingPassbookDao: BillReconcileCountingPassbookDao
     private lateinit var directBootIndexStore: DirectBootTriggerIndexStore
     private lateinit var coordinator: DirectBootScheduleCoordinator
     private lateinit var ingestor: SqlCipherTelephonySmsBatchIngestor
@@ -81,7 +87,8 @@ class WaveN57BillAutoReconcileIngestorTest {
             )
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         coordinator = buildCoordinator()
-        val passbookRepo = OfflinePassbookRepository(database.passbookDao())
+        countingPassbookDao = BillReconcileCountingPassbookDao(database.passbookDao())
+        val passbookRepo = OfflinePassbookRepository(countingPassbookDao)
         val ledgerEngine = PassbookLedgerEngine()
         val scopedInboxRepo =
             ScopedInboxRepository(
@@ -226,6 +233,314 @@ class WaveN57BillAutoReconcileIngestorTest {
             assertEquals(ReminderStatus.COMPLETED.name, airtelAfterDelta?.status)
             assertNotNull(airtelAfterDelta?.matchedTransactionId)
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `reconcilePaidBillReminders batches SMS timestamp lookups across full rebuild and delta sync`() =
+        runTest {
+            val dayMs = 24L * 60L * 60L * 1000L
+            val baseTs = 1_795_000_000_000L
+            val billDueTs = baseTs + 7L * dayMs
+
+            // B = 10 open bills -> full rebuild makes 0 getSmsById calls and 1 getSmsByIdsChunk call
+            seedOpenBillReminders(count = 10, startMsgId = 1_000L, billSmsTs = baseTs, dueTs = billDueTs)
+            val firstPaymentTs = baseTs + dayMs
+            currentTimeMillis = firstPaymentTs + 60_000L
+            ingestor.ingestBatch(
+                listOf(
+                    paymentMessage(
+                        smsId = "sms:9001",
+                        amountDisplay = "1,001.00",
+                        provider = "BESCOM",
+                        upiRef = "634011220001",
+                        timestampMs = firstPaymentTs,
+                    ),
+                ),
+            )
+            countingPassbookDao.resetCounters()
+            ingestor.finalizePassbookSnapshot(forceFullRebuild = true)
+            assertEquals(0, countingPassbookDao.getSmsByIdCalls.get())
+            assertEquals(1, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            assertEquals(
+                ReminderStatus.COMPLETED.name,
+                database
+                    .reminderScheduleDao()
+                    .getReminderWithSchedules("bill_rem_1000")
+                    ?.reminder
+                    ?.status,
+            )
+
+            // B = 100 open bills (9 remaining + 91 new) -> incremental delta sync makes 0 getSmsById and 1 chunk call
+            seedOpenBillReminders(count = 91, startMsgId = 1_010L, billSmsTs = baseTs, dueTs = billDueTs)
+            val secondPaymentTs = firstPaymentTs + dayMs
+            currentTimeMillis = secondPaymentTs + 60_000L
+            ingestor.ingestBatch(
+                listOf(
+                    paymentMessage(
+                        smsId = "sms:9002",
+                        amountDisplay = "1,011.00",
+                        provider = "BESCOM",
+                        upiRef = "634011220002",
+                        timestampMs = secondPaymentTs,
+                    ),
+                ),
+            )
+            countingPassbookDao.resetCounters()
+            ingestor.finalizePassbookSnapshot()
+            assertEquals(0, countingPassbookDao.getSmsByIdCalls.get())
+            assertEquals(1, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            assertEquals(
+                ReminderStatus.COMPLETED.name,
+                database
+                    .reminderScheduleDao()
+                    .getReminderWithSchedules("bill_rem_1010")
+                    ?.reminder
+                    ?.status,
+            )
+
+            // B = 600 open bills (99 remaining + 501 new) -> full rebuild & delta sync make 0 getSmsById and 2 chunk calls
+            seedOpenBillReminders(count = 501, startMsgId = 1_101L, billSmsTs = baseTs, dueTs = billDueTs)
+            val thirdPaymentTs = secondPaymentTs + dayMs
+            currentTimeMillis = thirdPaymentTs + 60_000L
+            ingestor.ingestBatch(
+                listOf(
+                    paymentMessage(
+                        smsId = "sms:9003",
+                        amountDisplay = "1,102.00",
+                        provider = "BESCOM",
+                        upiRef = "634011220003",
+                        timestampMs = thirdPaymentTs,
+                    ),
+                ),
+            )
+            countingPassbookDao.resetCounters()
+            ingestor.finalizePassbookSnapshot()
+            assertEquals(0, countingPassbookDao.getSmsByIdCalls.get())
+            assertEquals(2, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            assertEquals(
+                ReminderStatus.COMPLETED.name,
+                database
+                    .reminderScheduleDao()
+                    .getReminderWithSchedules("bill_rem_1101")
+                    ?.reminder
+                    ?.status,
+            )
+
+            // Full rebuild with 599 open bills also uses ceil(599 / 500) = 2 chunk calls and 0 single-row lookups
+            countingPassbookDao.resetCounters()
+            ingestor.finalizePassbookSnapshot(forceFullRebuild = true)
+            assertEquals(0, countingPassbookDao.getSmsByIdCalls.get())
+            assertEquals(2, countingPassbookDao.getSmsByIdsChunkCalls.get())
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `reconcilePaidBillReminders handles null, non-positive, and missing source SMS rows with createdAt fallback`() =
+        runTest {
+            val dayMs = 24L * 60L * 60L * 1000L
+            val baseTs = 1_795_000_000_000L
+            val dueTs = baseTs + 7L * dayMs
+
+            // Seed reminders with null, 0, and negative sourceMessageId -> should skip getSmsByIdsChunk completely
+            database.reminderScheduleDao().upsertReminders(
+                listOf(
+                    ReminderEntity(
+                        reminderId = "bill_null_src",
+                        sourceMessageId = null,
+                        reminderType = ReminderType.BILL.name,
+                        title = "BESCOM Bill",
+                        providerName = "BESCOM",
+                        eventEpochMillis = dueTs,
+                        amountPaise = 250_000L,
+                        referenceCode = null,
+                        status = ReminderStatus.ACTIVE.name,
+                        createdAtEpochMillis = baseTs,
+                        updatedAtEpochMillis = baseTs,
+                    ),
+                    ReminderEntity(
+                        reminderId = "bill_zero_src",
+                        sourceMessageId = 0L,
+                        reminderType = ReminderType.BILL.name,
+                        title = "Airtel Bill",
+                        providerName = "Airtel",
+                        eventEpochMillis = dueTs,
+                        amountPaise = 350_000L,
+                        referenceCode = null,
+                        status = ReminderStatus.ACTIVE.name,
+                        createdAtEpochMillis = baseTs,
+                        updatedAtEpochMillis = baseTs,
+                    ),
+                    ReminderEntity(
+                        reminderId = "bill_neg_src",
+                        sourceMessageId = -5L,
+                        reminderType = ReminderType.BILL.name,
+                        title = "Jio Bill",
+                        providerName = "Jio",
+                        eventEpochMillis = dueTs,
+                        amountPaise = 450_000L,
+                        referenceCode = null,
+                        status = ReminderStatus.ACTIVE.name,
+                        createdAtEpochMillis = baseTs,
+                        updatedAtEpochMillis = baseTs,
+                    ),
+                ),
+            )
+
+            val paymentTs = baseTs + dayMs
+            currentTimeMillis = paymentTs + 60_000L
+            ingestor.ingestBatch(
+                listOf(
+                    paymentMessage(
+                        smsId = "sms:9101",
+                        amountDisplay = "2,500.00",
+                        provider = "BESCOM",
+                        upiRef = "634011229101",
+                        timestampMs = paymentTs,
+                    ),
+                ),
+            )
+            countingPassbookDao.resetCounters()
+            ingestor.finalizePassbookSnapshot(forceFullRebuild = true)
+            assertEquals(0, countingPassbookDao.getSmsByIdCalls.get())
+            assertEquals(0, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            assertEquals(
+                ReminderStatus.COMPLETED.name,
+                database
+                    .reminderScheduleDao()
+                    .getReminderWithSchedules("bill_null_src")
+                    ?.reminder
+                    ?.status,
+            )
+
+            // Seed reminder with positive sourceMessageId whose SMS row is missing -> falls back to createdAtEpochMillis
+            database.reminderScheduleDao().upsertReminder(
+                ReminderEntity(
+                    reminderId = "bill_missing_sms",
+                    sourceMessageId = 777_777L,
+                    reminderType = ReminderType.BILL.name,
+                    title = "BESCOM Bill",
+                    providerName = "BESCOM",
+                    eventEpochMillis = dueTs,
+                    amountPaise = 550_000L,
+                    referenceCode = null,
+                    status = ReminderStatus.ACTIVE.name,
+                    createdAtEpochMillis = baseTs,
+                    updatedAtEpochMillis = baseTs,
+                ),
+            )
+            val secondPaymentTs = paymentTs + dayMs
+            currentTimeMillis = secondPaymentTs + 60_000L
+            ingestor.ingestBatch(
+                listOf(
+                    paymentMessage(
+                        smsId = "sms:9102",
+                        amountDisplay = "5,500.00",
+                        provider = "BESCOM",
+                        upiRef = "634011229102",
+                        timestampMs = secondPaymentTs,
+                    ),
+                ),
+            )
+            countingPassbookDao.resetCounters()
+            ingestor.finalizePassbookSnapshot()
+            assertEquals(0, countingPassbookDao.getSmsByIdCalls.get())
+            assertEquals(1, countingPassbookDao.getSmsByIdsChunkCalls.get())
+            assertEquals(
+                ReminderStatus.COMPLETED.name,
+                database
+                    .reminderScheduleDao()
+                    .getReminderWithSchedules("bill_missing_sms")
+                    ?.reminder
+                    ?.status,
+            )
+        }
+
+    private suspend fun seedOpenBillReminders(
+        count: Int,
+        startMsgId: Long,
+        billSmsTs: Long,
+        dueTs: Long,
+    ) {
+        val messages = ArrayList<SmsMessageMetaEntity>(count)
+        val reminders = ArrayList<ReminderEntity>(count)
+        for (i in 0 until count) {
+            val msgId = startMsgId + i
+            val amountRupees = msgId + 1L
+            messages.add(
+                SmsMessageMetaEntity(
+                    smsId = "sms:$msgId",
+                    senderAddress = "AD-BESCOM-S",
+                    previewBody = "BESCOM Electricity Bill of Rs. $amountRupees.00 is due soon.",
+                    timestampEpochMillis = billSmsTs,
+                    simSlot = 0,
+                    category = "PERSONAL",
+                    createdAt = billSmsTs,
+                    updatedAt = billSmsTs,
+                ),
+            )
+            reminders.add(
+                ReminderEntity(
+                    reminderId = "bill_rem_$msgId",
+                    sourceMessageId = msgId,
+                    reminderType = ReminderType.BILL.name,
+                    title = "BESCOM Electricity Bill",
+                    providerName = "BESCOM",
+                    eventEpochMillis = dueTs,
+                    amountPaise = amountRupees * 100L,
+                    referenceCode = null,
+                    status = ReminderStatus.ACTIVE.name,
+                    createdAtEpochMillis = billSmsTs + 3_600_000L,
+                    updatedAtEpochMillis = billSmsTs + 3_600_000L,
+                ),
+            )
+        }
+        database.passbookDao().upsertSmsMessages(messages)
+        database.reminderScheduleDao().upsertReminders(reminders)
+    }
+
+    private fun paymentMessage(
+        smsId: String,
+        amountDisplay: String,
+        provider: String,
+        upiRef: String,
+        timestampMs: Long,
+    ): IngestedTelephonyMessage =
+        IngestedTelephonyMessage(
+            smsId = smsId,
+            threadId = 11L,
+            senderAddress = "AX-HDFCBK-S",
+            body =
+                "INR $amountDisplay debited from HDFC Bank A/c XX4821 to $provider via UPI. " +
+                    "UPI Ref $upiRef. Avl Bal: INR 42,000.00.",
+            timestampEpochMs = timestampMs,
+            formattedTime = "20 Nov",
+            simSlot = 0,
+            isMms = false,
+        )
+
+    private class BillReconcileCountingPassbookDao(
+        private val delegate: PassbookDao,
+    ) : PassbookDao by delegate {
+        val getSmsByIdCalls = AtomicInteger(0)
+        val getSmsByIdsChunkCalls = AtomicInteger(0)
+
+        fun resetCounters() {
+            getSmsByIdCalls.set(0)
+            getSmsByIdsChunkCalls.set(0)
+        }
+
+        override suspend fun getSmsById(smsId: String): SmsMessageMetaEntity? {
+            getSmsByIdCalls.incrementAndGet()
+            return delegate.getSmsById(smsId)
+        }
+
+        override suspend fun getSmsByIds(smsIds: List<String>): List<SmsMessageMetaEntity> = super.getSmsByIds(smsIds)
+
+        override suspend fun getSmsByIdsChunk(smsIds: List<String>): List<SmsMessageMetaEntity> {
+            getSmsByIdsChunkCalls.incrementAndGet()
+            return delegate.getSmsByIdsChunk(smsIds)
+        }
+    }
 
     private fun buildCoordinator(): DirectBootScheduleCoordinator {
         val dispatcher = UnconfinedTestDispatcher()

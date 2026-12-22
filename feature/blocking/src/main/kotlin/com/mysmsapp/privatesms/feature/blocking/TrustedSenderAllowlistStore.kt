@@ -172,6 +172,7 @@ object TrustedSenderMatcher {
  * performing a one-time idempotent migration from legacy [AppMetadataDao] entries.
  */
 @Singleton
+@Suppress("TooManyFunctions")
 class TrustedSenderAllowlistStore private constructor(
     private val appMetadataDao: AppMetadataDao?,
     private val trustedSenderDao: TrustedSenderDao?,
@@ -352,6 +353,97 @@ class TrustedSenderAllowlistStore private constructor(
         if (updated.size == current.size) return TrustedSenderMutationResult.NotFound
         persistLegacy(updated, nowEpochMillis)
         return TrustedSenderMutationResult.Success
+    }
+
+    internal suspend fun mergeTrustedSenders(
+        senders: List<String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        if (senders.isEmpty()) return 0
+        val dao = trustedSenderDao
+        if (dao != null) {
+            migrateLegacyMetadataIfNeeded(dao)
+            val existing = dao.getAll()
+            val existingNormalized = existing.mapTo(HashSet(existing.size)) { it.normalizedAddress }
+            val existingComparison =
+                existing.mapTo(HashSet(existing.size)) {
+                    TrustedSenderMatcher.normalizeComparisonKey(it.displayAddress)
+                }
+            var addedCount = 0
+            for (raw in senders) {
+                val candidate = BlocklistTransferCodec.normalizeTrustedSender(raw) ?: continue
+                if (candidate.normalizedAddress in existingNormalized ||
+                    candidate.comparisonKey in existingComparison
+                ) {
+                    continue
+                }
+                existingNormalized.add(candidate.normalizedAddress)
+                existingComparison.add(candidate.comparisonKey)
+                dao.upsert(
+                    TrustedSenderEntity(
+                        trustedId = UUID.randomUUID().toString(),
+                        displayAddress = candidate.displayAddress,
+                        normalizedAddress = candidate.normalizedAddress,
+                        createdAtEpochMillis = nowEpochMillis,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    ),
+                )
+                addedCount++
+            }
+            return addedCount
+        }
+        val current = getTrustedSenders()
+        val existingComparison = current.mapTo(HashSet(current.size)) { TrustedSenderMatcher.normalizeComparisonKey(it) }
+        val additions = mutableListOf<String>()
+        for (raw in senders) {
+            val candidate = BlocklistTransferCodec.normalizeTrustedSender(raw) ?: continue
+            if (existingComparison.add(candidate.comparisonKey)) {
+                additions.add(candidate.displayAddress)
+            }
+        }
+        if (additions.isNotEmpty()) {
+            val updated = (current + additions).sortedBy { it.lowercase(Locale.ROOT) }
+            persistLegacy(updated, nowEpochMillis)
+        }
+        return additions.size
+    }
+
+    internal suspend fun replaceTrustedSenders(
+        senders: List<String>,
+        nowEpochMillis: Long = System.currentTimeMillis(),
+    ): Int {
+        val deduped = mutableListOf<ImportedTrustedSenderCandidate>()
+        val seenNormalized = HashSet<String>(senders.size)
+        val seenComparison = HashSet<String>(senders.size)
+        for (raw in senders) {
+            val candidate = BlocklistTransferCodec.normalizeTrustedSender(raw) ?: continue
+            if (candidate.normalizedAddress !in seenNormalized && candidate.comparisonKey !in seenComparison) {
+                seenNormalized.add(candidate.normalizedAddress)
+                seenComparison.add(candidate.comparisonKey)
+                deduped.add(candidate)
+            }
+        }
+        val dao = trustedSenderDao
+        if (dao != null) {
+            migrateLegacyMetadataIfNeeded(dao)
+            val existing = dao.getAll()
+            existing.forEach { entity -> dao.deleteById(entity.trustedId) }
+            deduped.forEach { candidate ->
+                dao.upsert(
+                    TrustedSenderEntity(
+                        trustedId = UUID.randomUUID().toString(),
+                        displayAddress = candidate.displayAddress,
+                        normalizedAddress = candidate.normalizedAddress,
+                        createdAtEpochMillis = nowEpochMillis,
+                        updatedAtEpochMillis = nowEpochMillis,
+                    ),
+                )
+            }
+            return deduped.size
+        }
+        val sortedDisplays = deduped.map { it.displayAddress }.sortedBy { it.lowercase(Locale.ROOT) }
+        persistLegacy(sortedDisplays, nowEpochMillis)
+        return sortedDisplays.size
     }
 
     private suspend fun migrateLegacyMetadataIfNeeded(dao: TrustedSenderDao) {

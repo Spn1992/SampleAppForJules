@@ -660,6 +660,10 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
             )
         }
 
+        val ciJobs = File(repoRoot, ".github/workflows/ci.yml").readText().substringAfter("\njobs:\n")
+        val quickChecks = extractWorkflowJobBlock(ciJobs, "quick-checks")
+        val staticAnalysisAndSbom = extractWorkflowJobBlock(ciJobs, "static-analysis-and-sbom")
+
         val releaseJobs = File(repoRoot, ".github/workflows/release.yml").readText().substringAfter("\njobs:\n")
         val verifyQuick = extractWorkflowJobBlock(releaseJobs, "verify-quick-and-version")
         val verifyStaticAndSbom = extractWorkflowJobBlock(releaseJobs, "verify-static-and-sbom")
@@ -667,6 +671,48 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(verifyQuick.contains("./scripts/ci/install_security_scanners.sh --self-test"))
         assertTrue(verifyStaticAndSbom.contains("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\""))
         assertTrue(verifyStaticAndSbom.contains("\"\$RUNNER_TEMP/security-bin/osv-scanner\""))
+
+        listOf(
+            "ci.yml:quick-checks" to quickChecks,
+            "ci.yml:static-analysis-and-sbom" to staticAnalysisAndSbom,
+            "release.yml:verify-quick-and-version" to verifyQuick,
+            "release.yml:verify-static-and-sbom" to verifyStaticAndSbom,
+        ).forEach { (jobLabel, jobBlock) ->
+            assertScannerJobCachingAndAuth(jobLabel, jobBlock)
+        }
+    }
+
+    private fun assertScannerJobCachingAndAuth(
+        jobLabel: String,
+        jobBlock: String,
+    ) {
+        val pinnedCacheRegex = Regex("""uses:\s*actions/cache@[0-9a-f]{40}\s+#\s*v[0-9]+(?:\.[0-9]+)*\b""")
+        val cacheMatch = pinnedCacheRegex.find(jobBlock)
+        assertTrue(
+            cacheMatch != null,
+            "$jobLabel must configure SHA-pinned actions/cache for security scanners",
+        )
+        val installIdx = jobBlock.indexOf("./scripts/ci/install_security_scanners.sh \"\$RUNNER_TEMP/security-bin\"")
+        assertTrue(
+            installIdx > cacheMatch!!.range.first,
+            "$jobLabel must restore actions/cache before running install_security_scanners.sh",
+        )
+        assertTrue(
+            jobBlock.contains("hashFiles('scripts/ci/install_security_scanners.sh')"),
+            "$jobLabel must key actions/cache on scripts/ci/install_security_scanners.sh",
+        )
+        assertTrue(
+            jobBlock.contains("path: \${{ runner.temp }}/security-scanner-cache"),
+            "$jobLabel must cache \${{ runner.temp }}/security-scanner-cache",
+        )
+        assertTrue(
+            jobBlock.contains("GITHUB_TOKEN: \${{ github.token }}"),
+            "$jobLabel must pass GITHUB_TOKEN to install_security_scanners.sh",
+        )
+        assertTrue(
+            jobBlock.contains("SECURITY_SCANNER_CACHE_DIR: \${{ runner.temp }}/security-scanner-cache"),
+            "$jobLabel must pass SECURITY_SCANNER_CACHE_DIR to install_security_scanners.sh",
+        )
     }
 
     @Test

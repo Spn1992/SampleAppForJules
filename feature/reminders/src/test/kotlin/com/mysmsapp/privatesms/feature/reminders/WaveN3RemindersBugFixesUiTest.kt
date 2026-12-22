@@ -6,6 +6,9 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -42,6 +45,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TestWatcher
@@ -215,6 +220,133 @@ class WaveN3RemindersBugFixesUiTest {
 
         composeRule.onNodeWithTag(RemindersTestTags.AUTOPAY_LOCKED_NOTICE).assertIsDisplayed()
         composeRule.onNodeWithTag(RemindersTestTags.SEARCH_EMPTY_STATE).assertDoesNotExist()
+    }
+
+    private fun seedTravelAndBillReminders(billCount: Int) =
+        runBlocking {
+            database.reminderScheduleDao().upsertReminder(
+                ReminderEntity(
+                    reminderId = "travel-flight-1",
+                    reminderType = ReminderType.TRAVEL.name,
+                    title = "IndiGo Flight 6E-204",
+                    providerName = "IndiGo",
+                    eventEpochMillis = nowMillis + 3_600_000L,
+                    status = ReminderStatus.ACTIVE.name,
+                    createdAtEpochMillis = nowMillis - 7_200_000L,
+                    updatedAtEpochMillis = nowMillis - 3_600_000L,
+                ),
+            )
+            for (index in 1..billCount) {
+                database.reminderScheduleDao().upsertReminder(
+                    ReminderEntity(
+                        reminderId = "bill-$index",
+                        reminderType = ReminderType.BILL.name,
+                        title = "Credit Card Bill #$index",
+                        providerName = "HDFC Bank",
+                        amountPaise = 10_000_00L + index * 100_00L,
+                        eventEpochMillis = nowMillis + index * 86_400_000L,
+                        status = ReminderStatus.ACTIVE.name,
+                        createdAtEpochMillis = nowMillis - 7_200_000L,
+                        updatedAtEpochMillis = nowMillis - 3_600_000L,
+                    ),
+                )
+            }
+        }
+
+    @Test
+    fun focusedBillReminder_clearsActiveSearchSwitchesFilterScrollsToTargetAndConsumes() {
+        seedTravelAndBillReminders(billCount = 10)
+        val viewModel = buildViewModel()
+        var focusedReminderId by mutableStateOf<String?>(null)
+        var consumedCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersRoute(
+                    viewModel = viewModel,
+                    focusedReminderId = focusedReminderId,
+                    onFocusedReminderConsumed = {
+                        consumedCount += 1
+                        focusedReminderId = null
+                    },
+                )
+            }
+        }
+        composeRule.waitUntil(5_000L) {
+            composeRule.onAllNodesWithTag("reminder_card_travel-flight-1").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Switch to a non-bill filter and enter an active search query that hides the target bill
+        composeRule
+            .onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW)
+            .performScrollToNode(hasTestTag("reminders_filter_TRAVEL"))
+        composeRule.onNodeWithTag("reminders_filter_TRAVEL").performClick()
+        composeRule.onNodeWithTag(RemindersTestTags.SEARCH_INPUT).performTextInput("IndiGo")
+        composeRule.waitUntil(5_000L) { viewModel.uiState.value.searchQuery == "IndiGo" }
+
+        // Trigger focus for a bill reminder far down the list
+        composeRule.runOnIdle { focusedReminderId = "bill-10" }
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000L) {
+            consumedCount == 1 &&
+                composeRule.onAllNodesWithTag("reminder_card_bill-10").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        assertEquals(1, consumedCount)
+        assertNull(focusedReminderId)
+        assertEquals("", viewModel.uiState.value.searchQuery)
+        composeRule.onNodeWithTag("reminder_card_bill-10").assertIsDisplayed()
+    }
+
+    @Test
+    fun focusedBillReminder_missingOrCompletedId_staysOnRemindersAndConsumesAfterLoad() {
+        var isLoading by mutableStateOf(true)
+        var focusedReminderId by mutableStateOf<String?>("completed-or-deleted-bill")
+        var consumedCount = 0
+
+        composeRule.setContent {
+            MySmsTheme {
+                RemindersScreen(
+                    state =
+                        RemindersUiState(
+                            isLoading = isLoading,
+                            activeReminders = emptyList(),
+                            completedReminders =
+                                listOf(
+                                    ReminderCardUiModel(
+                                        reminderId = "completed-or-deleted-bill",
+                                        reminderType = ReminderType.BILL,
+                                        title = "HDFC Card Bill",
+                                        subtitle = "Paid",
+                                        scheduleSummary = "Completed",
+                                        isCompleted = true,
+                                    ),
+                                ),
+                        ),
+                    focusedReminderId = focusedReminderId,
+                    onFocusedReminderConsumed = {
+                        consumedCount += 1
+                        focusedReminderId = null
+                    },
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // While loading, do not prematurely consume the focus request
+        assertEquals(0, consumedCount)
+        assertEquals("completed-or-deleted-bill", focusedReminderId)
+
+        // Once loading finishes and the bill is not active (completed/dismissed/deleted), consume cleanly
+        composeRule.runOnIdle {
+            isLoading = false
+        }
+        composeRule.waitForIdle()
+        composeRule.waitUntil(5_000L) { consumedCount == 1 }
+
+        assertEquals(1, consumedCount)
+        assertNull(focusedReminderId)
+        composeRule.onNodeWithTag(RemindersTestTags.FILTER_CHIPS_ROW).assertIsDisplayed()
     }
 
     private fun openCompletedTabAndWaitForCard(cardTag: String) {

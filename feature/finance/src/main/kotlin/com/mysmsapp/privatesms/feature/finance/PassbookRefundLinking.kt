@@ -134,16 +134,70 @@ object PassbookRefundMatchRanker {
         isEligibleRefundCredit(txn) &&
             !countsTowardPassbookIncome(txn, excludedIncomeSmsIds)
 
-    fun linkedRefundTotalsByDebitId(refundLinks: List<RefundLink>): Map<String, Long> {
-        if (refundLinks.isEmpty()) return emptyMap()
+    private data class DebitLinkLookup(
+        val totalsByDebitId: Map<String, Long>,
+        val alreadyLinkedDebitId: String?,
+    )
+
+    private data class NormalizedMerchantProfile(
+        val tokens: List<String>,
+        val joined: String,
+        val tokenSet: Set<String>,
+    ) {
+        val isEmpty: Boolean
+            get() = tokens.isEmpty()
+    }
+
+    private val EMPTY_MERCHANT_PROFILE =
+        NormalizedMerchantProfile(
+            tokens = emptyList(),
+            joined = "",
+            tokenSet = emptySet(),
+        )
+
+    fun linkedRefundTotalsByDebitId(refundLinks: List<RefundLink>): Map<String, Long> =
+        linkedRefundTotalsByDebitId(refundLinks = refundLinks, excludingRefundId = null)
+
+    internal fun linkedRefundTotalsByDebitId(
+        refundLinks: List<RefundLink>,
+        excludingRefundId: String?,
+    ): Map<String, Long> = buildDebitLinkLookup(refundLinks, excludingRefundId).totalsByDebitId
+
+    private fun buildDebitLinkLookup(
+        refundLinks: List<RefundLink>,
+        excludingRefundId: String?,
+    ): DebitLinkLookup {
+        if (refundLinks.isEmpty()) return DebitLinkLookup(emptyMap(), null)
         val totals = LinkedHashMap<String, Long>()
+        var alreadyLinkedDebitId: String? = null
         refundLinks.forEach { link ->
-            if (link.debitTransactionId.isNotBlank() && link.appliedAmountPaise > 0L) {
+            if (alreadyLinkedDebitId == null &&
+                excludingRefundId != null &&
+                link.refundTransactionId == excludingRefundId
+            ) {
+                alreadyLinkedDebitId = link.debitTransactionId
+            }
+            if (link.debitTransactionId.isNotBlank() &&
+                link.refundTransactionId != excludingRefundId &&
+                link.appliedAmountPaise > 0L
+            ) {
                 totals[link.debitTransactionId] =
                     (totals[link.debitTransactionId] ?: 0L) + link.appliedAmountPaise
             }
         }
-        return totals
+        return DebitLinkLookup(
+            totalsByDebitId = totals,
+            alreadyLinkedDebitId = alreadyLinkedDebitId,
+        )
+    }
+
+    private fun remainingUnrefundedPaise(
+        debit: FinancialTransaction,
+        linkedRefundTotalsByDebitId: Map<String, Long>,
+    ): Long {
+        if (debit.amountPaise <= 0L) return 0L
+        val applied = linkedRefundTotalsByDebitId[debit.id] ?: 0L
+        return (debit.amountPaise - applied).coerceAtLeast(0L)
     }
 
     fun linkedRefundCreditIds(refundLinks: List<RefundLink>): Set<String> {
@@ -178,20 +232,37 @@ object PassbookRefundMatchRanker {
         maxSuggestions: Int = DEFAULT_MAX_SUGGESTIONS,
     ): List<RefundMatchCandidate> {
         if (!isEligibleRefundCredit(refund)) return emptyList()
-        val alreadyLinkedDebitId =
-            existingLinks.firstOrNull { it.refundTransactionId == refund.id }?.debitTransactionId
+        val linkLookup = buildDebitLinkLookup(existingLinks, excludingRefundId = refund.id)
+        return rankCandidateDebitsForRefund(
+            refund = refund,
+            allTransactions = allTransactions,
+            linkLookup = linkLookup,
+            maxSuggestions = maxSuggestions,
+        )
+    }
+
+    private fun rankCandidateDebitsForRefund(
+        refund: FinancialTransaction,
+        allTransactions: List<FinancialTransaction>,
+        linkLookup: DebitLinkLookup,
+        maxSuggestions: Int,
+    ): List<RefundMatchCandidate> {
+        val alreadyLinkedDebitId = linkLookup.alreadyLinkedDebitId
+        val linkedTotalsByDebitId = linkLookup.totalsByDebitId
+        val refundMerchantProfile = buildMerchantProfile(refund)
         val candidates =
             allTransactions.mapNotNull { debit ->
                 if (!isEligibleRefundDebit(debit) || debit.id == refund.id || debit.id == alreadyLinkedDebitId) {
                     return@mapNotNull null
                 }
-                val remaining = remainingUnrefundedPaise(debit, existingLinks, excludingRefundId = refund.id)
+                val remaining = remainingUnrefundedPaise(debit, linkedTotalsByDebitId)
                 if (remaining <= 0L) return@mapNotNull null
                 scorePair(
                     debit = debit,
                     refund = refund,
                     candidateTransaction = debit,
                     remainingDebitPaise = remaining,
+                    refundMerchantProfile = refundMerchantProfile,
                 )
             }
         return candidates
@@ -209,6 +280,7 @@ object PassbookRefundMatchRanker {
         val remaining = remainingUnrefundedPaise(debit, existingLinks)
         if (remaining <= 0L) return emptyList()
         val linkedRefundIds = linkedRefundCreditIds(existingLinks)
+        val debitMerchantProfile = buildMerchantProfile(debit)
         val candidates =
             allTransactions.mapNotNull { credit ->
                 if (!isEligibleRefundCredit(credit) || credit.id == debit.id || credit.id in linkedRefundIds) {
@@ -219,6 +291,7 @@ object PassbookRefundMatchRanker {
                     refund = credit,
                     candidateTransaction = credit,
                     remainingDebitPaise = remaining,
+                    debitMerchantProfile = debitMerchantProfile,
                 )
             }
         return candidates
@@ -311,16 +384,17 @@ object PassbookRefundMatchRanker {
         allTransactions: List<FinancialTransaction>,
         existingLinks: List<RefundLink>,
     ): List<RefundMatchCandidate> {
+        val linkLookup = buildDebitLinkLookup(existingLinks, excludingRefundId = refund.id)
         val ranked =
             rankCandidateDebitsForRefund(
                 refund = refund,
                 allTransactions = allTransactions,
-                existingLinks = existingLinks,
+                linkLookup = linkLookup,
                 maxSuggestions = Int.MAX_VALUE,
             )
         val rankedIds = ranked.mapTo(HashSet()) { it.transaction.id }
-        val alreadyLinkedDebitId =
-            existingLinks.firstOrNull { it.refundTransactionId == refund.id }?.debitTransactionId
+        val alreadyLinkedDebitId = linkLookup.alreadyLinkedDebitId
+        val linkedTotalsByDebitId = linkLookup.totalsByDebitId
         val remainder =
             allTransactions
                 .asSequence()
@@ -330,7 +404,7 @@ object PassbookRefundMatchRanker {
                         debit.id != alreadyLinkedDebitId &&
                         debit.id !in rankedIds
                 }.mapNotNull { debit ->
-                    val remaining = remainingUnrefundedPaise(debit, existingLinks, excludingRefundId = refund.id)
+                    val remaining = remainingUnrefundedPaise(debit, linkedTotalsByDebitId)
                     if (remaining <= 0L) return@mapNotNull null
                     val daysApart = (refund.occurredAtEpochMillis - debit.occurredAtEpochMillis) / MILLIS_PER_DAY
                     RefundMatchCandidate(
@@ -385,12 +459,14 @@ object PassbookRefundMatchRanker {
         return ranked + remainder
     }
 
-    @Suppress("ReturnCount")
+    @Suppress("ReturnCount", "LongParameterList")
     private fun scorePair(
         debit: FinancialTransaction,
         refund: FinancialTransaction,
         candidateTransaction: FinancialTransaction,
         remainingDebitPaise: Long,
+        debitMerchantProfile: NormalizedMerchantProfile? = null,
+        refundMerchantProfile: NormalizedMerchantProfile? = null,
     ): RefundMatchCandidate? {
         val reasons = LinkedHashSet<RefundMatchReason>()
         var score = 0
@@ -430,7 +506,8 @@ object PassbookRefundMatchRanker {
             reasons.add(RefundMatchReason.SAME_ACCOUNT_LAST4)
         }
 
-        val merchantScore = computeMerchantSimilarityScore(debit, refund)
+        val merchantScore =
+            computeMerchantSimilarityScore(debit, refund, debitMerchantProfile, refundMerchantProfile)
         if (merchantScore > 0) {
             score += merchantScore
             reasons.add(RefundMatchReason.MERCHANT_MATCH)
@@ -483,27 +560,40 @@ object PassbookRefundMatchRanker {
             .distinct()
     }
 
+    private fun buildMerchantProfile(txn: FinancialTransaction): NormalizedMerchantProfile {
+        val tokens = normalizeMerchantTokens(txn)
+        if (tokens.isEmpty()) return EMPTY_MERCHANT_PROFILE
+        return NormalizedMerchantProfile(
+            tokens = tokens,
+            joined = tokens.joinToString(" "),
+            tokenSet = tokens.toSet(),
+        )
+    }
+
     private fun computeMerchantSimilarityScore(
         debit: FinancialTransaction,
         refund: FinancialTransaction,
+        debitProfile: NormalizedMerchantProfile? = null,
+        refundProfile: NormalizedMerchantProfile? = null,
     ): Int {
-        val debitTokens = normalizeMerchantTokens(debit)
-        val refundTokens = normalizeMerchantTokens(refund)
-        if (debitTokens.isEmpty() || refundTokens.isEmpty()) return 0
+        if (debitProfile != null && debitProfile.isEmpty) return 0
+        if (refundProfile != null && refundProfile.isEmpty) return 0
+        val resolvedDebit = debitProfile ?: buildMerchantProfile(debit)
+        if (resolvedDebit.isEmpty) return 0
+        val resolvedRefund = refundProfile ?: buildMerchantProfile(refund)
+        if (resolvedRefund.isEmpty) return 0
 
-        val debitJoined = debitTokens.joinToString(" ")
-        val refundJoined = refundTokens.joinToString(" ")
-        if (debitJoined == refundJoined) return SCORE_EXACT_MERCHANT
+        if (resolvedDebit.joined == resolvedRefund.joined) return SCORE_EXACT_MERCHANT
 
-        val shorterLen = minOf(debitJoined.length, refundJoined.length)
+        val shorterLen = minOf(resolvedDebit.joined.length, resolvedRefund.joined.length)
         if (shorterLen >= MIN_SUBSTRING_LENGTH &&
-            (debitJoined.contains(refundJoined) || refundJoined.contains(debitJoined))
+            (resolvedDebit.joined.contains(resolvedRefund.joined) || resolvedRefund.joined.contains(resolvedDebit.joined))
         ) {
             return SCORE_SUBSTRING_MERCHANT
         }
 
-        val debitSet = debitTokens.toSet()
-        val refundSet = refundTokens.toSet()
+        val debitSet = resolvedDebit.tokenSet
+        val refundSet = resolvedRefund.tokenSet
         val intersection = debitSet.count { it in refundSet }
         if (intersection == 0) return 0
         val union = debitSet.size + refundSet.size - intersection

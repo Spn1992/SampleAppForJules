@@ -3,6 +3,7 @@ package com.mysmsapp.privatesms.feature.blocking
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -116,7 +117,10 @@ class BlockingScreenAndViewModelTest {
         composeRule.onNodeWithText("VM-SPAMCO-P").assertIsDisplayed()
         composeRule.onNodeWithTag("remove_block_rule_r1").performClick()
         composeRule.onNodeWithTag("blocking_confirm_delete_rule_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("blocking_confirm_delete_rule_confirm").performClick()
+        composeRule
+            .onNodeWithTag("blocking_confirm_delete_rule_confirm")
+            .assertContentDescriptionEquals("Remove rule: Remove block rule?")
+            .performClick()
         assertEquals("r1", removedId)
     }
 

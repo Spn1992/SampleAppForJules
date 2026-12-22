@@ -106,7 +106,6 @@
     <string name="mms_attachment_remove_cd_format">Remove %1$s</string>
 
     <!-- ScheduleStatusBanners -->
-    <string name="schedule_exact_timing_warning_cd">Exact timing warning</string>
     <string name="schedule_exact_timing_paused_title">Exact timing paused</string>
     <string name="schedule_exact_timing_paused_body">Android turned off exact alarms. Reminders and scheduled texts use a 10-minute battery window until you restore exact timing.</string>
     <string name="schedule_allow_exact_timing_cd">Allow Exact Timing in Android Alarms and reminders settings</string>

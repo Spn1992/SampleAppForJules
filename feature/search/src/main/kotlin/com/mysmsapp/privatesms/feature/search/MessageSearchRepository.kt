@@ -6,6 +6,7 @@ import com.mysmsapp.privatesms.core.database.MessageMetaEntity
 import com.mysmsapp.privatesms.core.database.ProviderBackedSearchRow
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryDao
 import com.mysmsapp.privatesms.core.database.RecentSearchQueryEntity
+import com.mysmsapp.privatesms.core.database.SingleMessageOverrideDao
 import com.mysmsapp.privatesms.core.database.StarredMessageDao
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageMetaRecord
@@ -133,6 +134,7 @@ class MessageSearchRepository private constructor(
     private val activeSimProvider: ActiveSimProvider,
     private val starredMessageDao: StarredMessageDao?,
     private val contactsResolver: ContactsResolver,
+    private val singleMessageOverrideDao: SingleMessageOverrideDao?,
     @Suppress("UNUSED_PARAMETER") internalMarker: Int,
 ) {
     @Inject
@@ -144,6 +146,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider: ActiveSimProvider,
         starredMessageDao: StarredMessageDao,
         contactsResolver: ContactsResolver,
+        singleMessageOverrideDao: SingleMessageOverrideDao,
     ) : this(
         dao = dao,
         boundedQueryDao = boundedQueryDao,
@@ -152,6 +155,27 @@ class MessageSearchRepository private constructor(
         activeSimProvider = activeSimProvider,
         starredMessageDao = starredMessageDao,
         contactsResolver = contactsResolver,
+        singleMessageOverrideDao = singleMessageOverrideDao,
+        internalMarker = 0,
+    )
+
+    constructor(
+        dao: VaultTrashDao,
+        boundedQueryDao: BoundedMessageQueryDao,
+        recentSearchQueryDao: RecentSearchQueryDao,
+        classificationAuditDao: ClassificationAuditDao,
+        activeSimProvider: ActiveSimProvider,
+        starredMessageDao: StarredMessageDao,
+        contactsResolver: ContactsResolver,
+    ) : this(
+        dao = dao,
+        boundedQueryDao = boundedQueryDao,
+        recentSearchQueryDao = recentSearchQueryDao,
+        classificationAuditDao = classificationAuditDao,
+        activeSimProvider = activeSimProvider,
+        starredMessageDao = starredMessageDao,
+        contactsResolver = contactsResolver,
+        singleMessageOverrideDao = null,
         internalMarker = 0,
     )
 
@@ -170,6 +194,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider = activeSimProvider,
         starredMessageDao = starredMessageDao,
         contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = null,
         internalMarker = 0,
     )
 
@@ -187,6 +212,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider = activeSimProvider,
         starredMessageDao = null,
         contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = null,
         internalMarker = 0,
     )
 
@@ -197,6 +223,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider: ActiveSimProvider,
         starredMessageDao: StarredMessageDao? = null,
         contactsResolver: ContactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao: SingleMessageOverrideDao? = null,
     ) : this(
         dao = dao,
         boundedQueryDao = null,
@@ -205,6 +232,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider = activeSimProvider,
         starredMessageDao = starredMessageDao,
         contactsResolver = contactsResolver,
+        singleMessageOverrideDao = singleMessageOverrideDao,
         internalMarker = 0,
     )
 
@@ -216,6 +244,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider = EmptyActiveSimProvider,
         starredMessageDao = null,
         contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = null,
         internalMarker = 0,
     )
 
@@ -230,6 +259,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider = EmptyActiveSimProvider,
         starredMessageDao = null,
         contactsResolver = contactsResolver,
+        singleMessageOverrideDao = null,
         internalMarker = 0,
     )
 
@@ -244,6 +274,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider = EmptyActiveSimProvider,
         starredMessageDao = starredMessageDao,
         contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = null,
         internalMarker = 0,
     )
 
@@ -258,6 +289,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider = EmptyActiveSimProvider,
         starredMessageDao = null,
         contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = null,
         internalMarker = 0,
     )
 
@@ -273,6 +305,7 @@ class MessageSearchRepository private constructor(
         activeSimProvider = EmptyActiveSimProvider,
         starredMessageDao = null,
         contactsResolver = EmptyContactsResolver,
+        singleMessageOverrideDao = null,
         internalMarker = 0,
     )
 
@@ -1096,7 +1129,7 @@ class MessageSearchRepository private constructor(
     }
 
     private suspend fun loadCategoriesByMetaId(records: List<MessageMetaRecord>): Map<Long, SmsCategory> {
-        val auditDao = classificationAuditDao ?: return emptyMap()
+        if (classificationAuditDao == null && singleMessageOverrideDao == null) return emptyMap()
         val canonicalIdByMetaId = LinkedHashMap<Long, String>(records.size)
         for (record in records) {
             val canonicalId = record.canonicalMessageId() ?: continue
@@ -1104,16 +1137,7 @@ class MessageSearchRepository private constructor(
         }
         if (canonicalIdByMetaId.isEmpty()) return emptyMap()
 
-        val categoryByCanonicalId = HashMap<String, SmsCategory>(canonicalIdByMetaId.size)
-        val distinctIds = canonicalIdByMetaId.values.distinct()
-        for (chunk in distinctIds.chunked(AUDIT_QUERY_CHUNK_SIZE)) {
-            val audits = auditDao.getByMessageIds(chunk)
-            for (audit in audits) {
-                val parsed = runCatching { SmsCategory.valueOf(audit.category) }.getOrNull() ?: continue
-                categoryByCanonicalId[audit.messageId] = parsed
-            }
-        }
-
+        val categoryByCanonicalId = loadCategoryMapByCanonicalIds(canonicalIdByMetaId.values.distinct())
         val resolved = HashMap<Long, SmsCategory>(canonicalIdByMetaId.size)
         for ((metaId, canonicalId) in canonicalIdByMetaId) {
             val category = categoryByCanonicalId[canonicalId] ?: continue
@@ -1121,6 +1145,21 @@ class MessageSearchRepository private constructor(
         }
         return resolved
     }
+
+    private suspend fun loadCategoryMapByCanonicalIds(distinctIds: List<String>): Map<String, SmsCategory> {
+        val categoryByCanonicalId = HashMap<String, SmsCategory>(distinctIds.size)
+        for (chunk in distinctIds.chunked(AUDIT_QUERY_CHUNK_SIZE)) {
+            classificationAuditDao?.getByMessageIds(chunk)?.forEach { audit ->
+                parseSmsCategoryOrNull(audit.category)?.let { categoryByCanonicalId[audit.messageId] = it }
+            }
+            singleMessageOverrideDao?.getByMessageIds(chunk)?.forEach { override ->
+                parseSmsCategoryOrNull(override.targetCategory)?.let { categoryByCanonicalId[override.messageId] = it }
+            }
+        }
+        return categoryByCanonicalId
+    }
+
+    private fun parseSmsCategoryOrNull(raw: String): SmsCategory? = runCatching { SmsCategory.valueOf(raw) }.getOrNull()
 
     private fun matchesAllFilters(
         record: MessageMetaRecord,

@@ -43,6 +43,7 @@ internal fun ComposeSendSimPickerSheet(
     MySmsModalBottomSheet(
         onDismissRequest = onDismiss,
         testTag = ComposeTestTags.SEND_SIM_PICKER_SHEET,
+        scrollable = true,
     ) {
         Column(
             modifier =

@@ -9,17 +9,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.database.ReminderEntity
 import com.mysmsapp.privatesms.core.designsystem.theme.MySmsTheme
 import com.mysmsapp.privatesms.core.model.PassbookSmsRecord
+import com.mysmsapp.privatesms.core.model.ReminderStatus
+import com.mysmsapp.privatesms.core.model.ReminderType
 import com.mysmsapp.privatesms.core.security.FinanceAuthSessionManager
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthResult
 import com.mysmsapp.privatesms.core.security.VaultBiometricAuthenticator
 import com.mysmsapp.privatesms.core.security.VaultBiometricAvailability
 import com.mysmsapp.privatesms.core.security.VaultBiometricPromptRequest
+import com.mysmsapp.privatesms.feature.finance.PassbookAccountCardsTestTags
 import com.mysmsapp.privatesms.feature.finance.PassbookViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -223,5 +230,90 @@ class FinancePassbookSectionLockTest {
         assertEquals(PrimarySectionTab.MESSAGES, activeSection)
         assertFalse(financeAuth.isFinanceUnlocked.value)
         assertTrue(viewModel.uiState.value.isFinanceLocked)
+    }
+
+    private fun seedCreditCardBillFixture(
+        database: PrivateSmsDatabase,
+        viewModel: PassbookViewModel,
+        now: Long,
+    ) = runBlocking {
+        database.reminderScheduleDao().upsertReminder(
+            ReminderEntity(
+                reminderId = "bill-hdfc-8812",
+                reminderType = ReminderType.BILL.name,
+                title = "HDFC Bank Credit Card XX8812 Bill Due",
+                providerName = "HDFC Bank",
+                amountPaise = 14_500_00L,
+                eventEpochMillis = now + 4L * 86_400_000L,
+                status = ReminderStatus.ACTIVE.name,
+                createdAtEpochMillis = now - 60_000L,
+                updatedAtEpochMillis = now - 60_000L,
+            ),
+        )
+        viewModel.ingestMessages(
+            messages =
+                listOf(
+                    PassbookSmsRecord(
+                        smsId = "sms-hdfc-cc-8812",
+                        senderAddress = "AX-HDFCBK-S",
+                        body =
+                            "Rs 1,250.00 spent on HDFC Bank RuPay Credit Card XX8812 " +
+                                "on 15-01-25 at Zomato. Avl Limit Rs 85,000.00.",
+                        timestampEpochMillis = now - 60_000L,
+                    ),
+                ),
+            referenceTimeMillis = now,
+        )
+    }
+
+    @Test
+    fun financePassbookSection_forwardsOnOpenBillReminderFromCreditCardTile() {
+        val now = 1_736_935_200_000L
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val database = PrivateSmsDatabase.buildInMemoryForTest(context)
+        try {
+            val financeAuth = FinanceAuthSessionManager(clockMillis = { now }, pbkdf2Iterations = 10_000)
+            val viewModel =
+                PassbookViewModel(
+                    initialReferenceTimeMillis = now,
+                    financeAuthSessionManager = financeAuth,
+                    defaultDispatcher = Dispatchers.Unconfined,
+                    ioDispatcher = Dispatchers.Unconfined,
+                    reminderScheduleDao = database.reminderScheduleDao(),
+                )
+            seedCreditCardBillFixture(database, viewModel, now)
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                viewModel.uiState.value.cardBillDueByAccountId
+                    .isNotEmpty()
+            }
+            val cardAccountId =
+                viewModel.uiState.value.cardBillDueByAccountId.keys
+                    .first()
+            var openedReminderId by mutableStateOf<String?>(null)
+
+            composeRule.setContent {
+                MySmsTheme {
+                    FinancePassbookSection(
+                        activity = composeRule.activity,
+                        financeAuthSessionManager = financeAuth,
+                        vaultBiometricAuthenticator = fakeBiometricAuthenticator(),
+                        onOpenSourceSms = {},
+                        onOpenBillReminder = { reminderId -> openedReminderId = reminderId },
+                        passbookViewModel = viewModel,
+                    )
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule
+                .onNodeWithTag(PassbookAccountCardsTestTags.cardViewBillButton(cardAccountId))
+                .performScrollTo()
+                .performClick()
+            composeRule.waitForIdle()
+
+            assertEquals("bill-hdfc-8812", openedReminderId)
+        } finally {
+            database.close()
+        }
     }
 }

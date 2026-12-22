@@ -11,6 +11,7 @@ import android.provider.Telephony
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
@@ -43,6 +44,7 @@ import com.mysmsapp.privatesms.core.model.MandateLifecycleStatus
 import com.mysmsapp.privatesms.core.model.MmsMessageRecord
 import com.mysmsapp.privatesms.core.model.PassbookLocalMetadataJsonCodec
 import com.mysmsapp.privatesms.core.model.PassbookManualCashExpenseWireRecord
+import com.mysmsapp.privatesms.core.model.PassbookRefundLinkWireRecord
 import com.mysmsapp.privatesms.core.model.PassbookTransactionAnnotationWireRecord
 import com.mysmsapp.privatesms.core.model.PaymentRail
 import com.mysmsapp.privatesms.core.model.ReminderRecord
@@ -80,6 +82,7 @@ import com.mysmsapp.privatesms.feature.backup.PassbookCategoryOverrideBackupReco
 import com.mysmsapp.privatesms.feature.backup.PassbookHiddenAccountBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookManualCashExpenseBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookMonthlyBudgetBackupRecord
+import com.mysmsapp.privatesms.feature.backup.PassbookRefundLinkBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionAnnotationBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PassbookTransactionOverrideBackupRecord
 import com.mysmsapp.privatesms.feature.backup.PendingScheduledSmsBackupRecord
@@ -2057,6 +2060,45 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
         }
     }
 
+    override suspend fun restorePassbookRefundLinksBatch(
+        refundLinks: List<PassbookRefundLinkBackupRecord>,
+        resolveSmsProviderId: (String) -> Long?,
+    ): Int {
+        if (refundLinks.isEmpty()) return 0
+        return withRestoreIoContext {
+            val dao = databaseProvider.get().appMetadataDao()
+            val existingRow = dao.getByKey(PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS)
+            val mergedByRefundId =
+                PassbookLocalMetadataJsonCodec
+                    .decodeRefundLinks(existingRow?.metadataValue)
+                    .associateByTo(LinkedHashMap()) { it.refundTransactionId }
+            var restored = 0
+            for (record in refundLinks) {
+                val sanitized = sanitizeRefundLink(record, resolveSmsProviderId) ?: continue
+                val existing = mergedByRefundId[sanitized.refundTransactionId]
+                if (existing != null &&
+                    (existing.updatedAtEpochMillis > sanitized.updatedAtEpochMillis || existing == sanitized)
+                ) {
+                    continue
+                }
+                mergedByRefundId[sanitized.refundTransactionId] = sanitized
+                restored++
+            }
+            if (restored > 0) {
+                val now = System.currentTimeMillis()
+                dao.upsert(
+                    AppMetadataEntity(
+                        metadataKey = PassbookLocalMetadataJsonCodec.METADATA_KEY_REFUND_LINKS,
+                        metadataValue = PassbookLocalMetadataJsonCodec.encodeRefundLinks(mergedByRefundId.values),
+                        createdAtEpochMillis = existingRow?.createdAtEpochMillis ?: now,
+                        updatedAtEpochMillis = now,
+                    ),
+                )
+            }
+            restored
+        }
+    }
+
     private fun sanitizeManualCashExpense(record: PassbookManualCashExpenseBackupRecord): PassbookManualCashExpenseWireRecord? {
         val id = record.id.trim()
         val merchant = record.merchantName.trim()
@@ -2091,11 +2133,49 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
             ) ?: return null
         val note = record.note.trim()
         val tags = PassbookLocalMetadataJsonCodec.normalizeTagList(record.tags)
-        if (note.isEmpty() && tags.isEmpty()) return null
+        val excludedFromSpend = record.excludedFromSpend
+        val personalSharePaise =
+            if (excludedFromSpend) null else record.personalSharePaise?.takeIf { it > 0L }
+        val hasContent =
+            note.isNotEmpty() ||
+                tags.isNotEmpty() ||
+                excludedFromSpend ||
+                personalSharePaise != null
+        if (!hasContent) return null
         return PassbookTransactionAnnotationWireRecord(
             transactionId = txId,
             note = note,
             tags = tags,
+            updatedAtEpochMillis = record.updatedAtEpochMillis,
+            excludedFromSpend = excludedFromSpend,
+            personalSharePaise = personalSharePaise,
+        )
+    }
+
+    private fun sanitizeRefundLink(
+        record: PassbookRefundLinkBackupRecord,
+        resolveSmsProviderId: (String) -> Long?,
+    ): PassbookRefundLinkWireRecord? {
+        if (record.appliedAmountPaise <= 0L) return null
+        val refundTxId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = record.refundTransactionId,
+                fingerprint = record.refundSourceMessageFingerprint,
+                protocol = record.refundProtocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        val debitTxId =
+            resolveRelinkedTransactionId(
+                originalTransactionId = record.debitTransactionId,
+                fingerprint = record.debitSourceMessageFingerprint,
+                protocol = record.debitProtocol,
+                resolveSmsProviderId = resolveSmsProviderId,
+            ) ?: return null
+        if (refundTxId == debitTxId) return null
+        return PassbookRefundLinkWireRecord(
+            refundTransactionId = refundTxId,
+            debitTransactionId = debitTxId,
+            appliedAmountPaise = record.appliedAmountPaise,
             updatedAtEpochMillis = record.updatedAtEpochMillis,
         )
     }
@@ -2263,6 +2343,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 userOverridden = tx.userOverridden,
                 createdAt = tx.timestampEpochMs,
                 updatedAt = tx.timestampEpochMs,
+                currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(tx.currency),
             )
         return meta to entity
     }
