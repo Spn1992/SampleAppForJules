@@ -438,20 +438,20 @@ class ScheduledMessageVaultIsolationTelephonyTest {
                     com.mysmsapp.privatesms.core.database.VaultTrashDao::class.java.classLoader,
                     arrayOf(com.mysmsapp.privatesms.core.database.VaultTrashDao::class.java),
                 ) { _, method, args ->
-                    if (method.name == "getAllVaultedThreads") {
-                        if (vaultLookupCalls.getAndIncrement() == 0) {
-                            emptyList<VaultedThreadEntity>()
-                        } else {
-                            listOf(
-                                VaultedThreadEntity(
-                                    threadId = 42L,
-                                    normalizedAddressKey = "+15550100123",
-                                    lockedAtMillis = now,
-                                ),
-                            )
+                    when (method.name) {
+                        "getAllVaultedThreads" -> {
+                            error("ScheduledSmsRadioDispatcher must not call getAllVaultedThreads() during single-message dispatch")
                         }
-                    } else {
-                        method.invoke(realVaultDao, *(args ?: emptyArray()))
+                        "isThreadOrNormalizedAddressesVaulted",
+                        "existsVaultedThreadByIdOrNormalizedAddress",
+                        "existsVaultedThreadByIdOrNormalizedAddressesChunk",
+                        "existsVaultedThreadById",
+                        "existsVaultedThreadByNormalizedAddress",
+                        "existsVaultedThreadByNormalizedAddressesChunk",
+                        -> {
+                            vaultLookupCalls.getAndIncrement() > 0
+                        }
+                        else -> method.invoke(realVaultDao, *(args ?: emptyArray()))
                     }
                 } as com.mysmsapp.privatesms.core.database.VaultTrashDao
 

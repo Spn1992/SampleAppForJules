@@ -8,12 +8,10 @@ import com.mysmsapp.privatesms.core.database.BlockRuleMatcher
 import com.mysmsapp.privatesms.core.database.ConversationAlertLevel
 import com.mysmsapp.privatesms.core.database.ConversationNotificationPreferenceDao
 import com.mysmsapp.privatesms.core.database.ThreadTriageStateDao
-import com.mysmsapp.privatesms.core.database.ThreadTriageStateEntity
 import com.mysmsapp.privatesms.core.database.VaultTrashDao
 import com.mysmsapp.privatesms.core.model.MessageProtocol
 import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.SenderAddressNormalizer
-import kotlinx.coroutines.CancellationException
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -149,19 +147,8 @@ class MessageNotificationPrivacyFilter private constructor(
         providerMessageUri: String? = null,
         messageBody: String? = null,
     ): Boolean {
-        if (threadId != null && threadId > 0L && dao.getVaultedThread(threadId) != null) {
+        if (isThreadOrSenderVaulted(threadId = threadId, senderAddress = senderAddress)) {
             return false
-        }
-        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
-        if (normalizedSender.isNotEmpty()) {
-            val vaultedThreads = dao.getAllVaultedThreads()
-            if (vaultedThreads.any {
-                    val normalizedVaulted = SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey)
-                    normalizedVaulted.isNotEmpty() && normalizedVaulted == normalizedSender
-                }
-            ) {
-                return false
-            }
         }
         if (isThreadOrSenderMuted(threadId, senderAddress)) {
             return false
@@ -264,16 +251,20 @@ class MessageNotificationPrivacyFilter private constructor(
     private suspend fun isThreadOrSenderVaulted(
         threadId: Long?,
         senderAddress: String?,
-    ): Boolean {
-        if (threadId != null && threadId > 0L && dao.getVaultedThread(threadId) != null) {
-            return true
-        }
+    ): Boolean =
+        dao.isThreadOrNormalizedAddressesVaulted(
+            threadId = threadId,
+            normalizedAddressKeys = buildVaultedAddressCandidateKeys(senderAddress),
+        )
+
+    private fun buildVaultedAddressCandidateKeys(senderAddress: String?): List<String> {
         val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(senderAddress)
-        if (normalizedSender.isEmpty()) return false
-        val vaultedThreads = dao.getAllVaultedThreads()
-        return vaultedThreads.any {
-            val normalizedVaulted = SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey)
-            normalizedVaulted.isNotEmpty() && normalizedVaulted == normalizedSender
+        if (normalizedSender.isEmpty()) return emptyList()
+        val trimmedSender = senderAddress.orEmpty().trim()
+        return if (trimmedSender.isNotEmpty() && trimmedSender != normalizedSender) {
+            listOf(normalizedSender, trimmedSender)
+        } else {
+            listOf(normalizedSender)
         }
     }
 
@@ -290,61 +281,69 @@ class MessageNotificationPrivacyFilter private constructor(
         if (candidateKeys.isEmpty()) return false
 
         val nowMillis = clockMillis()
-        val snoozeStatus =
-            PerThreadNotificationChannelManager.reconcileChatSnoozeState(
+        val notifModeCandidates =
+            PerThreadNotificationChannelManager.candidateNotificationModeMetadataKeys(
+                threadId = threadId,
+                sender = senderAddress,
+            )
+        val reconciliation =
+            PerThreadNotificationChannelManager.reconcileChatSnoozeStateWithSnapshot(
                 appMetadataDao = appMetadataDao,
                 threadTriageStateDao = threadTriageStateDao,
                 conversationNotificationPreferenceDao = conversationNotificationPreferenceDao,
                 threadId = threadId,
                 sender = senderAddress,
                 nowMillis = nowMillis,
+                additionalMetadataKeys = notifModeCandidates.map { it.first },
             )
-        if (snoozeStatus == ChatSnoozeStatus.ACTIVE) {
+        if (reconciliation.status == ChatSnoozeStatus.ACTIVE) {
             return true
         }
-
-        val prefDao = conversationNotificationPreferenceDao
-        if (prefDao != null && prefDao.getByThreadKeys(candidateKeys).any { it.isEffectivelyMutedAt(nowMillis) }) {
+        if (reconciliation.preferences.any { it.isEffectivelyMutedAt(nowMillis) }) {
             return true
         }
 
         val metadataMode =
-            appMetadataDao?.let { metadataDao ->
-                PerThreadNotificationChannelManager
-                    .candidateNotificationModeMetadataKeys(threadId = threadId, sender = senderAddress)
-                    .firstNotNullOfOrNull { (metadataKey, _) ->
-                        runCatching { metadataDao.getByKey(metadataKey)?.metadataValue }
-                            .onFailure { throwable ->
-                                if (throwable is CancellationException) throw throwable
-                            }.getOrNull()
-                    }
+            notifModeCandidates.firstNotNullOfOrNull { (metadataKey, _) ->
+                reconciliation.metadataByKey[metadataKey]?.metadataValue
             }
         if (PerThreadNotificationChannelManager.parseAlertLevel(metadataMode) == ConversationAlertLevel.MUTED) {
             return true
         }
 
         val triageDao = threadTriageStateDao ?: return false
-        if (candidateKeys.any { key -> triageDao.getByThreadKey(key)?.isMuted == true }) {
-            return true
-        }
-
         val trimmedSender = senderAddress.orEmpty().trim()
-        if (trimmedSender.isEmpty()) return false
+        val triageKeys = buildTriageCandidateKeys(candidateKeys = candidateKeys, trimmedSender = trimmedSender)
+        if (trimmedSender.isEmpty()) {
+            return triageDao.getByThreadKeys(triageKeys).any { it.isMuted }
+        }
         val lowerSender = trimmedSender.lowercase(Locale.ROOT)
         val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
-        return matchesMutedSenderRows(
-            mutedSenderRows = triageDao.getMutedStates(),
-            lowerSender = lowerSender,
-            normalizedSender = normalizedSender,
-        )
+        val triageKeySet = triageKeys.toSet()
+        return triageDao.getMutedByThreadKeysOrNonThreadRows(triageKeys).any { entity ->
+            entity.isMuted &&
+                (
+                    entity.threadKey in triageKeySet ||
+                        matchesMutedSenderKey(entity.threadKey, lowerSender, normalizedSender)
+                )
+        }
     }
 
-    private fun matchesMutedSenderRows(
-        mutedSenderRows: List<ThreadTriageStateEntity>,
-        lowerSender: String,
-        normalizedSender: String,
-    ): Boolean =
-        mutedSenderRows.any { entity ->
-            entity.isMuted && matchesMutedSenderKey(entity.threadKey, lowerSender, normalizedSender)
+    private fun buildTriageCandidateKeys(
+        candidateKeys: List<String>,
+        trimmedSender: String,
+    ): List<String> {
+        if (trimmedSender.isEmpty()) return candidateKeys
+        val keys = LinkedHashSet<String>(candidateKeys.size + 4)
+        keys.addAll(candidateKeys)
+        val lowerSender = trimmedSender.lowercase(Locale.ROOT)
+        val normalizedSender = SenderAddressNormalizer.DEFAULT.normalize(trimmedSender)
+        keys.add("sender:$trimmedSender")
+        keys.add(lowerSender)
+        keys.add(trimmedSender)
+        if (normalizedSender.isNotEmpty()) {
+            keys.add(normalizedSender)
         }
+        return keys.toList()
+    }
 }

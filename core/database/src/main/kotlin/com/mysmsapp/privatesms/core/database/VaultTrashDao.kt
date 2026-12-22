@@ -625,13 +625,130 @@ interface VaultTrashDao {
 
     // --- Vaulted Thread Rules ---
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertVaultedThread(entity: VaultedThreadEntity)
+    suspend fun upsertVaultedThreadRaw(entity: VaultedThreadEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertVaultedThreads(entities: List<VaultedThreadEntity>)
+    suspend fun upsertVaultedThreadsRaw(entities: List<VaultedThreadEntity>)
+
+    suspend fun upsertVaultedThread(entity: VaultedThreadEntity) {
+        upsertVaultedThreadRaw(entity.withCanonicalNormalizedAddressKey())
+    }
+
+    suspend fun upsertVaultedThreads(entities: List<VaultedThreadEntity>) {
+        if (entities.isEmpty()) return
+        upsertVaultedThreadsRaw(entities.map { it.withCanonicalNormalizedAddressKey() })
+    }
 
     @Query("SELECT * FROM vaulted_thread_rule WHERE thread_id = :threadId LIMIT 1")
     suspend fun getVaultedThread(threadId: Long): VaultedThreadEntity?
+
+    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId)")
+    suspend fun existsVaultedThreadById(threadId: Long): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key = :normalizedAddressKey)")
+    suspend fun existsVaultedThreadByNormalizedAddress(normalizedAddressKey: String): Boolean
+
+    @Query("SELECT EXISTS(SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key IN (:normalizedAddressKeys))")
+    suspend fun existsVaultedThreadByNormalizedAddressesChunk(normalizedAddressKeys: List<String>): Boolean
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId
+            UNION ALL
+            SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key = :normalizedAddressKey
+        )
+        """,
+    )
+    suspend fun existsVaultedThreadByIdOrNormalizedAddress(
+        threadId: Long,
+        normalizedAddressKey: String,
+    ): Boolean
+
+    @Query(
+        """
+        SELECT EXISTS(
+            SELECT 1 FROM vaulted_thread_rule WHERE thread_id = :threadId
+            UNION ALL
+            SELECT 1 FROM vaulted_thread_rule WHERE normalized_address_key IN (:normalizedAddressKeys)
+        )
+        """,
+    )
+    suspend fun existsVaultedThreadByIdOrNormalizedAddressesChunk(
+        threadId: Long,
+        normalizedAddressKeys: List<String>,
+    ): Boolean
+
+    suspend fun existsVaultedThreadByNormalizedAddresses(normalizedAddressKeys: Collection<String>): Boolean {
+        val distinctKeys =
+            normalizedAddressKeys
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toList()
+        return when {
+            distinctKeys.isEmpty() -> false
+            distinctKeys.size == 1 -> existsVaultedThreadByNormalizedAddress(distinctKeys[0])
+            distinctKeys.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE -> existsVaultedThreadByNormalizedAddressesChunk(distinctKeys)
+            else ->
+                distinctKeys.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE).any { chunk ->
+                    existsVaultedThreadByNormalizedAddressesChunk(chunk)
+                }
+        }
+    }
+
+    suspend fun isThreadOrNormalizedAddressVaulted(
+        threadId: Long?,
+        normalizedAddressKey: String?,
+    ): Boolean {
+        val validThreadId = threadId?.takeIf { it > 0L }
+        val normalized = normalizedAddressKey?.trim().orEmpty()
+        return when {
+            validThreadId != null && normalized.isNotEmpty() ->
+                existsVaultedThreadByIdOrNormalizedAddress(validThreadId, normalized)
+            validThreadId != null -> existsVaultedThreadById(validThreadId)
+            normalized.isNotEmpty() -> existsVaultedThreadByNormalizedAddress(normalized)
+            else -> false
+        }
+    }
+
+    @Suppress("ReturnCount")
+    suspend fun isThreadOrNormalizedAddressesVaulted(
+        threadId: Long?,
+        normalizedAddressKeys: Collection<String>,
+    ): Boolean {
+        val validThreadId = threadId?.takeIf { it > 0L }
+        val distinctKeys =
+            normalizedAddressKeys
+                .asSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toList()
+        if (validThreadId == null && distinctKeys.isEmpty()) return false
+        if (distinctKeys.isEmpty()) return existsVaultedThreadById(validThreadId!!)
+        if (distinctKeys.size == 1) {
+            return if (validThreadId != null) {
+                existsVaultedThreadByIdOrNormalizedAddress(validThreadId, distinctKeys[0])
+            } else {
+                existsVaultedThreadByNormalizedAddress(distinctKeys[0])
+            }
+        }
+        if (distinctKeys.size <= SQLITE_IN_CLAUSE_CHUNK_SIZE) {
+            return if (validThreadId != null) {
+                existsVaultedThreadByIdOrNormalizedAddressesChunk(validThreadId, distinctKeys)
+            } else {
+                existsVaultedThreadByNormalizedAddressesChunk(distinctKeys)
+            }
+        }
+        if (validThreadId != null && existsVaultedThreadById(validThreadId)) {
+            return true
+        }
+        return distinctKeys.chunked(SQLITE_IN_CLAUSE_CHUNK_SIZE).any { chunk ->
+            existsVaultedThreadByNormalizedAddressesChunk(chunk)
+        }
+    }
 
     @Query("SELECT * FROM vaulted_thread_rule")
     suspend fun getAllVaultedThreads(): List<VaultedThreadEntity>
@@ -1250,3 +1367,8 @@ fun MessageMetaEntity.isProtectedVaultItem(): Boolean =
 fun List<MessageMetaEntity>?.hasExistingProtectedVaultItems(): Boolean = this == null || any { it.isProtectedVaultItem() }
 
 suspend fun VaultTrashDao.hasExistingProtectedVaultItems(): Boolean = hasProtectedVaultItems()
+
+private fun VaultedThreadEntity.withCanonicalNormalizedAddressKey(): VaultedThreadEntity {
+    val canonical = SenderAddressNormalizer.DEFAULT.normalize(normalizedAddressKey)
+    return if (canonical == normalizedAddressKey) this else copy(normalizedAddressKey = canonical)
+}

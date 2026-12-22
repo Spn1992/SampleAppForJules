@@ -327,6 +327,11 @@ class InboundMessagePostPersistenceCoordinatorTest {
             val failingVaultDao =
                 object : VaultTrashDao by database.vaultTrashDao() {
                     override suspend fun getVaultedThread(threadId: Long): VaultedThreadEntity? = error("Simulated SQLCipher read failure")
+
+                    override suspend fun isThreadOrNormalizedAddressVaulted(
+                        threadId: Long?,
+                        normalizedAddressKey: String?,
+                    ): Boolean = error("Simulated SQLCipher read failure")
                 }
 
             val shouldQuarantine =

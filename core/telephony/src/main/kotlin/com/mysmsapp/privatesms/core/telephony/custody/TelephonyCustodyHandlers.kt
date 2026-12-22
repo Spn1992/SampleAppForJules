@@ -2112,24 +2112,17 @@ private suspend fun isVaultedOrSuppressedForQuarantineSuspend(
     if (vaultTrashDaoProvider == null) return false
     return runCatchingNonCancellation {
         val vaultDao = vaultTrashDaoProvider.invoke() ?: return@runCatchingNonCancellation false
-        if (threadId != null && threadId > 0L && vaultDao.getVaultedThread(threadId) != null) {
-            return@runCatchingNonCancellation true
-        }
-        if (normalizedSender.isNotEmpty() && isSenderAddressVaultedSuspend(vaultDao, normalizedSender)) {
+        if (
+            vaultDao.isThreadOrNormalizedAddressVaulted(
+                threadId = threadId,
+                normalizedAddressKey = normalizedSender,
+            )
+        ) {
             return@runCatchingNonCancellation true
         }
         isMessageUriSuppressedOrNonProviderSuspend(vaultDao, messageUri)
     }.getOrDefault(true)
 }
-
-private suspend fun isSenderAddressVaultedSuspend(
-    vaultDao: VaultTrashDao,
-    normalizedSender: String,
-): Boolean =
-    vaultDao.getAllVaultedThreads().any {
-        val normalizedVaulted = SenderAddressNormalizer.DEFAULT.normalize(it.normalizedAddressKey)
-        normalizedVaulted.isNotEmpty() && normalizedVaulted == normalizedSender
-    }
 
 @Suppress("ReturnCount")
 private suspend fun isMessageUriSuppressedOrNonProviderSuspend(

@@ -2155,10 +2155,25 @@ class ScheduledSmsRadioDispatcher(
         dao: ScheduledMessageLedgerDao,
         message: ScheduledMessageEntity,
     ): Boolean {
-        val vaultedThreads =
-            vaultTrashDaoProvider?.get()?.getAllVaultedThreads()
-                ?: dao.getAllVaultedThreadsForDispatch()
-        return ScheduledMessageVaultMatcher.isVaulted(message, vaultedThreads)
+        val normalizedRecipientKeys =
+            ScheduledMessageVaultMatcher.extractNormalizedRecipientKeys(
+                recipientAddress = message.recipientAddress,
+                groupRecipientsJson = message.groupRecipientsJson,
+            )
+        val threadId = message.conversationId.takeIf { it > 0L }
+        if (threadId == null && normalizedRecipientKeys.isEmpty()) return false
+        val vaultTrashDao = vaultTrashDaoProvider?.get()
+        return if (vaultTrashDao != null) {
+            vaultTrashDao.isThreadOrNormalizedAddressesVaulted(
+                threadId = threadId,
+                normalizedAddressKeys = normalizedRecipientKeys,
+            )
+        } else {
+            dao.isThreadOrNormalizedAddressesVaultedForDispatch(
+                threadId = threadId,
+                normalizedAddressKeys = normalizedRecipientKeys,
+            )
+        }
     }
 
     private suspend fun suppressVaultedDispatchTriggerLocked(
