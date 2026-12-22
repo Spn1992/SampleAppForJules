@@ -833,7 +833,7 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
     }
 
     @Test
-    fun `setup-android-gradle defaults to read-only caching and only two CI jobs write Gradle caches on default branch`() {
+    fun `setup-android-gradle defaults to read-only caching with single CI writer, no AVD caching, and scoped cache pruning`() {
         val actionYml = File(repoRoot, ".github/actions/setup-android-gradle/action.yml").readText()
         assertTrue(
             Regex("""(?m)^inputs:\s*\n\s+cache-read-only:\s*\n(?:[ \t]+[^\n]*\n)*?[ \t]+default:\s*['"]?true['"]?\s*$""")
@@ -843,9 +843,14 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         assertTrue(
             Regex(
                 """uses:\s*gradle/actions/setup-gradle@[0-9a-f]{40}\s+#\s*v[0-9.]+\s*\n""" +
-                    """\s+with:\s*\n\s+cache-read-only:\s*\$\{\{\s*inputs\.cache-read-only\s*\}\}""",
+                    """\s+with:\s*\n\s+cache-read-only:\s*\$\{\{\s*inputs\.cache-read-only\s*\}\}\s*\n""" +
+                    """\s+cache-cleanup:\s*on-success\b""",
             ).containsMatchIn(actionYml),
-            "setup-android-gradle/action.yml must forward inputs.cache-read-only to SHA-pinned gradle/actions/setup-gradle",
+            "setup-android-gradle/action.yml must pass inputs.cache-read-only and cache-cleanup: on-success to setup-gradle",
+        )
+        assertFalse(
+            Regex("""gradle-home-cache-strict-match:\s*['"]?true['"]?""").containsMatchIn(actionYml),
+            "setup-android-gradle/action.yml must keep gradle-home-cache-strict-match at default false",
         )
 
         val workflowFiles =
@@ -869,23 +874,57 @@ class ReleaseGatesAndFlavorScopingVerificationTest {
         }
 
         assertEquals(
-            setOf("ci.yml:unit-tests", "ci.yml:static-analysis-and-sbom"),
+            setOf("ci.yml:static-analysis-and-sbom"),
             cacheWriterJobs.keys,
-            "Only ci.yml:unit-tests and ci.yml:static-analysis-and-sbom may override cache-read-only across .github/workflows/",
+            "Only ci.yml:static-analysis-and-sbom may override cache-read-only across .github/workflows/",
         )
         val defaultBranchGuard = "github.event.repository != null && github.ref_name != github.event.repository.default_branch"
-        assertTrue(
-            cacheWriterJobs.getValue("ci.yml:unit-tests").let {
-                it.contains("matrix.shard != 'app-and-core' ||") && it.contains(defaultBranchGuard)
-            },
-            "ci.yml:unit-tests must restrict Gradle cache writes to the app-and-core shard on the default branch",
-        )
         assertTrue(
             cacheWriterJobs
                 .getValue("ci.yml:static-analysis-and-sbom")
                 .contains("cache-read-only: \${{ $defaultBranchGuard }}"),
             "ci.yml:static-analysis-and-sbom must restrict Gradle cache writes to the default branch",
         )
+
+        assertCiNoAvdCacheAndScopedCachePruning()
+    }
+
+    private fun assertCiNoAvdCacheAndScopedCachePruning() {
+        val ciFile = File(repoRoot, ".github/workflows/ci.yml")
+        val ci = ciFile.readText()
+        val topLevelPermissions = ci.substringAfter("permissions:").substringBefore("\njobs:\n")
+        assertTrue(topLevelPermissions.contains("contents: read"), "ci.yml workflow permissions must retain contents: read")
+        assertFalse(topLevelPermissions.contains("actions: write"), "ci.yml workflow permissions must not grant actions: write")
+
+        val ciJobs = parseWorkflowJobs(ciFile)
+        val matrixJob = ciJobs.getValue("instrumented-sideload-matrix")
+        assertFalse(matrixJob.contains("actions/cache"), "instrumented-sideload-matrix must not cache AVD snapshots")
+        assertFalse(matrixJob.contains("avd-"), "instrumented-sideload-matrix must not define avd-* cache keys")
+        assertFalse(
+            matrixJob.contains("Create AVD and generate snapshot for caching"),
+            "instrumented-sideload-matrix must not run an extra AVD snapshot creation step",
+        )
+        assertTrue(matrixJob.contains("-no-snapshot "), "instrumented-sideload-matrix must launch emulator with -no-snapshot")
+
+        val actionsWriteJobs = ciJobs.filterValues { it.contains("actions: write") }.keys
+        assertEquals(
+            setOf("prune-stale-caches"),
+            actionsWriteJobs,
+            "Only prune-stale-caches in ci.yml may declare actions: write permission",
+        )
+        val pruneJob = ciJobs.getValue("prune-stale-caches")
+        assertTrue(pruneJob.contains("needs: [build-and-verify]"), "prune-stale-caches must run after build-and-verify")
+        assertTrue(
+            pruneJob.contains("github.event_name == 'push'") &&
+                pruneJob.contains("github.event_name == 'schedule'") &&
+                pruneJob.contains("github.event_name == 'workflow_dispatch'") &&
+                pruneJob.contains("github.ref_name == github.event.repository.default_branch"),
+            "prune-stale-caches must run only on default-branch push, schedule, and workflow_dispatch events",
+        )
+        assertFalse(pruneJob.contains("pull_request"), "prune-stale-caches must not run on pull_request events")
+        assertFalse(pruneJob.contains("uses:"), "prune-stale-caches must use preinstalled gh CLI instead of third-party actions")
+        assertTrue(pruneJob.contains("gh api"), "prune-stale-caches must call GitHub Actions Cache REST API via gh api")
+        assertTrue(pruneJob.contains("404"), "prune-stale-caches must handle HTTP 404 races gracefully")
     }
 
     @Test
