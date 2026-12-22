@@ -623,17 +623,27 @@ class BackupSettingsViewModel
             startEpochMs: Long?,
             endEpochMs: Long?,
         ) {
+            if (startEpochMs != null && endEpochMs != null && startEpochMs > endEpochMs) {
+                return
+            }
             val updated =
-                _uiState.value.contentSelection.copy(
-                    dateRangePreset = BackupDateRangePreset.CUSTOM,
-                    customDateRangeStartEpochMs = startEpochMs,
-                    customDateRangeEndEpochMs = endEpochMs,
-                )
+                if (startEpochMs == null && endEpochMs == null) {
+                    _uiState.value.contentSelection.copy(
+                        dateRangePreset = BackupDateRangePreset.ALL_TIME,
+                        customDateRangeStartEpochMs = null,
+                        customDateRangeEndEpochMs = null,
+                    )
+                } else {
+                    _uiState.value.contentSelection.copy(
+                        dateRangePreset = BackupDateRangePreset.CUSTOM,
+                        customDateRangeStartEpochMs = startEpochMs,
+                        customDateRangeEndEpochMs = endEpochMs,
+                    )
+                }
             _uiState.update { it.copy(showCustomDateRangeDialog = false) }
             onUpdateContentSelection(updated)
         }
 
-        @Suppress("TooGenericExceptionCaught")
         fun onOpenConversationPicker() {
             _uiState.update {
                 it.copy(
@@ -642,6 +652,22 @@ class BackupSettingsViewModel
                     isLoadingConversations = preEstimator != null,
                 )
             }
+            loadAvailableConversations()
+        }
+
+        fun onVaultAccessStateChanged() {
+            schedulePreBackupEstimateRefresh(_uiState.value.contentSelection, immediate = true)
+            if (_uiState.value.showConversationPickerSheet) {
+                _uiState.update { it.copy(isLoadingConversations = preEstimator != null) }
+                loadAvailableConversations()
+            } else {
+                conversationPickerJob?.cancel()
+                _uiState.update { it.copy(availableConversations = emptyList()) }
+            }
+        }
+
+        @Suppress("TooGenericExceptionCaught")
+        private fun loadAvailableConversations() {
             val estimator = preEstimator ?: return
             conversationPickerJob?.cancel()
             conversationPickerJob =

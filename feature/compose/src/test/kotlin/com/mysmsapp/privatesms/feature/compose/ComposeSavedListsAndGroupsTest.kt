@@ -287,7 +287,7 @@ class ComposeSavedListsAndGroupsTest {
 
         composeRule.onNodeWithTag(ComposeTestTags.GROUPS_BUTTON).assertIsDisplayed().performClick()
         composeRule.onNodeWithTag(ComposeTestTags.RECIPIENT_GROUPS_SHEET).assertIsDisplayed()
-        composeRule.onNodeWithTag(ComposeTestTags.contactLabelRow(7L)).assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag(ComposeRecipientGroupsTestTags.contactLabelRow(7L)).assertIsDisplayed().performClick()
 
         val selected = viewModel.uiState.value.selectedRecipients
         assertEquals(2, selected.size)
@@ -345,7 +345,7 @@ class ComposeSavedListsAndGroupsTest {
         // Open Groups sheet while READ_CONTACTS is denied: system labels degrade cleanly, saved list is visible
         composeRule.onNodeWithTag(ComposeTestTags.GROUPS_BUTTON).performClick()
         composeRule.onNodeWithTag(ComposeTestTags.GROUPS_SHEET_CONTACTS_PERMISSION_ROW).assertIsDisplayed()
-        composeRule.onNodeWithTag(ComposeTestTags.savedListRow(savedId)).assertIsDisplayed()
+        composeRule.onNodeWithTag(ComposeRecipientGroupsTestTags.savedListRow(savedId)).assertIsDisplayed()
         composeRule.onNodeWithText("Weekend Broadcast").assertIsDisplayed()
 
         // Simulate app restart with a fresh ViewModel reading from the same encrypted AppMetadataDao

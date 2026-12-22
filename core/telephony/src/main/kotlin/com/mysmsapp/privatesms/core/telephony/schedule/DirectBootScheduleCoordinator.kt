@@ -1870,6 +1870,11 @@ class DirectBootScheduleCoordinator(
                         radioDispatcherProvider.get().markOutboxRowFailedIfAuthorized(Uri.parse(rawUri))
                     }
                 }
+                bundle.message.providerMmsId?.takeIf { it > 0L }?.let { mmsId ->
+                    runCatching {
+                        radioDispatcherProvider.get().markMmsOutboxRowFailedIfAuthorized(mmsId)
+                    }
+                }
                 val totalParts = bundle.orderedParts.size.coerceAtLeast(1)
                 val failedCount =
                     bundle.orderedParts

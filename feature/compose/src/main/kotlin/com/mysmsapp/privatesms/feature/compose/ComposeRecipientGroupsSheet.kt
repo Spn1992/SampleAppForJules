@@ -49,6 +49,18 @@ import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
 import com.mysmsapp.privatesms.core.telephony.ContactLabelGroup
 
+object ComposeRecipientGroupsTestTags {
+    fun contactLabelRow(groupId: Long): String = "compose_contact_label_$groupId"
+
+    fun savedListRow(listId: String): String = "compose_saved_list_$listId"
+
+    fun savedListRenameButton(listId: String): String = "compose_saved_list_rename_$listId"
+
+    fun savedListOverwriteButton(listId: String): String = "compose_saved_list_overwrite_$listId"
+
+    fun savedListDeleteButton(listId: String): String = "compose_saved_list_delete_$listId"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ComposeRecipientGroupsSheet(
@@ -247,7 +259,7 @@ private fun ContactLabelRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .testTag(ComposeTestTags.contactLabelRow(group.groupId)),
+                .testTag(ComposeRecipientGroupsTestTags.contactLabelRow(group.groupId)),
     ) {
         Row(
             modifier =
@@ -353,7 +365,7 @@ private fun SavedRecipientListRow(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .testTag(ComposeTestTags.savedListRow(savedList.id)),
+                .testTag(ComposeRecipientGroupsTestTags.savedListRow(savedList.id)),
     ) {
         FlowRow(
             modifier =
@@ -389,7 +401,7 @@ private fun SavedRecipientListRow(
                         modifier =
                             Modifier
                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .testTag(ComposeTestTags.savedListOverwriteButton(savedList.id)),
+                                .testTag(ComposeRecipientGroupsTestTags.savedListOverwriteButton(savedList.id)),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Save,
@@ -403,7 +415,7 @@ private fun SavedRecipientListRow(
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(ComposeTestTags.savedListRenameButton(savedList.id)),
+                            .testTag(ComposeRecipientGroupsTestTags.savedListRenameButton(savedList.id)),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Edit,
@@ -416,7 +428,7 @@ private fun SavedRecipientListRow(
                     modifier =
                         Modifier
                             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .testTag(ComposeTestTags.savedListDeleteButton(savedList.id)),
+                            .testTag(ComposeRecipientGroupsTestTags.savedListDeleteButton(savedList.id)),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Delete,

@@ -35,7 +35,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -71,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +95,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -623,11 +622,14 @@ fun PassbookScreen(
             state.effectiveCategoryKeyOverrides,
             state.manualCashCategories,
             state.merchantCategoryRules,
+            state.customCategories,
         ) {
             val localKey = localCustomCategoryFilter
             if (localKey == null || state.effectiveSelectedCategoryKey != null) {
                 baseFilteredSettledActivity
             } else {
+                val validCustomCategoryIds =
+                    state.customCategories.mapTo(HashSet(state.customCategories.size)) { it.id }
                 baseFilteredSettledActivity.filter { txn ->
                     val overrideKey =
                         state.effectiveCategoryKeyOverrides[txn.id]
@@ -636,7 +638,7 @@ fun PassbookScreen(
                         txn = txn,
                         categoryOverrideKey = overrideKey,
                         merchantRules = state.merchantCategoryRules,
-                        validCustomCategoryIds = state.customCategories.mapTo(hashSetOf()) { it.id },
+                        validCustomCategoryIds = validCustomCategoryIds,
                     ) == localKey
                 }
             }
@@ -2612,25 +2614,30 @@ private fun TransactionDetailOverlay(
         mutableStateOf(annotation?.tags?.let(::formatTransactionTags).orEmpty())
     }
     val isDebitTransaction = transaction.direction == TransactionDirection.DEBIT
+    val initialNote = annotation?.note.orEmpty()
+    val initialTags = annotation?.tags.orEmpty()
+    val initialExcluded = if (isDebitTransaction) annotation?.excludedFromSpend == true else false
+    val initialPersonalShare =
+        if (isDebitTransaction && !initialExcluded) {
+            annotation?.personalSharePaise?.takeIf { it > 0L }
+        } else {
+            null
+        }
     var excludedFromSpendInput by remember(transaction.id, annotation?.excludedFromSpend) {
-        mutableStateOf(if (isDebitTransaction) annotation?.excludedFromSpend == true else false)
-    }
-    var personalShareInput by remember(transaction.id, annotation?.personalSharePaise) {
-        mutableStateOf(
-            if (isDebitTransaction && annotation?.excludedFromSpend != true) {
-                annotation
-                    ?.personalSharePaise
-                    ?.takeIf { it > 0L }
-                    ?.let(PassbookBudgetCalculator::formatPaiseForInput)
-                    .orEmpty()
-            } else {
-                ""
-            },
-        )
+        mutableStateOf(initialExcluded)
     }
     var pendingUnsavedAction by remember(transaction.id) { mutableStateOf<PendingDetailUnsavedAction?>(null) }
     var isSheetRevealed by remember(transaction.id, hideBalances) { mutableStateOf(false) }
     val isEffectivelyMasked = hideBalances && !isSheetRevealed
+    val personalShareState =
+        rememberPassbookPrivacyAmountState(
+            savedPaise = initialPersonalShare,
+            hideBalances = hideBalances,
+            transaction.id,
+        )
+    LaunchedEffect(personalShareState, isSheetRevealed) {
+        personalShareState.syncRevealState(isSheetRevealed)
+    }
 
     val effectiveMerchantRuleKey =
         remember(transaction.merchantNormalized, transaction.merchantDisplayName, merchantInput) {
@@ -2644,33 +2651,36 @@ private fun TransactionDetailOverlay(
         merchantInput.trim().ifBlank { transaction.merchantDisplayName.ifBlank { transaction.merchantNormalized } }
 
     val parsedTags = remember(tagsInput) { parseTransactionTags(tagsInput) }
-    val trimmedPersonalShareInput = personalShareInput.trim()
+    val personalShareResolution =
+        if (!isDebitTransaction || excludedFromSpendInput) {
+            PassbookOptionalAmountResolution.Valid(null)
+        } else {
+            personalShareState.resolveOptionalPaise()
+        }
     val parsedPersonalSharePaise: Long? =
-        if (!isDebitTransaction || excludedFromSpendInput || trimmedPersonalShareInput.isEmpty()) {
-            null
-        } else {
-            PassbookBudgetCalculator.parseRupeeInputToPaise(trimmedPersonalShareInput)
-        }
+        (personalShareResolution as? PassbookOptionalAmountResolution.Valid)?.paise
     val personalShareError: String? =
-        when {
-            !isDebitTransaction || excludedFromSpendInput || trimmedPersonalShareInput.isEmpty() -> null
-            parsedPersonalSharePaise == null || parsedPersonalSharePaise <= 0L ->
-                stringResource(R.string.passbook_detail_personal_share_error_invalid)
-            parsedPersonalSharePaise > transaction.amountPaise ->
+        when (personalShareResolution) {
+            PassbookOptionalAmountResolution.Invalid ->
                 stringResource(
-                    R.string.passbook_detail_personal_share_error_exceeds,
-                    InrCurrencyFormatter.formatAmount(transaction.amountPaise, transaction.currencyCode),
+                    R.string.passbook_detail_personal_share_error_invalid,
+                    InrCurrencyFormatter.formatAmount(0L, transaction.currencyCode),
                 )
-            else -> null
-        }
-    val initialNote = annotation?.note.orEmpty()
-    val initialTags = annotation?.tags.orEmpty()
-    val initialExcluded = if (isDebitTransaction) annotation?.excludedFromSpend == true else false
-    val initialPersonalShare =
-        if (isDebitTransaction && !initialExcluded) {
-            annotation?.personalSharePaise?.takeIf { it > 0L }
-        } else {
-            null
+            is PassbookOptionalAmountResolution.Valid -> {
+                val resolvedPaise = personalShareResolution.paise
+                if (resolvedPaise != null && resolvedPaise > transaction.amountPaise) {
+                    stringResource(
+                        R.string.passbook_detail_personal_share_error_exceeds,
+                        InrCurrencyFormatter.formatMaskedOrValue(
+                            paise = transaction.amountPaise,
+                            hideBalances = isEffectivelyMasked,
+                            currencyCode = transaction.currencyCode,
+                        ),
+                    )
+                } else {
+                    null
+                }
+            }
         }
     val categoryChanged = selectedCategoryKeyOverride != currentCategoryKeyOverride
     val merchantRuleChanged =
@@ -3146,16 +3156,17 @@ private fun TransactionDetailOverlay(
             if (isDebitTransaction) {
                 DebitSpendAdjustmentControls(
                     transactionAmountPaise = transaction.amountPaise,
+                    currencyCode = transaction.currencyCode,
+                    isEffectivelyMasked = isEffectivelyMasked,
                     excludedFromSpend = excludedFromSpendInput,
-                    personalShareInput = personalShareInput,
+                    personalShareState = personalShareState,
                     personalShareError = personalShareError,
                     onExcludedFromSpendChange = { excluded ->
                         excludedFromSpendInput = excluded
                         if (excluded) {
-                            personalShareInput = ""
+                            personalShareState.onValueChange("")
                         }
                     },
-                    onPersonalShareInputChange = { personalShareInput = it },
                 )
             }
 
@@ -3831,14 +3842,16 @@ private fun CashflowMetricColumn(
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun DebitSpendAdjustmentControls(
     transactionAmountPaise: Long,
+    currencyCode: String,
+    isEffectivelyMasked: Boolean,
     excludedFromSpend: Boolean,
-    personalShareInput: String,
+    personalShareState: PassbookPrivacyAmountState,
     personalShareError: String?,
     onExcludedFromSpendChange: (Boolean) -> Unit,
-    onPersonalShareInputChange: (String) -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -3888,25 +3901,31 @@ private fun DebitSpendAdjustmentControls(
             }
         }
 
-        PrivateSmsLabeledTextField(
-            value = personalShareInput,
-            onValueChange = onPersonalShareInputChange,
-            label = stringResource(R.string.passbook_detail_personal_share_label),
+        val currencyLabel = InrCurrencyFormatter.currencySymbolOrPrefix(currencyCode).trim()
+        val formattedPlaceholderAmount =
+            InrCurrencyFormatter.formatMaskedOrValue(
+                paise = transactionAmountPaise,
+                hideBalances = isEffectivelyMasked,
+                currencyCode = currencyCode,
+            )
+        PassbookPrivacyAmountField(
+            state = personalShareState,
+            label = stringResource(R.string.passbook_detail_personal_share_label, currencyLabel),
             placeholder =
                 stringResource(
                     R.string.passbook_detail_personal_share_placeholder,
-                    InrCurrencyFormatter.formatRupeesFromPaise(transactionAmountPaise),
+                    formattedPlaceholderAmount,
                 ),
+            privacyHint = stringResource(R.string.passbook_detail_personal_share_privacy_preserved_hint),
+            revealContentDescription = stringResource(R.string.passbook_detail_personal_share_privacy_reveal_cd),
+            hideContentDescription = stringResource(R.string.passbook_detail_personal_share_privacy_hide_cd),
             enabled = !excludedFromSpend,
-            isError = personalShareError != null,
             errorMessage = personalShareError,
+            inputTestTag = "detail_personal_share_input",
             errorTestTag = "detail_personal_share_error",
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .testTag("detail_personal_share_input"),
+            revealButtonTestTag = "detail_personal_share_reveal_button",
+            hintTestTag = "detail_personal_share_privacy_hint",
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }

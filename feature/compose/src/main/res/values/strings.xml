@@ -6,6 +6,7 @@
     <string name="compose_choose_phone_number_title">Choose phone number</string>
     <string name="compose_cancel_action">Cancel</string>
     <string name="compose_scheduled_recipient_readonly_note">Recipients cannot be changed while editing an existing scheduled SMS.</string>
+    <string name="compose_scheduled_mms_readonly_note">Recipients and attachments cannot be changed while editing an existing scheduled MMS.</string>
     <string name="compose_schedule_unavailable_with_attachments">Scheduled MMS attachments are encrypted and stored privately until send time.</string>
     <string name="compose_schedule_unavailable_with_subject">Scheduled messages with a subject will send as MMS.</string>
     <string name="compose_more_options_cd">More compose options</string>
@@ -74,27 +75,11 @@
     <string name="compose_mms_error_generic">Couldn\'t send this multimedia message. Please try again.</string>
     <string name="compose_send_delay_undo_cta">Undo</string>
     <string name="compose_send_delay_cancel_cd">Undo, cancel sending SMS</string>
-    <string name="compose_send_delay_pause_cta">Pause</string>
-    <string name="compose_send_delay_resume_cta">Resume</string>
-    <string name="compose_send_delay_extend_cta">+10s</string>
-    <string name="compose_send_delay_extend_cd">+10s, add 10 seconds to send delay</string>
     <string name="compose_send_delay_send_now_cta">Send now</string>
     <string name="compose_send_delay_cancelled_status">Send cancelled. Your message is still ready to edit.</string>
     <plurals name="compose_send_delay_countdown_message">
         <item quantity="one">Sending SMS in %1$d second…</item>
         <item quantity="other">Sending SMS in %1$d seconds…</item>
-    </plurals>
-    <plurals name="compose_send_delay_paused_message">
-        <item quantity="one">Send paused with %1$d second left.</item>
-        <item quantity="other">Send paused with %1$d seconds left.</item>
-    </plurals>
-    <plurals name="compose_send_delay_resumed_announcement">
-        <item quantity="one">Send resumed. Sending SMS in %1$d second.</item>
-        <item quantity="other">Send resumed. Sending SMS in %1$d seconds.</item>
-    </plurals>
-    <plurals name="compose_send_delay_extended_announcement">
-        <item quantity="one">Send delay extended to %1$d second.</item>
-        <item quantity="other">Send delay extended to %1$d seconds.</item>
     </plurals>
     <plurals name="compose_send_delay_button_label">
         <item quantity="one">Sending in %1$ds…</item>
@@ -112,7 +97,6 @@
         <item quantity="one">Couldn\'t open %2$s. Remove or re-select it before sending.</item>
         <item quantity="other">Couldn\'t open %1$d attachments (%2$s). Remove or re-select them before sending.</item>
     </plurals>
-    <string name="compose_sim_ask_every_time_label">Ask every time</string>
     <string name="compose_send_sim_picker_title">Choose SIM to send</string>
     <string name="compose_send_sim_picker_subtitle">Pick which SIM card to use for this message.</string>
     <string name="compose_send_sim_picker_slot_badge">SIM %1$d</string>

@@ -734,7 +734,7 @@ private fun StatusPillBadge(
 }
 
 @Composable
-private fun BannerDismissButton(
+internal fun BannerDismissButton(
     onDismiss: () -> Unit,
     testTag: String,
 ) {

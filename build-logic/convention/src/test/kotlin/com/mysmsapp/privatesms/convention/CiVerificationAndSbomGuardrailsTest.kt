@@ -136,6 +136,61 @@ class CiVerificationAndSbomGuardrailsTest {
     }
 
     @Test
+    fun `release workflow infers and propagates is_prerelease for semver pre-release tags`() {
+        val releaseWorkflow = File(repoRoot, ".github/workflows/release.yml").readText()
+        val verifyJob = extractWorkflowJobBlock(releaseWorkflow, "verify-quick-and-version")
+        val publishJob = extractWorkflowJobBlock(releaseWorkflow, "publish-release")
+
+        assertTrue(
+            verifyJob.contains("is_prerelease: \${{ steps.validate-version.outputs.is_prerelease }}"),
+            "release.yml verify-quick-and-version must expose is_prerelease job output",
+        )
+        assertTrue(
+            verifyJob.contains("INPUT_PRERELEASE: \${{ inputs.prerelease }}"),
+            "release.yml validate-version must read inputs.prerelease",
+        )
+        assertTrue(
+            verifyJob.contains("""^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+$"""),
+            "release.yml validate-version must detect semver pre-release tags matching ^v[0-9]+\\.[0-9]+\\.[0-9]+-[0-9A-Za-z.-]+$",
+        )
+        assertTrue(
+            verifyJob.contains("""echo "is_prerelease=${'$'}IS_PRERELEASE""""),
+            "release.yml validate-version must export is_prerelease to GITHUB_OUTPUT",
+        )
+
+        val propagatedEnv = "IS_PRERELEASE: \${{ needs.verify-quick-and-version.outputs.is_prerelease }}"
+        val propagatedCount = Regex(Regex.escape(propagatedEnv)).findAll(publishJob).count()
+        assertTrue(
+            propagatedCount >= 2,
+            "release.yml publish-release must propagate is_prerelease to both draft staging and promotion steps (found $propagatedCount)",
+        )
+        assertFalse(
+            publishJob.contains("INPUT_PRERELEASE:"),
+            "release.yml publish-release must consume needs.verify-quick-and-version.outputs.is_prerelease instead of raw inputs.prerelease",
+        )
+
+        val prereleaseFlagsCount = Regex(Regex.escape("--prerelease --latest=false")).findAll(publishJob).count()
+        assertTrue(
+            prereleaseFlagsCount >= 3,
+            "release.yml publish-release must pass --prerelease --latest=false in draft create, draft retry, and draft promotion",
+        )
+        val nonPrereleaseFlagsCount = Regex(Regex.escape("--prerelease=false")).findAll(publishJob).count()
+        assertTrue(
+            nonPrereleaseFlagsCount >= 2,
+            "release.yml publish-release must pass --prerelease=false in draft retry and draft promotion when not pre-release",
+        )
+
+        val promoteStep = publishJob.substringAfter("- name: Promote draft GitHub Release to published")
+        assertTrue(
+            promoteStep.contains(propagatedEnv) &&
+                promoteStep.contains("--draft=false") &&
+                promoteStep.contains("--prerelease --latest=false") &&
+                promoteStep.contains("--prerelease=false"),
+            "release.yml draft promotion step must preserve pre-release and latest flags using is_prerelease",
+        )
+    }
+
+    @Test
     fun `ci and release workflows publish JUnit step summaries and self-test summary script`() {
         val summaryScript = File(repoRoot, "scripts/ci/publish_junit_summary.sh")
         assertTrue(summaryScript.isFile, "Expected scripts/ci/publish_junit_summary.sh to exist")
