@@ -6,6 +6,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -38,6 +39,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -53,11 +56,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mysmsapp.privatesms.core.common.CreditCardCycleCalculator
 import com.mysmsapp.privatesms.core.common.CreditCardUtilizationCalculator
 import com.mysmsapp.privatesms.core.designsystem.component.MySmsModalBottomSheet
 import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsLabeledTextField
+import com.mysmsapp.privatesms.core.designsystem.component.shouldReflowAdaptiveLayout
 import com.mysmsapp.privatesms.core.model.AccountKind
 import com.mysmsapp.privatesms.core.model.FinancialAccountRef
 
@@ -143,46 +148,51 @@ internal fun AccountAndCardGrid(
         }
 
         if (carouselAccounts.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .testTag("accounts_carousel"),
-            ) {
-                itemsIndexed(
-                    items = carouselAccounts,
-                    key = { _, account -> account.accountId },
-                ) { _, account ->
-                    val isSelected = account.accountId == selectedAccountId
-                    when (account.accountKind) {
-                        AccountKind.BANK_ACCOUNT ->
-                            BankAccountCarouselCard(
-                                account = account,
-                                displayLabel = resolveAccountDisplayName(account, accountNicknames),
-                                isSelected = isSelected,
-                                hideBalances = hideBalances,
-                                legacyTestTag = if (account.accountId == firstBankId) "bank_account_tile" else null,
-                                onClick = { onToggleAccountFilter(account.accountId) },
-                            )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val carouselViewportWidth = maxWidth
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = CREDIT_CARD_CAROUSEL_HORIZONTAL_PADDING),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag("accounts_carousel"),
+                ) {
+                    itemsIndexed(
+                        items = carouselAccounts,
+                        key = { _, account -> account.accountId },
+                    ) { _, account ->
+                        val isSelected = account.accountId == selectedAccountId
+                        when (account.accountKind) {
+                            AccountKind.BANK_ACCOUNT ->
+                                BankAccountCarouselCard(
+                                    account = account,
+                                    displayLabel = resolveAccountDisplayName(account, accountNicknames),
+                                    isSelected = isSelected,
+                                    hideBalances = hideBalances,
+                                    legacyTestTag = if (account.accountId == firstBankId) "bank_account_tile" else null,
+                                    onClick = { onToggleAccountFilter(account.accountId) },
+                                )
 
-                        AccountKind.CREDIT_CARD,
-                        AccountKind.RUPAY_CREDIT_CARD,
-                        ->
-                            CreditCardCarouselCard(
-                                account = account,
-                                displayLabel = resolveAccountDisplayName(account, accountNicknames),
-                                isSelected = isSelected,
-                                hideBalances = hideBalances,
-                                legacyTestTag = if (account.accountId == firstRuPayId) "rupay_card_tile" else null,
-                                billDue = cardBillDueByAccountId[account.accountId],
-                                referenceTimeMillis = referenceTimeMillis,
-                                onOpenBillReminder = onOpenBillReminder,
-                                onClick = { onToggleAccountFilter(account.accountId) },
-                            )
+                            AccountKind.CREDIT_CARD,
+                            AccountKind.RUPAY_CREDIT_CARD,
+                            ->
+                                CreditCardCarouselCard(
+                                    account = account,
+                                    displayLabel = resolveAccountDisplayName(account, accountNicknames),
+                                    isSelected = isSelected,
+                                    hideBalances = hideBalances,
+                                    legacyTestTag = if (account.accountId == firstRuPayId) "rupay_card_tile" else null,
+                                    billDue = cardBillDueByAccountId[account.accountId],
+                                    referenceTimeMillis = referenceTimeMillis,
+                                    viewportWidth = carouselViewportWidth,
+                                    onOpenBillReminder = onOpenBillReminder,
+                                    onClick = { onToggleAccountFilter(account.accountId) },
+                                )
 
-                        AccountKind.WALLET -> Unit
+                            AccountKind.WALLET -> Unit
+                        }
                     }
                 }
             }
@@ -448,6 +458,25 @@ private fun BankAccountCarouselCard(
     }
 }
 
+private val CREDIT_CARD_MIN_WIDTH = 168.dp
+private val CREDIT_CARD_DEFAULT_MAX_WIDTH = 260.dp
+private val CREDIT_CARD_REFLOW_MAX_WIDTH = 320.dp
+private val CREDIT_CARD_CAROUSEL_HORIZONTAL_PADDING = 16.dp
+
+internal fun computeCreditCardCarouselMaxWidth(
+    viewportWidth: Dp,
+    fontScale: Float,
+): Dp {
+    val maxAllowedWidth =
+        (viewportWidth - CREDIT_CARD_CAROUSEL_HORIZONTAL_PADDING * 2)
+            .coerceAtLeast(CREDIT_CARD_MIN_WIDTH)
+    return if (shouldReflowAdaptiveLayout(maxWidth = viewportWidth, fontScale = fontScale)) {
+        minOf(maxAllowedWidth, CREDIT_CARD_REFLOW_MAX_WIDTH)
+    } else {
+        minOf(CREDIT_CARD_DEFAULT_MAX_WIDTH, maxAllowedWidth)
+    }
+}
+
 @Suppress("LongParameterList", "LongMethod", "CyclomaticComplexMethod")
 @Composable
 private fun CreditCardCarouselCard(
@@ -458,6 +487,7 @@ private fun CreditCardCarouselCard(
     legacyTestTag: String?,
     billDue: CardBillDueSummary? = null,
     referenceTimeMillis: Long = System.currentTimeMillis(),
+    viewportWidth: Dp = LocalConfiguration.current.screenWidthDp.dp,
     onOpenBillReminder: (String) -> Unit = {},
     onClick: () -> Unit,
 ) {
@@ -567,6 +597,12 @@ private fun CreditCardCarouselCard(
             filterActionHint,
         )
 
+    val cardMaxWidth =
+        computeCreditCardCarouselMaxWidth(
+            viewportWidth = viewportWidth,
+            fontScale = LocalDensity.current.fontScale,
+        )
+
     Box(
         modifier = if (legacyTestTag != null) Modifier.testTag(legacyTestTag) else Modifier,
     ) {
@@ -586,7 +622,7 @@ private fun CreditCardCarouselCard(
                 },
             modifier =
                 Modifier
-                    .widthIn(min = 168.dp, max = 260.dp)
+                    .widthIn(min = CREDIT_CARD_MIN_WIDTH, max = cardMaxWidth)
                     .heightIn(min = 128.dp),
         ) {
             Column(
@@ -653,8 +689,6 @@ private fun CreditCardCarouselCard(
                                 text = "$upiPrefix$upiSpendText",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Text(
@@ -669,8 +703,6 @@ private fun CreditCardCarouselCard(
                                 text = stringResource(R.string.passbook_account_total_limit, totalLimitText),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardTotalLimit(account.accountId)),
                             )
                         }
@@ -692,8 +724,6 @@ private fun CreditCardCarouselCard(
                                     text = utilizationText,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (hideBalances) MaterialTheme.colorScheme.onSurfaceVariant else barColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 if (!hideBalances) {
                                     LinearProgressIndicator(
@@ -713,8 +743,6 @@ private fun CreditCardCarouselCard(
                                 text = billingCycleWindowText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag(PassbookAccountCardsTestTags.cardBillingCycle(account.accountId)),
                             )
                         }
@@ -781,8 +809,6 @@ private fun CardBillDueSection(
                 isMasked = hideBalances,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         billDue.minimumDuePaise?.let { minDue ->
@@ -793,16 +819,12 @@ private fun CardBillDueSection(
                 isMasked = hideBalances,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
         Text(
             text = countdownText,
             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
             color = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         OutlinedButton(
             onClick = { onOpenBillReminder(billDue.reminderId) },
