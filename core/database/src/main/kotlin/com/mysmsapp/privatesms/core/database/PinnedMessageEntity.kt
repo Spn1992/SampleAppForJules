@@ -12,6 +12,22 @@ import kotlinx.coroutines.flow.Flow
 
 private const val PINNED_DELETE_CHUNK_SIZE = 500
 
+private const val VISIBLE_PINNED_MESSAGE_SQL = """
+    SELECT * FROM pinned_messages
+    WHERE thread_id = :threadId
+      AND thread_id NOT IN (SELECT thread_id FROM vaulted_thread_rule)
+      AND message_id NOT IN (
+          SELECT CASE protocol
+              WHEN 'SMS' THEN 'sms:' || suppressed_provider_id
+              WHEN 'MMS' THEN 'mms:' || suppressed_provider_id
+          END
+          FROM suppression_tombstone
+          WHERE ownership_state IN ('VAULT_OWNED', 'TRASH_OWNED')
+            AND protocol IN ('SMS', 'MMS')
+      )
+    LIMIT 1
+"""
+
 /**
  * Persists a single active pinned message per conversation thread.
  *
@@ -42,10 +58,10 @@ data class PinnedMessageEntity(
 
 @Dao
 interface PinnedMessageDao {
-    @Query("SELECT * FROM pinned_messages WHERE thread_id = :threadId LIMIT 1")
+    @Query(VISIBLE_PINNED_MESSAGE_SQL)
     fun observePinnedMessage(threadId: Long): Flow<PinnedMessageEntity?>
 
-    @Query("SELECT * FROM pinned_messages WHERE thread_id = :threadId LIMIT 1")
+    @Query(VISIBLE_PINNED_MESSAGE_SQL)
     suspend fun getPinnedMessage(threadId: Long): PinnedMessageEntity?
 
     @Upsert
