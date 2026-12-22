@@ -202,6 +202,8 @@ class BlockingViewModel(
     private val report1909Dispatcher: Report1909Dispatcher,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val previewDebounceMillis: Long = DEFAULT_PREVIEW_DEBOUNCE_MILLIS,
+    private val computeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val quarantineSearchDebounceMillis: Long = DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS,
 ) : ViewModel() {
     @Inject
     constructor(
@@ -212,6 +214,8 @@ class BlockingViewModel(
         report1909Dispatcher = report1909Dispatcher,
         ioDispatcher = Dispatchers.IO,
         previewDebounceMillis = DEFAULT_PREVIEW_DEBOUNCE_MILLIS,
+        computeDispatcher = Dispatchers.Default,
+        quarantineSearchDebounceMillis = DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS,
     )
 
     private val _uiState = MutableStateFlow(BlockingUiState())
@@ -222,6 +226,9 @@ class BlockingViewModel(
     private var observeUnknownSenderPolicyJob: Job? = null
     private var observeTrustedSendersJob: Job? = null
     private var previewJob: Job? = null
+    private var quarantineFilterJob: Job? = null
+    private var quarantineFilterGeneration: Long = 0L
+    private var quarantineDatasetGeneration: Long = 0L
     private var activePreviewSnapshot: DraftRulePreviewSnapshot? = null
     private var previewSnapshotGeneration: Long = 0L
     private var allRules: List<BlockRuleItem> = emptyList()
@@ -671,11 +678,13 @@ class BlockingViewModel(
 
     private fun startObservingQuarantinedMessages() {
         observeQuarantinedJob?.cancel()
+        quarantineFilterJob?.cancel()
         observeQuarantinedJob =
             viewModelScope.launch {
                 repository
                     .observeQuarantinedMessages()
                     .catch {
+                        quarantineFilterJob?.cancel()
                         _uiState.update { current ->
                             current.copy(
                                 quarantinedState =
@@ -688,19 +697,33 @@ class BlockingViewModel(
                         }
                     }.collect { messages ->
                         allQuarantinedMessages = messages
-                        publishFilteredQuarantinedMessages()
+                        quarantineDatasetGeneration++
+                        val nextStats = computeSpamProtectionStats(allRules, messages)
+                        _uiState.update { current ->
+                            val reconciledOverlay =
+                                reconcileQuarantinedOverlay(
+                                    overlay = current.activeOverlay,
+                                    messages = messages,
+                                )
+                            current.copy(
+                                totalQuarantinedCount = messages.size,
+                                activeOverlay = reconciledOverlay,
+                                spamStats = nextStats,
+                            )
+                        }
+                        scheduleQuarantineFiltering(debounce = false)
                     }
             }
     }
 
     fun updateQuarantineSearchQuery(query: String) {
         _uiState.update { it.copy(quarantineSearchQuery = query) }
-        publishFilteredQuarantinedMessages()
+        scheduleQuarantineFiltering(debounce = true)
     }
 
     fun selectQuarantineReasonFilter(filter: QuarantineReasonFilter) {
         _uiState.update { it.copy(selectedQuarantineReasonFilter = filter) }
-        publishFilteredQuarantinedMessages()
+        scheduleQuarantineFiltering(debounce = false)
     }
 
     fun clearQuarantineFilters() {
@@ -710,7 +733,7 @@ class BlockingViewModel(
                 selectedQuarantineReasonFilter = QuarantineReasonFilter.ALL,
             )
         }
-        publishFilteredQuarantinedMessages()
+        scheduleQuarantineFiltering(debounce = false)
     }
 
     fun toggleQuarantinedSelection(smsId: String) {
@@ -968,45 +991,74 @@ class BlockingViewModel(
             }
         }
 
-    private fun publishFilteredQuarantinedMessages() {
-        val nextStats = computeSpamProtectionStats(allRules, allQuarantinedMessages)
-        val allIds = allQuarantinedMessages.mapTo(HashSet()) { it.smsId }
-        _uiState.update { current ->
-            val filtered =
-                filterQuarantinedMessages(
-                    messages = allQuarantinedMessages,
-                    query = current.quarantineSearchQuery,
-                    reasonFilter = current.selectedQuarantineReasonFilter,
+    private fun scheduleQuarantineFiltering(debounce: Boolean) {
+        quarantineFilterJob?.cancel()
+        val filterGeneration = ++quarantineFilterGeneration
+        val shouldDebounce = debounce && quarantineSearchDebounceMillis > 0L
+        quarantineFilterJob =
+            viewModelScope.launch {
+                if (shouldDebounce) {
+                    delay(quarantineSearchDebounceMillis)
+                }
+                val snapshot = _uiState.value
+                val expectedQuery = snapshot.quarantineSearchQuery
+                val expectedReasonFilter = snapshot.selectedQuarantineReasonFilter
+                val expectedMessages = allQuarantinedMessages
+                val expectedDatasetGeneration = quarantineDatasetGeneration
+                val filtered =
+                    withContext(computeDispatcher) {
+                        filterQuarantinedMessages(
+                            messages = expectedMessages,
+                            query = expectedQuery,
+                            reasonFilter = expectedReasonFilter,
+                        )
+                    }
+                if (filterGeneration != quarantineFilterGeneration ||
+                    expectedDatasetGeneration != quarantineDatasetGeneration
+                ) {
+                    return@launch
+                }
+                publishFilteredQuarantinedMessages(
+                    filtered = filtered,
+                    expectedQuery = expectedQuery,
+                    expectedReasonFilter = expectedReasonFilter,
+                    sourceMessagesEmpty = expectedMessages.isEmpty(),
                 )
+            }
+    }
+
+    private fun publishFilteredQuarantinedMessages(
+        filtered: List<QuarantinedMessageItem>,
+        expectedQuery: String,
+        expectedReasonFilter: QuarantineReasonFilter,
+        sourceMessagesEmpty: Boolean,
+    ) {
+        _uiState.update { current ->
+            if (current.quarantineSearchQuery != expectedQuery ||
+                current.selectedQuarantineReasonFilter != expectedReasonFilter
+            ) {
+                return@update current
+            }
             val nextState =
                 when {
-                    allQuarantinedMessages.isEmpty() -> QuarantinedContentState.Empty
+                    sourceMessagesEmpty -> QuarantinedContentState.Empty
                     filtered.isEmpty() ->
                         QuarantinedContentState.FilteredEmpty(
-                            searchQuery = current.quarantineSearchQuery,
-                            reasonFilter = current.selectedQuarantineReasonFilter,
+                            searchQuery = expectedQuery,
+                            reasonFilter = expectedReasonFilter,
                         )
                     else -> QuarantinedContentState.Populated(filtered)
                 }
-            val visibleIds = filtered.mapTo(HashSet()) { it.smsId }
             val prunedSelection =
                 if (current.selectedQuarantinedIds.isEmpty()) {
                     emptySet()
                 } else {
+                    val visibleIds = filtered.mapTo(HashSet(filtered.size)) { it.smsId }
                     current.selectedQuarantinedIds.filterTo(LinkedHashSet()) { it in visibleIds }
                 }
-            val reconciledOverlay =
-                reconcileQuarantinedOverlay(
-                    overlay = current.activeOverlay,
-                    messages = allQuarantinedMessages,
-                    allIds = allIds,
-                )
             current.copy(
                 quarantinedState = nextState,
                 selectedQuarantinedIds = prunedSelection,
-                totalQuarantinedCount = allQuarantinedMessages.size,
-                activeOverlay = reconciledOverlay,
-                spamStats = nextStats,
             )
         }
     }
@@ -1014,7 +1066,6 @@ class BlockingViewModel(
     private fun reconcileQuarantinedOverlay(
         overlay: BlockingOverlayState,
         messages: List<QuarantinedMessageItem>,
-        allIds: Set<String>,
     ): BlockingOverlayState =
         when (overlay) {
             is BlockingOverlayState.ReviewingQuarantined -> {
@@ -1036,6 +1087,7 @@ class BlockingViewModel(
             }
 
             is BlockingOverlayState.ConfirmBulkDeleteQuarantined -> {
+                val allIds = messages.mapTo(HashSet(messages.size)) { it.smsId }
                 val remaining = overlay.smsIds.filter { it in allIds }
                 if (remaining.isEmpty()) {
                     BlockingOverlayState.None
@@ -1045,6 +1097,7 @@ class BlockingViewModel(
             }
 
             is BlockingOverlayState.ConfirmPermanentBulkDeleteQuarantined -> {
+                val allIds = messages.mapTo(HashSet(messages.size)) { it.smsId }
                 val remaining = overlay.smsIds.filter { it in allIds }
                 if (remaining.isEmpty()) {
                     BlockingOverlayState.None
@@ -1707,5 +1760,6 @@ class BlockingViewModel(
 
     companion object {
         const val DEFAULT_PREVIEW_DEBOUNCE_MILLIS = 250L
+        const val DEFAULT_QUARANTINE_SEARCH_DEBOUNCE_MILLIS = 200L
     }
 }

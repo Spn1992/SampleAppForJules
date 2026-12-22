@@ -56,6 +56,7 @@ import com.mysmsapp.privatesms.core.model.RetentionPreferences
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.notifications.NotificationActionContract
+import com.mysmsapp.privatesms.core.notifications.QuietHoursConfig
 
 private val DEFAULT_TAB_OPTIONS =
     listOf(
@@ -351,6 +352,8 @@ internal fun SettingsNotificationsCard(
     perSimNotificationChannelsEnabled: Boolean = false,
     simNotificationChannels: List<NotificationChannelStatus> = emptyList(),
     onTogglePerSimNotificationChannels: (Boolean) -> Unit = {},
+    quietHoursConfig: QuietHoursConfig = QuietHoursConfig(),
+    onUpdateQuietHours: (QuietHoursConfig) -> Unit = {},
 ) {
     SettingsCardSurface(
         modifier =
@@ -436,6 +439,13 @@ internal fun SettingsNotificationsCard(
                 selectedMaxCount = repeatUnreadMaxCount,
                 onSelectIntervalMinutes = onSelectRepeatUnreadIntervalMinutes,
                 onSelectMaxCount = onSelectRepeatUnreadMaxCount,
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            SettingsQuietHoursSection(
+                config = quietHoursConfig,
+                onUpdateConfig = onUpdateQuietHours,
             )
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

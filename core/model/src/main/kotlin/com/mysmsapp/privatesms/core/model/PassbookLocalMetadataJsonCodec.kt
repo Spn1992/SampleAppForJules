@@ -39,6 +39,14 @@ data class PassbookTransactionAnnotationWireRecord(
     val personalSharePaise: Long? = null,
 )
 
+@Serializable
+data class PassbookRefundLinkWireRecord(
+    val refundTransactionId: String,
+    val debitTransactionId: String,
+    val appliedAmountPaise: Long,
+    val updatedAtEpochMillis: Long = 0L,
+)
+
 /**
  * Canonical pure-JVM JSON codec for Passbook local metadata stored in `app_metadata`.
  * Shared by `:feature:finance` and `:feature:backup` without cross-feature dependencies.
@@ -53,6 +61,7 @@ object PassbookLocalMetadataJsonCodec {
     const val DEFAULT_FINANCIAL_MONTH_START_DAY: Int = 1
     const val MIN_FINANCIAL_MONTH_START_DAY: Int = 1
     const val MAX_FINANCIAL_MONTH_START_DAY: Int = 28
+    const val METADATA_KEY_REFUND_LINKS: String = "passbook_local_refund_links_json"
     const val MAX_ACCOUNT_NICKNAME_LENGTH: Int = 48
 
     private val json =
@@ -226,6 +235,57 @@ object PassbookLocalMetadataJsonCodec {
         return obj.toString()
     }
 
+    fun normalizeRefundLinks(links: Collection<PassbookRefundLinkWireRecord>): List<PassbookRefundLinkWireRecord> {
+        if (links.isEmpty()) return emptyList()
+        val byRefundId = LinkedHashMap<String, PassbookRefundLinkWireRecord>(links.size)
+        for (link in links) {
+            val trimmedRefund = link.refundTransactionId.trim()
+            val trimmedDebit = link.debitTransactionId.trim()
+            val hasValidIds =
+                trimmedRefund.isNotEmpty() &&
+                    trimmedDebit.isNotEmpty() &&
+                    trimmedRefund != trimmedDebit
+            if (hasValidIds && link.appliedAmountPaise > 0L) {
+                byRefundId[trimmedRefund] =
+                    link.copy(
+                        refundTransactionId = trimmedRefund,
+                        debitTransactionId = trimmedDebit,
+                    )
+            }
+        }
+        return byRefundId.values.sortedWith(
+            compareByDescending<PassbookRefundLinkWireRecord> { it.updatedAtEpochMillis }
+                .thenBy { it.refundTransactionId },
+        )
+    }
+
+    fun decodeRefundLinks(rawJson: String?): List<PassbookRefundLinkWireRecord> {
+        val array = parseJsonArrayOrNull(rawJson) ?: return emptyList()
+        val parsed = ArrayList<PassbookRefundLinkWireRecord>(array.size)
+        for (element in array) {
+            val obj = element as? JsonObject ?: continue
+            parseRefundLinkObject(obj)?.let(parsed::add)
+        }
+        return normalizeRefundLinks(parsed)
+    }
+
+    fun encodeRefundLinks(refundLinks: Collection<PassbookRefundLinkWireRecord>): String {
+        val array =
+            buildJsonArray {
+                normalizeRefundLinks(refundLinks).forEach { link ->
+                    add(
+                        buildJsonObject {
+                            put("refundTransactionId", link.refundTransactionId)
+                            put("debitTransactionId", link.debitTransactionId)
+                            put("appliedAmountPaise", link.appliedAmountPaise)
+                            put("updatedAtEpochMillis", link.updatedAtEpochMillis)
+                        },
+                    )
+                }
+            }
+        return array.toString()
+    }
+
     fun normalizeTagList(tags: List<String>): List<String> {
         if (tags.isEmpty()) return emptyList()
         val seen = HashSet<String>(tags.size)
@@ -317,6 +377,20 @@ object PassbookLocalMetadataJsonCodec {
             updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", 0L),
             excludedFromSpend = excludedFromSpend,
             personalSharePaise = personalSharePaise,
+        )
+    }
+
+    private fun parseRefundLinkObject(obj: JsonObject): PassbookRefundLinkWireRecord? {
+        val refundId = obj.optTrimmedString("refundTransactionId")
+        val debitId = obj.optTrimmedString("debitTransactionId")
+        val appliedPaise = obj.optLong("appliedAmountPaise", 0L)
+        val hasValidIds = refundId.isNotEmpty() && debitId.isNotEmpty() && refundId != debitId
+        if (!hasValidIds || appliedPaise <= 0L) return null
+        return PassbookRefundLinkWireRecord(
+            refundTransactionId = refundId,
+            debitTransactionId = debitId,
+            appliedAmountPaise = appliedPaise,
+            updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", 0L),
         )
     }
 

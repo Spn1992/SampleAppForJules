@@ -47,6 +47,7 @@ enum class ConversationAlertLevel {
         Index(value = ["is_muted"]),
         Index(value = ["alert_level"]),
         Index(value = ["updated_at_epoch_millis"]),
+        Index(value = ["muted_until_epoch_millis"]),
     ],
 )
 data class ConversationNotificationPreferenceEntity(
@@ -67,7 +68,31 @@ data class ConversationNotificationPreferenceEntity(
     val customChannelId: String? = null,
     @ColumnInfo(name = "updated_at_epoch_millis", defaultValue = "0")
     val updatedAtEpochMillis: Long = 0L,
+    @ColumnInfo(name = "muted_until_epoch_millis")
+    val mutedUntilEpochMillis: Long? = null,
 ) {
+    fun isTimedMuteExpired(nowMillis: Long): Boolean = mutedUntilEpochMillis != null && mutedUntilEpochMillis <= nowMillis
+
+    fun isEffectivelyMutedAt(nowMillis: Long): Boolean {
+        val until = mutedUntilEpochMillis
+        if (until != null) {
+            return until > nowMillis
+        }
+        return isMuted || ConversationAlertLevel.fromStorageValue(alertLevel) == ConversationAlertLevel.MUTED
+    }
+
+    fun resolvedAlertLevelAt(nowMillis: Long): ConversationAlertLevel {
+        if (isEffectivelyMutedAt(nowMillis)) {
+            return ConversationAlertLevel.MUTED
+        }
+        val parsed = ConversationAlertLevel.fromStorageValue(alertLevel)
+        return if (parsed == ConversationAlertLevel.MUTED) {
+            ConversationAlertLevel.DEFAULT
+        } else {
+            parsed
+        }
+    }
+
     fun resolvedAlertLevel(): ConversationAlertLevel =
         if (isMuted) {
             ConversationAlertLevel.MUTED
@@ -104,6 +129,14 @@ interface ConversationNotificationPreferenceDao {
         }
         return distinctKeys.chunked(SQLITE_IN_CHUNK_SIZE).flatMap { chunk -> getByThreadKeysChunk(chunk) }
     }
+
+    @Query(
+        """
+        SELECT * FROM conversation_notification_preferences
+        WHERE muted_until_epoch_millis IS NOT NULL AND muted_until_epoch_millis <= :nowMillis
+        """,
+    )
+    suspend fun getExpiredTimedMutes(nowMillis: Long): List<ConversationNotificationPreferenceEntity>
 
     @Query(
         """

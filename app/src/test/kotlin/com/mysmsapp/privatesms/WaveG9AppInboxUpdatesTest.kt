@@ -26,7 +26,6 @@ import com.mysmsapp.privatesms.core.model.MessageStorageState
 import com.mysmsapp.privatesms.core.model.RuleScope
 import com.mysmsapp.privatesms.core.model.SmsCategory
 import com.mysmsapp.privatesms.core.telephony.ActiveSimSlot
-import com.mysmsapp.privatesms.feature.inbox.InboxMessagesRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -473,7 +472,6 @@ class WaveG9AppInboxUpdatesTest {
                     .build()
             try {
                 val dao = db.vaultTrashDao()
-                val repo = InboxMessagesRepository(dao)
 
                 // Active vaulted thread (still has a VAULT_OWNED message)
                 dao.upsertVaultedThread(
@@ -508,7 +506,7 @@ class WaveG9AppInboxUpdatesTest {
                     ),
                 )
 
-                val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = dao, inboxMessagesRepository = repo)
+                val cleaned = cleanupOrphanedVaultedThreadRules(vaultTrashDao = dao)
                 assertEquals(1, cleaned)
 
                 val remainingRules = dao.getAllVaultedThreads()

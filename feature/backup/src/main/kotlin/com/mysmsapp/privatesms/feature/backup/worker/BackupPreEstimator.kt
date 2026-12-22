@@ -8,9 +8,9 @@ import androidx.core.content.ContextCompat
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
 import com.mysmsapp.privatesms.core.database.PrivateSmsDatabase
+import com.mysmsapp.privatesms.core.security.VaultAuthSessionManager
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
 
@@ -64,119 +64,132 @@ interface BackupPreEstimator {
  * paginated rows from SQLCipher [PrivateSmsDatabase] without loading message bodies or binary blobs.
  */
 @Singleton
-class DeviceBackupPreEstimator
-    @Inject
-    constructor(
-        @ApplicationContext private val context: Context,
-        private val databaseProvider: Provider<PrivateSmsDatabase>,
-        private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
-        private val storageSpaceProvider: StorageSpaceProvider = DefaultLocalStorageSpaceProvider(context),
-        private val requireReadSmsPermissionCheck: Boolean = true,
-    ) : BackupPreEstimator {
-        override suspend fun estimateBackup(
-            selection: BackupContentSelection,
-            nowEpochMs: Long,
-        ): BackupPreEstimate =
-            withContext(dispatcherProvider.io) {
-                val scopeFilter = selection.resolveScopeFilter(nowEpochMs)
-                val counts = MutableEstimateAccumulator()
-                if (!requireReadSmsPermissionCheck || hasReadSmsPermission()) {
-                    accumulateTelephonySmsEstimate(context.contentResolver, scopeFilter, counts)
-                    accumulateTelephonyMmsEstimate(
-                        contentResolver = context.contentResolver,
-                        scopeFilter = scopeFilter,
-                        includeMmsAttachments = selection.includeMmsAttachments,
-                        acc = counts,
-                    )
-                }
-                accumulateVaultTrashEstimate(
-                    database = databaseProvider.get(),
+class DeviceBackupPreEstimator(
+    @ApplicationContext private val context: Context,
+    private val databaseProvider: Provider<PrivateSmsDatabase>,
+    private val dispatcherProvider: DispatcherProvider = DefaultDispatcherProvider(),
+    private val storageSpaceProvider: StorageSpaceProvider = DefaultLocalStorageSpaceProvider(context),
+    private val requireReadSmsPermissionCheck: Boolean = true,
+    private val vaultAuthSessionManager: VaultAuthSessionManager? = null,
+) : BackupPreEstimator {
+    override suspend fun estimateBackup(
+        selection: BackupContentSelection,
+        nowEpochMs: Long,
+    ): BackupPreEstimate =
+        withContext(dispatcherProvider.io) {
+            val scopeFilter = selection.resolveScopeFilter(nowEpochMs)
+            val counts = MutableEstimateAccumulator()
+            if (!requireReadSmsPermissionCheck || hasReadSmsPermission()) {
+                accumulateTelephonySmsEstimate(context.contentResolver, scopeFilter, counts)
+                accumulateTelephonyMmsEstimate(
+                    contentResolver = context.contentResolver,
                     scopeFilter = scopeFilter,
                     includeMmsAttachments = selection.includeMmsAttachments,
                     acc = counts,
                 )
-                val totalBytes = computeEstimatedArchiveBytes(counts, selection)
-                val availableBytes = storageSpaceProvider.availableBytes()
-                val thresholdBytes = computeLowStorageThresholdBytes(totalBytes)
-                BackupPreEstimate(
-                    smsCount = counts.smsCount,
-                    mmsCount = counts.mmsCount,
-                    mmsAttachmentCount = counts.mmsAttachmentCount,
-                    estimatedAttachmentBytes = counts.attachmentBytes,
-                    estimatedTotalArchiveBytes = totalBytes,
-                    availableStorageBytes = availableBytes,
-                    lowStorageThresholdBytes = thresholdBytes,
-                    isLowStorageWarning = availableBytes != null && availableBytes < thresholdBytes,
-                )
             }
+            accumulateVaultTrashEstimate(
+                database = databaseProvider.get(),
+                scopeFilter = scopeFilter,
+                includeMmsAttachments = selection.includeMmsAttachments,
+                includeVaultMetadata = canIncludeVaultMetadata(),
+                acc = counts,
+            )
+            val totalBytes = computeEstimatedArchiveBytes(counts, selection)
+            val availableBytes = storageSpaceProvider.availableBytes()
+            val thresholdBytes = computeLowStorageThresholdBytes(totalBytes)
+            BackupPreEstimate(
+                smsCount = counts.smsCount,
+                mmsCount = counts.mmsCount,
+                mmsAttachmentCount = counts.mmsAttachmentCount,
+                estimatedAttachmentBytes = counts.attachmentBytes,
+                estimatedTotalArchiveBytes = totalBytes,
+                availableStorageBytes = availableBytes,
+                lowStorageThresholdBytes = thresholdBytes,
+                isLowStorageWarning = availableBytes != null && availableBytes < thresholdBytes,
+            )
+        }
 
-        override suspend fun listConversations(): List<BackupConversationSummary> =
-            withContext(dispatcherProvider.io) {
-                val byThread = LinkedHashMap<Long, MutableConversationSummary>()
-                if (!requireReadSmsPermissionCheck || hasReadSmsPermission()) {
-                    collectTelephonySmsConversations(context.contentResolver, byThread)
-                    collectTelephonyMmsConversations(context.contentResolver, byThread)
+    override suspend fun listConversations(): List<BackupConversationSummary> =
+        withContext(dispatcherProvider.io) {
+            val byThread = LinkedHashMap<Long, MutableConversationSummary>()
+            if (!requireReadSmsPermissionCheck || hasReadSmsPermission()) {
+                collectTelephonySmsConversations(context.contentResolver, byThread)
+                collectTelephonyMmsConversations(context.contentResolver, byThread)
+            }
+            collectVaultTrashConversations(
+                database = databaseProvider.get(),
+                includeVaultMetadata = canIncludeVaultMetadata(),
+                byThread = byThread,
+            )
+            byThread.values
+                .map { it.toImmutable() }
+                .sortedByDescending { it.latestTimestampEpochMs }
+        }
+
+    private fun canIncludeVaultMetadata(): Boolean {
+        val auth = vaultAuthSessionManager ?: return true
+        auth.checkVaultAutoLockOnTimeout()
+        if (!auth.isAuthStateHydrated.value || auth.hasPinStorageReadError.value) {
+            return false
+        }
+        return !auth.isPinConfigured.value || auth.isUnlocked.value
+    }
+
+    private fun hasReadSmsPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_SMS,
+        ) == PackageManager.PERMISSION_GRANTED
+
+    companion object {
+        const val BASE_ARCHIVE_HEADER_BYTES: Long = 8L * 1024L
+        const val ESTIMATED_BYTES_PER_SMS: Long = 384L
+        const val ESTIMATED_BYTES_PER_MMS: Long = 1024L
+        const val ESTIMATED_SIDECAR_HEADER_BYTES: Long = 512L
+        const val OPTIONAL_DATASET_ESTIMATE_BYTES: Long = 32L * 1024L
+        const val ATTACHMENT_ENCRYPTION_OVERHEAD_NUMERATOR: Long = 102L
+        const val ATTACHMENT_ENCRYPTION_OVERHEAD_DENOMINATOR: Long = 100L
+        const val MIN_LOW_STORAGE_SAFETY_MARGIN_BYTES: Long = 10L * 1024L * 1024L
+        const val LOW_STORAGE_SAFETY_MARGIN_PERCENT: Long = 15L
+
+        internal fun computeEstimatedArchiveBytes(
+            counts: MutableEstimateAccumulator,
+            selection: BackupContentSelection,
+        ): Long {
+            val messageMetadataBytes =
+                BASE_ARCHIVE_HEADER_BYTES +
+                    counts.smsCount.toLong() * ESTIMATED_BYTES_PER_SMS +
+                    counts.mmsCount.toLong() * ESTIMATED_BYTES_PER_MMS
+            val optionalDatasetBytes =
+                optionalDatasetCount(selection).toLong() * OPTIONAL_DATASET_ESTIMATE_BYTES
+            val encryptedAttachmentBytes =
+                if (selection.includeMmsAttachments && counts.attachmentBytes > 0L) {
+                    (counts.attachmentBytes * ATTACHMENT_ENCRYPTION_OVERHEAD_NUMERATOR) /
+                        ATTACHMENT_ENCRYPTION_OVERHEAD_DENOMINATOR +
+                        counts.mmsAttachmentCount.toLong() * ESTIMATED_SIDECAR_HEADER_BYTES
+                } else {
+                    0L
                 }
-                collectVaultTrashConversations(databaseProvider.get(), byThread)
-                byThread.values
-                    .map { it.toImmutable() }
-                    .sortedByDescending { it.latestTimestampEpochMs }
-            }
+            return messageMetadataBytes + optionalDatasetBytes + encryptedAttachmentBytes
+        }
 
-        private fun hasReadSmsPermission(): Boolean =
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.READ_SMS,
-            ) == PackageManager.PERMISSION_GRANTED
+        fun computeLowStorageThresholdBytes(estimatedArchiveBytes: Long): Long {
+            val proportionalMargin = (estimatedArchiveBytes * LOW_STORAGE_SAFETY_MARGIN_PERCENT) / 100L
+            val safetyMargin = maxOf(MIN_LOW_STORAGE_SAFETY_MARGIN_BYTES, proportionalMargin)
+            return estimatedArchiveBytes + safetyMargin
+        }
 
-        companion object {
-            const val BASE_ARCHIVE_HEADER_BYTES: Long = 8L * 1024L
-            const val ESTIMATED_BYTES_PER_SMS: Long = 384L
-            const val ESTIMATED_BYTES_PER_MMS: Long = 1024L
-            const val ESTIMATED_SIDECAR_HEADER_BYTES: Long = 512L
-            const val OPTIONAL_DATASET_ESTIMATE_BYTES: Long = 32L * 1024L
-            const val ATTACHMENT_ENCRYPTION_OVERHEAD_NUMERATOR: Long = 102L
-            const val ATTACHMENT_ENCRYPTION_OVERHEAD_DENOMINATOR: Long = 100L
-            const val MIN_LOW_STORAGE_SAFETY_MARGIN_BYTES: Long = 10L * 1024L * 1024L
-            const val LOW_STORAGE_SAFETY_MARGIN_PERCENT: Long = 15L
-
-            internal fun computeEstimatedArchiveBytes(
-                counts: MutableEstimateAccumulator,
-                selection: BackupContentSelection,
-            ): Long {
-                val messageMetadataBytes =
-                    BASE_ARCHIVE_HEADER_BYTES +
-                        counts.smsCount.toLong() * ESTIMATED_BYTES_PER_SMS +
-                        counts.mmsCount.toLong() * ESTIMATED_BYTES_PER_MMS
-                val optionalDatasetBytes =
-                    optionalDatasetCount(selection).toLong() * OPTIONAL_DATASET_ESTIMATE_BYTES
-                val encryptedAttachmentBytes =
-                    if (selection.includeMmsAttachments && counts.attachmentBytes > 0L) {
-                        (counts.attachmentBytes * ATTACHMENT_ENCRYPTION_OVERHEAD_NUMERATOR) /
-                            ATTACHMENT_ENCRYPTION_OVERHEAD_DENOMINATOR +
-                            counts.mmsAttachmentCount.toLong() * ESTIMATED_SIDECAR_HEADER_BYTES
-                    } else {
-                        0L
-                    }
-                return messageMetadataBytes + optionalDatasetBytes + encryptedAttachmentBytes
-            }
-
-            fun computeLowStorageThresholdBytes(estimatedArchiveBytes: Long): Long {
-                val proportionalMargin = (estimatedArchiveBytes * LOW_STORAGE_SAFETY_MARGIN_PERCENT) / 100L
-                val safetyMargin = maxOf(MIN_LOW_STORAGE_SAFETY_MARGIN_BYTES, proportionalMargin)
-                return estimatedArchiveBytes + safetyMargin
-            }
-
-            private fun optionalDatasetCount(selection: BackupContentSelection): Int {
-                var count = 0
-                if (selection.includeRules) count++
-                if (selection.includeReminders) count++
-                if (selection.includeFinance) count++
-                if (selection.includeSettings) count++
-                return count
-            }
+        private fun optionalDatasetCount(selection: BackupContentSelection): Int {
+            var count = 0
+            if (selection.includeRules) count++
+            if (selection.includeReminders) count++
+            if (selection.includeFinance) count++
+            if (selection.includeSettings) count++
+            return count
         }
     }
+}
 
 internal class DefaultLocalStorageSpaceProvider(
     private val context: Context,

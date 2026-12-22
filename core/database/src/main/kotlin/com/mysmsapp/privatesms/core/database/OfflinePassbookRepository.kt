@@ -80,6 +80,12 @@ class OfflinePassbookRepository
 
         suspend fun getSmsById(smsId: String): PassbookSmsRecord? = dao.getSmsById(smsId)?.toDomain()
 
+        suspend fun getSmsByIds(smsIds: Collection<String>): List<PassbookSmsRecord> {
+            val distinctIds = smsIds.filter { it.isNotBlank() }.distinct()
+            if (distinctIds.isEmpty()) return emptyList()
+            return dao.getSmsByIds(distinctIds).map { it.toDomain() }
+        }
+
         fun observeSmsById(smsId: String): Flow<PassbookSmsRecord?> = dao.observeSmsById(smsId).map { it?.toDomain() }
 
         fun searchMessages(query: String): Flow<List<PassbookSmsRecord>> = searchMessages(query, PassbookDao.DEFAULT_SEARCH_LIMIT)

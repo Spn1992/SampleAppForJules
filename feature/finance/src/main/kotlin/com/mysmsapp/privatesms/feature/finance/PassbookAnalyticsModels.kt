@@ -457,6 +457,7 @@ object PassbookAnalyticsCalculator {
         )
         collectUpcomingRecurringMandates(
             openUpcomingMandates = summary.openUpcomingMandates,
+            periodBounds = periodBounds,
             selectedAccountId = selectedAccountId,
             categorizer = categorizer,
             sink = itemsByMerchant,
@@ -572,6 +573,7 @@ object PassbookAnalyticsCalculator {
 
     private fun collectUpcomingRecurringMandates(
         openUpcomingMandates: List<FinancialTransaction>,
+        periodBounds: Pair<Long, Long>?,
         selectedAccountId: String?,
         categorizer: (FinancialTransaction) -> PassbookResolvedCategory,
         sink: MutableMap<String, PassbookRecurringBillItem>,
@@ -579,6 +581,10 @@ object PassbookAnalyticsCalculator {
         openUpcomingMandates.forEach { mandate ->
             if (!mandate.isInr) return@forEach
             if (mandate.mandateStatus != MandateLifecycleStatus.OPEN || mandate.amountPaise <= 0L) return@forEach
+            val mandateTimestamp = mandate.scheduledDebitEpochMillis ?: mandate.occurredAtEpochMillis
+            if (periodBounds != null && mandateTimestamp !in periodBounds.first until periodBounds.second) {
+                return@forEach
+            }
             if (selectedAccountId != null && mandate.accountId != selectedAccountId) return@forEach
             val merchantKey = resolveMerchantKey(mandate)
             if (sink.containsKey(merchantKey)) return@forEach
@@ -592,7 +598,7 @@ object PassbookAnalyticsCalculator {
                     amountPaise = mandate.amountPaise,
                     category = category,
                     status = PassbookRecurringBillStatus.UPCOMING,
-                    dateEpochMillis = mandate.scheduledDebitEpochMillis ?: mandate.occurredAtEpochMillis,
+                    dateEpochMillis = mandateTimestamp,
                     accountLast4 = mandate.last4,
                     occurrenceCount = 1,
                     categoryKey = resolved.key,

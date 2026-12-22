@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.backup.ui
 
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CloudOff
@@ -8,8 +7,6 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -20,7 +17,7 @@ import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.mysmsapp.privatesms.core.designsystem.component.PrivateSmsAlertDialog
+import com.mysmsapp.privatesms.core.designsystem.component.DestructiveActionConfirmDialog
 import com.mysmsapp.privatesms.core.model.DriveSyncScopeMode
 import com.mysmsapp.privatesms.feature.backup.R
 import com.mysmsapp.privatesms.feature.backup.drive.DriveRemoteArchive
@@ -127,38 +124,18 @@ internal fun DriveRestorePickerBottomSheet(
 
     val archiveToDelete = pendingDeleteArchive
     if (archiveToDelete != null && onDeleteArchive != null) {
-        PrivateSmsAlertDialog(
-            modifier = Modifier.testTag("drive_delete_single_confirm_dialog"),
-            onDismissRequest = { pendingDeleteArchive = null },
+        DestructiveActionConfirmDialog(
             title = stringResource(R.string.backup_drive_delete_single_title),
-            text = {
-                Text(stringResource(R.string.backup_drive_delete_single_body, archiveToDelete.name))
+            impactSummary = stringResource(R.string.backup_drive_delete_single_body, archiveToDelete.name),
+            confirmLabel = stringResource(R.string.backup_delete),
+            cancelLabel = stringResource(R.string.backup_cancel),
+            onConfirm = {
+                pendingDeleteArchive = null
+                onDeleteArchive(archiveToDelete)
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingDeleteArchive = null
-                        onDeleteArchive(archiveToDelete)
-                    },
-                    modifier =
-                        Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("drive_delete_single_confirm_btn"),
-                ) {
-                    Text(
-                        text = stringResource(R.string.backup_delete),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { pendingDeleteArchive = null },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) {
-                    Text(stringResource(R.string.backup_cancel))
-                }
-            },
+            onDismiss = { pendingDeleteArchive = null },
+            dialogTestTag = "drive_delete_single_confirm_dialog",
+            confirmTestTag = "drive_delete_single_confirm_btn",
         )
     }
 }
