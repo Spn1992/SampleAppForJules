@@ -1,6 +1,5 @@
 package com.mysmsapp.privatesms.feature.finance
 
-import android.content.res.Resources
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,21 +28,6 @@ internal fun passbookMaskedAmountDisplay(
         paise = paise,
         hideBalances = hideBalances,
         hiddenAmountLabel = passbookHiddenAmountLabel(),
-        showNegativeSign = showNegativeSign,
-        currencyCode = currencyCode,
-    )
-
-internal fun formatPassbookMaskedAmountForSpeech(
-    resources: Resources,
-    paise: Long,
-    hideBalances: Boolean,
-    showNegativeSign: Boolean = false,
-    currencyCode: String = InrCurrencyFormatter.DEFAULT_CURRENCY_CODE,
-): String =
-    InrCurrencyFormatter.formatMaskedOrValueForSpeech(
-        paise = paise,
-        hideBalances = hideBalances,
-        hiddenAmountLabel = resources.getString(R.string.passbook_amount_hidden_cd),
         showNegativeSign = showNegativeSign,
         currencyCode = currencyCode,
     )

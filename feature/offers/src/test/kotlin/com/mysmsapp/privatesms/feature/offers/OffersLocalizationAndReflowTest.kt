@@ -449,14 +449,6 @@ class OffersLocalizationAndReflowTest {
         assertEquals(OfferExpiryDisplay.DaysLeft(3), threeDaysItem.expiryDisplay)
         assertEquals("1 day left", oneDayItem.expiryLabel)
         assertEquals("3 days left", threeDaysItem.expiryLabel)
-        assertEquals(
-            "1 day left",
-            OffersUiStateMapper.formatExpiryLabel(oneDayExpiryMillis, nowMillis, Locale.US, ZoneOffset.UTC, resources),
-        )
-        assertEquals(
-            "3 days left",
-            OffersUiStateMapper.formatExpiryLabel(threeDaysExpiryMillis, nowMillis, Locale.US, ZoneOffset.UTC, resources),
-        )
     }
 
     @Test

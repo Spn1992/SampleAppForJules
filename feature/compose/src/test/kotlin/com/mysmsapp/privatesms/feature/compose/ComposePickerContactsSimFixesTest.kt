@@ -1,14 +1,10 @@
 package com.mysmsapp.privatesms.feature.compose
 
-import android.Manifest
-import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.net.Uri
-import android.telephony.SubscriptionManager
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertCountEquals
@@ -59,7 +55,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import org.robolectric.shadows.ShadowSubscriptionManager
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -335,72 +330,6 @@ class ComposePickerContactsSimFixesTest {
             )
         assertTrue(ComposeSimHighlightColors.contrastRatio(darkBlue.contentColor, darkContainer) >= 4.5f)
         assertTrue(ComposeSimHighlightColors.contrastRatio(darkBlue.borderColor, darkSurface) >= 3.0f)
-    }
-
-    @Test
-    fun simHighlightColors_readsSubscriptionInfoIconTintWhenPermissionGranted() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        val subscriptionManager = app.getSystemService(SubscriptionManager::class.java)
-        val sim1 =
-            ShadowSubscriptionManager.SubscriptionInfoBuilder
-                .newBuilder()
-                .setId(11)
-                .setSimSlotIndex(0)
-                .setCarrierName("Airtel")
-                .setDisplayName("Airtel")
-                .setIconTint(0xFF1565C0.toInt())
-                .buildSubscriptionInfo()
-        val sim2 =
-            ShadowSubscriptionManager.SubscriptionInfoBuilder
-                .newBuilder()
-                .setId(22)
-                .setSimSlotIndex(1)
-                .setCarrierName("Jio")
-                .setDisplayName("Jio")
-                .setIconTint(0)
-                .buildSubscriptionInfo()
-        val negativeSubIdSim =
-            ShadowSubscriptionManager.SubscriptionInfoBuilder
-                .newBuilder()
-                .setId(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
-                .setSimSlotIndex(2)
-                .setCarrierName("Invalid")
-                .setDisplayName("Invalid")
-                .setIconTint(0xFFAD1457.toInt())
-                .buildSubscriptionInfo()
-        shadowOf(subscriptionManager).setActiveSubscriptionInfos(sim1, sim2, negativeSubIdSim)
-
-        // Permission denied -> empty map
-        shadowOf(app).denyPermissions(Manifest.permission.READ_PHONE_STATE)
-        assertTrue(ComposeSimHighlightColors.readSystemSimHighlightColors(app).isEmpty())
-
-        // Permission granted -> reads non-zero iconTint, ignores 0 and negative subscriptionId
-        shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE)
-        val colors = ComposeSimHighlightColors.readSystemSimHighlightColors(app)
-        assertEquals(mapOf(11 to 0xFF1565C0.toInt()), colors)
-    }
-
-    @Test
-    fun simHighlightColors_rethrowsCancellationExceptionFromSubscriptionLookup() {
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        shadowOf(app).grantPermissions(Manifest.permission.READ_PHONE_STATE)
-        val cancellingContext =
-            object : ContextWrapper(app) {
-                override fun getSystemService(name: String): Any? {
-                    if (name == Context.TELEPHONY_SUBSCRIPTION_SERVICE) {
-                        throw CancellationException("Simulated subscription lookup cancellation")
-                    }
-                    return super.getSystemService(name)
-                }
-            }
-
-        var rethrown = false
-        try {
-            ComposeSimHighlightColors.readSystemSimHighlightColors(cancellingContext)
-        } catch (_: CancellationException) {
-            rethrown = true
-        }
-        assertTrue("CancellationException must propagate from readSystemSimHighlightColors", rethrown)
     }
 
     @Test

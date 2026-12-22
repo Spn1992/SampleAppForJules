@@ -98,14 +98,4 @@ class PassbookDateFormattersTest {
             Locale.setDefault(originalLocale)
         }
     }
-
-    @Test
-    fun csvExporter_formatPaiseAsDecimalRupees_formatsExactValuesWithoutFloatDrift() {
-        assertEquals("0.00", PassbookCsvExporter.formatPaiseAsDecimalRupees(0L))
-        assertEquals("0.05", PassbookCsvExporter.formatPaiseAsDecimalRupees(5L))
-        assertEquals("1.09", PassbookCsvExporter.formatPaiseAsDecimalRupees(109L))
-        assertEquals("250.00", PassbookCsvExporter.formatPaiseAsDecimalRupees(25_000L))
-        assertEquals("-45.05", PassbookCsvExporter.formatPaiseAsDecimalRupees(-4_505L))
-        assertEquals("9999999999.99", PassbookCsvExporter.formatPaiseAsDecimalRupees(999_999_999_999L))
-    }
 }

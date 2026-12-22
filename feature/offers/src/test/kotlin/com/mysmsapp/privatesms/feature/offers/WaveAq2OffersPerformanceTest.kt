@@ -56,7 +56,7 @@ class WaveAq2OffersPerformanceTest {
     }
 
     @Test
-    fun formatExpiryLabel_reusesCachedDateTimeFormatterPerLocale_andRespectsExplicitLocale() {
+    fun expiryDateFormatter_reusesCachedDateTimeFormatterPerLocale_andRespectsExplicitLocale() {
         val usFormatterFirst = OffersUiStateMapper.expiryDateFormatter(Locale.US)
         val usFormatterSecond = OffersUiStateMapper.expiryDateFormatter(Locale.US)
         val deFormatterFirst = OffersUiStateMapper.expiryDateFormatter(Locale.GERMANY)
@@ -68,8 +68,26 @@ class WaveAq2OffersPerformanceTest {
 
         val nowMillis = Instant.parse("2026-03-01T10:00:00Z").toEpochMilli()
         val expiryMillis = Instant.parse("2026-03-25T10:00:00Z").toEpochMilli()
-        val usLabel = OffersUiStateMapper.formatExpiryLabel(expiryMillis, nowMillis, Locale.US)
-        val deLabel = OffersUiStateMapper.formatExpiryLabel(expiryMillis, nowMillis, Locale.GERMANY)
+        val entity =
+            sampleEntity(
+                offerId = "offer-locale",
+                merchant = "Swiggy",
+                couponCode = "SAVE50",
+                expiryEpochMillis = expiryMillis,
+                status = ExtractedOfferStatus.ACTIVE,
+            )
+        val usLabel =
+            OffersUiStateMapper
+                .mapEntities(listOf(entity), nowMillis, ZoneId.of("UTC"), Locale.US)
+                .activeItems
+                .single()
+                .expiryLabel
+        val deLabel =
+            OffersUiStateMapper
+                .mapEntities(listOf(entity), nowMillis, ZoneId.of("UTC"), Locale.GERMANY)
+                .activeItems
+                .single()
+                .expiryLabel
 
         assertEquals("Expires 25 Mar", usLabel)
         assertNotEquals(usLabel, deLabel)

@@ -408,7 +408,7 @@ class PassbookCopyContrastAndReflowTest {
 
         composeRule.setContent {
             MySmsTheme {
-                resolvedSubtitle = formatActivityTransactionSubtitle(txn = txn, hideBalances = false)
+                resolvedSubtitle = formatActivityTransactionSubtitleDisplay(txn = txn, hideBalances = false).visualText
             }
         }
         composeRule.waitForIdle()
