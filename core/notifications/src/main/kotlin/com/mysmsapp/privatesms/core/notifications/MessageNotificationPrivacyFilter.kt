@@ -345,19 +345,6 @@ class MessageNotificationPrivacyFilter private constructor(
         normalizedSender: String,
     ): Boolean =
         mutedSenderRows.any { entity ->
-            if (!entity.isMuted) return@any false
-            val rawKey = entity.threadKey.trim()
-            if (rawKey.startsWith("thread:", ignoreCase = true)) return@any false
-            val candidateSender =
-                if (rawKey.startsWith("sender:", ignoreCase = true)) {
-                    rawKey.substring("sender:".length).trim()
-                } else {
-                    rawKey
-                }
-            if (candidateSender.isEmpty()) return@any false
-            if (candidateSender.equals(lowerSender, ignoreCase = true)) return@any true
-            if (normalizedSender.isEmpty()) return@any false
-            val normalizedCandidate = SenderAddressNormalizer.DEFAULT.normalize(candidateSender)
-            normalizedCandidate.isNotEmpty() && normalizedCandidate == normalizedSender
+            entity.isMuted && matchesMutedSenderKey(entity.threadKey, lowerSender, normalizedSender)
         }
 }
