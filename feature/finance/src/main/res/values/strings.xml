@@ -103,6 +103,10 @@
     <string name="passbook_budget_set_cta">Set budget</string>
     <string name="passbook_budget_edit_cta">Edit budget</string>
     <string name="passbook_budget_overall_label">Monthly budget</string>
+    <string name="passbook_budget_summary_empty_prompt" formatted="false">Set a monthly spending limit to track overall progress and receive 80% and 100% budget alerts.</string>
+    <string name="passbook_budget_summary_no_overall_prompt">No overall monthly limit set yet. Tap Edit budget to add an overall spending cap.</string>
+    <string name="passbook_budget_monthly_only_notice">Monthly budgets track limits per month. Switch back to Month to view or edit your budgets.</string>
+    <string name="passbook_budget_switch_to_month_cta">Switch to Month</string>
     <string name="passbook_budget_progress_remaining">%1$s of %2$s · %3$s left</string>
     <string name="passbook_budget_progress_overspent">%1$s of %2$s · Over by %3$s</string>
     <string name="passbook_budget_progress_cd">%1$s: %2$d percent used, %3$s spent of %4$s</string>
