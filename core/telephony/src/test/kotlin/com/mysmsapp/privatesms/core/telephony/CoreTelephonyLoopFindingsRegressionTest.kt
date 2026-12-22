@@ -554,6 +554,258 @@ class CoreTelephonyLoopFindingsRegressionTest {
             assertNull(restartedLoader.draftsByThreadKey.value["thread:200"])
         }
 
+    @Test
+    fun `Wave N235 - batch MMS hydration prefers recipients for outbound MMS and keeps FROM for inbound MMS`() =
+        runTest {
+            verifyOutboundAndInboundMmsSenderResolution(supportBatchAddr = true)
+        }
+
+    @Test
+    fun `Wave N235 - single-row MMS fallback prefers recipients for outbound MMS and keeps FROM for inbound MMS`() =
+        runTest {
+            verifyOutboundAndInboundMmsSenderResolution(supportBatchAddr = false)
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun `Wave N235 - queryMmsByIdsSafely refresh preserves outbound direction and recipient resolution`() =
+        runTest {
+            val smsProvider = Robolectric.setupContentProvider(MutableSmsAndDraftProvider::class.java, "sms")
+            val mmsProvider = Robolectric.setupContentProvider(MutableMmsStatusProvider::class.java, "mms")
+            smsProvider.clear()
+            mmsProvider.clear()
+            mmsProvider.supportBatchAddr = true
+
+            val now = 1_765_000_000_000L
+            val selfNumber = "+919800000001"
+            val recipientNumber = "+919800000002"
+            val inboundSender = "+919800000003"
+
+            // 1) Outbound MMS with real FROM + TO, initially in transient failure so refreshPendingMmsStatusTransitions queries it
+            mmsProvider.upsertMms(
+                id = 21L,
+                threadId = 301L,
+                dateSec = now / 1000L,
+                subject = "Outbound photo",
+                messageType = 128, // SEND_REQ
+                status = 130, // TRANSIENT_FAILURE -> RETRYABLE_FAILURE
+                sender = selfNumber,
+                textPart = "Sending photo",
+                messageBox = Telephony.Mms.MESSAGE_BOX_OUTBOX,
+                addresses = listOf(selfNumber to MMS_ADDR_TYPE_FROM, recipientNumber to MMS_ADDR_TYPE_TO),
+            )
+            // 2) Outbound MMS without valid recipients, initially in transient failure
+            mmsProvider.upsertMms(
+                id = 22L,
+                threadId = 302L,
+                dateSec = (now - 1_000L) / 1000L,
+                subject = "Outbound no recipient",
+                messageType = 128,
+                status = 130,
+                sender = selfNumber,
+                textPart = "Missing recipient",
+                messageBox = Telephony.Mms.MESSAGE_BOX_FAILED,
+                addresses =
+                    listOf(
+                        selfNumber to MMS_ADDR_TYPE_FROM,
+                        MMS_INSERT_ADDRESS_TOKEN to MMS_ADDR_TYPE_TO,
+                    ),
+            )
+            // 3) Inbound MMS, initially downloading
+            mmsProvider.upsertMms(
+                id = 23L,
+                threadId = 303L,
+                dateSec = (now - 2_000L) / 1000L,
+                subject = "Inbound photo",
+                messageType = 130, // NOTIFICATION_IND -> DOWNLOADING
+                status = 129,
+                sender = inboundSender,
+                textPart = "",
+                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                addresses = listOf(inboundSender to MMS_ADDR_TYPE_FROM, selfNumber to MMS_ADDR_TYPE_TO),
+            )
+
+            val watermarkStore = InMemoryTelephonySyncWatermarkStore()
+            val loader =
+                ContentResolverTelephonyInboxThreadLoader(
+                    context = context,
+                    accessGuard = authorizedGuard(),
+                    ioDispatcher = Dispatchers.Unconfined,
+                    contactsResolver = EmptyContactsResolver,
+                    watermarkStore = watermarkStore,
+                    inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+                )
+
+            val initial = loader.loadThreadsReadOnly()
+            assertEquals(23L, watermarkStore.getLastMmsId())
+            assertEquals(recipientNumber, initial.first { it.threadId == 301L }.senderAddress)
+            assertEquals(true, initial.first { it.threadId == 301L }.isLatestMessageOutbound)
+            assertEquals(selfNumber, initial.first { it.threadId == 302L }.senderAddress)
+            assertEquals(true, initial.first { it.threadId == 302L }.isLatestMessageOutbound)
+            assertEquals(inboundSender, initial.first { it.threadId == 303L }.senderAddress)
+            assertEquals(false, initial.first { it.threadId == 303L }.isLatestMessageOutbound)
+
+            // Transition all three rows in-place (same _id <= watermark) so refreshPendingMmsStatusTransitions calls queryMmsByIdsSafely
+            mmsProvider.upsertMms(
+                id = 21L,
+                threadId = 301L,
+                dateSec = now / 1000L,
+                subject = "Outbound photo",
+                messageType = 128,
+                status = 0, // DOWNLOADED / settled
+                sender = selfNumber,
+                textPart = "Sent photo",
+                messageBox = Telephony.Mms.MESSAGE_BOX_SENT,
+                addresses = listOf(selfNumber to MMS_ADDR_TYPE_FROM, recipientNumber to MMS_ADDR_TYPE_TO),
+            )
+            mmsProvider.upsertMms(
+                id = 22L,
+                threadId = 302L,
+                dateSec = (now - 1_000L) / 1000L,
+                subject = "Outbound no recipient",
+                messageType = 128,
+                status = 0,
+                sender = selfNumber,
+                textPart = "Settled without recipient",
+                messageBox = Telephony.Mms.MESSAGE_BOX_SENT,
+                addresses =
+                    listOf(
+                        selfNumber to MMS_ADDR_TYPE_FROM,
+                        MMS_INSERT_ADDRESS_TOKEN to MMS_ADDR_TYPE_TO,
+                    ),
+            )
+            mmsProvider.upsertMms(
+                id = 23L,
+                threadId = 303L,
+                dateSec = (now - 2_000L) / 1000L,
+                subject = "Inbound photo",
+                messageType = 132, // RETRIEVE_CONF -> DOWNLOADED
+                status = 0,
+                sender = inboundSender,
+                textPart = "Downloaded inbound caption",
+                messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+                addresses = listOf(inboundSender to MMS_ADDR_TYPE_FROM, selfNumber to MMS_ADDR_TYPE_TO),
+            )
+
+            val refreshed = loader.loadThreadsReadOnly()
+            val refreshedOutbound = refreshed.first { it.threadId == 301L }
+            val refreshedOutboundFallback = refreshed.first { it.threadId == 302L }
+            val refreshedInbound = refreshed.first { it.threadId == 303L }
+
+            assertEquals(MmsDownloadState.DOWNLOADED, refreshedOutbound.mmsDownloadState)
+            assertEquals(recipientNumber, refreshedOutbound.senderAddress)
+            assertEquals(true, refreshedOutbound.isLatestMessageOutbound)
+
+            assertEquals(MmsDownloadState.DOWNLOADED, refreshedOutboundFallback.mmsDownloadState)
+            assertEquals(selfNumber, refreshedOutboundFallback.senderAddress)
+            assertEquals(true, refreshedOutboundFallback.isLatestMessageOutbound)
+
+            assertEquals(MmsDownloadState.DOWNLOADED, refreshedInbound.mmsDownloadState)
+            assertEquals(inboundSender, refreshedInbound.senderAddress)
+            assertEquals(false, refreshedInbound.isLatestMessageOutbound)
+        }
+
+    @Suppress("LongMethod")
+    private suspend fun verifyOutboundAndInboundMmsSenderResolution(supportBatchAddr: Boolean) {
+        val smsProvider = Robolectric.setupContentProvider(MutableSmsAndDraftProvider::class.java, "sms")
+        val mmsProvider = Robolectric.setupContentProvider(MutableMmsStatusProvider::class.java, "mms")
+        smsProvider.clear()
+        mmsProvider.clear()
+        mmsProvider.supportBatchAddr = supportBatchAddr
+
+        val now = 1_765_000_000_000L
+        val selfNumber = "+919810000001"
+        val recipientTo = "+919810000002"
+        val recipientCc = "+919810000003"
+        val inboundFrom = "+919810000004"
+
+        // Outbound MMS with real FROM + insert-address-token + real TO recipient
+        mmsProvider.upsertMms(
+            id = 11L,
+            threadId = 401L,
+            dateSec = now / 1000L,
+            subject = "Outbound with TO",
+            messageType = 128,
+            status = 0,
+            sender = selfNumber,
+            textPart = "Sent to counterparty",
+            messageBox = Telephony.Mms.MESSAGE_BOX_SENT,
+            addresses =
+                listOf(
+                    selfNumber to MMS_ADDR_TYPE_FROM,
+                    MMS_INSERT_ADDRESS_TOKEN to MMS_ADDR_TYPE_TO,
+                    recipientTo to MMS_ADDR_TYPE_TO,
+                ),
+        )
+        // Outbound MMS with real FROM + CC recipient (no TO)
+        mmsProvider.upsertMms(
+            id = 12L,
+            threadId = 402L,
+            dateSec = (now - 1_000L) / 1000L,
+            subject = "Outbound with CC",
+            messageType = 128,
+            status = 0,
+            sender = selfNumber,
+            textPart = "Sent via CC",
+            messageBox = Telephony.Mms.MESSAGE_BOX_OUTBOX,
+            addresses =
+                listOf(
+                    selfNumber to MMS_ADDR_TYPE_FROM,
+                    recipientCc to MMS_ADDR_TYPE_CC,
+                ),
+        )
+        // Outbound MMS with real FROM and no valid recipients -> falls back to FROM
+        mmsProvider.upsertMms(
+            id = 13L,
+            threadId = 403L,
+            dateSec = (now - 2_000L) / 1000L,
+            subject = "Outbound without recipients",
+            messageType = 128,
+            status = 0,
+            sender = selfNumber,
+            textPart = "No recipients",
+            messageBox = Telephony.Mms.MESSAGE_BOX_SENT,
+            addresses =
+                listOf(
+                    selfNumber to MMS_ADDR_TYPE_FROM,
+                    MMS_INSERT_ADDRESS_TOKEN to MMS_ADDR_TYPE_TO,
+                ),
+        )
+        // Inbound MMS with real FROM + TO -> keeps FROM
+        mmsProvider.upsertMms(
+            id = 14L,
+            threadId = 404L,
+            dateSec = (now - 3_000L) / 1000L,
+            subject = "Inbound MMS",
+            messageType = 132,
+            status = 0,
+            sender = inboundFrom,
+            textPart = "Received photo",
+            messageBox = Telephony.Mms.MESSAGE_BOX_INBOX,
+            addresses =
+                listOf(
+                    selfNumber to MMS_ADDR_TYPE_TO,
+                    inboundFrom to MMS_ADDR_TYPE_FROM,
+                ),
+        )
+
+        val loader =
+            ContentResolverTelephonyInboxThreadLoader(
+                context = context,
+                accessGuard = authorizedGuard(),
+                ioDispatcher = Dispatchers.Unconfined,
+                contactsResolver = EmptyContactsResolver,
+                watermarkStore = InMemoryTelephonySyncWatermarkStore(),
+                inboxThreadSummaryDao = db.inboxThreadSummaryDao(),
+            )
+
+        val threads = loader.loadThreadsReadOnly()
+        assertEquals(recipientTo, threads.first { it.threadId == 401L }.senderAddress)
+        assertEquals(recipientCc, threads.first { it.threadId == 402L }.senderAddress)
+        assertEquals(selfNumber, threads.first { it.threadId == 403L }.senderAddress)
+        assertEquals(inboundFrom, threads.first { it.threadId == 404L }.senderAddress)
+    }
+
     class MutableSmsAndDraftProvider : ContentProvider() {
         private data class Row(
             val id: Long,
@@ -662,11 +914,17 @@ class CoreTelephonyLoopFindingsRegressionTest {
             val status: Int,
             val sender: String,
             val textPart: String,
+            val messageBox: Int,
+            val addresses: List<Pair<String, Int>>,
         )
 
         private val rows = LinkedHashMap<Long, MmsRow>()
+        var supportBatchAddr: Boolean = false
 
-        fun clear() = rows.clear()
+        fun clear() {
+            rows.clear()
+            supportBatchAddr = false
+        }
 
         @Suppress("LongParameterList")
         fun upsertMms(
@@ -678,8 +936,10 @@ class CoreTelephonyLoopFindingsRegressionTest {
             status: Int,
             sender: String,
             textPart: String,
+            messageBox: Int = Telephony.Mms.MESSAGE_BOX_INBOX,
+            addresses: List<Pair<String, Int>> = listOf(sender to MMS_ADDR_TYPE_FROM),
         ) {
-            rows[id] = MmsRow(id, threadId, dateSec, subject, messageType, status, sender, textPart)
+            rows[id] = MmsRow(id, threadId, dateSec, subject, messageType, status, sender, textPart, messageBox, addresses)
         }
 
         override fun onCreate(): Boolean = true
@@ -701,30 +961,8 @@ class CoreTelephonyLoopFindingsRegressionTest {
                 }
                 return cursor
             }
-            if (uriStr.contains("/addr")) {
-                val mmsId = uri.pathSegments.getOrNull(uri.pathSegments.size - 2)?.toLongOrNull()
-                val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE))
-                val row = mmsId?.let { rows[it] }
-                if (row != null) {
-                    cursor.addRow(arrayOf<Any>(row.sender, 137))
-                }
-                return cursor
-            }
-            val cursor =
-                MatrixCursor(
-                    arrayOf(
-                        BaseColumns._ID,
-                        Telephony.Mms.THREAD_ID,
-                        Telephony.Mms.DATE,
-                        Telephony.Mms.DATE_SENT,
-                        Telephony.Mms.READ,
-                        Telephony.Mms.SUBSCRIPTION_ID,
-                        Telephony.Mms.SUBJECT,
-                        Telephony.Mms.MESSAGE_SIZE,
-                        Telephony.Mms.MESSAGE_TYPE,
-                        Telephony.Mms.STATUS,
-                    ),
-                )
+            if (uriStr.contains("/addr")) return queryAddrCursor(uri, selectionArgs)
+            val cursor = MatrixCursor(mmsQueryColumns)
             val filtered =
                 when {
                     selection?.contains("IN (") == true -> {
@@ -739,7 +977,66 @@ class CoreTelephonyLoopFindingsRegressionTest {
                     else -> rows.values.toList()
                 }
             filtered.sortedBy { it.id }.forEach { r ->
-                cursor.addRow(arrayOf<Any>(r.id, r.threadId, r.dateSec, r.dateSec, 1, -1, r.subject, 2048L, r.messageType, r.status))
+                cursor.addRow(
+                    arrayOf<Any>(
+                        r.id,
+                        r.threadId,
+                        r.dateSec,
+                        r.dateSec,
+                        1,
+                        -1,
+                        r.subject,
+                        2048L,
+                        r.messageType,
+                        r.status,
+                        r.messageBox,
+                    ),
+                )
+            }
+            return cursor
+        }
+
+        private val mmsQueryColumns =
+            arrayOf(
+                BaseColumns._ID,
+                Telephony.Mms.THREAD_ID,
+                Telephony.Mms.DATE,
+                Telephony.Mms.DATE_SENT,
+                Telephony.Mms.READ,
+                Telephony.Mms.SUBSCRIPTION_ID,
+                Telephony.Mms.SUBJECT,
+                Telephony.Mms.MESSAGE_SIZE,
+                Telephony.Mms.MESSAGE_TYPE,
+                Telephony.Mms.STATUS,
+                Telephony.Mms.MESSAGE_BOX,
+            )
+
+        private fun queryAddrCursor(
+            uri: Uri,
+            selectionArgs: Array<out String>?,
+        ): Cursor {
+            val mmsId = uri.pathSegments.getOrNull(uri.pathSegments.size - 2)?.toLongOrNull()
+            if (mmsId != null) {
+                val cursor = MatrixCursor(arrayOf(Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE))
+                rows[mmsId]?.addresses?.forEach { (addr, type) ->
+                    cursor.addRow(arrayOf<Any>(addr, type))
+                }
+                return cursor
+            }
+            if (!supportBatchAddr) {
+                return MatrixCursor(arrayOf(Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE))
+            }
+            val ids = selectionArgs?.mapNotNull { it.toLongOrNull() }?.toSet().orEmpty()
+            val cursor =
+                MatrixCursor(
+                    arrayOf(Telephony.Mms.Addr.MSG_ID, Telephony.Mms.Addr.ADDRESS, Telephony.Mms.Addr.TYPE),
+                )
+            for (row in rows.values) {
+                if (ids.isEmpty() || row.id in ids) {
+                    row.addresses.forEach { (addr, type) ->
+                        cursor.addRow(arrayOf<Any>(row.id, addr, type))
+                    }
+                }
             }
             return cursor
         }
