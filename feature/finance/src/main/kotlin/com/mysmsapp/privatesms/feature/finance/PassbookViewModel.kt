@@ -112,6 +112,7 @@ sealed interface PassbookPeriodScope {
  * Structural equality is intentionally transparent so [PassbookUiState] data-class equality
  * depends solely on its visible state properties.
  */
+@Suppress("LargeClass")
 class PassbookDerivedCache {
     internal data class MonthMetadata(
         val selectedYearMonth: YearMonth?,
@@ -140,6 +141,7 @@ class PassbookDerivedCache {
         val periodScope: PassbookPeriodScope,
         val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
         val refundLinks: List<RefundLink> = emptyList(),
+        val excludedIncomeSmsIds: Set<String> = emptySet(),
     )
 
     private data class CategoryCacheEntry(
@@ -222,10 +224,45 @@ class PassbookDerivedCache {
         val spendTrendComparison: PassbookSpendTrendComparison,
         val recurringBillsSummary: PassbookRecurringBillsSummary,
         val cashflowTrendSummary: PassbookCashflowTrendSummary = PassbookCashflowTrendSummary(),
+        val excludedIncomeSmsIds: Set<String> = emptySet(),
+    )
+
+    private class ExcludedIncomeSmsIdsEntry(
+        val messages: List<PassbookSmsRecord>,
+        val smsIds: Set<String>,
+    )
+
+    private class RefundDisplayInfoEntry(
+        val summary: MonthlyPassbookSummary,
+        val excludedIncomeSmsIds: Set<String>,
+        val refundLinks: List<RefundLink>,
+        val transactionAnnotations: Map<String, TransactionAnnotation>,
+        val displayInfoByTxnId: Map<String, TransactionRefundDisplayInfo>,
+    )
+
+    private class AvailableCurrencyCodesEntry(
+        val summary: MonthlyPassbookSummary,
+        val currencyCodes: List<String>,
+    )
+
+    private class ManualCashCategoriesEntry(
+        val manualCashExpenses: List<ManualCashExpense>,
+        val categories: Map<String, PassbookExpenseCategory>,
+    )
+
+    private class EffectiveCategoryKeyOverridesEntry(
+        val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        val categoryOverrides: Map<String, PassbookExpenseCategory>,
+        val effectiveOverrides: Map<String, PassbookCategoryKey>,
     )
 
     internal val monthMetadataComputeCount = AtomicInteger(0)
     internal val categoryCacheRebuildCount = AtomicInteger(0)
+    internal val excludedIncomeSmsIdsComputeCount = AtomicInteger(0)
+    internal val refundDisplayInfoComputeCount = AtomicInteger(0)
+    internal val availableCurrencyCodesComputeCount = AtomicInteger(0)
+    internal val manualCashCategoriesComputeCount = AtomicInteger(0)
+    internal val effectiveCategoryKeyOverridesComputeCount = AtomicInteger(0)
 
     @Volatile
     private var cachedMonthSummary: MonthlyPassbookSummary? = null
@@ -253,6 +290,119 @@ class PassbookDerivedCache {
 
     @Volatile
     private var cachedAnalytics: AnalyticsResult? = null
+
+    @Volatile
+    private var cachedExcludedIncomeSmsIds: ExcludedIncomeSmsIdsEntry? = null
+
+    @Volatile
+    private var cachedRefundDisplayInfo: RefundDisplayInfoEntry? = null
+
+    @Volatile
+    private var cachedAvailableCurrencyCodes: AvailableCurrencyCodesEntry? = null
+
+    @Volatile
+    private var cachedManualCashCategories: ManualCashCategoriesEntry? = null
+
+    @Volatile
+    private var cachedEffectiveCategoryKeyOverrides: EffectiveCategoryKeyOverridesEntry? = null
+
+    internal fun excludedIncomeSmsIds(messages: List<PassbookSmsRecord>): Set<String> {
+        if (messages.isEmpty()) return emptySet()
+        cachedExcludedIncomeSmsIds?.takeIf { it.messages === messages }?.let { return it.smsIds }
+        excludedIncomeSmsIdsComputeCount.incrementAndGet()
+        val computed =
+            messages
+                .asSequence()
+                .filter { isRefundOrReversalSmsBody(it.body) }
+                .mapTo(HashSet()) { it.smsId }
+        cachedExcludedIncomeSmsIds = ExcludedIncomeSmsIdsEntry(messages = messages, smsIds = computed)
+        return computed
+    }
+
+    internal fun refundDisplayInfoByTxnId(state: PassbookUiState): Map<String, TransactionRefundDisplayInfo> {
+        if (state.summary.allTransactions.isEmpty()) return emptyMap()
+        val excludedSmsIds = excludedIncomeSmsIds(state.messages)
+        cachedRefundDisplayInfo
+            ?.takeIf {
+                it.summary === state.summary &&
+                    it.excludedIncomeSmsIds == excludedSmsIds &&
+                    it.refundLinks === state.refundLinks &&
+                    it.transactionAnnotations === state.transactionAnnotations
+            }?.let { return it.displayInfoByTxnId }
+        refundDisplayInfoComputeCount.incrementAndGet()
+        val computed =
+            PassbookRefundMatchRanker.buildDisplayInfoMap(
+                transactions = state.summary.allTransactions,
+                refundLinks = state.refundLinks,
+                annotations = state.transactionAnnotations,
+                excludedIncomeSmsIds = excludedSmsIds,
+            )
+        cachedRefundDisplayInfo =
+            RefundDisplayInfoEntry(
+                summary = state.summary,
+                excludedIncomeSmsIds = excludedSmsIds,
+                refundLinks = state.refundLinks,
+                transactionAnnotations = state.transactionAnnotations,
+                displayInfoByTxnId = computed,
+            )
+        return computed
+    }
+
+    internal fun availableCurrencyCodes(summary: MonthlyPassbookSummary): List<String> {
+        cachedAvailableCurrencyCodes?.takeIf { it.summary === summary }?.let { return it.currencyCodes }
+        availableCurrencyCodesComputeCount.incrementAndGet()
+        val codes =
+            summary.settledActivity
+                .asSequence()
+                .map { it.currencyCode.uppercase(Locale.ROOT) }
+                .distinct()
+                .toList()
+        val computed =
+            if (codes.size <= 1) {
+                codes
+            } else {
+                val hasInr = FinancialTransaction.DEFAULT_CURRENCY_CODE in codes
+                val others = codes.filterNot { it == FinancialTransaction.DEFAULT_CURRENCY_CODE }.sorted()
+                if (hasInr) listOf(FinancialTransaction.DEFAULT_CURRENCY_CODE) + others else others
+            }
+        cachedAvailableCurrencyCodes = AvailableCurrencyCodesEntry(summary = summary, currencyCodes = computed)
+        return computed
+    }
+
+    internal fun manualCashCategories(manualCashExpenses: List<ManualCashExpense>): Map<String, PassbookExpenseCategory> {
+        if (manualCashExpenses.isEmpty()) return emptyMap()
+        cachedManualCashCategories
+            ?.takeIf { it.manualCashExpenses === manualCashExpenses }
+            ?.let { return it.categories }
+        manualCashCategoriesComputeCount.incrementAndGet()
+        val computed = manualCashExpenses.mapNotNull { exp -> exp.category?.let { exp.id to it } }.toMap()
+        cachedManualCashCategories =
+            ManualCashCategoriesEntry(manualCashExpenses = manualCashExpenses, categories = computed)
+        return computed
+    }
+
+    internal fun effectiveCategoryKeyOverrides(
+        categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+        categoryOverrides: Map<String, PassbookExpenseCategory>,
+    ): Map<String, PassbookCategoryKey> {
+        if (categoryKeyOverrides.isNotEmpty() || categoryOverrides.isEmpty()) {
+            return categoryKeyOverrides
+        }
+        cachedEffectiveCategoryKeyOverrides
+            ?.takeIf {
+                it.categoryKeyOverrides === categoryKeyOverrides &&
+                    it.categoryOverrides === categoryOverrides
+            }?.let { return it.effectiveOverrides }
+        effectiveCategoryKeyOverridesComputeCount.incrementAndGet()
+        val computed = categoryOverrides.mapValues { (_, cat) -> PassbookCategoryKey.of(cat) }
+        cachedEffectiveCategoryKeyOverrides =
+            EffectiveCategoryKeyOverridesEntry(
+                categoryKeyOverrides = categoryKeyOverrides,
+                categoryOverrides = categoryOverrides,
+                effectiveOverrides = computed,
+            )
+        return computed
+    }
 
     internal fun monthMetadata(
         summary: MonthlyPassbookSummary,
@@ -313,19 +463,16 @@ class PassbookDerivedCache {
 
     @Suppress("CyclomaticComplexMethod", "LongMethod")
     internal fun periodTotals(state: PassbookUiState): PeriodTotalsResult {
+        val excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages)
         val key =
             PeriodTotalsKey(
                 summary = state.summary,
                 periodScope = state.periodScope,
                 transactionAnnotations = state.transactionAnnotations,
                 refundLinks = state.refundLinks,
+                excludedIncomeSmsIds = excludedIncomeSmsIds,
             )
         cachedPeriodTotals?.takeIf { it.key == key }?.let { return it }
-        val excludedIncomeSmsIds =
-            state.messages
-                .asSequence()
-                .filter { isRefundOrReversalSmsBody(it.body) }
-                .mapTo(HashSet()) { it.smsId }
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
         val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
         val hasSpendModifyingAnnotations =
@@ -649,6 +796,7 @@ class PassbookDerivedCache {
     internal fun analytics(state: PassbookUiState): AnalyticsResult {
         val manualCategories = state.manualCashCategories
         val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
+        val excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages)
         val key =
             CategoryTotalsKey(
                 summary = state.summary,
@@ -661,7 +809,9 @@ class PassbookDerivedCache {
                 transactionAnnotations = state.transactionAnnotations,
                 refundLinks = state.refundLinks,
             )
-        cachedAnalytics?.takeIf { it.key == key }?.let { return it }
+        cachedAnalytics
+            ?.takeIf { it.key == key && it.excludedIncomeSmsIds == excludedIncomeSmsIds }
+            ?.let { return it }
         val meta = monthMetadata(state.summary, state.persistedAvailableYearMonths)
         val periodBounds = activePeriodBounds(state)
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
@@ -696,11 +846,6 @@ class PassbookDerivedCache {
                     refundTotalsByDebitId = refundTotalsByDebitId,
                 )
             }
-        val excludedIncomeSmsIds =
-            state.messages
-                .asSequence()
-                .filter { isRefundOrReversalSmsBody(it.body) }
-                .mapTo(HashSet()) { it.smsId }
         val cashflowTrend =
             if (state.periodScope is PassbookPeriodScope.Month) {
                 PassbookAnalyticsCalculator.computeCashflowTrend(
@@ -756,6 +901,7 @@ class PassbookDerivedCache {
                         refundTotalsByDebitId = refundTotalsByDebitId,
                     ),
                 cashflowTrendSummary = cashflowTrend,
+                excludedIncomeSmsIds = excludedIncomeSmsIds,
             )
         cachedAnalytics = computed
         return computed
@@ -1026,19 +1172,13 @@ data class PassbookUiState(
     internal val loadedSelectedTransaction: FinancialTransaction? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
-    internal val manualCashCategories: Map<String, PassbookExpenseCategory> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        manualCashExpenses.mapNotNull { exp -> exp.category?.let { exp.id to it } }.toMap()
-    }
+    internal val manualCashCategories: Map<String, PassbookExpenseCategory>
+        get() = derivedCache.manualCashCategories(manualCashExpenses)
     internal val effectiveSelectedCategoryKey: PassbookCategoryKey?
         get() = selectedCategoryKey ?: selectedCategory?.let(PassbookCategoryKey::of)
 
-    internal val effectiveCategoryKeyOverrides: Map<String, PassbookCategoryKey> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        if (categoryKeyOverrides.isNotEmpty() || categoryOverrides.isEmpty()) {
-            categoryKeyOverrides
-        } else {
-            categoryOverrides.mapValues { (_, cat) -> PassbookCategoryKey.of(cat) }
-        }
-    }
+    internal val effectiveCategoryKeyOverrides: Map<String, PassbookCategoryKey>
+        get() = derivedCache.effectiveCategoryKeyOverrides(categoryKeyOverrides, categoryOverrides)
     val selectedAccount: FinancialAccountRef? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedAccountId?.let { targetId ->
             summary.accounts.firstOrNull { it.accountId == targetId }
@@ -1102,21 +1242,11 @@ data class PassbookUiState(
     val activePeriodForeignCurrencySpendByCode: Map<String, Long>
         get() = derivedCache.periodTotals(this).foreignCurrencySpendByCode
 
-    val availableCurrencyCodes: List<String> by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        val codes =
-            summary.settledActivity
-                .asSequence()
-                .map { it.currencyCode.uppercase(Locale.ROOT) }
-                .distinct()
-                .toList()
-        if (codes.size <= 1) {
-            codes
-        } else {
-            val hasInr = FinancialTransaction.DEFAULT_CURRENCY_CODE in codes
-            val others = codes.filterNot { it == FinancialTransaction.DEFAULT_CURRENCY_CODE }.sorted()
-            if (hasInr) listOf(FinancialTransaction.DEFAULT_CURRENCY_CODE) + others else others
-        }
-    }
+    val availableCurrencyCodes: List<String>
+        get() = derivedCache.availableCurrencyCodes(summary)
+
+    val refundDisplayInfoByTxnId: Map<String, TransactionRefundDisplayInfo>
+        get() = derivedCache.refundDisplayInfoByTxnId(this)
 
     val canNavigatePreviousPeriod: Boolean
         get() =

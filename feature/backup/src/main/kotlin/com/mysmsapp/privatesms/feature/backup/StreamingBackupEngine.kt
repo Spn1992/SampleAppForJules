@@ -765,6 +765,24 @@ class StreamingBackupEngine(
         }
     }
 
+    /**
+     * Authenticates and streams an existing `PSMSBK01` archive through 1 MiB buffers
+     * ([STREAM_BUFFER_SIZE_BYTES]), computing its plaintext SHA-256 digest without writing any
+     * plaintext bytes to disk. Always zeroizes passphrase credentials in `finally`.
+     */
+    @Throws(IOException::class, GeneralSecurityException::class)
+    fun verifyArchiveStream(
+        encryptedInputStream: InputStream,
+        credential: BackupUnlockCredential,
+    ): BackupVerificationResult =
+        try {
+            val header = BackupEnvelopeHeader.readFrom(encryptedInputStream)
+            val opened = unlockEnvelope(header, credential)
+            verifyDecryptedStream(encryptedInputStream, header, opened)
+        } finally {
+            zeroizeCredentialIfPassphrase(credential)
+        }
+
     private fun verifyBackupWithSession(
         sourceStore: BackupArtifactStore,
         envelopeSession: CreatedBackupEnvelopeSession,

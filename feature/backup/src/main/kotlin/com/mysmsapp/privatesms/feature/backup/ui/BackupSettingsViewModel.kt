@@ -261,7 +261,7 @@ class BackupSettingsViewModel
         }
 
         fun onTriggerBackupNow() {
-            if (_uiState.value.isBackingUp) return
+            if (_uiState.value.isBackingUp || _uiState.value.isVerifyingBackup) return
             _uiState.update {
                 it.copy(
                     isBackingUp = true,
@@ -276,6 +276,66 @@ class BackupSettingsViewModel
                 _uiState.update {
                     it.copy(
                         isBackingUp = false,
+                        statusMessage = outcome.message,
+                        statusKind = outcome.statusKind,
+                        failedOperation = outcome.failedOperation,
+                    )
+                }
+            }
+        }
+
+        @Suppress("TooGenericExceptionCaught")
+        fun onVerifyLatestBackup() {
+            if (_uiState.value.isVerifyingBackup || _uiState.value.isBackingUp) return
+            _uiState.update {
+                it.copy(
+                    isVerifyingBackup = true,
+                    statusMessage = null,
+                    statusKind = BackupStatusKind.INFO,
+                    failedOperation = null,
+                )
+            }
+            viewModelScope.launch {
+                val outcome =
+                    try {
+                        val verified = orchestrator.verifyLatestBackup(clockEpochMs())
+                        BackupExecutionOutcomeStatus(
+                            message = formatVerifyLatestBackupSuccess(verified, resources = resources),
+                            statusKind = BackupStatusKind.SUCCESS,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: SecurityException) {
+                        BackupExecutionOutcomeStatus(
+                            message =
+                                sanitizeBackupErrorMessage(
+                                    e.message,
+                                    resources.resolveString(
+                                        R.string.backup_verify_latest_permission_error,
+                                        "Backup folder access expired. Choose the backup folder again to verify.",
+                                    ),
+                                ),
+                            statusKind = BackupStatusKind.ERROR,
+                            failedOperation = BackupRetryOperation.VerifyLatestBackup,
+                        )
+                    } catch (e: Exception) {
+                        BackupExecutionOutcomeStatus(
+                            message =
+                                sanitizeBackupErrorMessage(
+                                    e.message,
+                                    resources.resolveString(
+                                        R.string.backup_verify_latest_failed,
+                                        "Latest backup could not be verified. Run a new backup to ensure your messages are protected.",
+                                    ),
+                                ),
+                            statusKind = BackupStatusKind.ERROR,
+                            failedOperation = BackupRetryOperation.VerifyLatestBackup,
+                        )
+                    }
+                refreshStateSuspend()
+                _uiState.update {
+                    it.copy(
+                        isVerifyingBackup = false,
                         statusMessage = outcome.message,
                         statusKind = outcome.statusKind,
                         failedOperation = outcome.failedOperation,

@@ -11,6 +11,7 @@ import android.provider.Telephony
 import androidx.room.withTransaction
 import com.mysmsapp.privatesms.core.common.DefaultDispatcherProvider
 import com.mysmsapp.privatesms.core.common.DispatcherProvider
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.database.AppMetadataEntity
 import com.mysmsapp.privatesms.core.database.BlockRuleEntity
 import com.mysmsapp.privatesms.core.database.ClassificationAuditEntity
@@ -2584,6 +2585,7 @@ class PersistentSmsRestoreStore : SmsRestoreStore {
                 userOverridden = tx.userOverridden,
                 createdAt = tx.timestampEpochMs,
                 updatedAt = tx.timestampEpochMs,
+                currencyCode = InrCurrencyFormatter.normalizeCurrencyCode(tx.currency),
             )
         return meta to entity
     }

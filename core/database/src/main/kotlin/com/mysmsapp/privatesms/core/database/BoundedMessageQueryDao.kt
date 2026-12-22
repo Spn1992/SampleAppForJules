@@ -383,6 +383,33 @@ interface BoundedMessageQueryDao {
         LIMIT :limit
         """
 
+        private const val EFFECTIVE_CATEGORY_FILTER_SQL =
+            """
+          AND (
+              :category IS NULL
+              OR COALESCE(
+                  (
+                      SELECT o.targetCategory FROM single_message_overrides AS o
+                      WHERE o.messageId = CASE m.protocol
+                          WHEN 'SMS' THEN 'sms:' || m.provider_message_id
+                          WHEN 'MMS' THEN 'mms:' || m.provider_message_id
+                          ELSE ''
+                      END
+                      LIMIT 1
+                  ),
+                  (
+                      SELECT a.category FROM classification_audit_records AS a
+                      WHERE a.messageId = CASE m.protocol
+                          WHEN 'SMS' THEN 'sms:' || m.provider_message_id
+                          WHEN 'MMS' THEN 'mms:' || m.provider_message_id
+                          ELSE ''
+                      END
+                      LIMIT 1
+                  )
+              ) = :category
+          )
+            """
+
         internal const val SEARCH_PROVIDER_BACKED_FTS_PAGE_SQL =
             """
         SELECT m.* FROM message_search_fts AS fts
@@ -408,17 +435,7 @@ interface BoundedMessageQueryDao {
               OR m.display_title LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
               OR m.address LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
           )
-          AND (
-              :category IS NULL OR EXISTS (
-                  SELECT 1 FROM classification_audit_records AS a
-                  WHERE a.category = :category
-                    AND a.messageId = CASE m.protocol
-                        WHEN 'SMS' THEN 'sms:' || m.provider_message_id
-                        WHEN 'MMS' THEN 'mms:' || m.provider_message_id
-                        ELSE ''
-                    END
-              )
-          )
+$EFFECTIVE_CATEGORY_FILTER_SQL
           AND (
               :starredOnly = 0 OR EXISTS (
                   SELECT 1 FROM starred_messages AS s
@@ -461,17 +478,7 @@ interface BoundedMessageQueryDao {
               OR m.display_title LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
               OR m.address LIKE :contactFilterPattern ESCAPE '\' COLLATE NOCASE
           )
-          AND (
-              :category IS NULL OR EXISTS (
-                  SELECT 1 FROM classification_audit_records AS a
-                  WHERE a.category = :category
-                    AND a.messageId = CASE m.protocol
-                        WHEN 'SMS' THEN 'sms:' || m.provider_message_id
-                        WHEN 'MMS' THEN 'mms:' || m.provider_message_id
-                        ELSE ''
-                    END
-              )
-          )
+$EFFECTIVE_CATEGORY_FILTER_SQL
           AND (
               :starredOnly = 0 OR EXISTS (
                   SELECT 1 FROM starred_messages AS s
@@ -540,17 +547,7 @@ interface BoundedMessageQueryDao {
               OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%.me%'
               OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%.ly%'
           )
-          AND (
-              :category IS NULL OR EXISTS (
-                  SELECT 1 FROM classification_audit_records AS a
-                  WHERE a.category = :category
-                    AND a.messageId = CASE m.protocol
-                        WHEN 'SMS' THEN 'sms:' || m.provider_message_id
-                        WHEN 'MMS' THEN 'mms:' || m.provider_message_id
-                        ELSE ''
-                    END
-              )
-          )
+$EFFECTIVE_CATEGORY_FILTER_SQL
           AND (
               :starredOnly = 0 OR EXISTS (
                   SELECT 1 FROM starred_messages AS s
@@ -618,17 +615,7 @@ interface BoundedMessageQueryDao {
               OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%.me%'
               OR COALESCE(fts.searchable_body, m.preview_summary) LIKE '%.ly%'
           )
-          AND (
-              :category IS NULL OR EXISTS (
-                  SELECT 1 FROM classification_audit_records AS a
-                  WHERE a.category = :category
-                    AND a.messageId = CASE m.protocol
-                        WHEN 'SMS' THEN 'sms:' || m.provider_message_id
-                        WHEN 'MMS' THEN 'mms:' || m.provider_message_id
-                        ELSE ''
-                    END
-              )
-          )
+$EFFECTIVE_CATEGORY_FILTER_SQL
           AND (
               :starredOnly = 0 OR EXISTS (
                   SELECT 1 FROM starred_messages AS s

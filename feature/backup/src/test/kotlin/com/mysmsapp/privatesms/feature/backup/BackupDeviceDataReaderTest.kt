@@ -308,6 +308,63 @@ class BackupDeviceDataReaderTest {
     }
 
     @Test
+    fun financeMapper_preservesAndNormalizesCurrencyCodesAndMinorUnits() {
+        val cases =
+            listOf(
+                Triple("tx-inr", "INR", 50_000L) to "INR",
+                Triple("tx-usd", "USD", 1_234L) to "USD",
+                Triple("tx-eur", "EUR", 4_567L) to "EUR",
+                Triple("tx-jpy", "JPY", 1_500L) to "JPY",
+                Triple("tx-usd-dirty", "  usd ", 8_999L) to "USD",
+                Triple("tx-eur-lower", "eur", 2_500L) to "EUR",
+                Triple("tx-jpy-padded", "\tjpy\n", 980L) to "JPY",
+                Triple("tx-empty", "", 3_210L) to "INR",
+                Triple("tx-blank", "   ", 7_654L) to "INR",
+            )
+
+        for ((input, expectedCurrency) in cases) {
+            val (id, rawCurrency, amountMinorUnits) = input
+            val record =
+                FinancialTransactionEntity(
+                    id = id,
+                    sourceSmsId = "manual_$id",
+                    pairedSourceSmsId = null,
+                    accountId = "acc-$id",
+                    counterpartyAccountId = null,
+                    institution = "HDFC",
+                    accountKind = AccountKind.BANK_ACCOUNT,
+                    last4 = "4821",
+                    counterpartyLast4 = null,
+                    state = FinancialTransactionState.POSTED_EXPENSE,
+                    mandateStatus = MandateLifecycleStatus.NONE,
+                    supersededByTransactionId = null,
+                    matchedMandateId = null,
+                    umnOrMandateRef = null,
+                    rrn = null,
+                    merchantRaw = "Global Merchant",
+                    merchantNormalized = "global merchant",
+                    merchantDisplayName = "Global Merchant",
+                    amountPaise = amountMinorUnits,
+                    maxMandateCapPaise = null,
+                    scheduledDebitEpochMillis = null,
+                    occurredAtEpochMillis = 1_765_000_200_000L,
+                    paymentRail = PaymentRail.CARD,
+                    direction = TransactionDirection.DEBIT,
+                    reportedBalanceAfterPaise = null,
+                    availableLimitAfterPaise = null,
+                    confidence = 1.0f,
+                    userOverridden = false,
+                    createdAt = 1_765_000_200_000L,
+                    updatedAt = 1_765_000_200_000L,
+                    currencyCode = rawCurrency,
+                ).toFinanceTransactionRecord()
+
+            assertEquals("Currency mismatch for $id", expectedCurrency, record.currency)
+            assertEquals("Minor units must be unchanged for $id", amountMinorUnits, record.amountMinorUnits)
+        }
+    }
+
+    @Test
     fun mergeSmsBatch_overwriteConfirmed_updatesRowIndexAndMetadataAndPreventsSubsequentDuplicate() {
         val smsProvider =
             Robolectric.setupContentProvider(

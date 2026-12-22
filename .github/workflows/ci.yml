@@ -28,7 +28,16 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Cache verified security scanner (gitleaks)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/security-scanner-cache
+          key: security-scanners-gitleaks-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install_security_scanners.sh') }}
+
       - name: Install verified security scanners and run secrets scan (gitleaks)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SECURITY_SCANNER_CACHE_DIR: ${{ runner.temp }}/security-scanner-cache
         run: |
           chmod +x scripts/ci/install_security_scanners.sh
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only gitleaks
@@ -389,7 +398,16 @@ jobs:
       - name: Set up Android SDK and Gradle
         uses: ./.github/actions/setup-android-gradle
 
+      - name: Cache verified security scanner (osv-scanner)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/security-scanner-cache
+          key: security-scanners-osv-scanner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install_security_scanners.sh') }}
+
       - name: Install verified security scanners (osv-scanner)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SECURITY_SCANNER_CACHE_DIR: ${{ runner.temp }}/security-scanner-cache
         run: |
           chmod +x scripts/ci/install_security_scanners.sh
           ./scripts/ci/install_security_scanners.sh "$RUNNER_TEMP/security-bin" --only osv-scanner
