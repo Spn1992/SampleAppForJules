@@ -40,6 +40,22 @@ interface PassbookRecurringCommitmentStore {
 
     fun upsertOverride(override: PassbookRecurringCommitmentOverride)
 
+    fun updateCommitmentOverride(
+        merchantKey: String,
+        lifecycleState: PassbookCommitmentLifecycleState,
+        remainingInstallments: Int?,
+    ) {
+        val normalized = merchantKey.trim()
+        if (normalized.isEmpty()) return
+        val existing = overrides.value[normalized] ?: PassbookRecurringCommitmentOverride(merchantKey = normalized)
+        upsertOverride(
+            existing.copy(
+                lifecycleState = lifecycleState,
+                remainingInstallments = remainingInstallments?.coerceAtLeast(0),
+            ),
+        )
+    }
+
     fun clearOverride(merchantKey: String)
 }
 

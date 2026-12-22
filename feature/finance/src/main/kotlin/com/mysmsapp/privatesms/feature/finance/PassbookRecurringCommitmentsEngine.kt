@@ -9,7 +9,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
-import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -141,6 +140,7 @@ private data class MerchantCommitmentInputs(
  */
 @Suppress("TooManyFunctions")
 object PassbookRecurringCommitmentsEngine {
+    private const val MILLIS_PER_DAY = 86_400_000L
     private const val MONTHLY_MIN_DAYS = 25L
     private const val MONTHLY_MAX_DAYS = 35L
     private const val QUARTERLY_MIN_DAYS = 80L
@@ -233,28 +233,61 @@ object PassbookRecurringCommitmentsEngine {
         fallbackCadence: PassbookRecurringCadence = PassbookRecurringCadence.IRREGULAR,
     ): PassbookRecurringCadence {
         if (debitEpochMillis.size < 2) return fallbackCadence
-        val distinctDates =
-            debitEpochMillis
-                .sorted()
-                .map { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() }
-                .distinct()
-        if (distinctDates.size < 2) return fallbackCadence
+        var isSorted = true
+        for (i in 1 until debitEpochMillis.size) {
+            if (debitEpochMillis[i] < debitEpochMillis[i - 1]) {
+                isSorted = false
+                break
+            }
+        }
+        val sortedEpochs = if (isSorted) debitEpochMillis else debitEpochMillis.sorted()
+        return inferCadenceFromSortedEpochs(sortedEpochs, fallbackCadence)
+    }
 
-        val intervals =
-            distinctDates
-                .zipWithNext { prev, next -> ChronoUnit.DAYS.between(prev, next) }
-                .filter { it > 0L }
-                .sorted()
+    private fun inferCadenceFromSortedEpochs(
+        sortedEpochMillis: List<Long>,
+        fallbackCadence: PassbookRecurringCadence,
+    ): PassbookRecurringCadence {
+        val intervals = ArrayList<Long>(sortedEpochMillis.size - 1)
+        var prevEpochDay = Long.MIN_VALUE
+        for (i in sortedEpochMillis.indices) {
+            val epochDay = Math.floorDiv(sortedEpochMillis[i], MILLIS_PER_DAY)
+            if (prevEpochDay != Long.MIN_VALUE && epochDay > prevEpochDay) {
+                intervals.add(epochDay - prevEpochDay)
+            }
+            prevEpochDay = epochDay
+        }
         if (intervals.isEmpty()) return fallbackCadence
+        intervals.sort()
+        return cadenceForMedianDays(computeMedianDays(intervals))
+    }
 
-        val medianDays = computeMedianDays(intervals)
-        return when (medianDays) {
+    private fun inferCadenceFromSortedDebits(
+        sortedDebits: List<SettledDebitSample>,
+        fallbackCadence: PassbookRecurringCadence,
+    ): PassbookRecurringCadence {
+        if (sortedDebits.size < 2) return fallbackCadence
+        val intervals = ArrayList<Long>(sortedDebits.size - 1)
+        var prevEpochDay = Long.MIN_VALUE
+        for (i in sortedDebits.indices) {
+            val epochDay = Math.floorDiv(sortedDebits[i].txn.occurredAtEpochMillis, MILLIS_PER_DAY)
+            if (prevEpochDay != Long.MIN_VALUE && epochDay > prevEpochDay) {
+                intervals.add(epochDay - prevEpochDay)
+            }
+            prevEpochDay = epochDay
+        }
+        if (intervals.isEmpty()) return fallbackCadence
+        intervals.sort()
+        return cadenceForMedianDays(computeMedianDays(intervals))
+    }
+
+    private fun cadenceForMedianDays(medianDays: Long): PassbookRecurringCadence =
+        when (medianDays) {
             in MONTHLY_MIN_DAYS..MONTHLY_MAX_DAYS -> PassbookRecurringCadence.MONTHLY
             in QUARTERLY_MIN_DAYS..QUARTERLY_MAX_DAYS -> PassbookRecurringCadence.QUARTERLY
             in ANNUAL_MIN_DAYS..ANNUAL_MAX_DAYS -> PassbookRecurringCadence.ANNUAL
             else -> PassbookRecurringCadence.IRREGULAR
         }
-    }
 
     fun projectNextDebitEpochMillis(
         lastDebitEpochMillis: Long?,
@@ -388,8 +421,8 @@ object PassbookRecurringCommitmentsEngine {
                 PassbookRecurringCadence.IRREGULAR
             }
         val inferredCadence =
-            inferCadence(
-                debitEpochMillis = input.settledDebits.map { it.txn.occurredAtEpochMillis },
+            inferCadenceFromSortedDebits(
+                sortedDebits = input.settledDebits,
                 fallbackCadence = fallbackCadence,
             )
         val cadence = override?.cadenceOverride ?: inferredCadence

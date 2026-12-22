@@ -29,6 +29,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +41,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -113,7 +116,31 @@ sealed interface PassbookPeriodScope {
  * Structural equality is intentionally transparent so [PassbookUiState] data-class equality
  * depends solely on its visible state properties.
  */
-@Suppress("LargeClass")
+data class PassbookAnalyticsSnapshot(
+    val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem> = emptyList(),
+    val topMerchantSpends: List<PassbookTopMerchantSpendItem> = emptyList(),
+    val spendTrendComparison: PassbookSpendTrendComparison = PassbookSpendTrendComparison(),
+    val recurringBillsSummary: PassbookRecurringBillsSummary = PassbookRecurringBillsSummary(),
+    val cashflowTrendSummary: PassbookCashflowTrendSummary = PassbookCashflowTrendSummary(),
+)
+
+internal data class PassbookAnalyticsInputKey(
+    val summary: MonthlyPassbookSummary,
+    val periodScope: PassbookPeriodScope,
+    val selectedAccountId: String?,
+    val categoryKeyOverrides: Map<String, PassbookCategoryKey>,
+    val manualCategories: Map<String, PassbookExpenseCategory>,
+    val merchantCategoryRules: Map<String, PassbookCategoryKey>,
+    val customCategories: List<PassbookCustomCategory>,
+    val transactionAnnotations: Map<String, TransactionAnnotation>,
+    val refundLinks: List<RefundLink>,
+    val financialMonthStartDay: Int,
+    val persistedAvailableYearMonths: List<YearMonth>,
+    val excludedIncomeSmsIds: Set<String>,
+    val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride>,
+)
+
+@Suppress("LargeClass", "TooManyFunctions")
 class PassbookDerivedCache {
     internal data class MonthMetadata(
         val selectedYearMonth: YearMonth?,
@@ -195,12 +222,14 @@ class PassbookDerivedCache {
         val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
         val refundLinks: List<RefundLink> = emptyList(),
         val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        val periodBounds: Pair<Long, Long>? = null,
     )
 
     private data class CategoryTotalsResult(
         val key: CategoryTotalsKey,
         val totalsByKey: Map<PassbookCategoryKey, Long>,
         val totalsBuiltIn: Map<PassbookExpenseCategory, Long>,
+        val breakdown: List<PassbookCategorySpendBreakdownItem>,
     )
 
     private data class BudgetSummaryKey(
@@ -222,15 +251,45 @@ class PassbookDerivedCache {
         val budgetSummary: PassbookBudgetSummary,
     )
 
-    internal data class AnalyticsResult(
-        val key: CategoryTotalsKey,
-        val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem>,
-        val topMerchantSpends: List<PassbookTopMerchantSpendItem>,
-        val spendTrendComparison: PassbookSpendTrendComparison,
-        val recurringBillsSummary: PassbookRecurringBillsSummary,
-        val cashflowTrendSummary: PassbookCashflowTrendSummary = PassbookCashflowTrendSummary(),
+    internal data class SpendAnalyticsKey(
+        val summary: MonthlyPassbookSummary,
+        val periodScope: PassbookPeriodScope,
+        val selectedAccountId: String?,
+        val transactionAnnotations: Map<String, TransactionAnnotation> = emptyMap(),
+        val refundLinks: List<RefundLink> = emptyList(),
+        val financialMonthStartDay: Int = SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY,
+        val selectedYearMonth: YearMonth? = null,
+        val periodBounds: Pair<Long, Long>? = null,
+    )
+
+    internal data class CashflowTrendKey(
+        val spendKey: SpendAnalyticsKey,
         val excludedIncomeSmsIds: Set<String> = emptySet(),
+    )
+
+    internal data class RecurringBillsKey(
+        val categoryKey: CategoryTotalsKey,
         val recurringCommitmentOverrides: Map<String, PassbookRecurringCommitmentOverride> = emptyMap(),
+    )
+
+    private data class TopMerchantSpendsResult(
+        val key: SpendAnalyticsKey,
+        val items: List<PassbookTopMerchantSpendItem>,
+    )
+
+    private data class SpendTrendResult(
+        val key: SpendAnalyticsKey,
+        val comparison: PassbookSpendTrendComparison,
+    )
+
+    private data class CashflowTrendResult(
+        val key: CashflowTrendKey,
+        val summary: PassbookCashflowTrendSummary,
+    )
+
+    private data class RecurringBillsResult(
+        val key: RecurringBillsKey,
+        val summary: PassbookRecurringBillsSummary,
     )
 
     private class ExcludedIncomeSmsIdsEntry(
@@ -264,6 +323,11 @@ class PassbookDerivedCache {
 
     internal val monthMetadataComputeCount = AtomicInteger(0)
     internal val categoryCacheRebuildCount = AtomicInteger(0)
+    internal val categoryTotalsComputeCount = AtomicInteger(0)
+    internal val topMerchantSpendsComputeCount = AtomicInteger(0)
+    internal val spendTrendComparisonComputeCount = AtomicInteger(0)
+    internal val cashflowTrendSummaryComputeCount = AtomicInteger(0)
+    internal val recurringBillsSummaryComputeCount = AtomicInteger(0)
     internal val excludedIncomeSmsIdsComputeCount = AtomicInteger(0)
     internal val refundDisplayInfoComputeCount = AtomicInteger(0)
     internal val availableCurrencyCodesComputeCount = AtomicInteger(0)
@@ -298,7 +362,16 @@ class PassbookDerivedCache {
     private var cachedBudgetSummary: BudgetSummaryResult? = null
 
     @Volatile
-    private var cachedAnalytics: AnalyticsResult? = null
+    private var cachedTopMerchantSpends: TopMerchantSpendsResult? = null
+
+    @Volatile
+    private var cachedSpendTrendComparison: SpendTrendResult? = null
+
+    @Volatile
+    private var cachedCashflowTrendSummary: CashflowTrendResult? = null
+
+    @Volatile
+    private var cachedRecurringBillsSummary: RecurringBillsResult? = null
 
     @Volatile
     private var cachedExcludedIncomeSmsIds: ExcludedIncomeSmsIdsEntry? = null
@@ -742,56 +815,76 @@ class PassbookDerivedCache {
 
     internal fun filteredMandateCaps(state: PassbookUiState): List<FinancialTransaction> = filteredResult(state).mandateCaps
 
-    private fun computeCategoryTotals(state: PassbookUiState): CategoryTotalsResult {
-        val manualCategories = state.manualCashCategories
-        val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
+    private fun buildCategoryTotalsKey(
+        state: PassbookUiState,
+        periodBounds: Pair<Long, Long>?,
+    ): CategoryTotalsKey =
+        CategoryTotalsKey(
+            summary = state.summary,
+            periodScope = state.periodScope,
+            selectedAccountId = state.selectedAccountId,
+            categoryKeyOverrides = state.effectiveCategoryKeyOverrides,
+            manualCategories = state.manualCashCategories,
+            merchantCategoryRules = state.merchantCategoryRules,
+            customCategories = state.customCategories,
+            transactionAnnotations = state.transactionAnnotations,
+            refundLinks = state.refundLinks,
+            financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay),
+            periodBounds = periodBounds,
+        )
+
+    private fun buildSpendAnalyticsKey(state: PassbookUiState): SpendAnalyticsKey {
         val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
-        val key =
-            CategoryTotalsKey(
+        val meta = monthMetadata(state.summary, state.persistedAvailableYearMonths, normalizedStartDay)
+        val activeMonth = meta.selectedYearMonth?.takeIf { meta.selectedMonthIndex >= 0 }
+        val periodBounds = periodEpochBounds(state.periodScope, activeMonth, normalizedStartDay)
+        return SpendAnalyticsKey(
+            summary = state.summary,
+            periodScope = state.periodScope,
+            selectedAccountId = state.selectedAccountId,
+            transactionAnnotations = state.transactionAnnotations,
+            refundLinks = state.refundLinks,
+            financialMonthStartDay = normalizedStartDay,
+            selectedYearMonth = meta.selectedYearMonth,
+            periodBounds = periodBounds,
+        )
+    }
+
+    private fun buildResolvedCategorizer(
+        state: PassbookUiState,
+        key: CategoryTotalsKey,
+    ): (FinancialTransaction) -> PassbookResolvedCategory =
+        { txn ->
+            categorizeResolved(
                 summary = state.summary,
-                periodScope = state.periodScope,
-                selectedAccountId = state.selectedAccountId,
-                categoryKeyOverrides = effectiveKeyOverrides,
-                manualCategories = manualCategories,
-                merchantCategoryRules = state.merchantCategoryRules,
-                customCategories = state.customCategories,
-                transactionAnnotations = state.transactionAnnotations,
-                refundLinks = state.refundLinks,
-                financialMonthStartDay = normalizedStartDay,
+                categoryKeyOverrides = key.categoryKeyOverrides,
+                manualCategories = key.manualCategories,
+                merchantCategoryRules = key.merchantCategoryRules,
+                customCategories = key.customCategories,
+                txn = txn,
             )
-        cachedCategoryTotals?.takeIf { it.key == key }?.let { return it }
-        val periodBounds = activePeriodBounds(state)
-        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
-        val totalsByKey = LinkedHashMap<PassbookCategoryKey, Long>()
-        val totalsBuiltIn = LinkedHashMap<PassbookExpenseCategory, Long>()
-        state.summary.settledActivity.forEach { txn ->
-            if (!txn.isInr) return@forEach
-            val inPeriod =
-                periodBounds == null ||
-                    txn.occurredAtEpochMillis in periodBounds.first until periodBounds.second
-            if (!inPeriod) return@forEach
-            val matchesAccount = state.selectedAccountId == null || txn.accountId == state.selectedAccountId
-            if (!matchesAccount) return@forEach
-            val effectiveSpend =
-                effectiveSpendPaise(txn, state.transactionAnnotations[txn.id], refundTotalsByDebitId[txn.id] ?: 0L)
-            if (effectiveSpend <= 0L) return@forEach
-            val resolved =
-                categorizeResolved(
-                    summary = state.summary,
-                    categoryKeyOverrides = effectiveKeyOverrides,
-                    manualCategories = manualCategories,
-                    merchantCategoryRules = state.merchantCategoryRules,
-                    customCategories = state.customCategories,
-                    txn = txn,
-                )
-            totalsByKey[resolved.key] = (totalsByKey[resolved.key] ?: 0L) + effectiveSpend
-            val builtIn = resolved.builtIn ?: PassbookExpenseCategory.OTHER
-            totalsBuiltIn[builtIn] = (totalsBuiltIn[builtIn] ?: 0L) + effectiveSpend
         }
+
+    private fun computeCategoryTotals(state: PassbookUiState): CategoryTotalsResult {
+        val periodBounds = activePeriodBounds(state)
+        val key = buildCategoryTotalsKey(state, periodBounds)
+        cachedCategoryTotals?.takeIf { it.key == key }?.let { return it }
+        categoryTotalsComputeCount.incrementAndGet()
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val aggregated =
+            PassbookAnalyticsCalculator.computeCategoryAggregation(
+                settledActivity = state.summary.settledActivity,
+                periodBounds = periodBounds,
+                selectedAccountId = state.selectedAccountId,
+                categorizer = buildResolvedCategorizer(state, key),
+                annotations = state.transactionAnnotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+            )
         return CategoryTotalsResult(
             key = key,
-            totalsByKey = totalsByKey,
-            totalsBuiltIn = totalsBuiltIn,
+            totalsByKey = aggregated.totalsByKey,
+            totalsBuiltIn = aggregated.totalsBuiltIn,
+            breakdown = aggregated.breakdown,
         ).also { cachedCategoryTotals = it }
     }
 
@@ -799,6 +892,9 @@ class PassbookDerivedCache {
         computeCategoryTotals(state).totalsBuiltIn
 
     internal fun categoryTotalsByKeyPaise(state: PassbookUiState): Map<PassbookCategoryKey, Long> = computeCategoryTotals(state).totalsByKey
+
+    internal fun categorySpendBreakdown(state: PassbookUiState): List<PassbookCategorySpendBreakdownItem> =
+        computeCategoryTotals(state).breakdown
 
     internal fun budgetSummary(state: PassbookUiState): PassbookBudgetSummary {
         if (state.periodScope !is PassbookPeriodScope.Month) {
@@ -839,54 +935,37 @@ class PassbookDerivedCache {
         return computed
     }
 
-    @Suppress("LongMethod")
-    internal fun analytics(state: PassbookUiState): AnalyticsResult {
-        val manualCategories = state.manualCashCategories
-        val effectiveKeyOverrides = state.effectiveCategoryKeyOverrides
-        val normalizedStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(state.financialMonthStartDay)
-        val excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages)
-        val key =
-            CategoryTotalsKey(
-                summary = state.summary,
-                periodScope = state.periodScope,
-                selectedAccountId = state.selectedAccountId,
-                categoryKeyOverrides = effectiveKeyOverrides,
-                manualCategories = manualCategories,
-                merchantCategoryRules = state.merchantCategoryRules,
-                customCategories = state.customCategories,
-                transactionAnnotations = state.transactionAnnotations,
-                refundLinks = state.refundLinks,
-                financialMonthStartDay = normalizedStartDay,
-            )
-        cachedAnalytics
-            ?.takeIf {
-                it.key == key &&
-                    it.excludedIncomeSmsIds == excludedIncomeSmsIds &&
-                    it.recurringCommitmentOverrides == state.recurringCommitmentOverrides
-            }?.let { return it }
-        val meta = monthMetadata(state.summary, state.persistedAvailableYearMonths, normalizedStartDay)
-        val periodBounds = activePeriodBounds(state)
+    internal fun topMerchantSpends(state: PassbookUiState): List<PassbookTopMerchantSpendItem> {
+        val key = buildSpendAnalyticsKey(state)
+        cachedTopMerchantSpends?.takeIf { it.key == key }?.let { return it.items }
+        topMerchantSpendsComputeCount.incrementAndGet()
         val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
-        val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
-        val resolvedCategorizer: (FinancialTransaction) -> PassbookResolvedCategory = { txn ->
-            categorizeResolved(
-                summary = state.summary,
-                categoryKeyOverrides = effectiveKeyOverrides,
-                manualCategories = manualCategories,
-                merchantCategoryRules = state.merchantCategoryRules,
-                customCategories = state.customCategories,
-                txn = txn,
+        val computed =
+            PassbookAnalyticsCalculator.computeTopMerchants(
+                settledActivity = state.summary.settledActivity,
+                periodBounds = key.periodBounds,
+                selectedAccountId = state.selectedAccountId,
+                annotations = state.transactionAnnotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
             )
-        }
-        val trendComparison =
+        cachedTopMerchantSpends = TopMerchantSpendsResult(key = key, items = computed)
+        return computed
+    }
+
+    internal fun spendTrendComparison(state: PassbookUiState): PassbookSpendTrendComparison {
+        val key = buildSpendAnalyticsKey(state)
+        cachedSpendTrendComparison?.takeIf { it.key == key }?.let { return it.comparison }
+        spendTrendComparisonComputeCount.incrementAndGet()
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val computed =
             if (state.periodScope is PassbookPeriodScope.Month) {
                 PassbookAnalyticsCalculator.computeSpendTrend(
                     settledActivity = state.summary.settledActivity,
-                    selectedYearMonth = meta.selectedYearMonth,
+                    selectedYearMonth = key.selectedYearMonth,
                     selectedAccountId = state.selectedAccountId,
                     annotations = state.transactionAnnotations,
                     refundTotalsByDebitId = refundTotalsByDebitId,
-                    financialMonthStartDay = normalizedStartDay,
+                    financialMonthStartDay = key.financialMonthStartDay,
                 )
             } else {
                 PassbookAnalyticsCalculator.computeSpendTrend(
@@ -894,22 +973,34 @@ class PassbookDerivedCache {
                     selectedYearMonth = null,
                     selectedAccountId = state.selectedAccountId,
                     maxMonths = PassbookSpendTrendComparison.MAX_ANNUAL_TREND_MONTHS,
-                    periodBounds = periodBounds,
+                    periodBounds = key.periodBounds,
                     annotations = state.transactionAnnotations,
                     refundTotalsByDebitId = refundTotalsByDebitId,
                 )
             }
-        val cashflowTrend =
+        cachedSpendTrendComparison = SpendTrendResult(key = key, comparison = computed)
+        return computed
+    }
+
+    internal fun cashflowTrendSummary(state: PassbookUiState): PassbookCashflowTrendSummary {
+        val spendKey = buildSpendAnalyticsKey(state)
+        val excludedIncomeSmsIds = excludedIncomeSmsIds(state.messages)
+        val key = CashflowTrendKey(spendKey = spendKey, excludedIncomeSmsIds = excludedIncomeSmsIds)
+        cachedCashflowTrendSummary?.takeIf { it.key == key }?.let { return it.summary }
+        cashflowTrendSummaryComputeCount.incrementAndGet()
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
+        val linkedRefundCreditIds = PassbookRefundMatchRanker.linkedRefundCreditIds(state.refundLinks)
+        val computed =
             if (state.periodScope is PassbookPeriodScope.Month) {
                 PassbookAnalyticsCalculator.computeCashflowTrend(
                     settledActivity = state.summary.settledActivity,
-                    selectedYearMonth = meta.selectedYearMonth,
+                    selectedYearMonth = spendKey.selectedYearMonth,
                     selectedAccountId = state.selectedAccountId,
                     annotations = state.transactionAnnotations,
                     excludedIncomeSmsIds = excludedIncomeSmsIds,
                     refundTotalsByDebitId = refundTotalsByDebitId,
                     linkedRefundTransactionIds = linkedRefundCreditIds,
-                    financialMonthStartDay = normalizedStartDay,
+                    financialMonthStartDay = spendKey.financialMonthStartDay,
                 )
             } else {
                 PassbookAnalyticsCalculator.computeCashflowTrend(
@@ -917,58 +1008,71 @@ class PassbookDerivedCache {
                     selectedYearMonth = null,
                     selectedAccountId = state.selectedAccountId,
                     maxMonths = PassbookCashflowTrendSummary.MAX_ANNUAL_TREND_MONTHS,
-                    periodBounds = periodBounds,
+                    periodBounds = spendKey.periodBounds,
                     annotations = state.transactionAnnotations,
                     excludedIncomeSmsIds = excludedIncomeSmsIds,
                     refundTotalsByDebitId = refundTotalsByDebitId,
                     linkedRefundTransactionIds = linkedRefundCreditIds,
                 )
             }
+        cachedCashflowTrendSummary = CashflowTrendResult(key = key, summary = computed)
+        return computed
+    }
+
+    internal fun recurringBillsSummary(state: PassbookUiState): PassbookRecurringBillsSummary {
+        val periodBounds = activePeriodBounds(state)
+        val categoryKey = buildCategoryTotalsKey(state, periodBounds)
+        val key =
+            RecurringBillsKey(
+                categoryKey = categoryKey,
+                recurringCommitmentOverrides = state.recurringCommitmentOverrides,
+            )
+        cachedRecurringBillsSummary?.takeIf { it.key == key }?.let { return it.summary }
+        recurringBillsSummaryComputeCount.incrementAndGet()
+        val refundTotalsByDebitId = PassbookRefundMatchRanker.linkedRefundTotalsByDebitId(state.refundLinks)
         val recurringStartDay =
             if (state.periodScope is PassbookPeriodScope.Month) {
-                normalizedStartDay
+                categoryKey.financialMonthStartDay
             } else {
                 SmsDateFormatter.DEFAULT_FINANCIAL_MONTH_START_DAY
             }
         val computed =
-            AnalyticsResult(
-                key = key,
-                categorySpendBreakdown =
-                    PassbookAnalyticsCalculator.computeCategoryBreakdownByKey(
-                        settledActivity = state.summary.settledActivity,
-                        periodBounds = periodBounds,
-                        selectedAccountId = state.selectedAccountId,
-                        categorizer = resolvedCategorizer,
-                        annotations = state.transactionAnnotations,
-                        refundTotalsByDebitId = refundTotalsByDebitId,
-                    ),
-                topMerchantSpends =
-                    PassbookAnalyticsCalculator.computeTopMerchants(
-                        settledActivity = state.summary.settledActivity,
-                        periodBounds = periodBounds,
-                        selectedAccountId = state.selectedAccountId,
-                        annotations = state.transactionAnnotations,
-                        refundTotalsByDebitId = refundTotalsByDebitId,
-                    ),
-                spendTrendComparison = trendComparison,
-                recurringBillsSummary =
-                    PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
-                        summary = state.summary,
-                        periodBounds = periodBounds,
-                        selectedAccountId = state.selectedAccountId,
-                        categorizer = resolvedCategorizer,
-                        maxItems = Int.MAX_VALUE,
-                        annotations = state.transactionAnnotations,
-                        refundTotalsByDebitId = refundTotalsByDebitId,
-                        financialMonthStartDay = recurringStartDay,
-                        commitmentOverrides = state.recurringCommitmentOverrides,
-                    ),
-                cashflowTrendSummary = cashflowTrend,
-                excludedIncomeSmsIds = excludedIncomeSmsIds,
-                recurringCommitmentOverrides = state.recurringCommitmentOverrides,
+            PassbookAnalyticsCalculator.computeRecurringBillsSummaryByKey(
+                summary = state.summary,
+                periodBounds = periodBounds,
+                selectedAccountId = state.selectedAccountId,
+                categorizer = buildResolvedCategorizer(state, categoryKey),
+                maxItems = Int.MAX_VALUE,
+                annotations = state.transactionAnnotations,
+                refundTotalsByDebitId = refundTotalsByDebitId,
+                financialMonthStartDay = recurringStartDay,
+                commitmentOverrides = state.recurringCommitmentOverrides,
             )
-        cachedAnalytics = computed
+        cachedRecurringBillsSummary = RecurringBillsResult(key = key, summary = computed)
         return computed
+    }
+
+    internal fun precomputeAnalytics(
+        state: PassbookUiState,
+        onBeforeSlice: () -> Unit = {},
+    ): PassbookAnalyticsSnapshot {
+        onBeforeSlice()
+        val categoryBreakdown = categorySpendBreakdown(state)
+        onBeforeSlice()
+        val topMerchants = topMerchantSpends(state)
+        onBeforeSlice()
+        val spendTrend = spendTrendComparison(state)
+        onBeforeSlice()
+        val recurringBills = recurringBillsSummary(state)
+        onBeforeSlice()
+        val cashflowTrend = cashflowTrendSummary(state)
+        return PassbookAnalyticsSnapshot(
+            categorySpendBreakdown = categoryBreakdown,
+            topMerchantSpends = topMerchants,
+            spendTrendComparison = spendTrend,
+            recurringBillsSummary = recurringBills,
+            cashflowTrendSummary = cashflowTrend,
+        )
     }
 
     @Suppress("LongParameterList", "ReturnCount")
@@ -1238,6 +1342,7 @@ data class PassbookUiState(
     val cardBillDueByAccountId: Map<String, CardBillDueSummary> = emptyMap(),
     internal val persistedAvailableYearMonths: List<YearMonth> = emptyList(),
     internal val loadedSelectedTransaction: FinancialTransaction? = null,
+    internal val precomputedAnalytics: PassbookAnalyticsSnapshot? = null,
     internal val derivedCache: PassbookDerivedCache = PassbookDerivedCache(),
 ) {
     internal val manualCashCategories: Map<String, PassbookExpenseCategory>
@@ -1386,19 +1491,36 @@ data class PassbookUiState(
         get() = derivedCache.budgetSummary(this)
 
     val categorySpendBreakdown: List<PassbookCategorySpendBreakdownItem>
-        get() = derivedCache.analytics(this).categorySpendBreakdown
+        get() = derivedCache.categorySpendBreakdown(this)
 
     val topMerchantSpends: List<PassbookTopMerchantSpendItem>
-        get() = derivedCache.analytics(this).topMerchantSpends
+        get() = derivedCache.topMerchantSpends(this)
 
     val spendTrendComparison: PassbookSpendTrendComparison
-        get() = derivedCache.analytics(this).spendTrendComparison
+        get() = derivedCache.spendTrendComparison(this)
 
     val recurringBillsSummary: PassbookRecurringBillsSummary
-        get() = derivedCache.analytics(this).recurringBillsSummary
+        get() = derivedCache.recurringBillsSummary(this)
 
     val cashflowTrendSummary: PassbookCashflowTrendSummary
-        get() = derivedCache.analytics(this).cashflowTrendSummary
+        get() = derivedCache.cashflowTrendSummary(this)
+
+    internal fun toAnalyticsInputKey(): PassbookAnalyticsInputKey =
+        PassbookAnalyticsInputKey(
+            summary = summary,
+            periodScope = periodScope,
+            selectedAccountId = selectedAccountId,
+            categoryKeyOverrides = effectiveCategoryKeyOverrides,
+            manualCategories = manualCashCategories,
+            merchantCategoryRules = merchantCategoryRules,
+            customCategories = customCategories,
+            transactionAnnotations = transactionAnnotations,
+            refundLinks = refundLinks,
+            financialMonthStartDay = SmsDateFormatter.normalizeFinancialMonthStartDay(financialMonthStartDay),
+            persistedAvailableYearMonths = persistedAvailableYearMonths,
+            excludedIncomeSmsIds = derivedCache.excludedIncomeSmsIds(messages),
+            recurringCommitmentOverrides = recurringCommitmentOverrides,
+        )
 
     val selectedTransaction: FinancialTransaction? by lazy(LazyThreadSafetyMode.PUBLICATION) {
         selectedTransactionId?.let { targetId ->
@@ -1629,6 +1751,7 @@ class PassbookViewModel(
                     hiddenAccounts = hiddenAccounts,
                     accountNicknames = localMetadataStore.accountNicknames.value,
                     financialMonthStartDay = initialFinancialMonthStartDay,
+                    precomputedAnalytics = PassbookAnalyticsSnapshot(),
                 )
             },
         )
@@ -1640,8 +1763,33 @@ class PassbookViewModel(
         observePassbookPrivacyPreferences()
         observeLocalSummaryAdjustments()
         observeCardBillReminders()
+        observeAnalyticsPrecomputation()
         if (repository != null) {
             startObservingLedger()
+        }
+    }
+
+    private fun observeAnalyticsPrecomputation() {
+        viewModelScope.launch(defaultDispatcher) {
+            _uiState
+                .distinctUntilChangedBy { it.toAnalyticsInputKey() }
+                .collectLatest { state ->
+                    val inputKey = state.toAnalyticsInputKey()
+                    val coroutineContext = currentCoroutineContext()
+                    val snapshot =
+                        state.derivedCache.precomputeAnalytics(
+                            state = state,
+                            onBeforeSlice = { coroutineContext.ensureActive() },
+                        )
+                    coroutineContext.ensureActive()
+                    _uiState.update { current ->
+                        if (current.toAnalyticsInputKey() != inputKey || current.precomputedAnalytics == snapshot) {
+                            current
+                        } else {
+                            current.copy(precomputedAnalytics = snapshot)
+                        }
+                    }
+                }
         }
     }
 
@@ -1881,39 +2029,55 @@ class PassbookViewModel(
             return
         }
         lastAppliedAdjustmentKey = nextKey
+        val candidateBase = _uiState.value
+        val candidateNext = buildAdjustedLedgerState(candidateBase, projection)
+        val precomputedSnapshot = candidateNext.derivedCache.precomputeAnalytics(candidateNext)
+        val precomputedInputKey = candidateNext.toAnalyticsInputKey()
         _uiState.update { current ->
-            val nextSelectedAccountId =
-                current.selectedAccountId?.takeIf { selectedId ->
-                    selectedId !in projection.local.hiddenAccountIds &&
-                        (!projection.base.isHydrated || projection.summary.accounts.any { it.accountId == selectedId })
-                }
-            val nextSelectedTransactionId =
-                current.selectedTransactionId?.takeIf { txnId ->
-                    !isManualCashTransactionId(txnId) || projection.summary.allTransactions.any { it.id == txnId }
-                }
-            current.copy(
-                summary = projection.summary,
-                manualCashExpenses = projection.local.manualExpenses,
-                hiddenAccountIds = projection.local.hiddenAccountIds,
-                hiddenAccounts = projection.hiddenAccounts,
-                financialMonthStartDay = projection.local.financialMonthStartDay,
-                selectedAccountId = nextSelectedAccountId,
-                selectedTransactionId = nextSelectedTransactionId,
-                referenceTimeMillis =
-                    if (projection.base.isHydrated) projection.base.referenceTimeMillis else current.referenceTimeMillis,
-                userOverrides =
-                    if (projection.base.isHydrated) projection.base.overrides else current.userOverrides,
-                persistedAvailableYearMonths =
-                    if (projection.base.isHydrated) {
-                        projection.base.persistedAvailableYearMonths
-                    } else {
-                        current.persistedAvailableYearMonths
-                    },
-                isLoading = if (projection.base.isHydrated) false else current.isLoading,
-                loadErrorMessage = if (projection.base.isHydrated) null else current.loadErrorMessage,
-                loadErrorMessageRes = if (projection.base.isHydrated) null else current.loadErrorMessageRes,
-            )
+            val updated = buildAdjustedLedgerState(current, projection)
+            if (updated.toAnalyticsInputKey() == precomputedInputKey) {
+                updated.copy(precomputedAnalytics = precomputedSnapshot)
+            } else {
+                updated
+            }
         }
+    }
+
+    private fun buildAdjustedLedgerState(
+        current: PassbookUiState,
+        projection: AdjustedLedgerProjection,
+    ): PassbookUiState {
+        val nextSelectedAccountId =
+            current.selectedAccountId?.takeIf { selectedId ->
+                selectedId !in projection.local.hiddenAccountIds &&
+                    (!projection.base.isHydrated || projection.summary.accounts.any { it.accountId == selectedId })
+            }
+        val nextSelectedTransactionId =
+            current.selectedTransactionId?.takeIf { txnId ->
+                !isManualCashTransactionId(txnId) || projection.summary.allTransactions.any { it.id == txnId }
+            }
+        return current.copy(
+            summary = projection.summary,
+            manualCashExpenses = projection.local.manualExpenses,
+            hiddenAccountIds = projection.local.hiddenAccountIds,
+            hiddenAccounts = projection.hiddenAccounts,
+            financialMonthStartDay = projection.local.financialMonthStartDay,
+            selectedAccountId = nextSelectedAccountId,
+            selectedTransactionId = nextSelectedTransactionId,
+            referenceTimeMillis =
+                if (projection.base.isHydrated) projection.base.referenceTimeMillis else current.referenceTimeMillis,
+            userOverrides =
+                if (projection.base.isHydrated) projection.base.overrides else current.userOverrides,
+            persistedAvailableYearMonths =
+                if (projection.base.isHydrated) {
+                    projection.base.persistedAvailableYearMonths
+                } else {
+                    current.persistedAvailableYearMonths
+                },
+            isLoading = if (projection.base.isHydrated) false else current.isLoading,
+            loadErrorMessage = if (projection.base.isHydrated) null else current.loadErrorMessage,
+            loadErrorMessageRes = if (projection.base.isHydrated) null else current.loadErrorMessageRes,
+        )
     }
 
     private data class LedgerWindowRequest(
@@ -2374,6 +2538,26 @@ class PassbookViewModel(
         remainingInstallments: Int?,
     ) {
         recurringCommitmentStore.setRemainingInstallments(merchantKey, remainingInstallments)
+        val latest = recurringCommitmentStore.overrides.value
+        _uiState.update { current ->
+            if (current.recurringCommitmentOverrides == latest) {
+                current
+            } else {
+                current.copy(recurringCommitmentOverrides = latest)
+            }
+        }
+    }
+
+    fun updateRecurringCommitmentOverride(
+        merchantKey: String,
+        lifecycleState: PassbookCommitmentLifecycleState,
+        remainingInstallments: Int?,
+    ) {
+        recurringCommitmentStore.updateCommitmentOverride(
+            merchantKey = merchantKey,
+            lifecycleState = lifecycleState,
+            remainingInstallments = remainingInstallments,
+        )
         val latest = recurringCommitmentStore.overrides.value
         _uiState.update { current ->
             if (current.recurringCommitmentOverrides == latest) {
@@ -3096,39 +3280,69 @@ class PassbookViewModel(
                 hiddenAccountIds = localMetadataStore.hiddenAccountIds.value,
                 financialMonthStartDay = currentStartDay,
             )
-        val (mergedSummary, hiddenAccounts) =
-            withContext(defaultDispatcher) {
-                localAdjustmentRunner(
-                    baseSummary,
-                    local.manualExpenses,
-                    local.hiddenAccountIds,
-                    referenceTimeMillis,
-                    monthLabelOverride,
-                )
-            }
+        val (mergedSummary, hiddenAccounts, precomputedPair) =
+            computeIngestedSummaryAndAnalytics(nextBase, local, ingestedMessages)
         lastAppliedAdjustmentKey = nextGeneration to local
         baseSummaryFlow.value = nextBase
         _uiState.update { current ->
-            current.copy(
-                messages =
-                    if (ingestedMessages != null && (repository == null || current.highlightedSmsId != null)) {
-                        ingestedMessages
-                    } else {
-                        current.messages
-                    },
-                summary = mergedSummary,
-                manualCashExpenses = local.manualExpenses,
-                hiddenAccountIds = local.hiddenAccountIds,
-                hiddenAccounts = hiddenAccounts,
-                referenceTimeMillis = referenceTimeMillis,
-                userOverrides = overrides,
-                persistedAvailableYearMonths = preservedAvailableMonths,
-                isLoading = if (ingestedMessages != null) false else current.isLoading,
-                loadErrorMessage = if (ingestedMessages != null) null else current.loadErrorMessage,
-                loadErrorMessageRes = if (ingestedMessages != null) null else current.loadErrorMessageRes,
-            )
+            val updated = buildIngestedLedgerState(current, mergedSummary, local, hiddenAccounts, nextBase, ingestedMessages)
+            if (updated.toAnalyticsInputKey() == precomputedPair.first) {
+                updated.copy(precomputedAnalytics = precomputedPair.second)
+            } else {
+                updated
+            }
         }
     }
+
+    private suspend fun computeIngestedSummaryAndAnalytics(
+        nextBase: BaseLedgerState,
+        local: LocalSummaryAdjustments,
+        ingestedMessages: List<PassbookSmsRecord>?,
+    ): Triple<MonthlyPassbookSummary, List<FinancialAccountRef>, Pair<PassbookAnalyticsInputKey, PassbookAnalyticsSnapshot>> =
+        withContext(defaultDispatcher) {
+            val (adjusted, hidden) =
+                localAdjustmentRunner(
+                    nextBase.summary,
+                    local.manualExpenses,
+                    local.hiddenAccountIds,
+                    nextBase.referenceTimeMillis,
+                    nextBase.monthLabelOverride,
+                )
+            val candidate = buildIngestedLedgerState(_uiState.value, adjusted, local, hidden, nextBase, ingestedMessages)
+            Triple(
+                adjusted,
+                hidden,
+                candidate.toAnalyticsInputKey() to candidate.derivedCache.precomputeAnalytics(candidate),
+            )
+        }
+
+    @Suppress("LongParameterList")
+    private fun buildIngestedLedgerState(
+        current: PassbookUiState,
+        mergedSummary: MonthlyPassbookSummary,
+        local: LocalSummaryAdjustments,
+        hiddenAccounts: List<FinancialAccountRef>,
+        nextBase: BaseLedgerState,
+        ingestedMessages: List<PassbookSmsRecord>?,
+    ): PassbookUiState =
+        current.copy(
+            messages =
+                if (ingestedMessages != null && (repository == null || current.highlightedSmsId != null)) {
+                    ingestedMessages
+                } else {
+                    current.messages
+                },
+            summary = mergedSummary,
+            manualCashExpenses = local.manualExpenses,
+            hiddenAccountIds = local.hiddenAccountIds,
+            hiddenAccounts = hiddenAccounts,
+            referenceTimeMillis = nextBase.referenceTimeMillis,
+            userOverrides = nextBase.overrides,
+            persistedAvailableYearMonths = nextBase.persistedAvailableYearMonths,
+            isLoading = if (ingestedMessages != null) false else current.isLoading,
+            loadErrorMessage = if (ingestedMessages != null) null else current.loadErrorMessage,
+            loadErrorMessageRes = if (ingestedMessages != null) null else current.loadErrorMessageRes,
+        )
 
     fun openExportCsvDialog() {
         if (_uiState.value.isFinanceLocked) return
