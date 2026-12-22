@@ -18,6 +18,7 @@ import com.mysmsapp.privatesms.feature.backup.worker.BackupContentSelection
 import com.mysmsapp.privatesms.feature.backup.worker.BackupConversationSummary
 import com.mysmsapp.privatesms.feature.backup.worker.BackupPreEstimate
 import com.mysmsapp.privatesms.feature.backup.worker.BackupRunHistoryEntry
+import java.io.InputStream
 
 enum class RestoreUnlockMode {
     PASSPHRASE,
@@ -46,6 +47,11 @@ sealed interface RestoreArchiveSource {
         val scopeMode: DriveSyncScopeMode,
         val displayName: String,
         val sizeBytes: Long? = null,
+    ) : RestoreArchiveSource
+
+    data class XmlStream(
+        val openInputStream: () -> InputStream?,
+        val displayName: String = "sms-backup.xml",
     ) : RestoreArchiveSource
 }
 
@@ -83,7 +89,7 @@ data class PendingRestorePreview(
     val preview: RestoreArchivePreview,
     val selection: RestoreContentSelection = preview.defaultSelection(),
     val overwriteExistingConflicts: Boolean = false,
-    val credential: BackupUnlockCredential,
+    val credential: BackupUnlockCredential? = null,
     val restoreSession: PendingStreamingRestoreSession? = null,
     val blobTreeUri: String? = null,
 )

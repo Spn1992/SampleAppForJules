@@ -680,6 +680,16 @@ sealed interface XmlImportOutcome {
     }
 }
 
+sealed interface XmlPreviewOutcome {
+    data class Ready(
+        val preview: RestoreArchivePreview,
+    ) : XmlPreviewOutcome
+
+    data class RoleRequired(
+        val reason: String = XmlImportOutcome.DEFAULT_ROLE_REQUIRED_MESSAGE,
+    ) : XmlPreviewOutcome
+}
+
 object MessageDeduplicator {
     private val addressNormalizer = SenderAddressNormalizer()
     private val fingerprinter = RestoreFingerprinter(addressNormalizer)
@@ -783,6 +793,20 @@ class BackupRestoreManager(
     fun canWriteSmsToDevice(): Boolean = store.canWriteSmsToDevice()
 
     /**
+     * Streams Pass 1 preview metadata (per-conversation summaries, date bounds, and counts) from
+     * a *SMS Backup & Restore* `.xml` file without writing any records or decoding binary payloads.
+     */
+    suspend fun previewSmsBackupRestoreXml(inputStream: InputStream): XmlPreviewOutcome =
+        withContext(dispatcherProvider.io) {
+            if (!store.canWriteSmsToDevice()) {
+                logger.warn(event = "xml_preview_blocked_not_default_role")
+                return@withContext XmlPreviewOutcome.RoleRequired()
+            }
+            val preview = SmsBackupRestoreXmlImporter().scanPreview(inputStream)
+            XmlPreviewOutcome.Ready(preview)
+        }
+
+    /**
      * Streams a standard *SMS Backup & Restore* `.xml` file (`<sms>` and `<mms>` elements) into
      * [store] with [RestoreFingerprinter] deduplication so existing messages are never duplicated
      * or overwritten unless [overwriteExisting] is explicitly true.
@@ -795,6 +819,7 @@ class BackupRestoreManager(
         overwriteExisting: Boolean = false,
         stagingDirectory: File? = null,
         onProgress: ((XmlImportProgress) -> Unit)? = null,
+        contentSelection: RestoreContentSelection = RestoreContentSelection(),
     ): XmlImportOutcome =
         withContext(dispatcherProvider.io) {
             if (!store.canWriteSmsToDevice()) {
@@ -807,6 +832,7 @@ class BackupRestoreManager(
                     restoreStore = store,
                     overwriteExisting = overwriteExisting,
                     onProgress = onProgress,
+                    contentSelection = contentSelection,
                 )
             XmlImportOutcome.Completed(report)
         }
@@ -1040,17 +1066,17 @@ class BackupRestoreManager(
             }
             val effectiveMmsBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
             if (contentSelection.includeSms) {
-                flushStreamingSmsBatch(acc, session, conflictPolicy)
-                flushPendingMmsBatch(acc, scan.blobTable, effectiveMmsBlobSource, streamingMms)
-
-                if (!streamingMms && (acc.mergedMms.isNotEmpty() || acc.existingMmsCount > 0)) {
-                    acc.mergedMms.sortBy { it.timestampEpochMs }
-                    store.replaceAllMmsMessages(acc.mergedMms)
-                }
-
-                // Flush Vault/Trash SMS and MMS BEFORE vaulted threads and suppression tombstones
-                // so originalToRestoredMetaId and target SMS/MMS provider indices resolve every reference accurately.
-                flushVaultTrashBuffers(store, acc, scan.blobTable, effectiveMmsBlobSource, includeTombstones = true, session = session)
+                flushStreamingMessagesAndVault(
+                    store = store,
+                    acc = acc,
+                    session = session,
+                    conflictPolicy = conflictPolicy,
+                    blobTable = scan.blobTable,
+                    blobSource = effectiveMmsBlobSource,
+                    streamingMms = streamingMms,
+                    filterTombstonesToIncludedMetaIds = contentSelection.hasMessageFilter,
+                    flushPendingMms = { flushPendingMmsBatch(acc, scan.blobTable, effectiveMmsBlobSource, streamingMms) },
+                )
             }
 
             val auxCounts =
@@ -1065,7 +1091,7 @@ class BackupRestoreManager(
             val orgCounts =
                 flushOrganizationRecords(store, acc, session, contentSelection, conflictPolicy, scan.blobTable, effectiveMmsBlobSource)
             val simRemappingReport = evaluateAppliedSimRemapping(acc, scan, contentSelection, targetSimSnapshot)
-            logStreamingRestoreCompleted(acc, orgCounts, scan.schemaVersion, simRemappingReport)
+            logStreamingRestoreCompleted(logger, acc, orgCounts, scan.schemaVersion, simRemappingReport)
             buildStreamingRestoreOutcome(
                 acc,
                 auxCounts.rulesAdded,
@@ -1090,88 +1116,6 @@ class BackupRestoreManager(
         runCatching { simMetadataProvider.loadActiveSimSubscriptionsSnapshot() }
             .getOrDefault(BackupSimSubscriptionsSnapshot(activeSims = emptyList(), hasPhoneStatePermission = true))
 
-    private fun logStreamingRestoreCompleted(
-        acc: StreamingApplyAccumulator,
-        orgCounts: RestoredOrganizationCounts,
-        schemaVersion: Int,
-        simRemappingReport: RestoreSimRemappingReport,
-    ) {
-        logger.info(
-            event = "restore_completed",
-            attributes =
-                mapOf(
-                    "insertedCount" to acc.insertedCount.toString(),
-                    "duplicatesSkipped" to acc.duplicatesSkipped.toString(),
-                    "mmsInserted" to acc.mmsInserted.toString(),
-                    "vaultItemsRestored" to acc.vaultItemsRestored.toString(),
-                    "trashItemsRestored" to acc.trashItemsRestored.toString(),
-                    "attachmentsRestored" to acc.attachmentsRestored.toString(),
-                    "missingAttachments" to acc.missingAttachments.toString(),
-                    "blockRulesRestored" to orgCounts.blockRulesRestored.toString(),
-                    "customFoldersRestored" to orgCounts.customFoldersRestored.toString(),
-                    "starredMessagesRestored" to orgCounts.starredMessagesRestored.toString(),
-                    "singleMessageOverridesRestored" to orgCounts.singleMessageOverridesRestored.toString(),
-                    "threadTriageStatesRestored" to orgCounts.threadTriageStatesRestored.toString(),
-                    "conversationNotificationPreferencesRestored" to
-                        orgCounts.conversationNotificationPreferencesRestored.toString(),
-                    "pendingScheduledSmsRestored" to orgCounts.pendingScheduledSmsRestored.toString(),
-                    "settingsRestored" to orgCounts.settingsRestored.toString(),
-                    "passbookTransactionOverridesRestored" to orgCounts.passbookTransactionOverridesRestored.toString(),
-                    "passbookCategoryOverridesRestored" to orgCounts.passbookCategoryOverridesRestored.toString(),
-                    "trustedSendersRestored" to orgCounts.trustedSendersRestored.toString(),
-                    "passbookMonthlyBudgetsRestored" to orgCounts.passbookMonthlyBudgetsRestored.toString(),
-                    "passbookManualCashExpensesRestored" to orgCounts.passbookManualCashExpensesRestored.toString(),
-                    "passbookTransactionAnnotationsRestored" to orgCounts.passbookTransactionAnnotationsRestored.toString(),
-                    "passbookHiddenAccountsRestored" to orgCounts.passbookHiddenAccountsRestored.toString(),
-                    "passbookAccountNicknamesRestored" to orgCounts.passbookAccountNicknamesRestored.toString(),
-                    "passbookRefundLinksRestored" to orgCounts.passbookRefundLinksRestored.toString(),
-                    "passbookRecurringCommitmentsRestored" to orgCounts.passbookRecurringCommitmentsRestored.toString(),
-                    "savedOfferBookmarksRestored" to orgCounts.savedOfferBookmarksRestored.toString(),
-                    "simRemappingState" to simRemappingReport.state.name,
-                    "simRemappedCount" to simRemappingReport.remappedSimCount.toString(),
-                    "schemaVersion" to schemaVersion.toString(),
-                ),
-        )
-    }
-
-    @Suppress("LongParameterList")
-    private fun buildStreamingRestoreOutcome(
-        acc: StreamingApplyAccumulator,
-        rulesAdded: Int,
-        remindersAdded: Int,
-        financeAdded: Int,
-        orgCounts: RestoredOrganizationCounts,
-        scan: StreamingScanResult,
-        verifiedPayloadSha256: String,
-        simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport(),
-    ): RestoreOutcome.Completed =
-        RestoreOutcome.Completed(
-            summary =
-                RestoreSummary(
-                    totalInArchive = scan.totalSmsInArchive,
-                    messagesInserted = acc.insertedCount,
-                    duplicatesSkipped = acc.duplicatesSkipped,
-                    conflictsPreserved = acc.conflictsPreserved,
-                    conflictsOverwritten = acc.conflictsOverwritten,
-                    rulesMerged = rulesAdded,
-                    remindersMerged = remindersAdded,
-                    financeRecordsMerged = financeAdded,
-                    verifiedPayloadSha256 = verifiedPayloadSha256,
-                    mmsMessagesInArchive = acc.mmsInArchive,
-                    mmsMessagesInserted = acc.mmsInserted,
-                    mmsDuplicatesSkipped = acc.mmsDuplicatesSkipped,
-                    attachmentsRestored = acc.attachmentsRestored,
-                    missingAttachments = acc.missingAttachments,
-                    vaultItemsRestored = acc.vaultItemsRestored,
-                    trashItemsRestored = acc.trashItemsRestored,
-                    vaultedThreadsRestored = acc.vaultedThreadsRestored,
-                    tombstonesRestored = acc.tombstonesRestored,
-                    warnings = acc.warnings.toList(),
-                ),
-            organizationCounts = orgCounts,
-            simRemappingReport = simRemappingReport,
-        )
-
     @Suppress("LongParameterList")
     private suspend fun processStreamingRecord(
         record: NdjsonArchiveRecord,
@@ -1186,6 +1130,7 @@ class BackupRestoreManager(
         when (record) {
             is NdjsonArchiveRecord.Sms -> {
                 if (!contentSelection.includeSms) return
+                if (!matchesSmsSelection(record.record, contentSelection)) return
                 val remappedSms = acc.simRemapper.remapSmsRecord(record.record)
                 acc.smsBatch.add(remappedSms to record.customFolderName)
                 if (acc.smsBatch.size >= SMS_MERGE_BATCH_SIZE) {
@@ -1194,6 +1139,7 @@ class BackupRestoreManager(
             }
             is NdjsonArchiveRecord.Mms -> {
                 if (!contentSelection.includeSms) return
+                if (!matchesMmsSelection(record.record, contentSelection)) return
                 val filteredMms =
                     acc.simRemapper.remapMmsRecord(
                         filterMmsForSelection(record.record, contentSelection),
@@ -1205,22 +1151,15 @@ class BackupRestoreManager(
             is NdjsonArchiveRecord.VaultTrashMms,
             is NdjsonArchiveRecord.VaultedThread,
             is NdjsonArchiveRecord.SuppressionTombstone,
-            -> {
-                if (!contentSelection.includeSms) return
-                val effectiveBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
-                val remappedRecord =
-                    remapVaultRecordSubscriptions(
-                        filterVaultRecordForSelection(record, contentSelection),
-                        acc.simRemapper,
-                    )
-                processVaultTrashStreamingRecord(
+            ->
+                processFilteredVaultStreamingRecord(
                     store = store,
-                    record = remappedRecord,
+                    record = record,
                     acc = acc,
                     blobTable = blobTable,
-                    blobSource = effectiveBlobSource,
+                    blobSource = blobSource,
+                    contentSelection = contentSelection,
                 )
-            }
             is NdjsonArchiveRecord.BlobRef -> Unit
             else ->
                 if (!accumulateSimpleStreamingRecord(record, acc, contentSelection)) {
@@ -1395,11 +1334,13 @@ class BackupRestoreManager(
             if (preflightOutcome != null) return@use preflightOutcome
 
             val smsStats =
-                if (contentSelection.includeSms) {
-                    applyLegacySmsBatches(payload.messages, conflictPolicy, session, SMS_MERGE_BATCH_SIZE)
-                } else {
-                    SmsBatchMergeStats()
-                }
+                applyFilteredLegacyMessages(
+                    messages = payload.messages,
+                    contentSelection = contentSelection,
+                    conflictPolicy = conflictPolicy,
+                    session = session,
+                    batchSize = SMS_MERGE_BATCH_SIZE,
+                )
             val auxCounts =
                 mergeAuxiliaryRecords(
                     store = store,
@@ -1440,6 +1381,165 @@ class BackupRestoreManager(
     companion object {
         private const val SMS_MERGE_BATCH_SIZE = 250
         private const val ORG_RECORD_BATCH_SIZE = 200
+    }
+}
+
+private fun logStreamingRestoreCompleted(
+    logger: PrivacySafeLogger,
+    acc: StreamingApplyAccumulator,
+    orgCounts: RestoredOrganizationCounts,
+    schemaVersion: Int,
+    simRemappingReport: RestoreSimRemappingReport,
+) {
+    logger.info(
+        event = "restore_completed",
+        attributes =
+            mapOf(
+                "insertedCount" to acc.insertedCount.toString(),
+                "duplicatesSkipped" to acc.duplicatesSkipped.toString(),
+                "mmsInserted" to acc.mmsInserted.toString(),
+                "vaultItemsRestored" to acc.vaultItemsRestored.toString(),
+                "trashItemsRestored" to acc.trashItemsRestored.toString(),
+                "attachmentsRestored" to acc.attachmentsRestored.toString(),
+                "missingAttachments" to acc.missingAttachments.toString(),
+                "blockRulesRestored" to orgCounts.blockRulesRestored.toString(),
+                "customFoldersRestored" to orgCounts.customFoldersRestored.toString(),
+                "starredMessagesRestored" to orgCounts.starredMessagesRestored.toString(),
+                "singleMessageOverridesRestored" to orgCounts.singleMessageOverridesRestored.toString(),
+                "threadTriageStatesRestored" to orgCounts.threadTriageStatesRestored.toString(),
+                "conversationNotificationPreferencesRestored" to
+                    orgCounts.conversationNotificationPreferencesRestored.toString(),
+                "pendingScheduledSmsRestored" to orgCounts.pendingScheduledSmsRestored.toString(),
+                "settingsRestored" to orgCounts.settingsRestored.toString(),
+                "passbookTransactionOverridesRestored" to orgCounts.passbookTransactionOverridesRestored.toString(),
+                "passbookCategoryOverridesRestored" to orgCounts.passbookCategoryOverridesRestored.toString(),
+                "trustedSendersRestored" to orgCounts.trustedSendersRestored.toString(),
+                "passbookMonthlyBudgetsRestored" to orgCounts.passbookMonthlyBudgetsRestored.toString(),
+                "passbookManualCashExpensesRestored" to orgCounts.passbookManualCashExpensesRestored.toString(),
+                "passbookTransactionAnnotationsRestored" to orgCounts.passbookTransactionAnnotationsRestored.toString(),
+                "passbookHiddenAccountsRestored" to orgCounts.passbookHiddenAccountsRestored.toString(),
+                "passbookAccountNicknamesRestored" to orgCounts.passbookAccountNicknamesRestored.toString(),
+                "passbookRefundLinksRestored" to orgCounts.passbookRefundLinksRestored.toString(),
+                "passbookRecurringCommitmentsRestored" to orgCounts.passbookRecurringCommitmentsRestored.toString(),
+                "savedOfferBookmarksRestored" to orgCounts.savedOfferBookmarksRestored.toString(),
+                "simRemappingState" to simRemappingReport.state.name,
+                "simRemappedCount" to simRemappingReport.remappedSimCount.toString(),
+                "schemaVersion" to schemaVersion.toString(),
+            ),
+    )
+}
+
+@Suppress("LongParameterList")
+private fun buildStreamingRestoreOutcome(
+    acc: StreamingApplyAccumulator,
+    rulesAdded: Int,
+    remindersAdded: Int,
+    financeAdded: Int,
+    orgCounts: RestoredOrganizationCounts,
+    scan: StreamingScanResult,
+    verifiedPayloadSha256: String,
+    simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport(),
+): RestoreOutcome.Completed =
+    RestoreOutcome.Completed(
+        summary =
+            RestoreSummary(
+                totalInArchive = scan.totalSmsInArchive,
+                messagesInserted = acc.insertedCount,
+                duplicatesSkipped = acc.duplicatesSkipped,
+                conflictsPreserved = acc.conflictsPreserved,
+                conflictsOverwritten = acc.conflictsOverwritten,
+                rulesMerged = rulesAdded,
+                remindersMerged = remindersAdded,
+                financeRecordsMerged = financeAdded,
+                verifiedPayloadSha256 = verifiedPayloadSha256,
+                mmsMessagesInArchive = acc.mmsInArchive,
+                mmsMessagesInserted = acc.mmsInserted,
+                mmsDuplicatesSkipped = acc.mmsDuplicatesSkipped,
+                attachmentsRestored = acc.attachmentsRestored,
+                missingAttachments = acc.missingAttachments,
+                vaultItemsRestored = acc.vaultItemsRestored,
+                trashItemsRestored = acc.trashItemsRestored,
+                vaultedThreadsRestored = acc.vaultedThreadsRestored,
+                tombstonesRestored = acc.tombstonesRestored,
+                warnings = acc.warnings.toList(),
+            ),
+        organizationCounts = orgCounts,
+        simRemappingReport = simRemappingReport,
+    )
+
+@Suppress("LongParameterList")
+private suspend fun flushStreamingMessagesAndVault(
+    store: SmsRestoreStore,
+    acc: StreamingApplyAccumulator,
+    session: SmsRestoreSession,
+    conflictPolicy: ConflictResolutionPolicy,
+    blobTable: Map<String, SidecarBlobReference>,
+    blobSource: SidecarBlobSource?,
+    streamingMms: Boolean,
+    filterTombstonesToIncludedMetaIds: Boolean,
+    flushPendingMms: suspend () -> Unit,
+) {
+    flushStreamingSmsBatch(acc, session, conflictPolicy)
+    flushPendingMms()
+    if (!streamingMms && (acc.mergedMms.isNotEmpty() || acc.existingMmsCount > 0)) {
+        acc.mergedMms.sortBy { it.timestampEpochMs }
+        store.replaceAllMmsMessages(acc.mergedMms)
+    }
+    flushVaultTrashBuffers(
+        store = store,
+        acc = acc,
+        blobTable = blobTable,
+        blobSource = blobSource,
+        includeTombstones = true,
+        session = session,
+        filterTombstonesToIncludedMetaIds = filterTombstonesToIncludedMetaIds,
+    )
+}
+
+@Suppress("LongParameterList")
+private suspend fun processFilteredVaultStreamingRecord(
+    store: SmsRestoreStore,
+    record: NdjsonArchiveRecord,
+    acc: StreamingApplyAccumulator,
+    blobTable: Map<String, SidecarBlobReference>,
+    blobSource: SidecarBlobSource?,
+    contentSelection: RestoreContentSelection,
+) {
+    if (!contentSelection.includeSms || !matchesVaultRecordSelection(record, contentSelection)) return
+    recordIncludedVaultMetaId(record, acc)
+    val effectiveBlobSource = if (contentSelection.includeMmsAttachments) blobSource else null
+    val remappedRecord =
+        remapVaultRecordSubscriptions(
+            filterVaultRecordForSelection(record, contentSelection),
+            acc.simRemapper,
+        )
+    processVaultTrashStreamingRecord(
+        store = store,
+        record = remappedRecord,
+        acc = acc,
+        blobTable = blobTable,
+        blobSource = effectiveBlobSource,
+    )
+}
+
+private suspend fun applyFilteredLegacyMessages(
+    messages: List<SmsMessageRecord>,
+    contentSelection: RestoreContentSelection,
+    conflictPolicy: ConflictResolutionPolicy,
+    session: SmsRestoreSession,
+    batchSize: Int,
+): SmsBatchMergeStats {
+    if (!contentSelection.includeSms) return SmsBatchMergeStats()
+    val filtered =
+        if (contentSelection.hasMessageFilter) {
+            messages.filter { matchesSmsSelection(it, contentSelection) }
+        } else {
+            messages
+        }
+    return if (filtered.isNotEmpty()) {
+        applyLegacySmsBatches(filtered, conflictPolicy, session, batchSize)
+    } else {
+        SmsBatchMergeStats()
     }
 }
 
@@ -1514,6 +1614,15 @@ private fun buildLegacyPreflightOutcomeOrNull(
     logger: PrivacySafeLogger,
 ): RestoreOutcome? {
     if (requirePreview) {
+        val conversationAccumulator = RestoreConversationSummaryAccumulator()
+        payload.messages.forEach { sms ->
+            conversationAccumulator.recordMessage(
+                conversationKey = RestoreConversationKeyNormalizer.smsKey(sms.address),
+                displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(sms.address),
+                timestampEpochMs = sms.timestampEpochMs,
+                rawSnippet = RestoreSnippetFormatter.smsSnippet(sms),
+            )
+        }
         return RestoreOutcome.PreviewReady(
             preview =
                 RestoreArchivePreview(
@@ -1523,6 +1632,9 @@ private fun buildLegacyPreflightOutcomeOrNull(
                     financeCount = payload.financeTransactions.size,
                     conflictingMessageCount = conflictingCount,
                     schemaVersion = payload.schemaVersion,
+                    conversations = conversationAccumulator.buildSummaries(),
+                    earliestTimestampEpochMs = conversationAccumulator.earliestTimestampEpochMs,
+                    latestTimestampEpochMs = conversationAccumulator.latestTimestampEpochMs,
                 ),
             verifiedPayloadSha256 = verifiedPayloadSha256,
             pendingSession = null,
@@ -1543,6 +1655,62 @@ private fun buildLegacyPreflightOutcomeOrNull(
         )
     }
     return null
+}
+
+private fun matchesSmsSelection(
+    record: SmsMessageRecord,
+    contentSelection: RestoreContentSelection,
+): Boolean =
+    !contentSelection.hasMessageFilter ||
+        contentSelection.matchesMessage(
+            conversationKey = RestoreConversationKeyNormalizer.smsKey(record.address),
+            timestampEpochMs = record.timestampEpochMs,
+        )
+
+private fun matchesMmsSelection(
+    record: MmsMessageRecord,
+    contentSelection: RestoreContentSelection,
+): Boolean =
+    !contentSelection.hasMessageFilter ||
+        contentSelection.matchesMessage(
+            conversationKey = RestoreConversationKeyNormalizer.mmsKey(record),
+            timestampEpochMs = record.timestampEpochMs,
+        )
+
+private fun matchesVaultRecordSelection(
+    record: NdjsonArchiveRecord,
+    contentSelection: RestoreContentSelection,
+): Boolean {
+    if (!contentSelection.hasMessageFilter) return true
+    return when (record) {
+        is NdjsonArchiveRecord.VaultTrashSms ->
+            contentSelection.matchesMessage(
+                conversationKey = RestoreConversationKeyNormalizer.vaultTrashSmsKey(record.record),
+                timestampEpochMs = record.record.timestampMillis,
+            )
+        is NdjsonArchiveRecord.VaultTrashMms ->
+            contentSelection.matchesMessage(
+                conversationKey = RestoreConversationKeyNormalizer.vaultTrashMmsKey(record.record),
+                timestampEpochMs = record.record.timestampMillis,
+            )
+        is NdjsonArchiveRecord.VaultedThread ->
+            contentSelection.matchesConversation(
+                RestoreConversationKeyNormalizer.vaultedThreadKey(record.record),
+            )
+        is NdjsonArchiveRecord.SuppressionTombstone -> true
+        else -> true
+    }
+}
+
+private fun recordIncludedVaultMetaId(
+    record: NdjsonArchiveRecord,
+    acc: StreamingApplyAccumulator,
+) {
+    when (record) {
+        is NdjsonArchiveRecord.VaultTrashSms -> acc.includedVaultMetaIds.add(record.record.originalMessageMetaId)
+        is NdjsonArchiveRecord.VaultTrashMms -> acc.includedVaultMetaIds.add(record.record.originalMessageMetaId)
+        else -> Unit
+    }
 }
 
 private fun filterMmsForSelection(
@@ -1722,6 +1890,7 @@ private class StreamingPass1Counter {
     private var totalVaultAndTrashInArchive: Int = 0
     private val blobTable = LinkedHashMap<String, SidecarBlobReference>()
     private var simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList()
+    private val conversationAccumulator = RestoreConversationSummaryAccumulator()
 
     private fun recordHeader(record: NdjsonArchiveRecord.Header) {
         schemaVersion = record.schemaVersion
@@ -1740,20 +1909,14 @@ private class StreamingPass1Counter {
     ) {
         when (record) {
             is NdjsonArchiveRecord.Header -> recordHeader(record)
-            is NdjsonArchiveRecord.Sms -> {
-                totalSmsInArchive++
-                if (checkConflicts && session.hasSmsConflict(record.record)) {
-                    conflictingCount++
-                }
-            }
-            is NdjsonArchiveRecord.Mms -> totalMmsInArchive++
+            is NdjsonArchiveRecord.Sms -> recordSms(record.record, checkConflicts, session)
+            is NdjsonArchiveRecord.Mms -> recordMms(record.record)
             is NdjsonArchiveRecord.BlobRef -> {
                 val sha = record.record.sha256Hex.lowercase()
                 blobTable[sha] = record.record.copy(sha256Hex = sha)
             }
-            is NdjsonArchiveRecord.VaultTrashSms,
-            is NdjsonArchiveRecord.VaultTrashMms,
-            -> totalVaultAndTrashInArchive++
+            is NdjsonArchiveRecord.VaultTrashSms -> recordVaultTrashSms(record.record)
+            is NdjsonArchiveRecord.VaultTrashMms -> recordVaultTrashMms(record.record)
             is NdjsonArchiveRecord.Rule,
             is NdjsonArchiveRecord.BlockRule,
             is NdjsonArchiveRecord.KeywordSortingRule,
@@ -1777,6 +1940,59 @@ private class StreamingPass1Counter {
         }
     }
 
+    private suspend fun recordSms(
+        sms: SmsMessageRecord,
+        checkConflicts: Boolean,
+        session: SmsRestoreSession,
+    ) {
+        totalSmsInArchive++
+        conversationAccumulator.recordMessage(
+            conversationKey = RestoreConversationKeyNormalizer.smsKey(sms.address),
+            displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(sms.address),
+            timestampEpochMs = sms.timestampEpochMs,
+            rawSnippet = RestoreSnippetFormatter.smsSnippet(sms),
+        )
+        if (checkConflicts && session.hasSmsConflict(sms)) {
+            conflictingCount++
+        }
+    }
+
+    private fun recordMms(mms: MmsMessageRecord) {
+        totalMmsInArchive++
+        conversationAccumulator.recordMessage(
+            conversationKey = RestoreConversationKeyNormalizer.mmsKey(mms),
+            displayLabel = RestoreConversationKeyNormalizer.mmsDisplayLabel(mms),
+            timestampEpochMs = mms.timestampEpochMs,
+            rawSnippet = RestoreSnippetFormatter.mmsSnippet(mms),
+        )
+    }
+
+    private fun recordVaultTrashSms(record: VaultTrashSmsRecord) {
+        totalVaultAndTrashInArchive++
+        conversationAccumulator.recordMessage(
+            conversationKey = RestoreConversationKeyNormalizer.vaultTrashSmsKey(record),
+            displayLabel = RestoreConversationKeyNormalizer.smsDisplayLabel(record.address, record.displayTitle),
+            timestampEpochMs = record.timestampMillis,
+            rawSnippet = RestoreSnippetFormatter.vaultTrashSmsSnippet(record),
+        )
+    }
+
+    private fun recordVaultTrashMms(record: VaultTrashMmsRecord) {
+        totalVaultAndTrashInArchive++
+        conversationAccumulator.recordMessage(
+            conversationKey = RestoreConversationKeyNormalizer.vaultTrashMmsKey(record),
+            displayLabel =
+                RestoreConversationKeyNormalizer.mmsDisplayLabel(
+                    messageBox = record.pdu.msgBox,
+                    addresses = record.addresses.map { it.addrType to it.address },
+                    contactName = record.displayTitle,
+                    fallbackAddress = record.address,
+                ),
+            timestampEpochMs = record.timestampMillis,
+            rawSnippet = RestoreSnippetFormatter.vaultTrashMmsSnippet(record),
+        )
+    }
+
     fun toScanResult(): StreamingScanResult =
         StreamingScanResult(
             schemaVersion = schemaVersion,
@@ -1791,6 +2007,9 @@ private class StreamingPass1Counter {
             totalSettingsInArchive = totalSettingsInArchive,
             totalVaultAndTrashInArchive = totalVaultAndTrashInArchive,
             simSubscriptions = simSubscriptions,
+            conversations = conversationAccumulator.buildSummaries(),
+            earliestTimestampEpochMs = conversationAccumulator.earliestTimestampEpochMs,
+            latestTimestampEpochMs = conversationAccumulator.latestTimestampEpochMs,
         )
 }
 
@@ -1807,6 +2026,9 @@ internal data class StreamingScanResult(
     val totalSettingsInArchive: Int = 0,
     val totalVaultAndTrashInArchive: Int = 0,
     val simSubscriptions: List<SimSubscriptionBackupRecord> = emptyList(),
+    val conversations: List<RestoreConversationSummary> = emptyList(),
+    val earliestTimestampEpochMs: Long? = null,
+    val latestTimestampEpochMs: Long? = null,
 ) {
     fun toPreview(simRemappingReport: RestoreSimRemappingReport = RestoreSimRemappingReport()): RestoreArchivePreview =
         RestoreArchivePreview(
@@ -1822,6 +2044,9 @@ internal data class StreamingScanResult(
             schemaVersion = schemaVersion,
             simSubscriptions = simSubscriptions,
             simRemappingReport = simRemappingReport,
+            conversations = conversations,
+            earliestTimestampEpochMs = earliestTimestampEpochMs,
+            latestTimestampEpochMs = latestTimestampEpochMs,
         )
 }
 
@@ -1876,6 +2101,7 @@ private class StreamingApplyAccumulator(
     val vaultTrashMmsBuffer = ArrayList<VaultTrashMmsRecord>(VAULT_MMS_BATCH_SIZE)
     val vaultedThreadBuffer = ArrayList<VaultedThreadRecord>(VAULT_META_BATCH_SIZE)
     val suppressionTombstoneBuffer = ArrayList<SuppressionTombstoneRecord>(VAULT_META_BATCH_SIZE)
+    val includedVaultMetaIds = HashSet<Long>()
     val pendingMmsBatch = ArrayList<MmsMessageRecord>(MMS_CONCURRENT_RESTORE_BATCH_SIZE)
 
     val incomingSettings = LinkedHashMap<String, String>()
@@ -2422,6 +2648,7 @@ private suspend fun flushVaultTrashBuffers(
     blobSource: SidecarBlobSource?,
     includeTombstones: Boolean,
     session: SmsRestoreSession? = null,
+    filterTombstonesToIncludedMetaIds: Boolean = false,
 ) {
     if (acc.vaultTrashSmsBuffer.isNotEmpty()) {
         acc.applyVaultTrashBatchResult(store.restoreVaultTrashSmsBatch(acc.vaultTrashSmsBuffer))
@@ -2432,12 +2659,18 @@ private suspend fun flushVaultTrashBuffers(
         acc.vaultTrashMmsBuffer.clear()
     }
     if (includeTombstones && (acc.vaultedThreadBuffer.isNotEmpty() || acc.suppressionTombstoneBuffer.isNotEmpty())) {
+        val effectiveTombstones =
+            if (filterTombstonesToIncludedMetaIds) {
+                acc.suppressionTombstoneBuffer.filter { it.originalMessageMetaId in acc.includedVaultMetaIds }
+            } else {
+                acc.suppressionTombstoneBuffer
+            }
         val resolveSmsId: (String) -> Long? = session?.let { it::resolveSmsProviderIdByFingerprint } ?: { null }
         val resolveThreadId: (String) -> Long? = session?.let { it::resolveThreadIdByNormalizedAddress } ?: { null }
         val (threadsRestored, tombstonesRestored) =
             store.restoreVaultedThreadsAndTombstonesBatch(
                 vaultedThreads = acc.vaultedThreadBuffer,
-                tombstones = acc.suppressionTombstoneBuffer,
+                tombstones = effectiveTombstones,
                 resolveSmsProviderId = resolveSmsId,
                 resolveThreadIdByNormalizedAddress = resolveThreadId,
             )
