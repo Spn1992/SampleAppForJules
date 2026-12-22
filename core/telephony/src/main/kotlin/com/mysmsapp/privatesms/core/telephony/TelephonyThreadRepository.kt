@@ -80,9 +80,6 @@ data class ThreadMmsPart(
 
     val isVCard: Boolean
         get() = normalizedMime.contains("vcard")
-
-    val isText: Boolean
-        get() = normalizedMime == "text/plain"
 }
 
 /**
