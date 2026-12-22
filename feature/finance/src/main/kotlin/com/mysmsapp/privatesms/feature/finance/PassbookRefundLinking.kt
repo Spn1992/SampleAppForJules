@@ -1,5 +1,6 @@
 package com.mysmsapp.privatesms.feature.finance
 
+import com.mysmsapp.privatesms.core.common.InrCurrencyFormatter
 import com.mysmsapp.privatesms.core.model.FinancialTransaction
 import com.mysmsapp.privatesms.core.model.TransactionDirection
 import com.mysmsapp.privatesms.intelligence.extractors.IndianFinancialSmsExtractor
@@ -119,6 +120,13 @@ object PassbookRefundMatchRanker {
             "limited",
             "india",
         )
+
+    fun hasMatchingCurrency(
+        first: FinancialTransaction,
+        second: FinancialTransaction,
+    ): Boolean =
+        InrCurrencyFormatter.normalizeCurrencyCode(first.currencyCode) ==
+            InrCurrencyFormatter.normalizeCurrencyCode(second.currencyCode)
 
     fun isEligibleRefundDebit(txn: FinancialTransaction): Boolean = txn.countsTowardMonthlySpend && txn.amountPaise > 0L
 
@@ -255,6 +263,7 @@ object PassbookRefundMatchRanker {
                 if (!isEligibleRefundDebit(debit) || debit.id == refund.id || debit.id == alreadyLinkedDebitId) {
                     return@mapNotNull null
                 }
+                if (!hasMatchingCurrency(debit, refund)) return@mapNotNull null
                 val remaining = remainingUnrefundedPaise(debit, linkedTotalsByDebitId)
                 if (remaining <= 0L) return@mapNotNull null
                 scorePair(
@@ -286,6 +295,7 @@ object PassbookRefundMatchRanker {
                 if (!isEligibleRefundCredit(credit) || credit.id == debit.id || credit.id in linkedRefundIds) {
                     return@mapNotNull null
                 }
+                if (!hasMatchingCurrency(debit, credit)) return@mapNotNull null
                 scorePair(
                     debit = debit,
                     refund = credit,
@@ -402,7 +412,8 @@ object PassbookRefundMatchRanker {
                     isEligibleRefundDebit(debit) &&
                         debit.id != refund.id &&
                         debit.id != alreadyLinkedDebitId &&
-                        debit.id !in rankedIds
+                        debit.id !in rankedIds &&
+                        hasMatchingCurrency(debit, refund)
                 }.mapNotNull { debit ->
                     val remaining = remainingUnrefundedPaise(debit, linkedTotalsByDebitId)
                     if (remaining <= 0L) return@mapNotNull null
@@ -443,7 +454,8 @@ object PassbookRefundMatchRanker {
                     isEligibleRefundCredit(credit) &&
                         credit.id != debit.id &&
                         credit.id !in linkedRefundIds &&
-                        credit.id !in rankedIds
+                        credit.id !in rankedIds &&
+                        hasMatchingCurrency(debit, credit)
                 }.map { credit ->
                     val daysApart = (credit.occurredAtEpochMillis - debit.occurredAtEpochMillis) / MILLIS_PER_DAY
                     RefundMatchCandidate(
@@ -468,6 +480,7 @@ object PassbookRefundMatchRanker {
         debitMerchantProfile: NormalizedMerchantProfile? = null,
         refundMerchantProfile: NormalizedMerchantProfile? = null,
     ): RefundMatchCandidate? {
+        if (!hasMatchingCurrency(debit, refund)) return null
         val reasons = LinkedHashSet<RefundMatchReason>()
         var score = 0
 
@@ -513,12 +526,7 @@ object PassbookRefundMatchRanker {
             reasons.add(RefundMatchReason.MERCHANT_MATCH)
         }
 
-        val hasStrongSignal =
-            exactRrn ||
-                RefundMatchReason.MERCHANT_MATCH in reasons ||
-                RefundMatchReason.SAME_ACCOUNT_LAST4 in reasons ||
-                RefundMatchReason.AMOUNT_MATCH in reasons
-        if (!hasStrongSignal) return null
+        if (!hasStrongMatchSignal(exactRrn, reasons)) return null
 
         return RefundMatchCandidate(
             transaction = candidateTransaction,
@@ -529,6 +537,15 @@ object PassbookRefundMatchRanker {
             daysApart = daysApart,
         )
     }
+
+    private fun hasStrongMatchSignal(
+        exactRrn: Boolean,
+        reasons: Set<RefundMatchReason>,
+    ): Boolean =
+        exactRrn ||
+            RefundMatchReason.MERCHANT_MATCH in reasons ||
+            RefundMatchReason.SAME_ACCOUNT_LAST4 in reasons ||
+            RefundMatchReason.AMOUNT_MATCH in reasons
 
     private fun hasExactRrnMatch(
         debit: FinancialTransaction,
