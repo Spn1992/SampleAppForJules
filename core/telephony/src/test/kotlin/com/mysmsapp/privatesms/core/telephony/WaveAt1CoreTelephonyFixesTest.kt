@@ -332,31 +332,32 @@ class WaveAt1CoreTelephonyFixesTest {
         }
 
     @Test
-    fun `OutboundSmsCustodyHandler defers SharedPreferences tracker restoration until first tracker operation`() {
-        val trackerStore = CountingOutboundTrackerStore()
-        val handler =
-            OutboundSmsCustodyHandler(
-                context = context,
-                smsTransportGateway = WaveAt1NoOpTransportGateway(),
-                notificationDispatcher = WaveAt1RecordingDispatcher(),
-                providerStore = TelephonySmsProviderStore(context, WaveAt1NoOpInboxSorter()),
-                trackerStore = trackerStore,
+    fun `OutboundSmsCustodyHandler defers SharedPreferences tracker restoration until first tracker operation`() =
+        runTest {
+            val trackerStore = CountingOutboundTrackerStore()
+            val handler =
+                OutboundSmsCustodyHandler(
+                    context = context,
+                    smsTransportGateway = WaveAt1NoOpTransportGateway(),
+                    notificationDispatcher = WaveAt1RecordingDispatcher(),
+                    providerStore = TelephonySmsProviderStore(context, WaveAt1NoOpInboxSorter()),
+                    trackerStore = trackerStore,
+                )
+
+            assertEquals(0, trackerStore.loadSendCalls)
+            assertEquals(0, trackerStore.loadDeliveryCalls)
+
+            handler.onSendStatusResultSuspend(
+                smsUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, 77L),
+                recipient = "+919800001234",
+                partIndex = 0,
+                totalParts = 1,
+                resultCode = Activity.RESULT_OK,
             )
 
-        assertEquals(0, trackerStore.loadSendCalls)
-        assertEquals(0, trackerStore.loadDeliveryCalls)
-
-        handler.onSendStatusResult(
-            smsUri = ContentUris.withAppendedId(Telephony.Sms.CONTENT_URI, 77L),
-            recipient = "+919800001234",
-            partIndex = 0,
-            totalParts = 1,
-            resultCode = Activity.RESULT_OK,
-        )
-
-        assertEquals(1, trackerStore.loadSendCalls)
-        assertEquals(1, trackerStore.loadDeliveryCalls)
-    }
+            assertEquals(1, trackerStore.loadSendCalls)
+            assertEquals(1, trackerStore.loadDeliveryCalls)
+        }
 
     private fun buildSmsHandler(
         dispatcher: WaveAt1RecordingDispatcher,

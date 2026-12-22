@@ -1503,7 +1503,6 @@ class TelephonySyncReconciler(
     }
 
     companion object {
-        internal const val HIDDEN_META_PAGE_SIZE = 500
         internal const val PROJECTION_PAGE_SIZE = VaultTrashDao.DEFAULT_PROJECTION_PAGE_SIZE
         internal const val IMPORT_BATCH_SIZE = AndroidTelephonyProviderGateway.MAX_IN_CLAUSE_CHUNK_SIZE
         internal const val WRITE_BATCH_CHUNK_SIZE = 100

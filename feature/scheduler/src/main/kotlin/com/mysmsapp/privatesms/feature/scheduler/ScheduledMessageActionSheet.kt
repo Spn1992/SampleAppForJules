@@ -69,7 +69,6 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 object ScheduledMessageActionSheetTestTags {
-    const val SCRIM = "scheduled_action_sheet_scrim"
     const val SHEET = "scheduled_message_action_sheet"
     const val EDIT_ROW = "scheduled_action_sheet_edit_row"
     const val CANCEL_ROW = "scheduled_action_sheet_cancel_row"

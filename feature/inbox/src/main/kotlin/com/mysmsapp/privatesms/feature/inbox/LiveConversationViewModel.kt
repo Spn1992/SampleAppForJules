@@ -6596,10 +6596,6 @@ class LiveConversationViewModel(
         private const val DEFAULT_DRAFT_DEBOUNCE_MS = 350L
         private const val DEFAULT_SEND_DELAY_TICK_MS = 1_000L
         private const val CHAT_FONT_SCALE_PERSIST_DEBOUNCE_MS = 150L
-        internal const val GROUP_MMS_SCHEDULE_UNSUPPORTED_MESSAGE =
-            "Scheduled send isn't supported for Group MMS threads."
-        internal const val SUBJECT_SCHEDULE_UNSUPPORTED_MESSAGE =
-            "Scheduled send isn't supported when an MMS subject is added."
         private const val REPLY_DRAFT_KEY_PREFIX = "reply_draft:"
         private const val REPLY_SUBJECT_DRAFT_KEY_PREFIX = "reply_draft_subject:"
         private const val THREAD_SIM_KEY_PREFIX = "thread_sim:"

@@ -108,7 +108,7 @@ class SmsDeliveryReportCustodyTest {
             assertEquals(SmsDeliveryStatusReceiver::class.java.name, deliveryIntent.component?.className)
             assertEquals(smsUri, deliveryIntent.data)
 
-            handler.onSendStatusResult(
+            handler.onSendStatusResultSuspend(
                 smsUri = smsUri,
                 recipient = "+919876543210",
                 partIndex = 0,
@@ -162,7 +162,13 @@ class SmsDeliveryReportCustodyTest {
             val okId = ContentUris.parseId(okUri)
 
             // Part 0 succeeds before process death
-            firstHandler.onSendStatusResult(okUri, sensitiveRecipient, partIndex = 0, totalParts = 2, resultCode = Activity.RESULT_OK)
+            firstHandler.onSendStatusResultSuspend(
+                okUri,
+                sensitiveRecipient,
+                partIndex = 0,
+                totalParts = 2,
+                resultCode = Activity.RESULT_OK,
+            )
             firstHandler.onDeliveryStatusResult(
                 okUri,
                 partIndex = 0,
@@ -179,7 +185,13 @@ class SmsDeliveryReportCustodyTest {
 
             // Simulate process death: instantiate a fresh OutboundSmsCustodyHandler backed by the same Context
             val restartedHandler = createOutboundHandler(CapturingSmsTransportGateway(partCount = 2))
-            restartedHandler.onSendStatusResult(okUri, sensitiveRecipient, partIndex = 1, totalParts = 2, resultCode = Activity.RESULT_OK)
+            restartedHandler.onSendStatusResultSuspend(
+                okUri,
+                sensitiveRecipient,
+                partIndex = 1,
+                totalParts = 2,
+                resultCode = Activity.RESULT_OK,
+            )
             assertEquals(Telephony.Sms.MESSAGE_TYPE_SENT, smsProvider.rows[okId]?.type)
 
             restartedHandler.onDeliveryStatusResult(
@@ -239,7 +251,7 @@ class SmsDeliveryReportCustodyTest {
                     .messageUris
                     .single()
             val failId = ContentUris.parseId(failUri)
-            firstHandler.onSendStatusResult(failUri, sensitiveRecipient, 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+            firstHandler.onSendStatusResultSuspend(failUri, sensitiveRecipient, 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
             assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, smsProvider.rows[failId]?.type)
             assertEquals(1, failedNotifications.size)
 
@@ -252,7 +264,7 @@ class SmsDeliveryReportCustodyTest {
                     backgroundInboxSorter = NoOpInboxSorter(),
                     preferenceReader = TelephonyMetadataPreferenceReader.fixed(smsDeliveryReportsEnabled = true),
                 )
-            restartedHandler.onSendStatusResult(failUri, sensitiveRecipient, 1, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+            restartedHandler.onSendStatusResultSuspend(failUri, sensitiveRecipient, 1, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
             assertEquals(Telephony.Sms.MESSAGE_TYPE_FAILED, smsProvider.rows[failId]?.type)
             assertEquals("Failure notification must be deduplicated across process death", 1, failedNotifications.size)
             assertTrue(
@@ -274,7 +286,7 @@ class SmsDeliveryReportCustodyTest {
                     .messageUris
                     .single()
             val smsId = ContentUris.parseId(initialUri)
-            handler.onSendStatusResult(initialUri, "+919876543213", 0, 1, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+            handler.onSendStatusResultSuspend(initialUri, "+919876543213", 0, 1, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
             handler.onDeliveryStatusResult(initialUri, 0, 1, Telephony.Sms.STATUS_FAILED)
             assertEquals(Telephony.Sms.STATUS_FAILED, smsProvider.rows[smsId]?.status)
 
@@ -418,7 +430,7 @@ class SmsDeliveryReportCustodyTest {
             assertTrue(transport.capturedDeliveryIntents.isEmpty())
             assertTrue(transport.sawNullDeliveryIntentFactory)
 
-            handler.onSendStatusResult(smsUri, "+919876543220", 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
+            handler.onSendStatusResultSuspend(smsUri, "+919876543220", 0, 2, SmsManager.RESULT_ERROR_GENERIC_FAILURE)
             transport.capturedSentIntents.clear()
             transport.capturedDeliveryIntents.clear()
             transport.sawNullDeliveryIntentFactory = false

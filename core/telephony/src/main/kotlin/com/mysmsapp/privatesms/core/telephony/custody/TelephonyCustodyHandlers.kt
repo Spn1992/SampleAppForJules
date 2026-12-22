@@ -1514,36 +1514,6 @@ class OutboundSmsCustodyHandler(
     }
 
     @Suppress("LongParameterList")
-    internal fun onSendStatusResult(
-        smsUri: Uri?,
-        recipient: String,
-        partIndex: Int,
-        totalParts: Int,
-        resultCode: Int,
-        timestampEpochMs: Long = System.currentTimeMillis(),
-        carrierErrorCode: Int = 0,
-    ) {
-        val failureRecipientToNotify =
-            processSendStatusOutcome(
-                smsUri = smsUri,
-                recipient = recipient,
-                partIndex = partIndex,
-                totalParts = totalParts,
-                resultCode = resultCode,
-                timestampEpochMs = timestampEpochMs,
-                carrierErrorCode = carrierErrorCode,
-            )
-        if (failureRecipientToNotify != null) {
-            notificationDispatcher.notifyFailedMessage(
-                messageUri = smsUri,
-                recipient = failureRecipientToNotify,
-                threadId = null,
-                recipientDisplayName = resolveContactDisplayNameSafely(context, contactsResolver, failureRecipientToNotify),
-            )
-        }
-    }
-
-    @Suppress("LongParameterList")
     internal suspend fun onSendStatusResultSuspend(
         smsUri: Uri?,
         recipient: String,
