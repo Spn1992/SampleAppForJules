@@ -1,7 +1,6 @@
 package com.mysmsapp.privatesms.core.telephony
 
 import android.content.Context
-import android.database.Cursor
 import android.net.Uri
 import android.provider.BaseColumns
 import android.provider.Telephony
@@ -1389,17 +1388,14 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                         val threadId = c.getLongOrDefault(Telephony.Mms.THREAD_ID, 0L)
                         val timestamps = c.readMmsTimestamps()
                         val effectiveDate =
-                            if (timestamps.date.value > 0L) {
-                                timestamps.date.value
-                            } else {
-                                timestamps.dateSent.value
-                            }
+                            if (timestamps.date.value > 0L) timestamps.date.value else timestamps.dateSent.value
                         val readFlag = c.getIntOrDefault(Telephony.Mms.READ, 1) != 0
                         val subId = c.getIntOrDefault(Telephony.Mms.SUBSCRIPTION_ID, -1)
                         val subject = c.getStringOrEmpty(Telephony.Mms.SUBJECT).trim()
                         val messageSize = c.getLongOrDefault(Telephony.Mms.MESSAGE_SIZE, 0L)
                         val mmsType = c.getIntOrDefault(Telephony.Mms.MESSAGE_TYPE, 0)
                         val status = c.getIntOrDefault(Telephony.Mms.STATUS, 0)
+                        val msgBox = c.getIntOrDefault(Telephony.Mms.MESSAGE_BOX, Telephony.Mms.MESSAGE_BOX_INBOX)
                         headers +=
                             RawMmsHeader(
                                 mmsId = mmsId,
@@ -1411,6 +1407,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                                 messageSize = messageSize,
                                 mmsType = mmsType,
                                 status = status,
+                                isOutbound = isOutboundMmsBox(msgBox),
                             )
                     }
                     if (headers.isNotEmpty()) {
@@ -2469,13 +2466,18 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     timestampEpochMs = hdr.effectiveDate,
                     isRead = hdr.readFlag,
                     mmsDownloadState = downloadStates[idx],
+                    isOutbound = hdr.isOutbound,
                 )
             }
 
         val lookup = lookupCachedMmsMetadata(headers, cacheKeys)
+        val preferRecipientById = headers.associate { it.mmsId to it.isOutbound }
         val queriedSenders =
             if (lookup.uncachedSenderIds.isNotEmpty()) {
-                queryMmsSendersBatch(lookup.uncachedSenderIds)
+                queryMmsSendersBatch(
+                    mmsIds = lookup.uncachedSenderIds,
+                    preferRecipientById = preferRecipientById,
+                )
             } else {
                 emptyMap()
             }
@@ -2536,6 +2538,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     timestampEpochMs = hdr.effectiveDate,
                     isRead = hdr.readFlag,
                     mmsDownloadState = MmsDownloadState.DOWNLOADED,
+                    isOutbound = hdr.isOutbound,
                 )
             }
         return lookupCachedMmsMetadata(headers, keys).cachedSenders.size
@@ -2577,56 +2580,51 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         }
     }
 
-    private fun queryMmsSendersBatch(mmsIds: List<Long>): Map<Long, String> =
+    private fun queryMmsSendersBatch(
+        mmsIds: List<Long>,
+        preferRecipientById: Map<Long, Boolean>,
+    ): Map<Long, String> =
         MmsBatchQueryHelper.queryChunkedWithFallback(
             mmsIds = mmsIds,
-            tryQueryChunk = ::tryQueryMmsSendersBatchChunk,
-            fallbackSingle = ::queryMmsSenderAddress,
+            tryQueryChunk = { chunk, resolved ->
+                tryQueryMmsSendersBatchChunk(chunk, preferRecipientById, resolved)
+            },
+            fallbackSingle = { mmsId ->
+                queryMmsSenderAddress(
+                    mmsId = mmsId,
+                    preferRecipient = preferRecipientById[mmsId] ?: false,
+                )
+            },
         )
 
     private fun tryQueryMmsSendersBatchChunk(
         chunk: List<Long>,
+        preferRecipientById: Map<Long, Boolean>,
         resolved: MutableMap<Long, String>,
     ): Boolean {
-        val fromById = HashMap<Long, String>(chunk.size)
-        val fallbackById = HashMap<Long, String>(chunk.size)
+        val accumulators = BatchAddrAccumulators(chunk.size)
         val batchReturnedRows =
             MmsBatchQueryHelper.queryAddrBatchChunk(
                 contentResolver = context.contentResolver,
                 chunk = chunk,
             ) { cursor, idSet ->
-                readBatchAddrRows(cursor, idSet, fromById, fallbackById)
+                readBatchAddrRowsInto(
+                    cursor = cursor,
+                    idSet = idSet,
+                    accumulators = accumulators,
+                )
             }
         if (!batchReturnedRows) return false
         for (mmsId in chunk) {
-            resolved[mmsId] = fromById[mmsId] ?: fallbackById[mmsId].orEmpty()
+            resolved[mmsId] =
+                selectPreferredMmsAddress(
+                    fromAddress = accumulators.fromById[mmsId],
+                    recipientAddress = accumulators.recipientsById[mmsId]?.firstOrNull(),
+                    fallbackAddress = accumulators.fallbackById[mmsId],
+                    preferRecipient = preferRecipientById[mmsId] ?: false,
+                )
         }
         return true
-    }
-
-    private fun readBatchAddrRows(
-        cursor: Cursor,
-        idSet: Set<Long>,
-        fromById: MutableMap<Long, String>,
-        fallbackById: MutableMap<Long, String>,
-    ): Boolean {
-        var batchReturnedRows = false
-        while (cursor.moveToNext()) {
-            val mmsId = cursor.getLongOrDefault(Telephony.Mms.Addr.MSG_ID, -1L)
-            if (mmsId !in idSet) continue
-            batchReturnedRows = true
-            val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
-            if (addr.isEmpty() || addr.equals("insert-address-token", ignoreCase = true)) {
-                continue
-            }
-            val type = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
-            if (type == MMS_ADDR_TYPE_FROM) {
-                fromById.putIfAbsent(mmsId, addr)
-            } else {
-                fallbackById.putIfAbsent(mmsId, addr)
-            }
-        }
-        return batchReturnedRows
     }
 
     private fun queryMmsPartsBatch(mmsIds: List<Long>): Map<Long, MmsPartsPreview> =
@@ -3001,37 +2999,59 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         }
     }
 
-    private fun queryMmsSenderAddress(mmsId: Long): String {
+    private fun queryMmsSenderAddress(
+        mmsId: Long,
+        preferRecipient: Boolean = false,
+    ): String {
         val addrUri = MmsUris.addrUriForMessage(mmsId)
-        var fallbackAddress = ""
-        try {
-            context.contentResolver
-                .query(
+        var fromAddress: String? = null
+        var recipientAddress: String? = null
+        var fallbackAddress: String? = null
+        val cursor =
+            runCatching {
+                context.contentResolver.query(
                     addrUri,
                     arrayOf(Telephony.Mms.Addr.TYPE, Telephony.Mms.Addr.ADDRESS),
                     null,
                     null,
                     null,
-                )?.use { cursor ->
-                    while (cursor.moveToNext()) {
-                        val addr = cursor.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
-                        if (addr.isEmpty() || addr.equals("insert-address-token", ignoreCase = true)) {
-                            continue
-                        }
-                        val type = cursor.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)
-                        if (type == MMS_ADDR_TYPE_FROM) {
-                            return addr
-                        }
-                        if (fallbackAddress.isEmpty()) {
-                            fallbackAddress = addr
-                        }
-                    }
+                )
+            }.getOrNull()
+        cursor?.use { c ->
+            while (c.moveToNext()) {
+                val addr = c.getStringOrEmpty(Telephony.Mms.Addr.ADDRESS).trim()
+                if (addr.isEmpty() || addr.equals(MMS_INSERT_ADDRESS_TOKEN, ignoreCase = true)) {
+                    continue
                 }
-        } catch (_: Exception) {
-            // Ignore missing child addr provider support.
+                when (c.getIntOrDefault(Telephony.Mms.Addr.TYPE, 0)) {
+                    MMS_ADDR_TYPE_FROM -> fromAddress = fromAddress ?: addr
+                    MMS_ADDR_TYPE_TO,
+                    MMS_ADDR_TYPE_CC,
+                    MMS_ADDR_TYPE_BCC,
+                    -> recipientAddress = recipientAddress ?: addr
+                    else -> fallbackAddress = fallbackAddress ?: addr
+                }
+            }
         }
-        return fallbackAddress
+        return selectPreferredMmsAddress(
+            fromAddress = fromAddress,
+            recipientAddress = recipientAddress,
+            fallbackAddress = fallbackAddress,
+            preferRecipient = preferRecipient,
+        )
     }
+
+    private fun selectPreferredMmsAddress(
+        fromAddress: String?,
+        recipientAddress: String?,
+        fallbackAddress: String?,
+        preferRecipient: Boolean,
+    ): String =
+        if (preferRecipient) {
+            recipientAddress ?: fromAddress ?: fallbackAddress.orEmpty()
+        } else {
+            fromAddress ?: recipientAddress ?: fallbackAddress.orEmpty()
+        }
 
     private data class MmsPartsPreview(
         val mediaLabel: String? = null,
@@ -3141,6 +3161,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         val timestampEpochMs: Long,
         val isRead: Boolean,
         val mmsDownloadState: MmsDownloadState,
+        val isOutbound: Boolean? = null,
     )
 
     private data class RawProviderMessage(
@@ -3174,6 +3195,7 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
                     timestampEpochMs = timestampEpochMs,
                     isRead = isRead,
                     mmsDownloadState = mmsDownloadState,
+                    isOutbound = isOutbound,
                 )
     }
 
@@ -3191,7 +3213,6 @@ class ContentResolverTelephonyInboxThreadLoader private constructor(
         private val AVATAR_WORD_SPLIT_REGEX = Regex("[\\s\\-_]+")
         private val TIME_ONLY_FORMATTERS_BY_LOCALE = ConcurrentHashMap<Locale, DateTimeFormatter>()
         private val DAY_MONTH_FORMATTERS_BY_LOCALE = ConcurrentHashMap<Locale, DateTimeFormatter>()
-        private const val MMS_ADDR_TYPE_FROM = 137 // PduHeaders.FROM (0x89)
         private const val MMS_MESSAGE_TYPE_NOTIFICATION_IND = 130 // 0x82
         private const val MMS_STATUS_DOWNLOADING = 129 // 0x81
         private const val MMS_STATUS_TRANSIENT_FAILURE = 130 // 0x82
